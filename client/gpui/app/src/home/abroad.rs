@@ -191,6 +191,28 @@ impl Home {
         aspen_client_core::identity::share_blocks(&sources, home.as_deref());
     }
 
+    /// Tells the home's sync and every other deployment's which other deployments the account
+    /// uses, whose links their messages open in the app (`Sync::known_hosts`).
+    pub(super) fn share_deployments(&self) {
+        let listed = self.deployments.list();
+        let domains: Vec<String> = listed
+            .iter()
+            .map(|deployment| deployment.domain.clone())
+            .collect();
+        self.home_sync.set_other_deployments(domains.clone());
+        for deployment in listed {
+            if let Some(sync) = deployment.sync {
+                sync.set_other_deployments(
+                    domains
+                        .iter()
+                        .filter(|domain| **domain != deployment.domain)
+                        .cloned()
+                        .collect(),
+                );
+            }
+        }
+    }
+
     /// What signing in at another server needs, while the home takes part in federation.
     pub(super) fn servers(&self, cx: &mut Context<Self>) -> Option<crate::servers::Servers> {
         self.home_sync.federation_domain()?;

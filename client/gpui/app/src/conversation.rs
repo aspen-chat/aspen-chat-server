@@ -330,12 +330,7 @@ impl Conversation {
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let hosts = KnownHosts {
-            home: route::home_host(sync.client().base_url())
-                .into_iter()
-                .collect(),
-            foreign: Vec::new(),
-        };
+        let hosts = sync.known_hosts();
         let weak = cx.entity().downgrade();
         let on_click: OnClick = Rc::new(move |clicked, window, cx| {
             let _ = weak.update(cx, |conversation, cx| {

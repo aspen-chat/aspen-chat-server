@@ -415,6 +415,7 @@ impl Home {
         }
         if deployments {
             self.follow_deployments(window, cx);
+            self.share_deployments();
         }
         // The home's name among deployments is read with its bootstrap.
         if deployments || status || self.blocks_changed(&topics) {

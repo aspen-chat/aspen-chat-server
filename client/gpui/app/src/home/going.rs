@@ -7,7 +7,7 @@
 use super::{Home, landing};
 use crate::bots::add::BotAddScreen;
 use crate::joining::invite::InviteScreen;
-use crate::navigate::aspen_link_page;
+use crate::navigate::{aspen_link_page, route_page};
 use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
@@ -62,17 +62,29 @@ impl Home {
         cx: &mut Context<Self>,
     ) {
         // The account's own pages are the home's; a community, a channel, or an invite is of the
-        // deployment shown, whose views' links name its routes (`Sync::home_names`).
-        match destination {
+        // deployment shown, whose views' links name its routes (`Sync::home_names`), unless it
+        // names another deployment.
+        let destination = match destination {
+            Destination::At { domain, to } => {
+                if !self.show_deployment(Some(&domain), window, cx) {
+                    // Not signed in there: its own web client shows it.
+                    if let Some(page) = route_page(&domain, &to) {
+                        cx.open_url(&page);
+                    }
+                    return;
+                }
+                *to
+            }
             Destination::Home | Destination::Dms | Destination::Activity | Destination::Saved => {
                 self.show_deployment(None, window, cx);
+                destination
             }
             Destination::Community(_)
             | Destination::Channel { .. }
             | Destination::Invite(_)
             | Destination::Registration(_)
-            | Destination::BotAdd { .. } => {}
-        }
+            | Destination::BotAdd { .. } => destination,
+        };
         self.going = None;
         self.reading = None;
         self.missing = None;
@@ -107,6 +119,8 @@ impl Home {
             Destination::BotAdd { bot, permissions } => {
                 self.open_bot_add(bot, permissions, window, cx)
             }
+            // A route of another deployment names no other within it.
+            Destination::At { .. } => return self.go(destination, window, cx),
         }
         cx.notify();
     }
@@ -208,7 +222,8 @@ impl Home {
             | Destination::Saved
             | Destination::Invite(_)
             | Destination::Registration(_)
-            | Destination::BotAdd { .. } => self.going = None,
+            | Destination::BotAdd { .. }
+            | Destination::At { .. } => self.going = None,
         }
         cx.notify();
     }

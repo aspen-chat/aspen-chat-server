@@ -18,6 +18,8 @@
 //!   other deployment's named under its title; a message on either moves its DM to the top.
 //!   Pressing the other deployment's DM shows it there, and a new message started on the home,
 //!   chosen in the picker over the deployment shown, opens the home's.
+//! - **Routes**: an app link to the other deployment's channel, or to its DM, under
+//!   `/at/{domain}`, opens it there.
 //!
 //! Both deployments must allow registration without an invite, let their users sign in at each
 //! other (`aspen-ul settings set --users-emigration open --users-immigration open`), and be
@@ -48,7 +50,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, press, save, sign_in, within};
+use support::drive::{click, linger, open_app_link, press, save, sign_in, within};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
 
@@ -347,6 +349,18 @@ fn main() {
     );
     println!("DMs: every step held");
 
+    routes(
+        &mut cx,
+        window,
+        &directory,
+        &other_domain,
+        &far_community,
+        &far_row,
+        far_dm,
+        &host,
+    );
+    println!("routes: every step held");
+
     status(&mut cx, window, &directory, &me_home, &me_far);
     println!("status: every step held");
 }
@@ -613,4 +627,56 @@ fn blocks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path
     set_blocked(at.me_far, at.host_far_id, false);
     card_blocked(cx, window, false);
     close_card(cx, window);
+}
+
+/// App links under `/at/{domain}` open the other deployment's channel and DM there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window, and what the links name on the other deployment"
+)]
+fn routes(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    other_domain: &str,
+    far_community: &Community,
+    far_row: &str,
+    far_dm: ChannelId,
+    host: &str,
+) {
+    let general = support::default_channel(far_community);
+    open_app_link(
+        cx,
+        window,
+        &format!(
+            "aspen://app/at/{other_domain}/communities/{}/channels/{}",
+            far_community.id.0, general.0
+        ),
+    );
+    settle(
+        cx,
+        window,
+        "the other deployment's channel open",
+        |window| {
+            window
+                .find_all_by_role(Role::ListBoxOption)
+                .iter()
+                .any(|row| names(row, far_row) && row.selected() == Some(true))
+                && shows(window, &tr::message_placeholder("general"))
+        },
+    );
+    save(cx, window, directory, "route-channel-abroad");
+
+    open_app_link(
+        cx,
+        window,
+        &format!("aspen://app/at/{other_domain}/dms/{}", far_dm.0),
+    );
+    settle(cx, window, "the other deployment's DM open", |window| {
+        dm_rows(window, host, other_domain)
+            .iter()
+            .any(|(abroad, current)| *abroad && *current)
+            && shows(window, &tr::dms::placeholder(host))
+    });
+    save(cx, window, directory, "route-dm-abroad");
 }

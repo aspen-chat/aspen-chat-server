@@ -801,12 +801,18 @@ and pressed, `app::navigate::follow` takes it where it leads:
   tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
   channel they may not see, and a DM not theirs are said in place of the channel, as
   `CommunityScreen` and `ChannelScreen` say them.
+- **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
+  deployment's own address: `Sync::known_hosts` names them, each sync told by `Home` which the
+  account uses) is `Destination::At` it, which `Home::go` shows on that deployment, or, while the
+  app is not signed in there, opens on that deployment's web client (`navigate::route_page`). A
+  message of another deployment names its own routes by its own address, so a link there to it opens
+  on the deployment shown; one to the account's home from there opens in the browser.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
 - **The home's attributions** open in place of the screen (see The shell around the app).
-- **What this client has no screen for** (the dashboard, adding a bot, a route of another
-  deployment) opens in the system's browser, at the deployment's web client; another deployment's
-  invite opens on that deployment's web client.
+- **What this client has no screen for** (the dashboard, adding a bot) opens in the system's
+  browser, at the deployment's web client; another deployment's invite opens on that deployment's
+  web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -1156,10 +1162,9 @@ where this one does it.
   (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
   rings: answering brings it to the front, and its call's bar shows over the account in front,
   following it bringing its account forward.
-- **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, the feed,
-  saved messages, and search across deployments, a foreign registration invite in the join form
-  opening the add-a-server form, each window remembering its own account in front and each account
-  its last route, and a call of an account behind drawn full screen.
+- **Not yet**: the feed, saved messages, and search across deployments, a foreign registration
+  invite in the join form opening the add-a-server form, each window remembering its own account in
+  front and each account its last route, and a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
@@ -1169,8 +1174,8 @@ against the same pair, what an open app shows on one deployment of a change made
 block made at home marking the person on their own deployment's card, and one made there marking
 them on the home's, a call in a DM there ringing the app as it shows the home, accepted, a status
 chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
-a message, the other's opened there, and a new message started on the home chosen over the one
-shown.
+a message, the other's opened there, a new message started on the home chosen over the one shown,
+and app links under `/at/{domain}` opening the other's channel and DM.
 
 ## The shell around the app
 

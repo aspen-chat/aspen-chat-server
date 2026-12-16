@@ -23,7 +23,7 @@ use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::Picture;
-use aspen_client_core::route::{self, Destination};
+use aspen_client_core::route::Destination;
 use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
@@ -84,10 +84,7 @@ impl Bodies {
         let base_url = sync.client().base_url().to_owned();
         Bodies {
             this,
-            hosts: KnownHosts {
-                home: route::home_host(&base_url).into_iter().collect(),
-                foreign: Vec::new(),
-            },
+            hosts: sync.known_hosts(),
             hostname: url::Url::parse(&base_url)
                 .ok()
                 .and_then(|url| url.host_str().map(str::to_owned))
