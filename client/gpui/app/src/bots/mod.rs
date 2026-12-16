@@ -12,6 +12,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{failed, hint};
 use crate::people_picker::{self, Choosing, Host};
@@ -109,7 +110,7 @@ impl RenderOnce for CopyField {
                     .border_1()
                     .border_color(tokens.line)
                     .bg(tokens.surface)
-                    .font_family(crate::fonts::CODE_FAMILY)
+                    .code_font(cx)
                     .text_xs()
                     .child(self.value),
             )

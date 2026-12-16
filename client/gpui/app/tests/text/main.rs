@@ -12,10 +12,12 @@ mod corpus;
 mod known;
 mod reference;
 
-use aspen_gpui::fonts;
+use aspen_client_core::font_library;
+use aspen_gpui::fonts::{self, FontRole};
 use corpus::{Case, Feature};
 use gpui_kit::{
-    FontId, LineLayout, ShapedLine, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px,
+    Font, FontId, LineLayout, PlatformTextSystem, ShapedLine, TextRun, TextSystem,
+    WindowTextSystem, WrappedLine, black, px,
 };
 use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
 use icu_properties::CodePointSetData;
@@ -38,14 +40,26 @@ const POSITION_TOLERANCE: f32 = 0.02;
 const WRAP_WIDTHS: [f32; 3] = [96., 160., 240.];
 
 /// The app's text as Linux draws it: GPUI's text system over cosmic-text with the system's fonts,
-/// Aspen's faces added, and text in Aspen's text face with the fallback chain behind it.
+/// Aspen's faces added, and text in the font of `role` with the fallback chain behind it.
 struct Stack {
     platform: Arc<CosmicTextSystem>,
     text: WindowTextSystem,
     faces: RefCell<BTreeMap<usize, FaceSource>>,
+    role: FontRole,
+    /// The alias of the family chosen for `role`, and its upright face, where one is.
+    chosen: Option<(String, &'static [u8])>,
 }
 
+/// The face the reader chooses for text in the checks of a chosen font: Intel One Mono (OFL), a
+/// face that draws Latin, and only some of it, in a design of its own, so Inclusive Sans and the
+/// bundled faces draw the rest.
+const CHOSEN_FACES: [&[u8]; 2] = [
+    include_bytes!("../../../fonts/intelonemono/IntelOneMono[wght].ttf"),
+    include_bytes!("../../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
+];
+
 impl Stack {
+    /// Text in Aspen's text face, none chosen.
     fn new() -> Self {
         // The family GPUI's Linux platform falls back to when one is missing; the app never asks
         // for one that is.
@@ -58,13 +72,55 @@ impl Stack {
             platform,
             text: WindowTextSystem::new(text_system),
             faces: RefCell::default(),
+            role: FontRole::Text,
+            chosen: None,
         }
     }
 
-    fn runs(text: &str) -> Vec<TextRun> {
+    /// Text in a family the reader chose ([`CHOSEN_FACES`]), registered as the font library
+    /// registers it: under an alias of its own, never drawn by the text system's own fallback.
+    fn chosen() -> Self {
+        let platform = Arc::new(CosmicTextSystem::new("IBM Plex Sans"));
+        let text_system = Arc::new(TextSystem::new(platform.clone()));
+        text_system.add_fonts(fonts::faces()).unwrap();
+        fonts::add_bundled(|faces| text_system.add_lazy_fonts(faces))
+            .expect("the faces the TypeScript client ships are in client/packages/app");
+        let alias = font_library::alias(1);
+        let added = text_system.add_fonts_as(
+            &alias,
+            CHOSEN_FACES.iter().map(|face| face.to_vec()).collect(),
+        );
+        assert_eq!(added, CHOSEN_FACES.len(), "every chosen face is registered");
+        Self {
+            platform,
+            text: WindowTextSystem::new(text_system),
+            faces: RefCell::default(),
+            role: FontRole::Text,
+            chosen: Some((alias, CHOSEN_FACES[0])),
+        }
+    }
+
+    /// Code in Aspen's code face, none chosen.
+    fn code() -> Self {
+        Self {
+            role: FontRole::Code,
+            ..Self::new()
+        }
+    }
+
+    /// The font the stack draws in, for a reader of `locale`.
+    fn font(&self, locale: &str) -> Font {
+        fonts::font_for(
+            self.role,
+            self.chosen.as_ref().map(|(alias, _)| alias.as_str()),
+            locale,
+        )
+    }
+
+    fn runs(&self, text: &str) -> Vec<TextRun> {
         vec![TextRun {
             len: text.len(),
-            font: fonts::face(fonts::TEXT_FAMILY),
+            font: self.font(&aspen_client_core::i18n::shown().locale),
             color: black(),
             background_color: None,
             underline: None,
@@ -75,15 +131,15 @@ impl Stack {
     fn line(&self, text: &str) -> Line {
         let layout = self
             .text
-            .layout_line(text, px(FONT_SIZE), &Self::runs(text), None);
+            .layout_line(text, px(FONT_SIZE), &self.runs(text), None);
         Line::new(text, &layout)
     }
 
-    /// `text` on one line in Aspen's text face, its fallbacks those of a reader of `locale`.
+    /// `text` on one line in the stack's font, its fallbacks those of a reader of `locale`.
     fn line_for(&self, text: &str, locale: &str) -> Line {
         let runs = [TextRun {
-            font: fonts::face_for(fonts::TEXT_FAMILY, locale),
-            ..Self::runs(text).remove(0)
+            font: self.font(locale),
+            ..self.runs(text).remove(0)
         }];
         let layout = self.text.layout_line(text, px(FONT_SIZE), &runs, None);
         Line::new(text, &layout)
@@ -93,7 +149,7 @@ impl Stack {
         self.text.shape_line(
             text.to_owned().into(),
             px(FONT_SIZE),
-            &Self::runs(text),
+            &self.runs(text),
             None,
         )
     }
@@ -104,7 +160,7 @@ impl Stack {
             .shape_text(
                 text.to_owned().into(),
                 px(FONT_SIZE),
-                &Self::runs(text),
+                &self.runs(text),
                 Some(px(width)),
                 None,
             )
@@ -907,25 +963,62 @@ fn holds(family: &str, character: char) -> bool {
 }
 
 /// What the faces the TypeScript client draws text in hold, as a browser given its stylesheets
-/// finds it: Inclusive Sans, then each slice of a bundled family, which draws a character only
-/// where its `unicode-range` holds it and its character map has it. Read with `ttf-parser`, from
-/// the files, sharing nothing with how the text system chooses.
+/// finds it: Aspen's own two, a family the reader chose, and the system's monospace faces, each
+/// whole, then each slice of a bundled family, which draws a character only where its
+/// `unicode-range` holds it and its character map has it. Read with `ttf-parser`, from the files,
+/// sharing nothing with how the text system chooses.
 #[derive(Default)]
 struct Coverage {
     read: RefCell<BTreeMap<usize, Vec<u8>>>,
+    /// Families read whole, each by its upright face's file and index in it.
+    whole: BTreeMap<String, (Vec<u8>, u32)>,
 }
 
 impl Coverage {
+    /// What the faces `stack` falls back to hold.
+    fn of(stack: &Stack) -> Self {
+        let mut whole = BTreeMap::new();
+        if let Some((alias, face)) = &stack.chosen {
+            whole.insert(alias.clone(), (face.to_vec(), 0));
+        }
+        whole.insert(
+            fonts::CODE_FAMILY.to_owned(),
+            (fonts::faces()[2].to_vec(), 0),
+        );
+        if stack.role == FontRole::Code {
+            for family in fonts::system_monospace() {
+                let source = stack
+                    .platform
+                    .font_id(&gpui_kit::font(family.clone()))
+                    .ok()
+                    .and_then(|id| stack.platform.face_source(id))
+                    .filter(|source| source.family == *family)
+                    .unwrap_or_else(|| panic!("the text system has no face of {family}"));
+                whole.insert(
+                    family.clone(),
+                    ((*source.data).as_ref().to_vec(), source.index),
+                );
+            }
+        }
+        Self {
+            whole,
+            ..Self::default()
+        }
+    }
+
     /// Whether one upright face of `family` holds every one of `characters`.
     fn holds(&self, family: &str, characters: &[char]) -> bool {
-        let maps = |bytes: &[u8]| {
-            let face = ttf_parser::Face::parse(bytes, 0).unwrap();
+        let maps = |bytes: &[u8], index: u32| {
+            let face = ttf_parser::Face::parse(bytes, index).unwrap();
             characters
                 .iter()
                 .all(|&character| face.glyph_index(character).is_some())
         };
         if family == fonts::TEXT_FAMILY {
-            return maps(&fonts::faces()[0]);
+            return maps(&fonts::faces()[0], 0);
+        }
+        if let Some((bytes, index)) = self.whole.get(family) {
+            return maps(bytes, *index);
         }
         fonts::bundled_faces()
             .iter()
@@ -944,17 +1037,33 @@ impl Coverage {
                         .borrow_mut()
                         .entry(ix)
                         .or_insert_with(|| (face.load)().unwrap()),
+                    0,
                 )
             })
     }
 }
 
-/// The families the TypeScript client's `--font-sans` tries for a reader of `locale`, before the
-/// system's: Inclusive Sans, Noto Sans, the emoji face, each script's face, and the regional CJK
-/// faces in that reader's order.
-fn typescript_stack(locale: &str) -> Vec<String> {
-    std::iter::once(fonts::TEXT_FAMILY.to_owned())
-        .chain(fonts::before_han())
+/// The families the TypeScript client's stack for `stack`'s text tries for a reader of `locale`,
+/// before the system's: the family chosen, where one is; then for text (`--font-sans`) Inclusive
+/// Sans, Noto Sans, the emoji face, and each script's face; for code (`--font-mono`) Intel One
+/// Mono, the emoji face, the system's monospace faces, Noto Sans, and each script's face; then
+/// the regional CJK faces in that reader's order.
+fn typescript_stack(stack: &Stack, locale: &str) -> Vec<String> {
+    let emoji = fonts::emoji_family();
+    let noto = fonts::before_han();
+    let after_own: Vec<String> = match stack.role {
+        FontRole::Text => noto,
+        FontRole::Code => std::iter::once(emoji.to_owned())
+            .chain(fonts::system_monospace().iter().cloned())
+            .chain(noto.into_iter().filter(|family| family != emoji))
+            .collect(),
+    };
+    stack
+        .chosen
+        .iter()
+        .map(|(alias, _)| alias.clone())
+        .chain([fonts::own_family(stack.role).to_owned()])
+        .chain(after_own)
         .chain(
             fonts::han_order(locale)
                 .into_iter()
@@ -989,12 +1098,56 @@ fn asks_for_emoji(grapheme: &str) -> bool {
 /// (`CSS.getPlatformFontsForNode` names the face it drew a node's text in).
 #[test]
 fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
-    let stack = Stack::new();
-    let coverage = Coverage::default();
+    check_faces(&Stack::new(), Check::Faces);
+}
+
+/// With a family the reader chose, each grapheme is drawn in it where it holds all of it, and
+/// otherwise in the face that draws it with none chosen: the chosen family never changes which
+/// face draws what it lacks, as the TypeScript client's `--font-text-chosen` before its stack
+/// never does.
+#[test]
+fn a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest() {
+    let stack = Stack::chosen();
+    let drawn = check_faces(&stack, Check::ChosenFaces);
+    let (alias, _) = stack.chosen.as_ref().unwrap();
+    assert!(
+        drawn.contains_key(alias),
+        "the chosen family drew nothing: {drawn:?}"
+    );
+    assert!(
+        drawn.keys().any(|family| family != alias),
+        "only the chosen family drew: {drawn:?}"
+    );
+}
+
+/// Code falls back to the emoji face, then to the system's monospace faces before the
+/// proportional Noto faces, as `styles.css`'s `--font-mono` lists them; on Linux, the family
+/// fontconfig resolves `monospace` to.
+#[test]
+fn code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces() {
+    let monospace = fonts::system_monospace();
+    assert!(
+        !monospace.is_empty(),
+        "fontconfig resolves `monospace` to no face this text system can read"
+    );
+    let stack = Stack::code();
+    let drawn = check_faces(&stack, Check::CodeFaces);
+    assert!(
+        monospace.iter().any(|family| drawn.contains_key(family)),
+        "the corpus has nothing {monospace:?} draws that Aspen's code face lacks: {drawn:?}"
+    );
+}
+
+/// Checks each grapheme of the corpus is drawn in the first face of [`typescript_stack`] for
+/// `stack` that holds all of it, as [`each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses`]
+/// says. Returns how many graphemes each family drew.
+fn check_faces(stack: &Stack, check: Check) -> BTreeMap<String, usize> {
+    let coverage = Coverage::of(stack);
     let ignorable = CodePointSetData::new::<icu_properties::props::DefaultIgnorableCodePoint>();
-    let families = typescript_stack("en");
-    let emoji = &families[2];
-    let mut report = Report::new(Check::Faces);
+    let families = typescript_stack(stack, "en");
+    let emoji = fonts::emoji_family();
+    let mut drawn = BTreeMap::<String, usize>::new();
+    let mut report = Report::new(check);
     for case in corpus::cases() {
         let text = case.text.as_str();
         let line = stack.line_for(text, "en");
@@ -1017,6 +1170,7 @@ fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
             } else {
                 families
                     .iter()
+                    .map(String::as_str)
                     .filter(|family| *family != emoji || !grapheme.contains('\u{FE0E}'))
                     .find(|family| coverage.holds(family, &characters))
             };
@@ -1024,7 +1178,8 @@ fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
                 continue;
             };
             let family = stack.face(fonts[&line.cluster_of(start)]).family;
-            if family != *expected {
+            *drawn.entry(family.clone()).or_default() += 1;
+            if family != expected {
                 report.fail(
                     &case,
                     format!(
@@ -1036,6 +1191,7 @@ fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
         }
     }
     report.finish();
+    drawn
 }
 
 /// Where the arrow keys stop a caret in `text` laid out on one line: from the line's left end to
@@ -1221,13 +1377,23 @@ fn selections(text: &str, clusters: &[usize]) -> Vec<Range<usize>> {
 /// them takes.
 #[test]
 fn selections_cover_what_they_select() {
-    let stack = Stack::new();
-    let mut report = Report::new(Check::Selection);
+    selections_cover(&Stack::new(), Check::Selection);
+}
+
+/// [`selections_cover_what_they_select`] in a family the reader chose, whose faces sit beside the
+/// bundled faces drawing what it lacks.
+#[test]
+fn selections_cover_what_they_select_in_a_chosen_family() {
+    selections_cover(&Stack::chosen(), Check::ChosenSelection);
+}
+
+fn selections_cover(stack: &Stack, check: Check) {
+    let mut report = Report::new(check);
     for case in corpus::cases() {
         let text = case.text.as_str();
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
-        let advances = advances(text, &line, &bidi, &stack);
+        let advances = advances(text, &line, &bidi, stack);
         let clusters = selection_clusters(text, &line);
         let cluster_of = |index: usize| clusters[clusters.partition_point(|&s| s <= index) - 1];
         let widths: Vec<f32> = if case.features.contains(&Feature::Wrap) {
@@ -1373,8 +1539,17 @@ fn selections_cover_what_they_select() {
 /// colour and over another background is the same glyphs in the same places as the line without.
 #[test]
 fn selection_never_changes_shaping() {
-    let stack = Stack::new();
-    let mut report = Report::new(Check::SelectionShaping);
+    selection_keeps_shaping(&Stack::new(), Check::SelectionShaping);
+}
+
+/// [`selection_never_changes_shaping`] in a family the reader chose.
+#[test]
+fn selection_never_changes_shaping_in_a_chosen_family() {
+    selection_keeps_shaping(&Stack::chosen(), Check::ChosenSelectionShaping);
+}
+
+fn selection_keeps_shaping(stack: &Stack, check: Check) {
+    let mut report = Report::new(check);
     let glyphs = |line: &ShapedLine| -> Vec<(u32, usize, f32, f32)> {
         line.runs
             .iter()
@@ -1405,7 +1580,7 @@ fn selection_never_changes_shaping() {
                 if range.is_empty() {
                     continue;
                 }
-                let mut run = Stack::runs(&text[range])[0].clone();
+                let mut run = stack.runs(&text[range])[0].clone();
                 if selected {
                     run.color = gpui_kit::white();
                     run.background_color = Some(gpui_kit::blue());

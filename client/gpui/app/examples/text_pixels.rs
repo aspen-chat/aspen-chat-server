@@ -13,6 +13,11 @@
 //!   scores each pair, writes a `.diff.png` for each pair over [`THRESHOLD`], and exits 1 if any
 //!   is that [`KNOWN`] does not list, or one it lists is not.
 //!
+//! Each case is drawn again in a family the reader chose (`<case>.chosen`), Intel One Mono
+//! registered as the font library registers one ([`CHOSEN_FACES`]), plain and selected: the
+//! chosen family draws what it holds and Aspen's bundled faces the rest, and a selection over
+//! them covers what it selects. The TypeScript client's picture is of its own stack alone.
+//!
 //! The score is perceptual rather than exact, since the two rasterize the same outlines with
 //! different antialiasing: each picture becomes how far each pixel is from the paper, blurred by
 //! [`BLUR_SIGMA`], and the score is the share of that ink the two do not hold in common. A glyph
@@ -51,9 +56,11 @@ const BLUR_SIGMA: f32 = 1.5;
 const THRESHOLD: f32 = 0.15;
 /// The pairs known to differ, each with why GPUI is left drawing it as it does. The comparison
 /// fails on a pair listed here that no longer differs, so the list stays true.
-const KNOWN: [(&str, &str); 4] = [
+const KNOWN: [(&str, &str); 6] = [
     ("long-url", BREAKS_AFTER_SLASH),
     ("long-url.selected", BREAKS_AFTER_SLASH),
+    ("long-url.chosen", BREAKS_AFTER_SLASH),
+    ("long-url.chosen.selected", BREAKS_AFTER_SLASH),
     ("long-url.typescript", BREAKS_AFTER_SLASH),
     ("latin-stacked-marks.typescript", MARKS_FROM_THE_SYSTEM),
 ];
@@ -69,6 +76,12 @@ const MARKS_FROM_THE_SYSTEM: &str =
     "the TypeScript client draws marks its faces' slices leave out from the system's faces";
 /// The language the pictures are drawn for, which chooses the regional CJK face.
 const LOCALE: &str = "en";
+/// The faces of the family the `.chosen` cases are drawn in (Intel One Mono, OFL), which holds
+/// Latin, Greek, and Cyrillic and no other script.
+const CHOSEN_FACES: [&[u8]; 2] = [
+    include_bytes!("../../fonts/intelonemono/IntelOneMono[wght].ttf"),
+    include_bytes!("../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
+];
 
 #[derive(Deserialize)]
 struct Corpus {
@@ -114,6 +127,8 @@ struct TypeScriptPage {
 struct PlannedCase {
     id: String,
     text: String,
+    /// Drawn in the chosen family, of which the TypeScript client's own picture says nothing.
+    chosen: bool,
     right_to_left: bool,
     /// The range selected, in UTF-16 code units, as a DOM range counts.
     selected: [usize; 2],
@@ -157,7 +172,38 @@ fn cases() -> Vec<CorpusCase> {
     corpus.cases
 }
 
-/// A headless app drawing as the client does, and its text system, whose faces the plan names.
+/// The alias the chosen family is drawn under, the first the font library gives.
+fn chosen_alias() -> String {
+    aspen_client_core::font_library::alias(1)
+}
+
+/// A case's id, and whether it is drawn in the chosen family: each case plain, then each again
+/// chosen.
+fn variants() -> Vec<(CorpusCase, bool)> {
+    let cases = cases();
+    let chosen: Vec<(CorpusCase, bool)> = cases
+        .iter()
+        .map(|case| {
+            let id = format!("{}.chosen", case.id);
+            let text = case.text.clone();
+            (CorpusCase { id, text }, true)
+        })
+        .collect();
+    cases
+        .into_iter()
+        .map(|case| (case, false))
+        .chain(chosen)
+        .collect()
+}
+
+/// The font a case is drawn in.
+fn case_font(chosen: bool) -> Font {
+    let alias = chosen.then(chosen_alias);
+    fonts::font_for(fonts::FontRole::Text, alias.as_deref(), LOCALE)
+}
+
+/// A headless app drawing as the client does, with the chosen family registered, and its text
+/// system, whose faces the plan names.
 fn app() -> (HeadlessAppContext, Arc<CosmicTextSystem>) {
     let platform = Arc::new(CosmicTextSystem::new("Noto Sans"));
     let mut cx = HeadlessAppContext::with_platform(
@@ -172,6 +218,8 @@ fn app() -> (HeadlessAppContext, Arc<CosmicTextSystem>) {
         gpui_kit::init(cx);
         fonts::install(cx).unwrap();
         theme::apply(theme::Choices::default(), WindowAppearance::Light, cx);
+        let faces = CHOSEN_FACES.iter().map(|face| face.to_vec()).collect();
+        assert_eq!(cx.text_system().add_fonts_as(&chosen_alias(), faces), 2);
     });
     (cx, platform)
 }
@@ -221,11 +269,12 @@ fn faces_of(
     cx: &mut HeadlessAppContext,
     platform: &CosmicTextSystem,
     text: &str,
+    chosen: bool,
     directory: &Path,
 ) -> Vec<PlannedFace> {
     let runs = [TextRun {
         len: text.len(),
-        font: fonts::face_for(fonts::TEXT_FAMILY, LOCALE),
+        font: case_font(chosen),
         color: black(),
         background_color: None,
         underline: None,
@@ -239,7 +288,10 @@ fn faces_of(
             None,
         )
     });
-    let chain: Vec<String> = std::iter::once(fonts::TEXT_FAMILY.to_owned())
+    let chain: Vec<String> = chosen
+        .then(chosen_alias)
+        .into_iter()
+        .chain(std::iter::once(fonts::TEXT_FAMILY.to_owned()))
         .chain(fonts::before_han())
         .chain(
             fonts::han_order(LOCALE)
@@ -326,6 +378,7 @@ fn plan(directory: &Path) {
             .open_window(size(px(WIDTH as f32), px(HEIGHT as f32)), |_, cx| {
                 cx.new(|_| Picture {
                     text: SharedString::default(),
+                    chosen: false,
                     right_to_left: false,
                     selected: None,
                 })
@@ -339,12 +392,13 @@ fn plan(directory: &Path) {
         })
         .unwrap()
     };
-    let cases = cases()
+    let cases = variants()
         .into_iter()
-        .map(|case| {
+        .map(|(case, chosen)| {
             let range = selected(&case.text);
             PlannedCase {
-                faces: faces_of(&mut cx, &platform, &case.text, directory),
+                faces: faces_of(&mut cx, &platform, &case.text, chosen, directory),
+                chosen,
                 right_to_left: aspen_client_core::i18n::reads_right_to_left(&case.text),
                 selected: [utf16(&case.text, range.start), utf16(&case.text, range.end)],
                 id: case.id,
@@ -468,6 +522,7 @@ mod css {
 /// [`TextLayout::selection_bounds`] places it, as a selectable line does.
 struct Picture {
     text: SharedString,
+    chosen: bool,
     right_to_left: bool,
     selected: Option<Range<usize>>,
 }
@@ -483,7 +538,7 @@ impl Render for Picture {
             .size_full()
             .bg(tokens.surface)
             .p(px(PADDING))
-            .font(fonts::face_for(fonts::TEXT_FAMILY, LOCALE))
+            .font(case_font(self.chosen))
             .text_size(px(FONT_SIZE))
             .line_height(px(LINE_HEIGHT))
             .text_color(tokens.ink)
@@ -630,14 +685,16 @@ fn compare(directory: &Path) -> bool {
     let paper = cx.update(|cx| cx.tokens().surface);
     let mut passed = true;
     let mut scores = Vec::new();
-    for case in cases() {
+    for (case, chosen) in variants() {
         let range = selected(&case.text);
         let right_to_left = aspen_client_core::i18n::reads_right_to_left(&case.text);
-        for (variant, selected) in [
+        let pairs = [
             ("", None),
             (".selected", Some(range)),
             (".typescript", None),
-        ] {
+        ];
+        let pairs = if chosen { &pairs[..2] } else { &pairs[..] };
+        for (variant, selected) in pairs.iter().cloned() {
             let name = format!("{}{variant}", case.id);
             let chromium_path = directory.join(format!("{name}.chromium.png"));
             let chromium = image::open(&chromium_path)
@@ -649,6 +706,7 @@ fn compare(directory: &Path) -> bool {
                 &mut cx,
                 Picture {
                     text: case.text.clone().into(),
+                    chosen,
                     right_to_left,
                     selected,
                 },

@@ -558,7 +558,7 @@ impl Reports {
             on_click: self.on_click.clone(),
             sync: Some(&self.sync),
             loopback: self.sync.client().loopback_plain_text(),
-            text: MessageText::default(),
+            text: MessageText::plain(cx),
         };
         let body = (!message.content.trim().is_empty())
             .then(|| markdown::body(&aspen_client_markup::parse(&message.content), &drawing, cx));

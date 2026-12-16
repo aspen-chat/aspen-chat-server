@@ -560,7 +560,9 @@
     "unnamed": "{file} doesn't name the family it belongs to, so Aspen can't list it. Try another copy of the font.",
     "unreadable": "{file} couldn't be read from your device. Check that it's still there, then try again.",
     "saveFailed": "Your fonts couldn't be saved on this device. Check that it has free space and that this browser keeps site data, then try again.",
-    "readFailed": "Your fonts couldn't be read from this device's storage. Check that this browser keeps site data, then reopen Settings."
+    "readFailed": "Your fonts couldn't be read from this device's storage. Check that this browser keeps site data, then reopen Settings.",
+    "saveFailedApp": "Your fonts couldn't be saved on this device. Check that it has free space and that Aspen can write to its data folder, then try again.",
+    "readFailedApp": "Your fonts couldn't be read from this device. Check that Aspen can read its data folder, then reopen Settings."
   },
   "files": {
     "heading": "Files",

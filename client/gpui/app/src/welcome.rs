@@ -2,6 +2,7 @@
 //! address, with a way to change it where the app can. The TypeScript client's
 //! `DeploymentWelcome` and `AspenIcon`; `aspen_client_core::signed_out` decides what it shows.
 
+use crate::fonts::CodeFont;
 use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use crate::spoken::said;
 use aspen_client_api::Icon;
@@ -218,11 +219,7 @@ impl Render for Welcome {
                             .flex_wrap()
                             .justify_center()
                             .child(format!("{}: ", tr::server_label()))
-                            .child(
-                                div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .child(self.server.clone()),
-                            )
+                            .child(div().code_font(cx).child(self.server.clone()))
                             .test_support(),
                     )
                     .when(self.offers_change, |row| {

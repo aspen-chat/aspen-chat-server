@@ -5,7 +5,9 @@
 //!
 //! In a message's text the glyph takes the room of a run of no-break spaces, laid out with the
 //! words around it, and [`EmojiText`] draws each picture over its run; GPUI's text has no place
-//! for an element among its words.
+//! for an element among its words. Among words the picture grows by the scale emoji glyphs are
+//! drawn at (`fonts::emoji_scale`), so the two stand the same size, rising from the text's foot
+//! into the room above it without making its line any taller (`custom-emoji` in `styles.css`).
 
 use crate::media;
 use aspen_client_core::i18n::tr;
@@ -17,7 +19,8 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use std::ops::Range;
 
-/// The box an emoji among words takes, in the text's ems (`--custom-emoji-box`).
+/// The box an emoji among words takes before it grows by `fonts::emoji_scale`, in the text's ems
+/// (`--custom-emoji-box`).
 pub const TEXT_BOX: f32 = 1.375;
 /// What stands for an emoji in a line's text: a space that keeps to the words beside it.
 const ROOM: char = '\u{a0}';
@@ -102,8 +105,9 @@ impl Glyph {
     }
 }
 
-/// How many no-break spaces of the text's face make at least an emoji's box, by the face's own
-/// widths, so the room scales with the text however large it is set.
+/// How many no-break spaces of the text's face make at least an emoji's box among words, grown by
+/// `fonts::emoji_scale`, by the face's own widths, so the room scales with the text however large
+/// it is set.
 pub fn room_len(font: &Font, cx: &App) -> usize {
     let text_system = cx.text_system();
     let size = px(100.);
@@ -115,7 +119,27 @@ pub fn room_len(font: &Font, cx: &App) -> usize {
         .filter(|ems| *ems > 0.05)
         // A typical space, where the face cannot say.
         .unwrap_or(0.25);
-    (TEXT_BOX / space).ceil() as usize
+    (TEXT_BOX * crate::fonts::emoji_scale() / space).ceil() as usize
+}
+
+/// How far below a row's top its text's foot lies (CSS's text-bottom): the foot of the ascent and
+/// descent of the fonts the row asks for, set in the middle of its height as GPUI sets its glyphs.
+fn text_foot(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
+    (line_height + ascent + descent) / 2.
+}
+
+/// Where an emoji's picture of `side` is drawn in its room, between `room`'s ends: centred in it
+/// and no wider, its foot on the text's `foot` (`align-text-bottom`), so a picture taller than
+/// the row rises into the room above it rather than reaching below the text.
+fn picture(room: Range<Pixels>, foot: Pixels, side: Pixels) -> Bounds<Pixels> {
+    let side = side.min(room.end - room.start);
+    Bounds::new(
+        point(
+            room.start + (room.end - room.start - side) / 2.,
+            foot - side,
+        ),
+        size(side, side),
+    )
 }
 
 /// Writes an emoji's room into `written`, returning where the spaces lie.
@@ -228,12 +252,13 @@ impl Element for EmojiText {
             .prepaint(id, inspector_id, bounds, state, window, cx);
         let line_height = self.layout.line_height();
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-        let largest = (font_size * TEXT_BOX).min(line_height);
+        let side = font_size * TEXT_BOX * crate::fonts::emoji_scale();
         for ((room, glyph), placed) in self.glyphs.iter_mut().zip(&mut self.placed) {
             *placed = false;
-            let (Some(start), Some(end)) = (
+            let (Some(start), Some(end), Some(line)) = (
                 self.layout.position_for_index(room.start),
                 self.layout.position_for_index(room.end),
+                self.layout.line_layout_for_index(room.start),
             ) else {
                 continue;
             };
@@ -241,14 +266,15 @@ impl Element for EmojiText {
             if start.y != end.y || end.x <= start.x {
                 continue;
             }
-            let side = (end.x - start.x).min(largest);
-            let origin = point(
-                start.x + (end.x - start.x - side) / 2.,
-                start.y + (line_height - side) / 2.,
+            let line = &line.unwrapped_layout;
+            let picture = picture(
+                start.x..end.x,
+                start.y + text_foot(line_height, line.ascent, line.descent),
+                side,
             );
             glyph.prepaint_as_root(
-                origin,
-                size(side, side).map(AvailableSpace::Definite),
+                picture.origin,
+                picture.size.map(AvailableSpace::Definite),
                 window,
                 cx,
             );
@@ -313,5 +339,30 @@ impl Element for EmojiText {
         for key in &mut self.made {
             key.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Grown by the emoji scale, the picture keeps its foot where the unscaled one stood and
+    /// rises above the row, which keeps its height; a room too narrow narrows it.
+    #[::core::prelude::v1::test]
+    fn a_grown_picture_rises_from_the_texts_foot() {
+        let (font_size, line_height) = (px(16.), px(22.));
+        let foot = px(100.) + text_foot(line_height, px(15.), px(4.));
+        assert_eq!(foot, px(120.5));
+        let unscaled = picture(px(10.)..px(40.), foot, font_size * TEXT_BOX);
+        let grown = picture(px(10.)..px(40.), foot, font_size * TEXT_BOX * 1.2);
+        assert_eq!(unscaled.bottom(), foot);
+        assert_eq!(grown.bottom(), foot);
+        assert_eq!(unscaled.size.width, px(22.));
+        assert!((f32::from(grown.size.width) - 26.4).abs() < 1e-4);
+        assert!(grown.top() < unscaled.top());
+        assert_eq!(grown.center().x, unscaled.center().x);
+        let narrow = picture(px(10.)..px(20.), foot, font_size * TEXT_BOX * 1.2);
+        assert_eq!(narrow.size, size(px(10.), px(10.)));
+        assert_eq!(narrow.bottom(), foot);
     }
 }

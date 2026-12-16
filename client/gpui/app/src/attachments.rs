@@ -12,6 +12,7 @@
 //! actions before the message's. Playing a video opens it in the system's browser.
 
 use crate::files;
+use crate::fonts::CodeFont;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
@@ -517,19 +518,19 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
         }
         Head::Read(head) => {
             let shown = SharedString::from(head.text.trim_end_matches('\n').to_owned());
-            fn code<E: Styled + ParentElement>(lines: E, shown: SharedString) -> E {
+            fn code<E: Styled + ParentElement>(lines: E, shown: SharedString, cx: &App) -> E {
                 lines
                     .px_3()
                     .py_2()
-                    .font_family(crate::fonts::CODE_FAMILY)
+                    .code_font(cx)
                     .text_size(crate::message_text::CODE)
                     .whitespace_nowrap()
                     .child(shown)
             }
             let lines = if still {
-                code(div(), shown).overflow_hidden().into_any_element()
+                code(div(), shown, cx).overflow_hidden().into_any_element()
             } else {
-                code(Sideways::new(lines_id), shown)
+                code(Sideways::new(lines_id), shown, cx)
                     .role(Role::Region)
                     .aria_label(tr::text_attachment_label(&file.file_name))
                     .into_any_element()

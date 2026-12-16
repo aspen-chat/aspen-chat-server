@@ -128,7 +128,7 @@ impl Chips<'_> {
         // this size (`text_sm`, as the message's size scales it).
         let shown = match &glyph {
             None => div()
-                .font(fonts::emoji_unscaled())
+                .font(fonts::emoji_unscaled(cx))
                 .child(named.clone())
                 .into_any_element(),
             Some(glyph) => div()
@@ -215,7 +215,7 @@ fn emoji_key(
     match custom_id_of(emoji) {
         None => (
             div()
-                .font(fonts::emoji_unscaled())
+                .font(fonts::emoji_unscaled(cx))
                 .child(emoji.to_owned())
                 .into_any_element(),
             emoji.to_owned(),

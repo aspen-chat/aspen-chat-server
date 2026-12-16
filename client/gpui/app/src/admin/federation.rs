@@ -7,6 +7,7 @@
 use super::directory::{Column, Directory, Load, Shape};
 use super::parts::{Cell, Width, choice_checkbox, choice_row, field, read_failed, section};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::settings_search::{Setting, anchor};
@@ -429,10 +430,7 @@ impl Federation {
                 None => div()
                     .text_color(tokens.ink_muted)
                     .child(tr::federation::not_contacted()),
-                Some(fingerprint) => div()
-                    .font_family(crate::fonts::CODE_FAMILY)
-                    .text_xs()
-                    .child(fingerprint.clone()),
+                Some(fingerprint) => div().code_font(cx).text_xs().child(fingerprint.clone()),
             })
             .children(row.offered_key.is_some().then(|| {
                 super::parts::status(Icon::Warning, tokens.danger, tr::federation::new_key())
@@ -578,7 +576,7 @@ impl Federation {
                             .test_support()
                             .role(Role::Label)
                             .aria_label(fingerprint.clone())
-                            .font_family(crate::fonts::CODE_FAMILY)
+                            .code_font(cx)
                             .text_xs()
                             .child(fingerprint.clone()),
                     )

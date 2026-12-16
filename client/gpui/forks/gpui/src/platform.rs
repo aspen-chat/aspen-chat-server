@@ -1685,6 +1685,15 @@ pub trait PlatformTextSystem: Send + Sync {
     fn add_lazy_fonts(&self, _fonts: Vec<crate::LazyFont>) -> bool {
         false
     }
+    /// Aspen fork: adds `fonts`, each the bytes of a TrueType or OpenType file of one face, as
+    /// members of `family` alone, whatever family they name themselves, so they are found by that
+    /// name and never by their own, and each keeps the weight and style it says it has. They are
+    /// drawn only where a font names `family`, never by the text system's own fallback. Returns
+    /// how many faces were added: a file the text system cannot read adds none, and a text system
+    /// that cannot name faces so adds none of them.
+    fn add_fonts_as(&self, _family: &str, _fonts: Vec<Vec<u8>>) -> usize {
+        0
+    }
     /// Installs a nonblocking sink for unresolved grapheme clusters.
     fn set_missing_glyph_sink(&self, _sink: Option<Arc<dyn MissingGlyphSink>>) {}
     /// Get all available font names.

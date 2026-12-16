@@ -10,6 +10,7 @@ use super::parts::{
     Cell, CursorLog, Head, LoadPage, TableShape, Width, note, read_failed, section,
 };
 use crate::copy_id::{self, CopyIdButton, IdThing};
+use crate::fonts::CodeFont;
 use crate::navigate::Navigate;
 use crate::person_chip::person_chip;
 use crate::profile_card::Place;
@@ -152,7 +153,7 @@ impl ModerationLog {
                 ))
                 .into_any_element()
         } else {
-            bare_id(id.into(), user.0.to_string())
+            bare_id(id.into(), user.0.to_string(), cx)
         }
     }
 
@@ -222,7 +223,7 @@ impl ModerationLog {
         entry
             .subject
             .clone()
-            .map(|subject| bare_id(format!("log-subject-{row}").into(), subject))
+            .map(|subject| bare_id(format!("log-subject-{row}").into(), subject, cx))
     }
 
     /// A message the log names: a link to it in its channel, or words saying it was deleted.
@@ -257,6 +258,7 @@ impl ModerationLog {
                 None => bare_id(
                     format!("log-community-{}", entry.id).into(),
                     community.0.to_string(),
+                    cx,
                 ),
                 Some(logged) if logged.deleted => words(
                     format!("log-community-{}", entry.id),
@@ -275,6 +277,7 @@ impl ModerationLog {
                 None => bare_id(
                     format!("log-channel-{}", entry.id).into(),
                     channel.0.to_string(),
+                    cx,
                 ),
                 Some(logged) => {
                     let gone = details.community.as_ref().is_some_and(|c| c.deleted);
@@ -410,9 +413,9 @@ fn words(id: String, text: impl Into<SharedString>) -> AnyElement {
 }
 
 /// The last resort, an id no name could be found for.
-fn bare_id(element: SharedString, id: String) -> AnyElement {
+fn bare_id(element: SharedString, id: String, cx: &App) -> AnyElement {
     spoken::said(element, id)
-        .font_family("monospace")
+        .code_font(cx)
         .text_xs()
         .test_support()
         .into_any_element()

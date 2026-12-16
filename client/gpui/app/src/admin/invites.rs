@@ -10,6 +10,7 @@ use super::parts::{
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::named_menu::NamedDropdownMenu as _;
@@ -250,7 +251,7 @@ impl Invites {
                             .py_1()
                             .rounded_sm()
                             .bg(cx.tokens().surface_sunken)
-                            .font_family(crate::fonts::CODE_FAMILY)
+                            .code_font(cx)
                             .text_xs()
                             .child(link.clone()),
                     )
@@ -533,12 +534,7 @@ impl Invites {
         (
             ElementId::from(SharedString::from(format!("invite-{code}"))),
             vec![
-                Cell::labelled(
-                    div()
-                        .font_family(crate::fonts::CODE_FAMILY)
-                        .child(code.clone()),
-                    code.clone(),
-                ),
+                Cell::labelled(div().code_font(cx).child(code.clone()), code.clone()),
                 Cell::labelled(status(icon, color, said.clone()), said),
                 Cell::text(tr::admin::used(
                     figures::count(i64::from(invite.uses)),

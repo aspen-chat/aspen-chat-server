@@ -856,6 +856,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wuff",
+ "zed-font-kit 0.3.0",
 ]
 
 [[package]]

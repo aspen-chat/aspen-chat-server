@@ -338,7 +338,7 @@ impl EmojiPicker {
                                 Pickable::Unicode(at) => (
                                     names.emoji[at].last().cloned().unwrap_or_default(),
                                     div()
-                                        .font(fonts::emoji_unscaled())
+                                        .font(fonts::emoji_unscaled(cx))
                                         .text_size(GLYPH)
                                         .line_height(CELL)
                                         .child(data::all()[at].in_tone(tone))
@@ -401,7 +401,7 @@ impl EmojiPicker {
                 .unwrap_or(0);
             let first = match section.cells.first() {
                 Some(Pickable::Unicode(at)) => div()
-                    .font(fonts::emoji_unscaled())
+                    .font(fonts::emoji_unscaled(cx))
                     .text_size(px(18.))
                     .child(data::all()[*at].glyph)
                     .into_any_element(),
@@ -464,7 +464,7 @@ impl EmojiPicker {
                 .justify_center()
                 .rounded_md()
                 .cursor_pointer()
-                .font(fonts::emoji_unscaled())
+                .font(fonts::emoji_unscaled(cx))
                 .text_size(px(20.))
                 .hover(|button| button.bg(theme.accent))
                 .when(tone == chosen, |button| button.bg(theme.selection))

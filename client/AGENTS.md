@@ -484,14 +484,17 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   outline, and that closing the surface gives it up. `--example profiles -- <origin> <directory>`
   drives people's cards from each place they open, blocking from one, editing the caller's profile
   and picture, their presence, and each setting, among them the pseudo-locales and more contrast,
-  checking what the deployment holds after each.
-  `--example dashboard -- <origin> <directory> <operator command…>` drives the Administration
-  Dashboard as an administrator it gives the deployment's top role, running the operator command
-  (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and
-  `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
-  and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
-  with an account holding no role offered none of it. `--example dashboard2` takes the same
-  arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
+  checking what the deployment holds after each. `--example fonts -- <origin> <directory>` drives
+  Settings' Fonts on Linux, its library kept in `<directory>/library`: files added through the file
+  picker and refused by name, a family chosen for text and one for code, the system's text size
+  doubled, a family removed, and the app opened again before sign-in with the choices applied and a
+  stale one forgotten. `--example dashboard -- <origin> <directory> <operator command…>` drives the
+  Administration Dashboard as an administrator it gives the deployment's top role, running the
+  operator command (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant`
+  and `admin allow`: the directories, bans from the deployment, taking a community down, developer
+  mode and the ID wizard, the moderation log, reviewing and resolving reports, and report
+  categories, with an account holding no role offered none of it. `--example dashboard2` takes the
+  same arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
   jobs, and file transfers. `--example dashboard3` takes them too and drives the newsletter (a draft
   saved, changed, tested, and deleted, never sent), federation (a deployment found, checked, its
   note changed and cleared, its lists shown, and forgotten), and identity providers (an address

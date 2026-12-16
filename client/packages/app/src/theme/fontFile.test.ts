@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import vectors from "../../../../../spec/font_file_vectors.json";
 import { FontFileError, readFontInfo } from "./fontFile";
 
 /** The UTF-16 code units of `text`, which every name and tag here is written in. */
@@ -185,5 +186,20 @@ describe("readFontInfo", () => {
     expect(await refusal(sfnt({ "OS/2": os2Table(400, 0) }))).toBe("unnamed");
     const truncated = sfnt({ name: nameTable([{ id: 1, value: "Cut" }]) }).slice(0, 40);
     expect(await refusal(truncated)).toBe("unrecognized");
+  });
+});
+
+/** The files both clients read alike (`aspen_client_core::font_file` runs the same). */
+describe("spec/font_file_vectors.json", () => {
+  it.each(vectors)("$name", async ({ name: _name, file, ...expected }) => {
+    const bytes = Uint8Array.from(atob(file), (c) => c.charCodeAt(0));
+    // Whatever else fails to read is refused as unrecognized, as `addFontFiles` refuses it.
+    const read = await readFontInfo(bytes.buffer).then(
+      (info) => ({ info }),
+      (error: unknown) => ({
+        problem: error instanceof FontFileError ? error.problem : "unrecognized",
+      }),
+    );
+    expect(read).toEqual(expected);
   });
 });

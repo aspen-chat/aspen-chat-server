@@ -3,6 +3,9 @@
 // threshold the comparison states (client/gpui/app/examples/text_pixels.rs, which also says how
 // they are scored).
 //
+// Each case is drawn a second time in a family the reader chose (`<case>.chosen`), plain and
+// selected; the TypeScript client's picture is of its own stack alone.
+//
 // GPUI says what to draw (`text_pixels plan`): the colours, the box, and for each case its
 // direction, the range selected, and the faces it draws the case in, which Chromium is given by
 // @font-face and no others, so the two draw from the same files and differ only in how they lay
@@ -122,6 +125,9 @@ for (const entry of plan.cases) {
     getSelection().addRange(range);
   }, entry.selected);
   await tab.screenshot({ path: `${directory}/${entry.id}.selected.chromium.png` });
+  if (entry.chosen) {
+    continue;
+  }
 
   const typescriptFile = `${directory}/${entry.id}.typescript.html`;
   writeFileSync(typescriptFile, typescriptPage(entry));

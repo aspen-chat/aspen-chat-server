@@ -560,7 +560,9 @@
     "unnamed": "{file} no indica a qué familia pertenece, así que Aspen no puede listarlo. Prueba con otra copia de la fuente.",
     "unreadable": "{file} no se pudo leer desde tu dispositivo. Comprueba que siga ahí e intenta de nuevo.",
     "saveFailed": "Tus fuentes no se pudieron guardar en este dispositivo. Comprueba que tenga espacio libre y que este navegador conserve los datos del sitio, e intenta de nuevo.",
-    "readFailed": "Tus fuentes no se pudieron leer del almacenamiento de este dispositivo. Comprueba que este navegador conserve los datos del sitio y vuelve a abrir Configuración."
+    "readFailed": "Tus fuentes no se pudieron leer del almacenamiento de este dispositivo. Comprueba que este navegador conserve los datos del sitio y vuelve a abrir Configuración.",
+    "saveFailedApp": "Tus fuentes no se pudieron guardar en este dispositivo. Comprueba que tenga espacio libre y que Aspen pueda escribir en su carpeta de datos, e intenta de nuevo.",
+    "readFailedApp": "Tus fuentes no se pudieron leer de este dispositivo. Comprueba que Aspen pueda leer su carpeta de datos y vuelve a abrir Configuración."
   },
   "files": {
     "heading": "Archivos",

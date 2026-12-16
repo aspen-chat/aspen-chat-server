@@ -1,6 +1,7 @@
 //! The reader's message text size and spacing (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`), which
-//! messages and the message box are drawn at while the rest of the app keeps its own; see
-//! `client/docs/architecture/preferences.md`.
+//! messages and the message box are drawn at while the rest of the app keeps its own, on top of the
+//! system's text size (`system_text_size`); see `client/docs/architecture/preferences.md`. They are
+//! the front account's, as every account preference is, whichever deployment a conversation is on.
 
 use aspen_client_core::preferences::{MESSAGE_SPACING, MESSAGE_TEXT_SIZE};
 use aspen_client_core::store::Topic;
@@ -23,6 +24,49 @@ pub const BODY: Rems = rems(1.);
 /// (`0.875em` in `.message-body code` and `.text-attachment pre code`).
 pub const CODE: Rems = rems(BODY.0 * 0.875);
 
+/// The front account's message text size and spacing, once its preferences are read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FrontMessageText {
+    size: f32,
+    spacing: f32,
+}
+
+impl Global for FrontMessageText {}
+
+/// Follows the account's message text size and spacing, once its preferences are read; until
+/// then they stay as they were. Called for the account in front of the window, whose
+/// preferences the app follows, as `motion::follow_account` is.
+pub fn follow_account(sync: &Sync, cx: &mut App) {
+    let preferences = sync.preferences();
+    if !preferences.account_loaded() {
+        return;
+    }
+    let front = FrontMessageText {
+        size: f32::from(preferences.account(&MESSAGE_TEXT_SIZE)),
+        spacing: preferences.account(&MESSAGE_SPACING) as f32,
+    };
+    drop(preferences);
+    if cx.try_global::<FrontMessageText>() != Some(&front) {
+        cx.set_global(front);
+        cx.refresh_windows();
+    }
+}
+
+/// Calls `changed` on `view` whenever what [`MessageText::current`] reads changes: the front
+/// account's choice, or the system's text size.
+pub fn observe<V: 'static>(
+    cx: &mut Context<V>,
+    changed: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+) -> [Subscription; 2] {
+    let system = changed.clone();
+    [
+        cx.observe_global::<FrontMessageText>(move |view, cx| changed(view, cx)),
+        cx.observe_global::<crate::system_text_size::SystemTextSize>(move |view, cx| {
+            system(view, cx)
+        }),
+    ]
+}
+
 /// How the reader chose to have messages drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MessageText {
@@ -30,6 +74,9 @@ pub struct MessageText {
     size: f32,
     /// What line heights are multiplied by: one of `MESSAGE_SPACINGS`.
     spacing: f32,
+    /// The system's text size (`system_text_size`), which the window scales all text by and so
+    /// what is sized to match text is multiplied by too.
+    system: f32,
 }
 
 impl Default for MessageText {
@@ -37,28 +84,44 @@ impl Default for MessageText {
         Self {
             size: NORMAL_SIZE,
             spacing: 1.,
+            system: 1.,
         }
     }
 }
 
 impl MessageText {
-    pub fn of(sync: &Sync) -> Self {
-        let preferences = sync.preferences();
-        Self::new(
-            preferences.account(&MESSAGE_TEXT_SIZE),
-            preferences.account(&MESSAGE_SPACING),
-        )
-    }
-
-    /// At `size` (one of `MESSAGE_TEXT_SIZES`) and `spacing` (one of `MESSAGE_SPACINGS`).
-    pub fn new(size: u8, spacing: f64) -> Self {
+    /// The front account's size and spacing at the system's text size: the default until the
+    /// front account's preferences are read.
+    pub fn current(cx: &App) -> Self {
+        let front = cx.try_global::<FrontMessageText>();
         Self {
-            size: f32::from(size),
-            spacing: spacing as f32,
+            size: front.map_or(NORMAL_SIZE, |front| front.size),
+            spacing: front.map_or(1., |front| front.spacing),
+            system: crate::system_text_size::factor(cx),
         }
     }
 
-    /// Whether `topics` may have changed what [`MessageText::of`] reads.
+    /// Text at the size the rest of the app is drawn at, at the system's text size: what is not
+    /// a message but is drawn as message text is (a document, a reported message's evidence).
+    pub fn plain(cx: &App) -> Self {
+        Self {
+            system: crate::system_text_size::factor(cx),
+            ..Self::default()
+        }
+    }
+
+    /// This at `size` (one of `MESSAGE_TEXT_SIZES`) and `spacing` (one of `MESSAGE_SPACINGS`),
+    /// as Settings shows a size before it is chosen.
+    pub fn at(self, size: u8, spacing: f64) -> Self {
+        Self {
+            size: f32::from(size),
+            spacing: spacing as f32,
+            ..self
+        }
+    }
+
+    /// Whether `topics` may have changed the front account's size or spacing, which
+    /// [`follow_account`] reads.
     pub fn changed(topics: &[Topic]) -> bool {
         topics.iter().any(|topic| {
             matches!(topic, Topic::Preference(key)
@@ -66,7 +129,8 @@ impl MessageText {
         })
     }
 
-    /// What text sized in rems is multiplied by.
+    /// What text sized in rems is multiplied by within [`MessageText::scaled`], where the
+    /// window's own scale (the system's) multiplies it again.
     fn factor(self) -> f32 {
         self.size / NORMAL_SIZE
     }
@@ -87,7 +151,7 @@ impl MessageText {
     /// `size` as text of that size is drawn in [`MessageText::scaled`], for what is sized to
     /// match text rather than drawn as text (a custom emoji's picture, an estimate).
     pub fn sized(self, size: Rems) -> Rems {
-        rems(size.0 * self.factor())
+        rems(size.0 * self.factor() * self.system)
     }
 
     /// The height of a line of text `size` in rems, as [`LINE_HEIGHT`] sets it and the spacing
@@ -191,6 +255,7 @@ mod tests {
         let wide = MessageText {
             size: 20.,
             spacing: 1.4,
+            system: 1.,
         };
         assert_eq!(wide.sized(BODY), rems(1.25));
         let gap = wide.paragraph_gap(BODY).0;
@@ -199,6 +264,20 @@ mod tests {
 
     /// Message text is drawn at the TypeScript client's size: `.message-text` is `text-base`,
     /// a rem, and its code `0.875em` of that.
+    /// What is sized to match message text grows with the system's text size too, as the text
+    /// the window draws does.
+    #[test]
+    fn the_systems_text_size_multiplies_the_readers() {
+        let larger = MessageText {
+            size: 20.,
+            spacing: 1.,
+            system: 1.5,
+        };
+        assert_eq!(larger.sized(BODY), rems(1.875));
+        assert_eq!(larger.line_height(BODY), rems(1.875 * 1.5));
+        assert_eq!(larger.factor(), 1.25, "the window's scale does the rest");
+    }
+
     #[test]
     fn bodies_are_a_rem_and_their_code_seven_eighths_of_one() {
         assert_eq!(BODY, rems(1.));

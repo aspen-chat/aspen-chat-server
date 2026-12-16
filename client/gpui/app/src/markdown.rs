@@ -5,7 +5,8 @@
 //! rather than its address (`SelfLink`), the address its tooltip.
 
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
-use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::fonts;
+use crate::fonts::CodeFont;
 use crate::message_text::{self, MessageText};
 use crate::selectable::SelectableLine;
 use crate::theme::ActiveTokens as _;
@@ -214,7 +215,7 @@ impl Drawer<'_, '_> {
                 .bg(theme.muted)
                 .border_1()
                 .border_color(theme.border)
-                .font_family(CODE_FAMILY)
+                .code_font(self.cx)
                 .text_size(message_text::CODE)
                 .child(SharedString::from(text.trim_end_matches('\n').to_owned()))
                 .into_any_element(),
@@ -592,9 +593,9 @@ impl Drawer<'_, '_> {
                     ),
                     _ => Glyph::Unknown,
                 };
-                let len = *self.room.get_or_insert_with(|| {
-                    custom_emoji::room_len(&fonts::face(TEXT_FAMILY), self.cx)
-                });
+                let len = *self
+                    .room
+                    .get_or_insert_with(|| custom_emoji::room_len(&fonts::text(self.cx), self.cx));
                 let room = custom_emoji::write_room(&mut line.text, len);
                 line.spoken.push_str(&glyph.spoken());
                 line.glyphs.push((room, glyph));
@@ -663,7 +664,11 @@ impl Drawer<'_, '_> {
         let mention = matches!(run.piece, Piece::Mention { .. });
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
         let after = matches!(run.piece, Piece::AfterText);
-        let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
+        let mut font = if code {
+            fonts::code(self.cx)
+        } else {
+            fonts::text(self.cx)
+        };
         if strong || mention || self.bold {
             font.weight = FontWeight::SEMIBOLD;
         }

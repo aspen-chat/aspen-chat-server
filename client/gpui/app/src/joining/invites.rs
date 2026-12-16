@@ -7,6 +7,7 @@
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::media::Media;
@@ -406,12 +407,7 @@ impl InviteManager {
             .border_1()
             .border_color(theme.border)
             .text_sm()
-            .child(
-                div()
-                    .truncate()
-                    .font_family(crate::fonts::CODE_FAMILY)
-                    .child(owned.clone()),
-            )
+            .child(div().truncate().code_font(cx).child(owned.clone()))
             .child(
                 div()
                     .id(("invite-end", at))

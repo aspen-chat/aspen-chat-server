@@ -6,6 +6,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::security::reauth::with_reauth;
@@ -759,7 +760,7 @@ impl Render for CodeShown {
                             .child(hint(tr::device_link::user_code_hint(), cx).text_center())
                             .child(
                                 crate::spoken::said("device-link-user-code", code)
-                                    .font_family(crate::fonts::CODE_FAMILY)
+                                    .code_font(cx)
                                     .text_2xl()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .test_support(),

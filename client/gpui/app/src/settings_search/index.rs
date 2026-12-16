@@ -100,6 +100,8 @@ pub enum Setting {
     UserMessagesEmoticons,
     #[strum(serialize = "user.accessibility.announce")]
     UserAccessibilityAnnounce,
+    #[strum(serialize = "user.fonts")]
+    UserFonts,
     #[strum(serialize = "user.privacy.typing")]
     UserPrivacyTyping,
     #[strum(serialize = "user.blocked")]
@@ -258,6 +260,9 @@ pub struct UserContext {
     pub home: bool,
     /// The deployment sends email and the account is a person of it (`email::offered`).
     pub email: bool,
+    /// A build that keeps a font library to choose text and code fonts from
+    /// (`fonts::library::installed`).
+    pub fonts: bool,
 }
 
 /// Which of the desktop app's choices its shell offers (`background::offered`).
@@ -335,6 +340,10 @@ fn at_home(context: &UserContext) -> super::Availability {
 
 fn with_email(context: &UserContext) -> super::Availability {
     offered_if(context.email)
+}
+
+fn with_fonts(context: &UserContext) -> super::Availability {
+    offered_if(context.fonts)
 }
 
 /// A part of Email, which picking it opens.
@@ -613,6 +622,11 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             tr::settings::announce_messages,
             || vec![tr::settings::accessibility()],
         )
+    },
+    Entry {
+        hint: Some(tr::fonts::hint),
+        availability: Some(with_fonts),
+        ..user(Setting::UserFonts, tr::fonts::heading, nowhere)
     },
     Entry {
         hint: Some(tr::settings::typing_notices_hint),

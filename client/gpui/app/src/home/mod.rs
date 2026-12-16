@@ -482,10 +482,12 @@ impl Home {
         if self.in_front.get()
             && (!self.language_followed
                 || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
-                || topics.contains(&Topic::Preference(MOTION_SPEED.key.to_string())))
+                || topics.contains(&Topic::Preference(MOTION_SPEED.key.to_string()))
+                || crate::message_text::MessageText::changed(&topics))
         {
             self.language_followed = crate::language::follow_account(&self.home_sync, cx);
             crate::motion::follow_account(&self.home_sync, cx);
+            crate::message_text::follow_account(&self.home_sync, cx);
         }
         self.settle(window, cx);
         if let Some(conversation) = &self.conversation {

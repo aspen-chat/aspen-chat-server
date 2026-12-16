@@ -64,8 +64,28 @@ pub fn sign_in_at(
     name: &str,
     window_size: Size<Pixels>,
 ) -> AnyWindowHandle {
+    sign_in_over(
+        cx,
+        io,
+        origin,
+        name,
+        window_size,
+        Rc::new(MemoryStorage::default()),
+    )
+}
+
+/// [`sign_in_at`] over `storage`, the install's, which the driver reads or opens the app over
+/// again.
+pub fn sign_in_over(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    window_size: Size<Pixels>,
+    storage: Rc<MemoryStorage>,
+) -> AnyWindowHandle {
     let profile = Profile {
-        storage: Rc::new(MemoryStorage::default()),
+        storage,
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };

@@ -250,7 +250,7 @@ impl Bodies {
                 on_click: self.on_click.clone(),
                 sync: Some(&self.sync),
                 loopback: self.loopback,
-                text: MessageText::of(&self.sync),
+                text: MessageText::current(cx),
             };
             let body = div()
                 .w_full()

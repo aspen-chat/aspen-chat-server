@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use parking_lot::RwLock;
 use smallvec::SmallVec;
@@ -437,6 +437,11 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     // Aspen fork.
+    fn add_fonts_as(&self, family: &str, fonts: Vec<Vec<u8>>) -> usize {
+        self.0.write().add_fonts_as(family, fonts)
+    }
+
+    // Aspen fork.
     fn add_lazy_fonts(&self, fonts: Vec<LazyFont>) -> bool {
         let mut state = self.0.write();
         state.lazy.add(fonts);
@@ -612,10 +617,56 @@ impl CosmicTextSystemState {
         self.font_ids_by_family_cache.clear();
         self.fallback_ids_by_family_cache.clear();
         let db = self.font_system.db_mut();
+        let mut families = FxHashSet::default();
         for bytes in fonts {
-            db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
+            for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+                if let Some(face) = db.face(id) {
+                    families.extend(face.families.iter().map(|family| family.0.clone()));
+                }
+            }
+        }
+        // Aspen fork: a family added hides the system's faces of the same name, as an
+        // `@font-face` rule hides a browser's, so text in it is drawn in the release given here
+        // rather than in whatever release of the family the system has installed, which may lack
+        // what this one draws.
+        let shadowed: Vec<_> = db
+            .faces()
+            .filter(|face| !matches!(face.source, cosmic_text::fontdb::Source::Binary(_)))
+            .filter(|face| face.families.iter().any(|family| families.contains(&family.0)))
+            .map(|face| face.id)
+            .collect();
+        for id in shadowed {
+            db.remove_face(id);
         }
         Ok(())
+    }
+
+    /// Aspen fork: see `PlatformTextSystem::add_fonts_as`. Each face is read into the database and
+    /// named again, as `read_lazy_face` names a slice, then left out of cosmic-text's fallback.
+    fn add_fonts_as(&mut self, family: &str, fonts: Vec<Vec<u8>>) -> usize {
+        self.font_ids_by_family_cache.clear();
+        self.fallback_ids_by_family_cache.clear();
+        let mut added = Vec::new();
+        let db = self.font_system.db_mut();
+        for bytes in fonts {
+            for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+                let Some(mut info) = db.face(id).cloned() else {
+                    continue;
+                };
+                db.remove_face(id);
+                info.families = vec![(
+                    family.to_owned(),
+                    cosmic_text::fontdb::Language::English_UnitedStates,
+                )];
+                added.push(db.push_face_info(info));
+            }
+        }
+        for &id in &added {
+            self.font_system.exclude_from_fallback(id);
+        }
+        // A chain may name the family, which it passed over while no face had it.
+        self.rebuild_chains();
+        added.len()
     }
 
     #[profiling::function]
