@@ -119,7 +119,8 @@ impl Bodies {
                 });
             }
             Clicked::Person { user, place } => {
-                crate::profile_card::open(&self.sync, user, place, window, cx)
+                let at = crate::profile_card::at_pointer(window);
+                crate::profile_card::open(&self.sync, user, place, at, window, cx)
             }
         }
     }

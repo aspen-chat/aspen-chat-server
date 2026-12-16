@@ -420,18 +420,16 @@ impl WindowState {
         // the newest closing dialog keeps the dim through its exit so the
         // backdrop fades with the surface instead of switching off at once.
         // A closing dialog below an open overlay never paints its own backdrop:
-        // the constant dim beneath it hands over without a flash.
+        // the constant dim beneath it hands over without a flash. Aspen fork: a
+        // popover's dialog (`Dialog::beside`) dims nothing, so the dim stays
+        // with the dialog beneath it.
         let overlay_slot = rendered
             .iter()
             .enumerate()
-            .filter(|(_, (index, dialog))| !active_dialogs[*index].closing && dialog.has_overlay())
+            .filter(|(_, (index, dialog))| !active_dialogs[*index].closing && dialog.dims())
             .map(|(slot, _)| slot)
             .next_back()
-            .or_else(|| {
-                rendered
-                    .iter()
-                    .rposition(|(_, dialog)| dialog.has_overlay())
-            });
+            .or_else(|| rendered.iter().rposition(|(_, dialog)| dialog.dims()));
         if let Some(slot) = overlay_slot {
             rendered[slot].1.props.overlay_visible = true;
         }

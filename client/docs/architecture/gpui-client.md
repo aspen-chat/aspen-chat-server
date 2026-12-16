@@ -983,8 +983,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   Unblock; Report profile, and Report nickname where they have one; and, by
   `community_settings::member_moderation`, the roles given and taken, Clear nickname, and Ban. The
   caller's own card sets their nickname where Change nickname allows. Nothing of the system
-  account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
-  client anchors a popover by the name.
+  account's is offered. The card opens below what was pressed, at its start, or above it where there
+  is no room below, as the TypeScript client's `ProfilePopover` does ("bottom start"): beside the
+  control pressed from the keyboard, at the pointer otherwise (a tag, and the person menu's Profile,
+  open it at the point). It is a dialog shown beside its opener (the `gpui-component` fork's
+  `Dialog::beside`), which dims nothing, closes on a press outside, and keeps the focus, so it opens
+  alike from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers

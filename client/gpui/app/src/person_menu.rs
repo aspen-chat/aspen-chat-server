@@ -216,7 +216,16 @@ fn actions(
         popup = popup.item(
             PopupMenuItem::new(tr::user_menu::profile())
                 .icon(Icon::UserCircle)
-                .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx)),
+                .on_click(move |event, window, cx| {
+                    profile_card::open(
+                        &sync,
+                        user,
+                        place,
+                        profile_card::at_click(event),
+                        window,
+                        cx,
+                    )
+                }),
         );
     }
     if reach.message {
@@ -274,7 +283,16 @@ fn actions(
         popup = popup.item(
             PopupMenuItem::new(tr::user_menu::change_nickname())
                 .icon(Icon::Tag)
-                .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx)),
+                .on_click(move |event, window, cx| {
+                    profile_card::open(
+                        &sync,
+                        user,
+                        place,
+                        profile_card::at_click(event),
+                        window,
+                        cx,
+                    )
+                }),
         );
     }
     if other {

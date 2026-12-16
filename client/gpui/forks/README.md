@@ -637,6 +637,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
     highlight, so its ticks follow what changed. A submenu may show a detail beside its label
     (`submenu_with_detail`), read after the label, as the level in force beside Notifications.
+  - `Dialog::beside` shows a dialog as a popover over what opened it, below it at its start or above
+    where there is no room below, leaving the window undimmed; it closes on a press outside and
+    keeps the focus as any dialog does, so a person's card opens by their name or at the point their
+    menu opened, as the web client's popover does. 1.0.0 places every dialog in the window's middle
+    over a dim.
   - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
     copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
     chooses the item.
@@ -646,8 +651,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text, starts its overlays below an application's title bar, opens a
-  menu opened from the keyboard on its first item, and places and chooses context menus, keeps menus
-  open, and keeps a selection through a menu as above.
+  menu opened from the keyboard on its first item, places and chooses context menus, keeps menus
+  open, keeps a selection through a menu, and shows a dialog beside what opened it, as above.
 
 ### Running its tests
 

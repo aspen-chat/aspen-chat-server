@@ -264,8 +264,9 @@ impl Users {
                 .rounded_md()
                 .cursor_pointer()
                 .hover(|name| name.underline())
-                .on_click(move |_, window, cx| {
-                    profile_card::open(&sync, user, Place::default(), window, cx)
+                .on_click(move |event, window, cx| {
+                    let at = profile_card::at_click(event);
+                    profile_card::open(&sync, user, Place::default(), at, window, cx)
                 })
                 .child(avatar(&name, entry.icon, AvatarSize::Sm, &self.sync, cx))
                 .child(

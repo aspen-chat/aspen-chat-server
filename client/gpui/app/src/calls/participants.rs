@@ -153,7 +153,10 @@ fn row(
         .test_support()
         .role(Role::Button)
         .aria_label(tr::profile::show(&name))
-        .on_click(move |_, window, cx| profile_card::open(&card_sync, user, place, window, cx))
+        .on_click(move |event, window, cx| {
+            let at = profile_card::at_click(event);
+            profile_card::open(&card_sync, user, place, at, window, cx)
+        })
         .child(ringed(
             avatar(&name, icon, AvatarSize::Sm, sync, cx),
             participant.speaking,
