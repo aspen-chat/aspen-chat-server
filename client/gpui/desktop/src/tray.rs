@@ -129,7 +129,7 @@ impl Item {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        "aspen-gpui".into()
+        crate::APP_ID.into()
     }
 
     fn title(&self) -> String {

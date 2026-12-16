@@ -1212,7 +1212,11 @@ audits Settings' accounts, the add dialog, and the switcher's menu.
   where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
   deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
-  second launch, or a link the system hands the app, shows the hidden window. Opening at sign-in is
+  second launch, or a link the system hands the app, shows the hidden window. The window carries
+  the app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), as its Wayland app id and X11
+  class, which names its desktop entries and the tray item too: the desktop matches the window to
+  its entry by it, and on Wayland the window asks for the XDG activation token that lets the tray
+  and a second launch raise it only under one. Opening at sign-in is
   the XDG autostart entry `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the
   Electron app's, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the
   Electron app's, and starting the app with `--background`, which opens its window hidden. Settings
