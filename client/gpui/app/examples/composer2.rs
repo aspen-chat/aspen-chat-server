@@ -16,7 +16,9 @@
 mod support;
 
 use aspen_client_api::operations;
-use aspen_client_core::composer::schedule::{local_date_time, moment_of};
+use aspen_client_core::composer::schedule::{
+    ScheduleBounds, TimeProblem, local_date_time, moment_of,
+};
 use aspen_client_core::emoji::data;
 use aspen_client_core::i18n::{self, DateFieldPiece, tr};
 use aspen_client_core::net::{Client, MemoryStorage, Runtime as _, Spawn};
@@ -174,6 +176,46 @@ fn main() {
     let target = (local_date_time(io.now_ms(), &offset).date() + Days::days(2))
         .and_time(NaiveTime::from_hms_opt(16, 45, 0).unwrap());
     let target_ms = moment_of(target, &offset);
+
+    // A time past the deployment's furthest is refused in the dialog, and nothing is scheduled.
+    let limits = block_on(member.deployment_profile())
+        .expect("the deployment's profile")
+        .limits;
+    let bounds = ScheduleBounds::from(&limits);
+    let too_far = (local_date_time(io.now_ms(), &offset).date()
+        + Days::seconds(i64::from(bounds.max_ahead_seconds))
+        + Days::days(2))
+    .and_time(NaiveTime::from_hms_opt(16, 45, 0).unwrap());
+    click_label(&mut cx, window, &tr::scheduled::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::scheduled::when()).is_some()
+    });
+    click_label(&mut cx, window, &tr::scheduled::custom());
+    settle(&mut cx, window, |window| {
+        window
+            .find_all_by_label(&tr::scheduled::custom_label())
+            .len()
+            > 1
+    });
+    for key in typed_keys(too_far) {
+        press(&mut cx, window, &key);
+    }
+    click_button(&mut cx, window, &tr::scheduled::set_time());
+    let refusal = TimeProblem::TooFar(bounds).describe();
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&refusal).is_some()
+    });
+    save(&mut cx, window, &directory, "schedule-too-far");
+    press(&mut cx, window, "escape");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::scheduled::when()).is_none()
+    });
+    assert!(
+        !has_button(&mut cx, window, &tr::scheduled::schedule()),
+        "a refused time leaves the box sending now"
+    );
+    assert_eq!(scheduled().len(), 1, "a refused time schedules nothing");
+
     click_label(&mut cx, window, &tr::scheduled::open());
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::scheduled::when()).is_some()
