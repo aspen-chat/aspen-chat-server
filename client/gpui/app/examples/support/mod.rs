@@ -10,7 +10,7 @@ use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore, Request,
-    ThreadSolver, Transport,
+    ThreadSolver, Transport, UnrecordedSession,
 };
 use aspen_client_io::Io;
 use aspen_wire::message_enum::Community;
@@ -32,6 +32,7 @@ pub fn client(io: &Io, origin: &str) -> Client {
         transport: Rc::new(io.clone()),
         runtime: Rc::new(io.clone()),
         sessions: Box::new(MemorySessionStore::default()),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: Rc::new(ThreadSolver),

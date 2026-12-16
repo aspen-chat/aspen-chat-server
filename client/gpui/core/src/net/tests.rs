@@ -14,6 +14,7 @@ fn session(token: &str, expires: &str) -> Session {
         session_token_expires: expires.into(),
         two_factor_enrollment_required: false,
         email_verification_required: false,
+        server: None,
     }
 }
 
@@ -40,6 +41,7 @@ fn harness(
         transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
         runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver,
@@ -736,4 +738,96 @@ fn a_started_flow_is_taken_once_and_one_long_abandoned_is_dropped() {
     assert_eq!(take_flow(&tab, "recent"), Some(flow(FLOW_KEPT_MS)));
     assert_eq!(take_flow(&tab, "recent"), None);
     assert_eq!(take_flow(&tab, "elsewhere"), None);
+}
+
+/// A session store the test reads after a client has taken it.
+#[derive(Clone, Default)]
+struct SharedSessions(Rc<MemorySessionStore>);
+
+impl SessionStore for SharedSessions {
+    fn load(&self) -> Option<Session> {
+        self.0.load()
+    }
+
+    fn save(&self, session: &Session) {
+        self.0.save(session);
+    }
+
+    fn clear(&self) {
+        self.0.clear();
+    }
+}
+
+/// A client of `base_url` over `sessions`, every request answered `{}`.
+fn client_over(
+    base_url: &str,
+    sessions: &SharedSessions,
+    unrecorded_session: UnrecordedSession,
+) -> (Client, Rc<Script>) {
+    let script = Script::new(|_| json(200, serde_json::json!({})));
+    let client = Client::new(ClientOptions {
+        base_url: base_url.into(),
+        loopback_plain_text: false,
+        transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
+        runtime: TestRuntime::new(1_800_000_000_000, 0.5) as Rc<dyn Runtime>,
+        sessions: Box::new(sessions.clone()),
+        unrecorded_session,
+        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        clock: None,
+        solver: Rc::new(Solved(None)),
+    })
+    .unwrap();
+    (client, script)
+}
+
+#[test]
+fn a_session_another_deployment_issued_is_forgotten_and_never_sent() {
+    let sessions = SharedSessions::default();
+    sessions.save(&Session {
+        server: Some("https://elsewhere.example.org".into()),
+        ..session("theirs", LATER)
+    });
+    let (client, script) = client_over(ORIGIN, &sessions, UnrecordedSession::Adopt);
+    assert_eq!(client.session(), None);
+    assert_eq!(sessions.load(), None);
+    futures::executor::block_on(client.call(me())).unwrap();
+    assert_eq!(header(&script.sent.borrow()[0], "authorization"), None);
+}
+
+#[test]
+fn every_session_kept_records_its_deployment() {
+    let sessions = SharedSessions::default();
+    let (client, script) = client_over(
+        "https://Chat.Example.org:443/",
+        &sessions,
+        UnrecordedSession::Forget,
+    );
+    let kept = client.adopt(session("made", LATER));
+    assert_eq!(kept.server.as_deref(), Some(ORIGIN));
+    assert_eq!(client.session(), Some(kept.clone()));
+    assert_eq!(sessions.load(), Some(kept));
+    futures::executor::block_on(client.call(me())).unwrap();
+    assert_eq!(
+        header(&script.sent.borrow()[0], "authorization"),
+        Some("Bearer made")
+    );
+}
+
+#[test]
+fn a_session_recording_no_deployment_is_adopted_or_forgotten_as_told() {
+    let adopting = SharedSessions::default();
+    adopting.save(&session("kept", LATER));
+    let (adopted, _) = client_over(ORIGIN, &adopting, UnrecordedSession::Adopt);
+    let recorded = Session {
+        server: Some(ORIGIN.into()),
+        ..session("kept", LATER)
+    };
+    assert_eq!(adopted.session(), Some(recorded.clone()));
+    assert_eq!(adopting.load(), Some(recorded));
+
+    let forgetting = SharedSessions::default();
+    forgetting.save(&session("kept", LATER));
+    let (forgot, _) = client_over(ORIGIN, &forgetting, UnrecordedSession::Forget);
+    assert_eq!(forgot.session(), None);
+    assert_eq!(forgetting.load(), None);
 }

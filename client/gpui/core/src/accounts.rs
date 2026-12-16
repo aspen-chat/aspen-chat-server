@@ -2,10 +2,11 @@
 //! there are and on which servers, never a token, kept in the install's storage under the key and
 //! in the shape the TypeScript client keeps them, so either reads what the other wrote. Their
 //! sessions are in the saved sign-ins, under the keys [`account_session_key`] and
-//! [`foreign_session_key`] name. `spec/accounts_vectors.json` holds both clients to the same
-//! reading and keys.
+//! [`foreign_session_key`] name, each given only to the deployment it records having issued it
+//! (`crate::net::Session::is_from`). `spec/accounts_vectors.json` holds both clients to the same
+//! reading, keys, and deployment a kept session is given to.
 
-use crate::net::{SESSION_KEY, Storage};
+use crate::net::{SESSION_KEY, Storage, UnrecordedSession};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -148,6 +149,25 @@ impl AccountRegistry {
         self.storage.set(ACCOUNTS_KEY, &kept.to_string());
     }
 
+    /// What becomes of a session kept at an account's home before sessions recorded their
+    /// server. Its key names the account and not the server. Until a list is kept, as it is once
+    /// several accounts have been turned on, the install's one session at home is the chosen
+    /// server's, which changes only while signed out, so it is adopted. Once one is, an account
+    /// may have moved between servers since, so which issued it cannot be told, and it is
+    /// forgotten.
+    pub fn unrecorded_session(&self) -> UnrecordedSession {
+        if self.storage.get(ACCOUNTS_KEY).is_some() {
+            UnrecordedSession::Forget
+        } else {
+            UnrecordedSession::Adopt
+        }
+    }
+
+    /// Whether several accounts are on, which needs no chosen server to tell.
+    pub fn enabled(&self) -> bool {
+        self.kept().enabled
+    }
+
     /// The state as it stands, for an install whose chosen server is `chosen_server`. With
     /// several accounts off there is one account, on that server.
     pub fn state(&self, chosen_server: &str) -> AccountsState {
@@ -185,22 +205,28 @@ impl AccountRegistry {
         });
     }
 
-    /// Turns several accounts off, keeping `keep` alone.
-    pub fn disable(&self, chosen_server: &str, keep: &str) {
+    /// Turns several accounts off, keeping `keep` alone, or the first when `keep` is not held,
+    /// and answers the account kept, on its own server. With several accounts off the one account
+    /// is on the chosen server, so the caller makes that server the chosen one: else the account
+    /// kept would open signed out on another server, whose client refuses the session it holds.
+    pub fn disable(&self, chosen_server: &str, keep: &str) -> Account {
         let state = self.state(chosen_server);
         let kept = state
             .accounts
             .iter()
             .find(|account| account.id == keep)
             .or(state.accounts.first())
-            .cloned();
+            .cloned()
+            .unwrap_or_else(|| Account {
+                id: PRIMARY_ACCOUNT.to_owned(),
+                server_url: chosen_server.to_owned(),
+            });
         self.keep(&AccountsState {
             enabled: false,
-            front: kept
-                .as_ref()
-                .map_or_else(|| PRIMARY_ACCOUNT.to_owned(), |kept| kept.id.clone()),
-            accounts: kept.into_iter().collect(),
+            front: kept.id.clone(),
+            accounts: vec![kept.clone()],
         });
+        kept
     }
 
     /// An account not yet held, for signing in to.
@@ -361,21 +387,19 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_added_account_alone_when_turned_off_on_the_chosen_server() {
+    fn keeps_the_account_in_front_on_its_own_server_when_turned_off() {
         let accounts = registry(storage());
         accounts.enable(HOME);
         let added = accounts.draft("https://b.example");
         accounts.add(HOME, added.clone());
-        accounts.disable(HOME, &added.id);
+        assert_eq!(accounts.disable(HOME, &added.id), added);
+        assert!(!accounts.enabled());
         assert_eq!(
             accounts.state("https://b.example"),
             AccountsState {
                 enabled: false,
                 front: added.id.clone(),
-                accounts: vec![Account {
-                    id: added.id,
-                    server_url: "https://b.example".into()
-                }],
+                accounts: vec![added],
             }
         );
     }
@@ -393,7 +417,7 @@ mod tests {
     }
 
     /// `spec/accounts_vectors.json`, which the TypeScript client's `accountsVectors.test.ts`
-    /// runs too.
+    /// runs too. Its `presenting` cases are [`crate::net::Session::is_from`]'s.
     #[test]
     fn reads_and_keys_as_the_vectors_say() {
         let vectors: Value =
@@ -425,6 +449,64 @@ mod tests {
                     "{account:?} {foreign}"
                 );
             }
+        }
+        for case in vectors["presenting"].as_array().unwrap() {
+            let session = crate::net::Session {
+                server: case["server"].as_str().map(str::to_owned),
+                ..serde_json::from_value(serde_json::json!({
+                    "userId": "0190f0a0-0000-7000-8000-000000000001",
+                    "refreshToken": "refresh",
+                    "sessionToken": "session",
+                    "sessionTokenExpires": "2099-01-01T00:00:00Z",
+                }))
+                .unwrap()
+            };
+            let unrecorded: UnrecordedSession =
+                serde_json::from_value(case["unrecorded"].clone()).unwrap();
+            assert_eq!(
+                session.is_from(case["client"].as_str().unwrap(), unrecorded),
+                case["presented"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+        for case in vectors["unrecorded"].as_array().unwrap() {
+            let kept = storage();
+            if let Some(raw) = case["kept"].as_str() {
+                kept.set(ACCOUNTS_KEY, raw);
+            }
+            let expected: UnrecordedSession =
+                serde_json::from_value(case["unrecorded"].clone()).unwrap();
+            assert_eq!(
+                registry(kept).unrecorded_session(),
+                expected,
+                "{}",
+                case["name"]
+            );
+        }
+        for case in vectors["disabling"].as_array().unwrap() {
+            let kept = storage();
+            if let Some(raw) = case["kept"].as_str() {
+                kept.set(ACCOUNTS_KEY, raw);
+            }
+            let accounts = registry(kept);
+            let keeps: Account = serde_json::from_value(case["keeps"].clone()).unwrap();
+            assert_eq!(
+                accounts.disable(
+                    case["chosen"].as_str().unwrap(),
+                    case["keep"].as_str().unwrap()
+                ),
+                keeps,
+                "{}",
+                case["name"]
+            );
+            let expected: AccountsState = serde_json::from_value(case["state"].clone()).unwrap();
+            assert_eq!(
+                accounts.state(&keeps.server_url),
+                expected,
+                "{}",
+                case["name"]
+            );
         }
     }
 }

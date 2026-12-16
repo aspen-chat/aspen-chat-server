@@ -245,7 +245,8 @@ impl Root {
         }
     }
 
-    /// `account` signed in with `client`: its home replaces its sign-in.
+    /// `account` signed in with `client`: its home replaces its sign-in. Signing in again may
+    /// have been at another server, which the account is on from now.
     pub(super) fn signed_in_as(
         &mut self,
         account: &Account,
@@ -254,10 +255,24 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let saved = self.saved.clone().expect("signing in follows opening");
+        let account = Account {
+            server_url: client.base_url().to_owned(),
+            ..account.clone()
+        };
         if let Some(registry) = &self.registry {
-            registry.set_server(&Self::chosen_server(&saved), &account.id, client.base_url());
+            registry.set_server(
+                &Self::chosen_server(&saved),
+                &account.id,
+                &account.server_url,
+            );
         }
-        let screen = Self::home(&saved.for_account(account), client, window, cx);
+        let held = std::iter::once(&mut self.front)
+            .chain(self.behind.iter_mut().map(|(held, _)| held))
+            .filter(|held| held.id == account.id);
+        for held in held {
+            held.clone_from(&account);
+        }
+        let screen = Self::home(&saved.for_account(&account), client, window, cx);
         self.set_screen(&account.id, Some(screen));
         self.settle_front(window, cx);
         self.note_accounts(cx);
@@ -475,7 +490,7 @@ impl Root {
         if on {
             registry.enable(&chosen);
         } else {
-            registry.disable(&chosen, &self.front.id);
+            saved.keep_alone(registry, &chosen, &self.front.id);
             let others: Vec<String> = self
                 .behind
                 .iter()

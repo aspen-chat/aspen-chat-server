@@ -4,7 +4,7 @@ use super::device::{
 };
 use super::{
     API_PREFIX, ClockOffsetStore, Error, Method, Problem, Request, Response, Runtime, ServerClock,
-    Session, SessionStore, Transport, securely_reached, server_delay,
+    Session, SessionStore, Transport, UnrecordedSession, securely_reached, server_delay,
 };
 use crate::i18n;
 use aspen_client_api::{
@@ -72,7 +72,12 @@ pub struct ClientOptions {
     pub loopback_plain_text: bool,
     pub transport: Rc<dyn Transport>,
     pub runtime: Rc<dyn Runtime>,
+    /// Where the session is kept. The client gives a kept session only to the deployment it
+    /// records having issued it ([`Session::is_from`]), and forgets one issued by any other.
     pub sessions: Box<dyn SessionStore>,
+    /// What becomes of a kept session that records no deployment; one adopted records
+    /// `base_url`'s.
+    pub unrecorded_session: UnrecordedSession,
     pub devices: Box<dyn DeviceCredentialStore>,
     /// Without one the deployment's clock starts each run from the device's own.
     pub clock: Option<Box<dyn ClockOffsetStore>>,
@@ -101,6 +106,8 @@ pub struct Client(Rc<Inner>);
 
 struct Inner {
     base_url: String,
+    /// The origin of `base_url`, which every session this client keeps records.
+    origin: String,
     loopback_plain_text: bool,
     transport: Rc<dyn Transport>,
     runtime: Rc<dyn Runtime>,
@@ -163,9 +170,11 @@ impl Client {
         if !securely_reached(&parsed, options.loopback_plain_text) {
             return Err(options.base_url);
         }
-        let session = options.sessions.load();
+        let origin = parsed.origin().ascii_serialization();
+        let session = kept_session(&*options.sessions, &origin, options.unrecorded_session);
         Ok(Client(Rc::new(Inner {
             base_url: options.base_url.trim_end_matches('/').to_owned(),
+            origin,
             loopback_plain_text: options.loopback_plain_text,
             transport: options.transport,
             runtime: options.runtime,
@@ -301,8 +310,10 @@ impl Client {
         )))
     }
 
-    /// Stores the credentials of a completed sign-in, however it was made.
+    /// Stores the credentials of a completed sign-in, however it was made, and answers them as
+    /// kept.
     pub fn adopt(&self, session: Session) -> Session {
+        let session = self.0.recorded(session);
         self.0.set_session(Some(session.clone()));
         session
     }
@@ -508,6 +519,30 @@ impl Client {
         self.0
             .update_session(|session| session.email_verification_required = true);
     }
+}
+
+/// The session `sessions` keeps for the deployment at `origin`, if it is that deployment's. One
+/// issued by another is forgotten, and one that records none is forgotten or recorded as
+/// `origin`'s, as `unrecorded` says. The TypeScript client's `AspenClient.#kept`.
+fn kept_session(
+    sessions: &dyn SessionStore,
+    origin: &str,
+    unrecorded: UnrecordedSession,
+) -> Option<Session> {
+    let kept = sessions.load()?;
+    if !kept.is_from(origin, unrecorded) {
+        sessions.clear();
+        return None;
+    }
+    if kept.server.is_some() {
+        return Some(kept);
+    }
+    let recorded = Session {
+        server: Some(origin.to_owned()),
+        ..kept
+    };
+    sessions.save(&recorded);
+    Some(recorded)
 }
 
 /// `call`'s answer as its success type, or the failure it is.
@@ -849,7 +884,17 @@ impl Inner {
         }
     }
 
+    /// `session` as this client keeps it: recording this deployment as its issuer.
+    fn recorded(&self, session: Session) -> Session {
+        Session {
+            server: Some(self.origin.clone()),
+            ..session
+        }
+    }
+
+    /// Keeps `session`, recording this deployment as its issuer, and tells those listening.
     fn set_session(&self, session: Option<Session>) {
+        let session = session.map(|session| self.recorded(session));
         match &session {
             Some(session) => self.sessions.save(session),
             None => self.sessions.clear(),

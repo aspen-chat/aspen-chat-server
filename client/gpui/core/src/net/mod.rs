@@ -42,7 +42,7 @@ pub use handoff::{
 };
 pub use problem::{Code, Error, Problem, failure_text};
 pub use security::{has_password, linked_identities, me, offered_providers};
-pub use session::{MemorySessionStore, Session, SessionStore};
+pub use session::{MemorySessionStore, Session, SessionStore, UnrecordedSession};
 pub use storage::{
     MemoryStorage, SERVER_URL_KEY, Storage, StorageClockOffsetStore, StorageDeviceCredentialStore,
     StorageSessionStore,

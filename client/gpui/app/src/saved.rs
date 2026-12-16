@@ -2,12 +2,12 @@
 
 use aspen_client_api::DeploymentProfile;
 use aspen_client_core::accounts::{
-    Account, PRIMARY_ACCOUNT, account_session_key, foreign_session_key,
+    Account, AccountRegistry, PRIMARY_ACCOUNT, account_session_key, foreign_session_key,
 };
 use aspen_client_core::deployments::deployment_url;
 use aspen_client_core::net::{
     Client, ClientOptions, SERVER_URL_KEY, SessionStore, SessionVault, Storage,
-    StorageClockOffsetStore, StorageDeviceCredentialStore, StorageSessionStore,
+    StorageClockOffsetStore, StorageDeviceCredentialStore, StorageSessionStore, UnrecordedSession,
 };
 use aspen_client_core::signed_out::{StartingServer, starting_server};
 use aspen_client_io::Io;
@@ -108,12 +108,24 @@ impl Saved {
             .insert(origin.to_owned(), profile);
     }
 
-    /// Remembers `origin` as the server the app starts on; an added account keeps its own with
-    /// the list of accounts instead.
+    /// Remembers `origin` as the server the app starts on, as the first account's, and while
+    /// several accounts are off the one account's, server; an added account while several are on
+    /// keeps its own with the list of accounts instead (`AccountRegistry::set_server`).
     pub fn remember_server(&self, origin: &str) {
-        if self.account.is_primary() {
+        if self.account.is_primary() || !AccountRegistry::new(self.storage.clone()).enabled() {
             self.storage.set(SERVER_URL_KEY, origin);
         }
+    }
+
+    /// Turns several accounts off, keeping `keep` alone (`AccountRegistry::disable`), and makes
+    /// its server the one the app starts on, where its session is: with several off, the one
+    /// account is on that server.
+    pub fn keep_alone(&self, registry: &AccountRegistry, chosen: &str, keep: &str) -> Account {
+        let kept = registry.disable(chosen, keep);
+        if !kept.server_url.is_empty() {
+            self.storage.set(SERVER_URL_KEY, &kept.server_url);
+        }
+        kept
     }
 
     fn sessions(&self, key: &str) -> Box<dyn SessionStore> {
@@ -123,35 +135,50 @@ impl Saved {
         }
     }
 
-    /// Whether a session is kept for the account at its home.
-    pub fn has_session(&self) -> bool {
-        self.sessions(&account_session_key(&self.account))
-            .load()
-            .is_some()
+    /// A client of the account's home at `origin`, while it is signed in there: a session is
+    /// kept for it that the deployment at `origin` issued.
+    pub fn signed_in_client(&self, origin: String) -> Option<Client> {
+        let client = self.client(origin);
+        client.session().is_some().then_some(client)
     }
 
     /// A client of the deployment at `origin`, as `normalize_server_url` wrote it, keeping the
-    /// account's session and device credential there.
+    /// account's session and device credential there. The session's key names the account and
+    /// not the server, so one kept before sessions recorded their server is the registry's to
+    /// decide (`AccountRegistry::unrecorded_session`).
     pub fn client(&self, origin: String) -> Client {
         let key = account_session_key(&self.account);
-        self.client_with(origin, &self.account.id, &key)
+        let unrecorded = AccountRegistry::new(self.storage.clone()).unrecorded_session();
+        self.client_with(origin, &self.account.id, &key, unrecorded)
     }
 
     /// The clients the account, signed in at home as `home_user`, uses at other deployments,
     /// each keeping its session and device credential apart from every other account's and
-    /// deployment's.
+    /// deployment's. A session's key names its deployment, so one kept before sessions recorded
+    /// their server is that deployment's.
     pub fn abroad(&self, home_user: UserId) -> Abroad {
         let (saved, account) = (self.clone(), self.account.clone());
         let home_user = home_user.to_string();
         Rc::new(move |domain| {
             let key = foreign_session_key(&account, &home_user, domain);
-            saved.client_with(deployment_url(domain), &account.id, &key)
+            saved.client_with(
+                deployment_url(domain),
+                &account.id,
+                &key,
+                UnrecordedSession::Adopt,
+            )
         })
     }
 
     /// A client of the deployment at `origin` for the account this install knows as `account`,
     /// keeping its session under `session_key`.
-    fn client_with(&self, origin: String, account: &str, session_key: &str) -> Client {
+    fn client_with(
+        &self,
+        origin: String,
+        account: &str,
+        session_key: &str,
+        unrecorded_session: UnrecordedSession,
+    ) -> Client {
         let url = url::Url::parse(&origin).expect("a normalized address parses");
         Client::new(ClientOptions {
             devices: Box::new(StorageDeviceCredentialStore::of(
@@ -164,6 +191,7 @@ impl Saved {
             transport: Rc::new(self.io.clone()),
             runtime: Rc::new(self.io.clone()),
             sessions: self.sessions(session_key),
+            unrecorded_session,
             clock: Some(Box::new(StorageClockOffsetStore::new(
                 self.storage.clone(),
                 &url,
@@ -177,9 +205,85 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::Saved;
-    use aspen_client_core::net::{MemoryStorage, Storage};
+    use aspen_client_core::accounts::{Account, AccountRegistry};
+    use aspen_client_core::net::{MemoryStorage, Session, Storage};
+    use aspen_client_core::signed_out::StartingServer;
     use aspen_client_io::Io;
     use std::rc::Rc;
+
+    const A: &str = "https://a.example";
+    const B: &str = "https://b.example";
+
+    fn session(token: &str) -> Session {
+        serde_json::from_value(serde_json::json!({
+            "userId": "0190f0a0-0000-7000-8000-000000000001",
+            "refreshToken": "refresh",
+            "sessionToken": token,
+            "sessionTokenExpires": "2099-01-01T00:00:00Z",
+        }))
+        .unwrap()
+    }
+
+    /// An install whose chosen server is A, with several accounts on and an account of B added
+    /// and signed in there.
+    fn with_an_account_of_b() -> (Saved, AccountRegistry, Account) {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        let saved = Saved::new(Io::new().unwrap(), storage.clone(), None, None);
+        saved.remember_server(A);
+        let registry = AccountRegistry::new(storage);
+        registry.enable(A);
+        let added = Account {
+            id: "added".into(),
+            server_url: B.into(),
+        };
+        assert!(registry.add(A, added.clone()));
+        saved
+            .for_account(&added)
+            .client(B.into())
+            .adopt(session("b-session"));
+        (saved, registry, added)
+    }
+
+    #[test]
+    fn turned_off_the_account_kept_opens_signed_in_on_its_own_server() {
+        let (saved, registry, added) = with_an_account_of_b();
+        assert_eq!(saved.keep_alone(&registry, A, &added.id), added);
+        let StartingServer::Known(chosen) = saved.starting_server() else {
+            panic!("a server is chosen");
+        };
+        assert_eq!(chosen, B);
+        assert_eq!(
+            registry.state(&chosen).accounts,
+            std::slice::from_ref(&added)
+        );
+        let client = saved
+            .for_account(&added)
+            .signed_in_client(chosen)
+            .expect("signed in on its own server");
+        assert_eq!(client.session().unwrap().session_token, "b-session");
+    }
+
+    #[test]
+    fn a_session_is_never_given_to_a_server_that_did_not_issue_it() {
+        let (saved, _, added) = with_an_account_of_b();
+        let elsewhere = Account {
+            server_url: A.into(),
+            ..added.clone()
+        };
+        assert!(
+            saved
+                .for_account(&elsewhere)
+                .signed_in_client(A.into())
+                .is_none()
+        );
+        // Forgotten, not kept for later.
+        assert!(
+            saved
+                .for_account(&added)
+                .signed_in_client(B.into())
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_client_starts_from_the_clock_offset_its_deployment_last_saved() {

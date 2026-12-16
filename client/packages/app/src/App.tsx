@@ -78,7 +78,7 @@ function ServerGate({ initial }: { initial: string | null }) {
   }
 
   return (
-    <AspenProvider serverUrl={serverUrl}>
+    <AspenProvider serverUrl={serverUrl} chooseServer={choose}>
       <ServerChoiceContext.Provider
         value={{
           serverUrl,

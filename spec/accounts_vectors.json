@@ -1,5 +1,5 @@
 {
-  "$comment": "How an install's list of accounts (`aspen.accounts`) is read, and where each account's sessions are kept. The TypeScript client's AccountRegistry and session keys (packages/protocol/test/accountsVectors.test.ts) and the GPUI client's core::accounts both run every case. `kept` is what storage holds under `aspen.accounts` (null for nothing), `chosen` the server the install chose, `state` what the registry answers.",
+  "$comment": "How an install's list of accounts (`aspen.accounts`) is read, where each account's sessions are kept, and which deployment a kept session is given to. The TypeScript client's AccountRegistry, session keys, and sessionIsFrom (packages/protocol/test/accountsVectors.test.ts) and the GPUI client's core::accounts and Session::is_from all run every case. `kept` is what storage holds under `aspen.accounts` (null for nothing), `chosen` the server the install chose, `state` what the registry answers. In `presenting`, `client` is the deployment a client is of, `server` what its kept session records having been issued by (null for a session kept before sessions recorded it), and `unrecorded` what becomes of such a session. In `unrecorded`, the registry decides that for a home session; in `disabling`, `keeps` is the account turning several accounts off keeps, and `state` what the registry answers once its server is the chosen one.",
   "reading": [
     {
       "name": "nothing kept holds the first account on the chosen server",
@@ -139,6 +139,138 @@
           "key": "aspen.session.account.local@b.example"
         }
       ]
+    }
+  ],
+  "presenting": [
+    {
+      "name": "a session is given to the deployment that issued it",
+      "client": "https://a.example",
+      "server": "https://a.example",
+      "unrecorded": "forget",
+      "presented": true
+    },
+    {
+      "name": "origins are compared, not how they are written",
+      "client": "https://a.example",
+      "server": "HTTPS://A.Example:443/",
+      "unrecorded": "forget",
+      "presented": true
+    },
+    {
+      "name": "an internationalized name is the deployment its ASCII form names",
+      "client": "https://b\u00fccher.example",
+      "server": "https://xn--bcher-kva.example",
+      "unrecorded": "forget",
+      "presented": true
+    },
+    {
+      "name": "never to another deployment",
+      "client": "https://a.example",
+      "server": "https://b.example",
+      "unrecorded": "adopt",
+      "presented": false
+    },
+    {
+      "name": "never to another port of the same host",
+      "client": "https://a.example",
+      "server": "https://a.example:8443",
+      "unrecorded": "adopt",
+      "presented": false
+    },
+    {
+      "name": "never over another scheme",
+      "client": "https://a.example",
+      "server": "http://a.example",
+      "unrecorded": "adopt",
+      "presented": false
+    },
+    {
+      "name": "what records no address is from no deployment",
+      "client": "https://a.example",
+      "server": "a.example",
+      "unrecorded": "adopt",
+      "presented": false
+    },
+    {
+      "name": "one recording none is adopted where nothing else can have kept one under its key",
+      "client": "https://a.example",
+      "server": null,
+      "unrecorded": "adopt",
+      "presented": true
+    },
+    {
+      "name": "and forgotten where which deployment issued it cannot be told",
+      "client": "https://a.example",
+      "server": null,
+      "unrecorded": "forget",
+      "presented": false
+    }
+  ],
+  "unrecorded": [
+    {
+      "name": "an install that never kept a list adopts its session at home",
+      "kept": null,
+      "unrecorded": "adopt"
+    },
+    {
+      "name": "one that kept a list forgets them, since an account may have moved",
+      "kept": "{\"version\":1,\"enabled\":false,\"front\":\"local\",\"accounts\":[{\"id\":\"local\",\"serverUrl\":\"https://b.example\"}]}",
+      "unrecorded": "forget"
+    },
+    {
+      "name": "and so does one that kept a list it cannot read",
+      "kept": "not json",
+      "unrecorded": "forget"
+    }
+  ],
+  "disabling": [
+    {
+      "name": "turning off keeps the account in front on its own server",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"local\",\"accounts\":[{\"id\":\"primary\",\"serverUrl\":\"https://a.example\"},{\"id\":\"local\",\"serverUrl\":\"https://b.example\"}]}",
+      "chosen": "https://a.example",
+      "keep": "local",
+      "keeps": { "id": "local", "serverUrl": "https://b.example" },
+      "state": {
+        "enabled": false,
+        "front": "local",
+        "accounts": [{ "id": "local", "serverUrl": "https://b.example" }]
+      }
+    },
+    {
+      "name": "keeping the first account keeps it where it is",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"primary\",\"accounts\":[{\"id\":\"primary\",\"serverUrl\":\"https://a.example\"},{\"id\":\"local\",\"serverUrl\":\"https://b.example\"}]}",
+      "chosen": "https://c.example",
+      "keep": "primary",
+      "keeps": { "id": "primary", "serverUrl": "https://a.example" },
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://a.example" }]
+      }
+    },
+    {
+      "name": "keeping an account not held keeps the first",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"local\",\"accounts\":[{\"id\":\"local\",\"serverUrl\":\"https://b.example\"},{\"id\":\"primary\",\"serverUrl\":\"https://a.example\"}]}",
+      "chosen": "https://a.example",
+      "keep": "gone",
+      "keeps": { "id": "local", "serverUrl": "https://b.example" },
+      "state": {
+        "enabled": false,
+        "front": "local",
+        "accounts": [{ "id": "local", "serverUrl": "https://b.example" }]
+      }
+    },
+    {
+      "name": "turning off while off keeps the one account on the chosen server",
+      "kept": null,
+      "chosen": "https://a.example",
+      "keep": "primary",
+      "keeps": { "id": "primary", "serverUrl": "https://a.example" },
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://a.example" }]
+      }
     }
   ]
 }

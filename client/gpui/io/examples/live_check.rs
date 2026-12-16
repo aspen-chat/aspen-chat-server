@@ -7,7 +7,7 @@ use aspen_client_api::{UserCreateRequest, operations};
 use aspen_client_core::net::stream::{EventStream, Ready, StreamHandler, event_stream_url};
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
-    ThreadSolver,
+    ThreadSolver, UnrecordedSession,
 };
 use aspen_client_io::Io;
 use aspen_wire::CommunityId;
@@ -53,6 +53,7 @@ fn main() {
         transport: Rc::new(io.clone()),
         runtime: Rc::new(io.clone()),
         sessions: Box::new(MemorySessionStore::default()),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: Rc::new(ThreadSolver),

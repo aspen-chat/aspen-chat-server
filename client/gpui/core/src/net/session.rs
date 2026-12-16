@@ -23,6 +23,31 @@ pub struct Session {
     /// Until it is, the session can do nothing but verify, change, or resend it, or sign out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub email_verification_required: bool,
+    /// The origin of the deployment that issued it, which a [`super::Client`] records in every
+    /// session it keeps and is the only deployment it presents the session to
+    /// ([`Session::is_from`]). `None` in a session kept before sessions recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+/// What a client does with a kept session that records no deployment, one kept before sessions
+/// recorded theirs. The TypeScript client's `UnrecordedSession`, written as its names are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnrecordedSession {
+    /// Takes it as the client's own deployment's, where nothing else can have kept one under its
+    /// key.
+    Adopt,
+    /// Drops it, where which deployment issued it cannot be told.
+    Forget,
+}
+
+/// The origin of `url`, or `None` for what is no web address or has no origin of its own.
+fn origin_of(url: &str) -> Option<url::Origin> {
+    url::Url::parse(url)
+        .ok()
+        .map(|url| url.origin())
+        .filter(url::Origin::is_tuple)
 }
 
 impl Session {
@@ -43,6 +68,19 @@ impl Session {
             session_token_expires: session_token_expires.to_rfc3339(),
             two_factor_enrollment_required,
             email_verification_required: false,
+            server: None,
+        }
+    }
+
+    /// Whether this session, kept for a client of the deployment at `server`, may be presented
+    /// to it: the deployment it records having issued it is `server`, compared as origins. One
+    /// that records none is decided by `unrecorded`. The TypeScript client's `sessionIsFrom`.
+    pub fn is_from(&self, server: &str, unrecorded: UnrecordedSession) -> bool {
+        match &self.server {
+            None => unrecorded == UnrecordedSession::Adopt,
+            Some(recorded) => {
+                origin_of(server).is_some_and(|here| origin_of(recorded) == Some(here))
+            }
         }
     }
 

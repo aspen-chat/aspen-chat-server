@@ -3,7 +3,7 @@ use crate::mana::ChannelMana;
 use crate::net::stream::Incoming;
 use crate::net::{
     ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
-    SessionStore,
+    SessionStore, UnrecordedSession,
 };
 use crate::store::{HeldPlace, Missing};
 use crate::testing::{
@@ -145,6 +145,7 @@ fn harness(
         session_token_expires: "2030-01-01T00:00:00Z".into(),
         two_factor_enrollment_required: false,
         email_verification_required: false,
+        server: None,
     });
     let client = Client::new(ClientOptions {
         base_url: ORIGIN.into(),
@@ -152,6 +153,7 @@ fn harness(
         transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
         runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: Rc::new(Solved(None)),
@@ -2364,13 +2366,17 @@ fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_c
     assert!(!home.sync.preferences().account(&TYPING_NOTICES));
     let script = Script::new(empty);
     let sessions = MemorySessionStore::default();
-    sessions.save(&home.sync.client().session().unwrap());
+    sessions.save(&Session {
+        server: Some("https://b.example".into()),
+        ..home.sync.client().session().unwrap()
+    });
     let client = Client::new(ClientOptions {
         base_url: "https://b.example".into(),
         loopback_plain_text: false,
         transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
         runtime: Rc::clone(&home.runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: Rc::new(Solved(None)),
