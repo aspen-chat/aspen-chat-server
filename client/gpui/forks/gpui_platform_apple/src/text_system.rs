@@ -16,11 +16,10 @@ use core_text::{
     font::CTFont,
     font_collection::CTFontCollectionRef,
     font_descriptor::{
-        CTFontDescriptor, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
-        kCTFontWidthTrait,
+        CTFontDescriptor, kCTFontOrientationHorizontal, kCTFontSlantTrait, kCTFontSymbolicTrait,
+        kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
-    run::{CTRun, CTRunRef},
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
 };
 use font_kit::{
@@ -1279,13 +1278,12 @@ impl AppleTextSystemState {
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
         let line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
         let glyph_runs = line.glyph_runs();
-        // Aspen fork: each glyph's metrics beside it (`GlyphMetrics`), which GPUI lays lines out
-        // from.
-        let mut runs = Vec::<(FontId, Vec<ShapedGlyph>, Vec<GlyphMetrics>)>::with_capacity(
-            glyph_runs.len() as usize,
-        );
+        let mut runs = Vec::<(FontId, Vec<ShapedGlyph>)>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
-        let mut line_pen: CGFloat = 0.;
+        // Aspen fork: each glyph's position across the line and whether its font gives it an
+        // advance, in the order of the line's glyphs, from which `pens` gives each glyph's
+        // metrics (`GlyphMetrics`), which GPUI lays lines out from, once every run is read.
+        let mut placed = Vec::<(CGFloat, bool)>::new();
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -1320,29 +1318,31 @@ impl AppleTextSystemState {
             };
             let is_emoji = self.is_emoji(font_id);
 
-            let (glyphs, metrics) = match runs.last_mut() {
-                Some((run_font_id, glyphs, metrics)) if *run_font_id == font_id => {
-                    (glyphs, metrics)
-                }
+            let glyphs = match runs.last_mut() {
+                Some((run_font_id, glyphs)) if *run_font_id == font_id => glyphs,
                 _ => {
                     let capacity = run.glyph_count().try_into().unwrap_or(0);
-                    runs.push((
-                        font_id,
-                        Vec::with_capacity(capacity),
-                        Vec::with_capacity(capacity),
-                    ));
-                    let (_, glyphs, metrics) = runs.last_mut().unwrap();
-                    (glyphs, metrics)
+                    runs.push((font_id, Vec::with_capacity(capacity)));
+                    &mut runs.last_mut().unwrap().1
                 }
             };
             let positions = run.positions();
-            let pens = pens(&run, &positions, &mut line_pen);
-            for (((&glyph_id, position), &glyph_utf16_ix), metric) in run
-                .glyphs()
+            let run_glyphs = run.glyphs();
+            let mut nominal = vec![CGSize::new(0., 0.); run_glyphs.len()];
+            // SAFETY: `nominal` has room for an advance for each of the run's glyphs.
+            unsafe {
+                font.get_advances_for_glyphs(
+                    kCTFontOrientationHorizontal,
+                    run_glyphs.as_ptr(),
+                    nominal.as_mut_ptr(),
+                    run_glyphs.len() as CFIndex,
+                )
+            };
+            for (((&glyph_id, position), &glyph_utf16_ix), nominal) in run_glyphs
                 .iter()
                 .zip(positions.iter())
                 .zip(indices.iter())
-                .zip(pens)
+                .zip(&nominal)
             {
                 let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
                 if ix_converter.utf16_ix > glyph_utf16_ix {
@@ -1358,17 +1358,21 @@ impl AppleTextSystemState {
                     index: ix_converter.utf8_ix,
                     is_emoji,
                 });
-                metrics.push(metric);
+                placed.push((position.x, nominal.width != 0.));
             }
         }
+        let typographic_bounds = line.get_typographic_bounds();
+        let mut pens = pens(&placed, typographic_bounds.width).into_iter();
         let runs = runs
             .into_iter()
-            .map(|(font_id, glyphs, metrics)| ShapedRun {
-                font_id,
-                glyphs: ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+            .map(|(font_id, glyphs)| {
+                let metrics = pens.by_ref().take(glyphs.len()).collect();
+                ShapedRun {
+                    font_id,
+                    glyphs: ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+                }
             })
             .collect();
-        let typographic_bounds = line.get_typographic_bounds();
         LineLayout {
             runs,
             font_size,
@@ -1380,42 +1384,40 @@ impl AppleTextSystemState {
     }
 }
 
-/// Aspen fork: where Core Text put each glyph's pen in `run` and how far the glyph moved it
-/// (`GlyphMetrics`), in the order of the run's glyphs, which is the order they are drawn in, left
-/// to right, in either direction, as the line's runs are. `line_pen` is where the run starts, the
-/// end of the run before it, and is left where it ends.
+/// Aspen fork: each glyph's pen and how far it moves it (`GlyphMetrics`), as HarfBuzz would
+/// give them, from `placed`: each of the line's glyphs' positions, in the order they are drawn in,
+/// left to right, in either direction, and whether its font gives it an advance. `width` is the
+/// line's.
 ///
-/// Core Text measures a glyph's advance from where the glyph is drawn, its pen and its offset
-/// together, so the pen after a glyph is its position plus its advance: a mark drawn right of its
-/// pen takes that much back, and one that ends a cluster drawn over the cluster before it (Geeza
-/// Pro's Arabic) takes back the overlap. GPUI places a cluster at its leftmost glyph's pen, so a
-/// glyph's pen is the furthest the pen has come: the overlapping glyph is set at the end of the
-/// cluster before it and drawn back over it by its offset, and the advances still come to the
-/// run's width.
-fn pens(run: &CTRun, positions: &[CGPoint], line_pen: &mut CGFloat) -> Vec<GlyphMetrics> {
-    unsafe extern "C" {
-        fn CTRunGetAdvances(run: CTRunRef, range: CFRange, buffer: *mut CGSize);
+/// Core Text gives only where each glyph is drawn, its pen and offset together; its advances are
+/// the distances between those places, so a mark drawn right of its base, which a right-to-left
+/// run puts before its base, advances backwards. So a glyph its font gives no advance (a mark, a
+/// joiner) is set at the pen and moves it nowhere, and every other glyph is set at the pen and
+/// moves it to where the next such glyph is drawn, or to the line's end. A glyph drawn back over
+/// the cluster before it (Geeza Pro's Arabic) never moves the pen back, so the clusters lie end
+/// to end and their advances come to the line's width.
+fn pens(placed: &[(CGFloat, bool)], width: CGFloat) -> Vec<GlyphMetrics> {
+    // Where the next glyph with an advance after each glyph is drawn, or the line's end.
+    let mut next = vec![width; placed.len()];
+    for ix in (1..placed.len()).rev() {
+        let (x, spacing) = placed[ix];
+        next[ix - 1] = if spacing { x } else { next[ix] };
     }
-    let count = positions.len();
-    let mut advances = vec![CGSize::new(0., 0.); count];
-    // SAFETY: `advances` has room for every glyph of the run, which a range of length 0 asks for.
-    unsafe {
-        CTRunGetAdvances(
-            run.as_concrete_TypeRef(),
-            CFRange::init(0, 0),
-            advances.as_mut_ptr(),
-        )
-    };
-    let mut metrics = Vec::with_capacity(count);
-    for (position, advance) in positions.iter().zip(&advances) {
-        let pen = *line_pen;
-        *line_pen = pen.max(position.x + advance.width);
-        metrics.push(GlyphMetrics {
-            pen_x: px(pen as f32),
-            advance: px((*line_pen - pen) as f32),
-        });
-    }
-    metrics
+    let mut pen: CGFloat = 0.;
+    placed
+        .iter()
+        .zip(next)
+        .map(|(&(_, spacing), next)| {
+            let start = pen;
+            if spacing {
+                pen = pen.max(next);
+            }
+            GlyphMetrics {
+                pen_x: px(start as f32),
+                advance: px((pen - start) as f32),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]

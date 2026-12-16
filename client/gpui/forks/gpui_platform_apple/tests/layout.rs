@@ -26,14 +26,16 @@ fn lay_out(system: &AppleTextSystem, text: &str, runs: &[(FontId, usize)]) -> Li
 }
 
 /// Each line's text, in Inclusive Sans and whatever Core Text falls back to for the rest:
-/// kerned Latin, Hebrew with points, Arabic with marks and ligatures (in Geeza Pro, which draws a
-/// cluster over the one before it), both directions in one, and combining marks.
-const LINES: [&str; 5] = [
+/// kerned Latin, Hebrew with points (a right-to-left run puts each mark before its base, drawn
+/// right of the base's pen), Arabic with marks and ligatures (in Geeza Pro, which draws a cluster
+/// over the one before it), both directions in one, and combining marks.
+const LINES: [&str; 6] = [
     "AVATAR Wafer office",
     "שָׁלוֹם עוֹלָם",
     "بِسْمِ ٱللَّٰهِ لا",
     "Aspen أسبن 2026 shalom שלום",
     "e\u{301} n\u{303}o",
+    "אֵרֶץ יִשְׂרָאֵל",
 ];
 
 /// Each glyph's pen, its advance, and its position, in the order the line gives them.
@@ -81,7 +83,7 @@ fn pens_are_laid_end_to_end_across_the_line() {
 #[test]
 fn a_base_is_set_at_its_pen() {
     let (system, id) = text_system();
-    for text in [LINES[0], LINES[1], LINES[4]] {
+    for text in [LINES[0], LINES[1], LINES[4], LINES[5]] {
         let line = lay_out(&system, text, &[(id, text.len())]);
         for (ix, (pen, advance, x)) in glyphs(&line).into_iter().enumerate() {
             assert!(
