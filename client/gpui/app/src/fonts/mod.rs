@@ -2,11 +2,12 @@
 //! TypeScript client sets `--font-sans` and `--font-mono`. The faces are google/fonts' whole
 //! variable files (`client/gpui/fonts/`, fetched by `faces.py`), one per family and slant.
 //!
-//! What they do not draw falls back, on the desktop, to the faces the TypeScript client ships,
-//! read as it reads them (`bundled`), and elsewhere to the system's Noto faces; code to the
-//! system's monospace faces first ([`system_monospace`]). On Linux and FreeBSD the reader may
-//! choose a family of their own for either (`library`, `section`), drawn ahead of Aspen's face,
-//! which with the rest of the stack still draws what the chosen family lacks ([`font_for`]).
+//! What they do not draw falls back, where the platform's text system reads lazy faces (Linux and
+//! macOS), to the faces the TypeScript client ships, read as it reads them (`bundled`), and
+//! elsewhere to the system's Noto faces; code to the system's monospace faces first
+//! ([`system_monospace`]). On Linux and FreeBSD the reader may choose a family of their own for
+//! either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the stack
+//! still draws what the chosen family lacks ([`font_for`]).
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub mod bundled;

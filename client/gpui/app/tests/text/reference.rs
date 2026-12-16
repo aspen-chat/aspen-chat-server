@@ -3,7 +3,7 @@
 //! `client/gpui/.cargo/config.toml`) for shaping, and ICU4X's data and segmenters for direction,
 //! scripts, line breaks, and graphemes.
 
-use gpui_renderer_wgpu::FaceSource;
+use crate::platform::FaceSource;
 use harfbuzz_rs_now as hb;
 use icu_properties::props::{BidiClass, DefaultIgnorableCodePoint, Script, WhiteSpace};
 use icu_properties::{CodePointMapData, CodePointSetData, PropertyNamesShort};

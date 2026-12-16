@@ -7,10 +7,10 @@ publish.workspace = true
 description = "The GPUI client for Linux, macOS, Windows, and iOS."
 
 [features]
-# Compiles the iOS build's Metal shaders when the app starts rather than when it is built, so a
-# machine without Xcode's Metal Toolchain can build it for the simulator. Shipping builds leave it
-# off and precompile them.
-runtime-shaders = ["gpui_platform_ios/runtime_shaders"]
+# Compiles the macOS and iOS builds' Metal shaders when the app starts rather than when it is built,
+# so a machine without Xcode's Metal Toolchain can build them. Shipping builds leave it off and
+# precompile them.
+runtime-shaders = ["gpui_platform_apple/runtime_shaders", "gpui_platform_ios/runtime_shaders"]
 # What the `memory` example drives the app with (`aspen_gpui::automation`), and plain HTTP to a
 # deployment on this machine in a release build, which it is measured against. Shipping builds
 # leave both off.
@@ -52,6 +52,10 @@ windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win3
 # gpui-kit opens the platform on desktop; on a phone the application supplies it.
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "0.3.0"
+
+# Named for its run-time shaders alone (`runtime-shaders`).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+gpui_platform_apple = "0.3.0"
 
 [build-dependencies]
 aspen_attributions = { path = "../attributions" }

@@ -19,7 +19,15 @@
 //! too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
-//! `gi.repository.Atspi`.
+//! `gi.repository.Atspi`. AT-SPI is Linux's, so elsewhere it only says so.
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "what does not read AT-SPI serves the Linux build alone"
+    )
+)]
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -28,6 +36,7 @@
 )]
 mod support;
 
+#[cfg(target_os = "linux")]
 #[path = "support/atspi.rs"]
 mod atspi;
 
@@ -82,6 +91,7 @@ fn unexplained(violations: Vec<String>) -> Vec<String> {
 
 /// Checks what was announced since last asked is `expected`, each politely, keeping a violation
 /// under `step` otherwise.
+#[cfg(target_os = "linux")]
 fn expect_heard(auditor: &mut atspi::Auditor, step: &str, expected: &[String]) {
     let heard = auditor.heard(1.);
     let said: Vec<(&str, &str)> = heard
@@ -105,8 +115,8 @@ fn expect_heard(auditor: &mut atspi::Auditor, step: &str, expected: &[String]) {
     }
 }
 
-/// The dashboard's tabs this client draws, each opened from its rail of tabs and audited.
 /// Right-clicks the middle of `element`, as a person opening its menu does.
+#[cfg(target_os = "linux")]
 fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: ElementSnapshot) {
     cx.update_window(window, |_, window, cx| {
         let at = element.bounds().center();
@@ -117,6 +127,8 @@ fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: El
     .unwrap();
 }
 
+/// The dashboard's tabs this client draws, each opened from its rail of tabs and audited.
+#[cfg(target_os = "linux")]
 fn dashboard(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -200,6 +212,13 @@ fn dashboard(
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("the a11y example reads the app's tree through AT-SPI, which is Linux's");
+    std::process::exit(2);
+}
+
+#[cfg(target_os = "linux")]
 fn main() {
     atspi::own_session();
     let mut args = std::env::args().skip(1);

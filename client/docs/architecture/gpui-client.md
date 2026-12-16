@@ -101,7 +101,7 @@ the other's files or both run the same vectors.
   the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
   black outlines among them, and a Han character in the regional face of the machine's language.
 
-  On Linux the stack is the TypeScript client's faces themselves, read from the same files
+  On Linux and macOS the stack is the TypeScript client's faces themselves, read from the same files
   (`fonts::bundled`): Noto Sans, Noto Color Emoji (Google's COLRv1 build, from
   `packages/app/fonts/noto-color-emoji`, drawn `emojiScale` times the text's size as the TypeScript
   client's `size-adjust` draws it), a Noto face for each script, and the five regional CJK faces,
@@ -111,9 +111,13 @@ the other's files or both run the same vectors.
   them, and each slice is given to the text system as a lazy face (the `gpui` fork's `LazyFont`)
   under an `Aspen …` family of its own, for the characters of its `unicode-range`, decompressed from
   WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
-  browser fetches it (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`). A slice draws only
-  what its range holds, a family's last slice is tried first, and cosmic-text's own fallback never
-  draws from one, so each script is drawn in the face the TypeScript client draws it in. The emoji
+  browser fetches it (see `gpui_renderer_wgpu` and `gpui_platform_apple` in
+  `client/gpui/forks/README.md`). A slice draws only what its range holds, a family's last slice is
+  tried first, and neither cosmic-text's own fallback nor Core Text's cascade list ever draws from
+  one, so each script is drawn in the face the TypeScript client draws it in. A grapheme no face of
+  the stack draws is left to the platform's own fallback: on macOS, Apple's faces. Core Text paints
+  the COLRv1 build itself (the `gpui_platform_apple` fork's `tests/colr.rs`, on macOS 27), so macOS
+  reads the same file as Linux, where the TypeScript client gives WebKit the `sbix` build. The emoji
   picker's cells and a reaction's emoji take `Aspen Noto Color Emoji Unscaled`, the same face at the
   text's size (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
 
@@ -123,10 +127,10 @@ the other's files or both run the same vectors.
   which is where a Linux package puts them; and in the checkout the executable was built from, after
   `pnpm install`. Where none holds them all, `fonts::install` fails naming every place it looked,
   and the app does not start: the client never draws in the system's Noto faces in their place. A
-  file that cannot be read later is logged with its family and not asked again. macOS and Windows
-  draw with CoreText and DirectWrite, which read no lazy faces, so there the stack is the system's
-  Noto Sans and Noto Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on
-  Android; the web build keeps the browser's Canvas fallback.
+  file that cannot be read later is logged with its family and not asked again. Windows draws with
+  DirectWrite, which reads no lazy faces, so there the stack is the system's Noto Sans and Noto
+  Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build
+  keeps the browser's Canvas fallback.
 
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
@@ -289,6 +293,17 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a system
   face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws as boxes
   outside Duployan.
+
+  On macOS the checks run over Core Text (`tests/text/platform.rs` picks `AppleTextSystem`), which
+  numbers each glyph by its own character where HarfBuzz gives a base and its marks, or a syllable,
+  one cluster; the checks number each glyph by the HarfBuzz cluster holding it, and a selection
+  takes HarfBuzz's clusters whole, which changes nothing over cosmic-text. What Core Text shapes
+  otherwise is in `known.rs` for macOS alone: Apple's faces, for what no face Aspen ships has, place
+  marks by their own rules; a variation selector is given no glyph; a cursive attachment's offset is
+  folded into where its glyph is drawn, so a selection starts there, up to a pixel from HarfBuzz's
+  pen; no dotted circle goes under a mark after a space; a few glyphs sit up to a pixel apart; and
+  where a joiner after a space goes to another face, the Arabic letter after it loses its joining,
+  as Core Text shapes each face's run with no context.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
@@ -1951,7 +1966,7 @@ not fork is listed in its `KNOWN`, with the reason, and the run fails when one i
 
 ## Forks
 
-Eleven crates are built from copies under `client/gpui/forks/`. Ten are put in place of the
+Twelve crates are built from copies under `client/gpui/forks/`. Eleven are put in place of the
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
@@ -1962,18 +1977,21 @@ and a window hidden and shown again in place (`Window::set_shown`); `gpui_platfo
 Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
 `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
 colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
-baseline by the font asked for; `cosmic-text`, which shapes a line whole and each grapheme in the
-face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
-input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
-the menu, and which tells a context menu a control's own right click and a selection beneath it;
-`markdown` (markdown-rs), which reads `*` and `_` written against each other as micromark does;
+baseline by the font asked for; `gpui_platform_apple`, whose Core Text text system draws a variable
+font at the weight asked for, draws from the TypeScript client's faces as `gpui_renderer_wgpu`'s
+does, shapes runs of one font as one, raises what Core Text raises, and gives GPUI each glyph's pen
+and advance; `cosmic-text`, which shapes a line whole and each grapheme in the face that draws it;
+`harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and
+moves its selection by cluster, whose popovers can be named and leave a menu to be the menu, and
+which tells a context menu a control's own right click and a selection beneath it; `markdown`
+(markdown-rs), which reads `*` and `_` written against each other as micromark does;
 `accesskit_android`, which sends Android no accessibility event while accessibility is off;
 `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
 disabled, which way a sorted heading sorts, which nodes are in a live region, and which are busy;
 and `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
 tooltips are their names, whose overlays start below the title bar the app draws, whose context
 menus open where and as a browser's do, whose dialogs can show beside what opened them, and whose
-toasts show in a region the app draws. The eleventh, `gpui_platform_android`, is GPUI's Android
+toasts show in a region the app draws. The twelfth, `gpui_platform_android`, is GPUI's Android
 platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
 each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
 `forks/README.md` says what each changes, how to run its tests, and when it can be dropped.

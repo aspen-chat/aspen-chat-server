@@ -1,7 +1,7 @@
 //! The GPUI client's text, checked by machine against references that share none of its code,
 //! over every case of `spec/text/corpus.json`, in the faces the app draws with: its own two and
-//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as Linux's text system
-//! (cosmic-text) finds them. Each check gathers every failure before it fails, and names the
+//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as the platform's text
+//! system (`platform`: Core Text on macOS, cosmic-text elsewhere) finds them. Each check gathers every failure before it fails, and names the
 //! case, what differs, and both answers.
 //!
 //! What a check finds that is not fixed yet is in `known.rs`, with its reason, so it fails when a
@@ -10,8 +10,10 @@
 mod carets;
 mod corpus;
 mod known;
+mod platform;
 mod reference;
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use aspen_client_core::font_library;
 use aspen_gpui::fonts::{self, FontRole};
 use corpus::{Case, Feature};
@@ -19,9 +21,9 @@ use gpui_kit::{
     Font, FontId, LineLayout, PlatformTextSystem, ShapedLine, TextRun, TextSystem,
     WindowTextSystem, WrappedLine, black, px,
 };
-use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
 use icu_properties::CodePointSetData;
 use known::Check;
+use platform::{FaceSource, Platform};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -39,10 +41,11 @@ const POSITION_TOLERANCE: f32 = 0.02;
 /// a thread panel's, and a wide one.
 const WRAP_WIDTHS: [f32; 3] = [96., 160., 240.];
 
-/// The app's text as Linux draws it: GPUI's text system over cosmic-text with the system's fonts,
-/// Aspen's faces added, and text in the font of `role` with the fallback chain behind it.
+/// The app's text as this platform draws it: GPUI's text system over the platform's with the
+/// system's fonts, Aspen's faces added, and text in the font of `role` with the fallback chain
+/// behind it.
 struct Stack {
-    platform: Arc<CosmicTextSystem>,
+    platform: Arc<Platform>,
     text: WindowTextSystem,
     faces: RefCell<BTreeMap<usize, FaceSource>>,
     role: FontRole,
@@ -53,6 +56,7 @@ struct Stack {
 /// The face the reader chooses for text in the checks of a chosen font: Intel One Mono (OFL), a
 /// face that draws Latin, and only some of it, in a design of its own, so Inclusive Sans and the
 /// bundled faces draw the rest.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 const CHOSEN_FACES: [&[u8]; 2] = [
     include_bytes!("../../../fonts/intelonemono/IntelOneMono[wght].ttf"),
     include_bytes!("../../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
@@ -61,9 +65,7 @@ const CHOSEN_FACES: [&[u8]; 2] = [
 impl Stack {
     /// Text in Aspen's text face, none chosen.
     fn new() -> Self {
-        // The family GPUI's Linux platform falls back to when one is missing; the app never asks
-        // for one that is.
-        let platform = Arc::new(CosmicTextSystem::new("IBM Plex Sans"));
+        let platform = platform::new();
         let text_system = Arc::new(TextSystem::new(platform.clone()));
         text_system.add_fonts(fonts::faces()).unwrap();
         fonts::add_bundled(|faces| text_system.add_lazy_fonts(faces))
@@ -79,8 +81,11 @@ impl Stack {
 
     /// Text in a family the reader chose ([`CHOSEN_FACES`]), registered as the font library
     /// registers it: under an alias of its own, never drawn by the text system's own fallback.
+    /// Only Linux's and FreeBSD's text system registers a family under an alias, as only there
+    /// does the reader keep a library.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn chosen() -> Self {
-        let platform = Arc::new(CosmicTextSystem::new("IBM Plex Sans"));
+        let platform = platform::new();
         let text_system = Arc::new(TextSystem::new(platform.clone()));
         text_system.add_fonts(fonts::faces()).unwrap();
         fonts::add_bundled(|faces| text_system.add_lazy_fonts(faces))
@@ -437,7 +442,12 @@ fn compare(
             .map(|g| (g.cluster, g.id, g.x, g.y))
             .collect(),
     );
-    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)).collect());
+    let actual = sorted(
+        actual
+            .iter()
+            .map(|g| (holding_cluster(&starts, g.index), g.id, g.x, g.y))
+            .collect(),
+    );
     let ids =
         |glyphs: &[Placed]| -> Vec<(usize, u32)> { glyphs.iter().map(|g| (g.0, g.1)).collect() };
     if ids(&expected) != ids(&actual) {
@@ -454,6 +464,15 @@ fn compare(
         }
     }
     None
+}
+
+/// The start of the cluster of HarfBuzz's, among `starts`, that holds the text at `index`. Core
+/// Text numbers each glyph by its own character, where HarfBuzz (and cosmic-text, which GPUI shapes
+/// with elsewhere) gives a base and its marks, or a syllable, one cluster; the checks hold where a
+/// glyph belongs in the text, which is that cluster either way. A cluster wider than HarfBuzz's (a
+/// ligature over two of its clusters) is still numbered by where it starts, and still differs.
+fn holding_cluster(starts: &BTreeSet<usize>, index: usize) -> usize {
+    starts.range(..=index).next_back().copied().unwrap_or(index)
 }
 
 /// How far a cluster may sit from where the order of its neighbours puts it, in pixels: well under
@@ -766,6 +785,7 @@ fn marks_sit_on_their_bases() {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
+        let starts = harfbuzz_starts(text, &line, &stack);
         for (range, font, rtl) in items(text, &line, &bidi) {
             let face = stack.face(font);
             for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
@@ -792,10 +812,11 @@ fn marks_sit_on_their_bases() {
             let beside = BESIDE_THEIR_BASE
                 .iter()
                 .any(|&mark| face.glyph_index(mark) == Some(id));
-            let (bases, marks, has_base) = clusters.entry(glyph.index).or_default();
+            let cluster = holding_cluster(&starts, glyph.index);
+            let (bases, marks, has_base) = clusters.entry(cluster).or_default();
             if face.tables().gdef.and_then(|gdef| gdef.glyph_class(id))
                 == Some(ttf_parser::gdef::GlyphClass::Mark)
-                && nonspacing.contains(&(glyph.index, glyph.id))
+                && nonspacing.contains(&(cluster, glyph.id))
             {
                 if let Some((left, right)) = ink.filter(|_| !beside) {
                     marks.push((glyph.id, left, right, source.family.clone()));
@@ -1244,6 +1265,7 @@ fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
 /// face draws what it lacks, as the TypeScript client's `--font-text-chosen` before its stack
 /// never does.
 #[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest() {
     let stack = Stack::chosen();
     let drawn = check_faces(&stack, Check::ChosenFaces);
@@ -1468,14 +1490,29 @@ const SELECTION_TOLERANCE: f32 = 0.5;
 const RASTER_ROUNDING: f32 = 2.;
 
 /// The starts of the clusters a selection takes whole: HarfBuzz's clusters joined where one
-/// starts within a grapheme, since a selection's ends are grapheme boundaries.
-fn selection_clusters(text: &str, line: &Line) -> Vec<usize> {
+/// starts within a grapheme, since a selection's ends are grapheme boundaries. GPUI's clusters
+/// over Core Text are finer than HarfBuzz's ([`holding_cluster`]), so only a start of both is one.
+fn selection_clusters(text: &str, line: &Line, stack: &Stack) -> Vec<usize> {
     let graphemes: BTreeSet<usize> = reference::grapheme_starts(text).into_iter().collect();
+    let harfbuzz = harfbuzz_starts(text, line, stack);
     line.cluster_starts
         .iter()
         .copied()
-        .filter(|start| graphemes.contains(start))
+        .filter(|start| graphemes.contains(start) && harfbuzz.contains(start))
         .collect()
+}
+
+/// Where each of HarfBuzz's clusters starts, shaping each of the line's items as GPUI drew it.
+fn harfbuzz_starts(text: &str, line: &Line, stack: &Stack) -> BTreeSet<usize> {
+    let bidi = reference::Bidi::new(text);
+    let mut starts = BTreeSet::new();
+    for (range, font, rtl) in items(text, line, &bidi) {
+        let face = stack.face(font);
+        for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
+            starts.insert(glyph.cluster);
+        }
+    }
+    starts
 }
 
 /// The ranges each case is selected over: each of `clusters` alone, each word, and the whole
@@ -1521,6 +1558,7 @@ fn selections_cover_what_they_select() {
 /// [`selections_cover_what_they_select`] in a family the reader chose, whose faces sit beside the
 /// bundled faces drawing what it lacks.
 #[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn selections_cover_what_they_select_in_a_chosen_family() {
     selections_cover(&Stack::chosen(), Check::ChosenSelection);
 }
@@ -1532,7 +1570,7 @@ fn selections_cover(stack: &Stack, check: Check) {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let advances = advances(text, &line, &bidi, stack);
-        let clusters = selection_clusters(text, &line);
+        let clusters = selection_clusters(text, &line, stack);
         let cluster_of = |index: usize| clusters[clusters.partition_point(|&s| s <= index) - 1];
         let widths: Vec<f32> = if case.features.contains(&Feature::Wrap) {
             WRAP_WIDTHS.into_iter().chain([f32::MAX]).collect()
@@ -1682,6 +1720,7 @@ fn selection_never_changes_shaping() {
 
 /// [`selection_never_changes_shaping`] in a family the reader chose.
 #[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn selection_never_changes_shaping_in_a_chosen_family() {
     selection_keeps_shaping(&Stack::chosen(), Check::ChosenSelectionShaping);
 }
@@ -1707,7 +1746,7 @@ fn selection_keeps_shaping(stack: &Stack, check: Check) {
         let text = case.text.as_str();
         let plain = glyphs(&stack.shaped(text));
         let line = stack.line(text);
-        let clusters = selection_clusters(text, &line);
+        let clusters = selection_clusters(text, &line, stack);
         for selection in selections(text, &clusters) {
             let mut runs = Vec::new();
             for (range, selected) in [

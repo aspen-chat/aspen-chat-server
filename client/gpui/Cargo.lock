@@ -629,6 +629,7 @@ dependencies = [
  "fastrand",
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "gpui_platform_ios",
  "image",
  "interprocess",
@@ -831,6 +832,7 @@ dependencies = [
  "fastrand",
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "gpui_renderer_wgpu",
  "harfbuzz_rs_now",
  "hound",
@@ -4007,8 +4009,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
 dependencies = [
  "anyhow",
  "async-task",
@@ -4018,6 +4018,7 @@ dependencies = [
  "core-foundation-sys",
  "core-graphics",
  "core-text",
+ "cosmic-text",
  "dispatch2",
  "etagere 0.2.15",
  "futures",
@@ -4041,6 +4042,8 @@ dependencies = [
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
+ "ttf-parser",
+ "unicode-segmentation",
  "zed-font-kit 0.3.0",
 ]
 
