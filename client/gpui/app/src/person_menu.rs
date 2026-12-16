@@ -117,7 +117,7 @@ fn facts(store: &RecordStore, user: UserId, place: Place) -> Option<CardFacts> {
         mine: store.my_user_id() == Some(user),
         system: held.system,
         bot: held.bot,
-        blocked: store.blocked(user),
+        blocked: store.silenced(user),
         messages_anyone: store
             .deployment_permissions()
             .any(|permission| permission == DeploymentPermission::MessageAnyUser),
@@ -277,7 +277,9 @@ fn actions(
         );
     }
     if other {
-        let blocked = facts.blocked;
+        // What blocking does here; someone blocked only on another deployment may be blocked
+        // here too.
+        let blocked = sync.store().blocked(user);
         let (block_sync, block_name) = (sync.clone(), name.clone());
         popup = popup.item(
             PopupMenuItem::new(if blocked {

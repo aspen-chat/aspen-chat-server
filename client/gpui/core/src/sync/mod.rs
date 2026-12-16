@@ -556,6 +556,17 @@ impl Sync {
         self.0.store.borrow()
     }
 
+    /// Who the viewer blocked on every deployment they use (`identity::share_blocks`), with
+    /// `domain`, this deployment's name among them, and `home`, the viewer's home's.
+    pub fn set_blocked_identities(
+        &self,
+        domain: &str,
+        home: Option<&str>,
+        identities: std::collections::HashSet<String>,
+    ) {
+        self.write(|store| store.set_blocked_identities(domain, home, identities));
+    }
+
     pub fn status(&self) -> Status {
         self.0.state.borrow().status
     }

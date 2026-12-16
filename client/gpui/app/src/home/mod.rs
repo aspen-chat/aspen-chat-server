@@ -50,7 +50,7 @@ use aspen_client_core::sync::{ForeignNotice, PresenceWatch, Status, Sync, SyncLi
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -393,10 +393,11 @@ impl Home {
         let mut topics = Vec::new();
         let mut arrivals = Vec::new();
         let mut deployments = false;
+        let mut status = false;
         for note in notes {
             match note {
                 Note::Changed(changed) => topics.extend(changed),
-                Note::Status => {}
+                Note::Status => status = true,
                 Note::Arrived(message) => arrivals.push(message),
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
                     self.deployments.follow(&domain, used);
@@ -410,6 +411,10 @@ impl Home {
         }
         if deployments {
             self.follow_deployments(window, cx);
+        }
+        // The home's name among deployments is read with its bootstrap.
+        if deployments || status || self.blocks_changed(&topics) {
+            self.share_blocks();
         }
         if let Some(personal) = &self.personal {
             personal.update(cx, |personal, cx| {
@@ -448,6 +453,24 @@ impl Home {
         }
         self.follow_rings(window, cx);
         cx.notify();
+    }
+
+    /// Whether `topics` touch who is blocked on some deployment, or the record of someone
+    /// blocked, which names who they are.
+    fn blocks_changed(&self, topics: &[Topic]) -> bool {
+        let users: Vec<UserId> = topics
+            .iter()
+            .filter_map(|topic| match topic {
+                Topic::User(user) => Some(*user),
+                _ => None,
+            })
+            .collect();
+        topics.contains(&Topic::Blocks)
+            || (!users.is_empty()
+                && self.every_sync().iter().any(|sync| {
+                    let store = sync.store();
+                    users.iter().any(|user| store.blocked(*user))
+                }))
     }
 
     /// Decides again what DM calls' rings show (`calls::rings`), as the store or the call

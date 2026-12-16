@@ -163,6 +163,7 @@ the other's files or both run the same vectors.
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
   | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
+  | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                              | `packages/protocol/test/blockedIdentityVectors.test.ts`                                               |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
@@ -1120,6 +1121,16 @@ where this one does it.
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
   signed in to, and signing out signs out of each before the home.
+- **Blocks across deployments**: as a block, a blocked person's record, the deployments signed in
+  to, or the home's name among them changes, `Home` gathers every deployment's blocks by who each
+  person is (`identity::blocked_identities`, held to the TypeScript client's by
+  `spec/blocked_identity_vectors.json`) and hands them to every deployment's store
+  (`identity::share_blocks`, `Sync::set_blocked_identities`), whose `silenced` then holds someone
+  blocked anywhere: their voice and screens in calls, typing, unread counts, their quoted messages,
+  and the Blocked mark and the ways to reach them on their card and in their menu. The card's and
+  the menu's Block acts on the deployment shown, so someone blocked only on another deployment is
+  marked Blocked and offered Block, which blocks them here too; the TypeScript client offers Unblock
+  there, which lifts nothing.
 - **Several accounts** (`Root`, `root::accounts`): Settings' Accounts section turns them on, lists
   them with Switch and Sign out (pressed twice), adds one, and asks before turning them off, which
   signs out every account but the one in front. `Root` keeps the install's accounts
@@ -1144,7 +1155,10 @@ where this one does it.
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
 other deployment, switching back, signing it out, and turning several accounts off. `--example a11y`
-audits Settings' accounts, the add dialog, and the switcher's menu.
+audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
+against the same pair, what an open app shows on one deployment of a change made on the other: a
+block made at home marking the person on their own deployment's card, and one made there marking
+them on the home's.
 
 ## The shell around the app
 

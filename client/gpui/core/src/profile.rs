@@ -123,7 +123,8 @@ pub struct CardFacts {
     /// messaged, called, blocked, or reported.
     pub system: bool,
     pub bot: bool,
-    /// Whether the caller blocked them.
+    /// Whether the caller blocked them, here or on another deployment they use
+    /// (`RecordStore::silenced`).
     pub blocked: bool,
     /// Whether the caller holds Message any user across the deployment, which reaches anyone.
     pub messages_anyone: bool,

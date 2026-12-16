@@ -526,7 +526,7 @@ pub fn row(
     let icon = author
         .and_then(|author| store.user(author))
         .and_then(|user| user.icon);
-    let blocked = author.is_some_and(|author| store.blocked(author));
+    let blocked = author.is_some_and(|author| store.silenced(author));
     let picture = match listed.message {
         Some(_) => avatar(&name, icon, AvatarSize::Sm, sync, cx),
         None => Skeleton::new()

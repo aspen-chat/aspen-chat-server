@@ -114,6 +114,23 @@ impl Home {
         }
     }
 
+    /// Tells every deployment's store who the account blocked on all of them
+    /// (`identity::share_blocks`), as a block, a blocked person's record, the deployments, or the
+    /// home's name among them changes.
+    pub(super) fn share_blocks(&self) {
+        let home = self.home_sync.federation_domain();
+        let abroad = self
+            .deployments
+            .list()
+            .into_iter()
+            .filter_map(|deployment| deployment.sync.map(|sync| (deployment.domain, sync)));
+        let sources: Vec<(String, Sync)> =
+            std::iter::once((home.clone().unwrap_or_default(), self.home_sync.clone()))
+                .chain(abroad)
+                .collect();
+        aspen_client_core::identity::share_blocks(&sources, home.as_deref());
+    }
+
     /// What signing in at another server needs, while the home takes part in federation.
     pub(super) fn servers(&self, cx: &mut Context<Self>) -> Option<crate::servers::Servers> {
         self.home_sync.federation_domain()?;
