@@ -17,6 +17,7 @@ pub enum Check {
     Wrap,
     Marks,
     HanByLanguage,
+    Faces,
 }
 
 /// Why a known failure is left.
@@ -32,6 +33,14 @@ enum Reason {
     /// rule GB9c, in ICU4X's data, keeps such a conjunct one grapheme, and GPUI's caret stops
     /// only between graphemes, which `carets_stop_at_every_grapheme_boundary` holds.
     ChromiumSplitsConjuncts,
+    /// Punctuation two scripts share is drawn in the face the run around it is in, where the
+    /// TypeScript client's stack draws it in the first face that has it: Chromium draws the
+    /// Japanese comma and full stop (U+3001, U+3002) in Noto Sans Mongolian and the Arabic
+    /// question mark (U+061F) in Noto Sans Adlam, since Fontsource's slices of those faces hold
+    /// them and both come before the faces of the text around them. Keeping the run's face draws
+    /// a sentence's punctuation in its own script's design; the TypeScript client would agree if
+    /// `fallbackFonts.ts` left those characters out of the faces of other scripts.
+    KeepsTheRunsFace,
 }
 
 /// The cases `check` is known to fail on.
@@ -46,6 +55,8 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
             "marks-in-mixed-faces",
             Reason::FaceHasNoAnchor,
         ),
+        (Check::Faces, "arabic-joining", Reason::KeepsTheRunsFace),
+        (Check::Faces, "japanese", Reason::KeepsTheRunsFace),
         (Check::Caret, "chakma", Reason::ChromiumSplitsConjuncts),
         (Check::Caret, "khmer", Reason::ChromiumSplitsConjuncts),
         (Check::Caret, "myanmar", Reason::ChromiumSplitsConjuncts),

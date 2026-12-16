@@ -126,6 +126,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     the scale wherever the animation was written, so the client's own motion and gpui-kit's follow
     one setting. 0.3.0 runs each animation for the duration written into it; its only switch is
     `reduce_motion`, which stops them all.
+  - A text system can be given faces it reads only when text needs them (`LazyFont`,
+    `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
+    characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
+    system that does not read faces so answers false, and the platform's own faces are used as
+    before. 0.3.0 loads every face it is given at once.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -204,6 +210,21 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   up to four points above or below where Chromium draws it, and moved when such a face appeared in
   it.
 
+  It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFonts`) as a browser
+  reads `@font-face` rules with `unicode-range`: before a line is shaped, each grapheme its primary
+  face does not draw reads, family by family down its fallback chain, the members whose ranges hold
+  its characters, the last given first as CSS tries a family's rules, until one has the character
+  (`read_lazy_faces`), and the chains are resolved again with the members read (`rebuild_chains`). A
+  face that cannot be read is logged with its family and never asked again. Each member read is
+  named by a name of its own before its family's, so a chain names the very slice that draws a
+  grapheme and shaping takes no other; a member draws only the characters its ranges hold
+  (`LoadedFont::ranges`), whatever else its file has; `face_source` and the font list name it by its
+  family, and leave the members out of the fonts a reader may choose. A member drawn larger than the
+  text around it (`LazyFont::size_adjust`, the emoji face's 1.2) is shaped and rasterized at that
+  size, and leaves the line's ascent and descent as they are. Runs of one font that GPUI splits
+  where only the colour changes, as a selection does, are shaped as one, since the face a grapheme
+  falls back to depends on the grapheme before it in its run.
+
   Upstream's unit test `index_for_position_past_line_width` is ignored, with the reason: it looks
   for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
   draw.
@@ -253,14 +274,14 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
 
 ### Running its tests
 
-Aspen's tests of the changes are `tests/variable_weight.rs`, which reads the client's bundled fonts,
-and `tests/colr.rs`. The fork is a workspace of its own, so they run from its directory, against the
-versions the client builds:
+Aspen's tests of the changes are `tests/variable_weight.rs` and `tests/lazy_faces.rs`, which read
+the client's bundled fonts, and `tests/colr.rs`. The fork is a workspace of its own, so they run
+from its directory, against the versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --test variable_weight --test colr
+cargo test --test variable_weight --test colr --test lazy_faces
 rm Cargo.lock
 ```
 
@@ -316,6 +337,11 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
   and kerned, where HarfBuzz's Hebrew shaper applies no `GPOS` from a face without Hebrew in it and
   Chromium does not kern it. Its manifest has a `[workspace]` table and names the `harfrust` fork
   below by path, both marked.
+
+  `FontSystem::exclude_from_fallback` keeps a face out of cosmic-text's own fallback (the script,
+  common, and any-face fallbacks of `FontFallbackIter`), so it is drawn only where text names its
+  family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
+  excludes the lazy faces it reads, each of which draws only the characters of its ranges.
 
 - **Upstream's own fix:** none. Drop this fork if cosmic-text gains a way to shape lines unwrapped
   whole and by coverage, or if GPUI's text system moves off cosmic-text.

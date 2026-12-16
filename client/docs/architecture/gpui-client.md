@@ -94,16 +94,40 @@ the other's files or both run the same vectors.
   names) where the TypeScript client takes Fontsource's slices. `aspen_gpui`'s
   `fonts::tests::the_faces_are_the_release_the_typescript_client_bundles` reads the Fontsource
   packages `pnpm install` lays out and fails when the two are different releases. What they lack
-  falls back to Noto Sans, Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), and the five regional CJK
-  faces, the regional face of the language shown first as the TypeScript client's `--font-han` puts
-  it (`fonts::han_order`, read from `packages/app/fallbackFonts.json`), set beneath every text style
-  of the window (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws
-  beside the app's view, and named in the runs of a message's text (`fonts::face`), which carry
-  their own font. The window's is set as the root is drawn, so it follows a change of language. Left
-  to the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
-  black outlines among them, and a Han character in the regional face of the machine's language. The
-  faces are the system's: the client does not yet bundle the TypeScript client's Noto Color Emoji
-  slices.
+  falls back to the TypeScript client's own stack, set beneath every text style of the window
+  (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws beside the app's
+  view, and named in the runs of a message's text (`fonts::face`), which carry their own font; the
+  window's is set as the root is drawn, so it follows a change of language. Left to the platform's
+  own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's black outlines
+  among them, and a Han character in the regional face of the machine's language.
+
+  On Linux the stack is the TypeScript client's faces themselves, read from the same files
+  (`fonts::bundled`): Noto Sans, Noto Color Emoji (Google's COLRv1 build, from
+  `packages/app/fonts/noto-color-emoji`, drawn `emojiScale` times the text's size as the TypeScript
+  client's `size-adjust` draws it), a Noto face for each script, and the five regional CJK faces,
+  the language shown's first as `--font-han` puts it (`fonts::han_order`), all named in
+  `packages/app/fallbackFonts.json`. Each Fontsource package's stylesheet is read with cssparser
+  (`fonts::fontsource`), the slices `sharedSubsets` names left out as `fallbackFonts.ts` leaves
+  them, and each slice is given to the text system as a lazy face (the `gpui` fork's `LazyFont`)
+  under an `Aspen …` family of its own, for the characters of its `unicode-range`, decompressed from
+  WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
+  browser fetches it (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`). A slice draws only
+  what its range holds, a family's last slice is tried first, and cosmic-text's own fallback never
+  draws from one, so each script is drawn in the face the TypeScript client draws it in. The emoji
+  picker's cells and a reaction's emoji take `Aspen Noto Color Emoji Unscaled`, the same face at the
+  text's size (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
+
+  The files are looked for, in order: in the directory `ASPEN_FONTS` names; in `fonts/` beside the
+  executable, laid out as `client/packages/app/node_modules` holds the Fontsource packages
+  (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in `fonts/noto-color-emoji/`,
+  which is where a Linux package puts them; and in the checkout the executable was built from, after
+  `pnpm install`. Where none holds them all, `fonts::install` fails naming every place it looked,
+  and the app does not start: the client never draws in the system's Noto faces in their place. A
+  file that cannot be read later is logged with its family and not asked again. macOS and Windows
+  draw with CoreText and DirectWrite, which read no lazy faces, so there the stack is the system's
+  Noto Sans and Noto Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on
+  Android; the web build keeps the browser's Canvas fallback.
+
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
   (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the
@@ -197,27 +221,41 @@ message may hold, in real words, each case naming the checks it takes beyond tho
     graphemes;
   - a selection's boxes cover exactly the selected clusters' extent, several in bidirectional text,
     and selecting never changes shaping;
-  - each Han character is drawn in the regional CJK face its reader's language calls for
-    (`han_follows_the_readers_language`, below).
+  - each Han character is drawn in the regional CJK face its reader's language calls for, or the
+    next in that reader's order whose slice has it, as Traditional Chinese's faces lack characters
+    written only in Simplified Chinese (`han_follows_the_readers_language`, below);
+  - each grapheme is drawn in the face the TypeScript client's stack draws it in: the first of its
+    faces one of whose slices holds all of it in its `unicode-range` and character map, read from
+    the files with `ttf-parser`, the emoji face for a grapheme asking for an emoji and no colour
+    face for one asking for text
+    (`each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses`).
 
   Each check gathers every failure before failing. What a check finds that is left is in `known.rs`
   with its reason, and the check fails when a listed case starts to pass. Left there: marks a face
-  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew), and Khmer, Myanmar, Chakma,
-  and Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole.
+  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew); Khmer, Myanmar, Chakma, and
+  Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole; and punctuation two
+  scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
+  stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
+  Arabic `؟` in Noto Sans Adlam).
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
   plain and with a third of it selected (Chromium's `::selection` in GPUI's selection colour), in
-  exactly the faces GPUI drew it in and with the TypeScript client's `.message-body` wrapping. Each
-  pair is scored by how much of its blurred ink the two do not share, at the best whole-line shift
-  within a point (Blink rounds a face's ascent and descent to whole pixels); the threshold, 0.15,
-  and how it was set are in the example. It catches what a reader sees at a glance: a wrong face,
-  glyph, presentation, baseline, line break, or selection. Where glyphs sit to the hundredth of a
-  pixel is the HarfBuzz check's. The one difference left, listed with its reason, is Chromium's: it
-  breaks no line after a slash before a letter, where UAX #14 allows one. It runs on a machine with
-  a GPU, not in CI (see `docs/development/ci.md`);
-  `node client/gpui/scripts/text_pixels.mjs <directory>` writes both pictures of every case there,
-  and a difference picture of each pair over the threshold.
+  exactly the faces GPUI drew it in and with the TypeScript client's `.message-body` wrapping, and a
+  third time plain in Chromium given the TypeScript client's own stylesheets (`faces.css`'s imports
+  and the two `fallbackFonts.ts` writes, which the script has it write first) and `styles.css`'s
+  `--font-sans`, so Chromium chooses each face from the Fontsource slices itself and GPUI's choice
+  is held to the TypeScript client's. Each pair is scored by how much of its blurred ink the two do
+  not share, at the best whole-line shift within a point (Blink rounds a face's ascent and descent
+  to whole pixels); the threshold, 0.15, and how it was set are in the example. It catches what a
+  reader sees at a glance: a wrong face, glyph, presentation, baseline, line break, or selection.
+  Where glyphs sit to the hundredth of a pixel is the HarfBuzz check's. The differences left, listed
+  with their reasons: Chromium breaks no line after a slash before a letter, where UAX #14 allows
+  one; and Fontsource's slices of Inclusive Sans and Noto Sans hold no combining circumflex, breve,
+  or overlay, so the TypeScript client draws those marks from the system's Noto Sans, where GPUI
+  draws Inclusive Sans whole. It runs on a machine with a GPU, not in CI (see
+  `docs/development/ci.md`); `node client/gpui/scripts/text_pixels.mjs <directory>` writes both
+  pictures of every case there, and a difference picture of each pair over the threshold.
 
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a

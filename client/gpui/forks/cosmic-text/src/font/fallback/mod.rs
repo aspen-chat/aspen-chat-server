@@ -432,7 +432,10 @@ impl<'a> FontFallbackIter<'a> {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
                 for m_key in font_match_keys_iter(false) {
-                    if self.face_contains_family(m_key.id, script_family) {
+                    // Aspen fork: see `FontSystem::exclude_from_fallback`.
+                    if self.face_contains_family(m_key.id, script_family)
+                        && !self.font_system.fallback_excluded.contains(&m_key.id)
+                    {
                         if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
                             return Some(font);
                         }
@@ -455,7 +458,10 @@ impl<'a> FontFallbackIter<'a> {
             let common_family = common_families[self.common_i];
             self.common_i += 1;
             for m_key in font_match_keys_iter(false) {
-                if self.face_contains_family(m_key.id, common_family) {
+                // Aspen fork: see `FontSystem::exclude_from_fallback`.
+                if self.face_contains_family(m_key.id, common_family)
+                    && !self.font_system.fallback_excluded.contains(&m_key.id)
+                {
                     if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
                         return Some(font);
                     }
@@ -470,9 +476,11 @@ impl<'a> FontFallbackIter<'a> {
         while self.other_i < self.font_match_keys.len() {
             let id = self.font_match_keys[self.other_i].id;
             self.other_i += 1;
-            if forbidden_families
-                .iter()
-                .all(|family_name| !self.face_contains_family(id, family_name))
+            // Aspen fork: see `FontSystem::exclude_from_fallback`.
+            if !self.font_system.fallback_excluded.contains(&id)
+                && forbidden_families
+                    .iter()
+                    .all(|family_name| !self.face_contains_family(id, family_name))
             {
                 if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
                     return Some(font);

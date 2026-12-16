@@ -5,7 +5,7 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LineLayout, MissingGlyph,
+    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LazyFont, LineLayout, MissingGlyph,
     MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ShapedGlyph, ShapedRun, SharedString, Size, TextRenderingMode, point, px,
     size,
@@ -15,7 +15,11 @@ use gpui_util::collections::FxHashMap;
 use itertools::Itertools;
 use parking_lot::RwLock;
 use smallvec::SmallVec;
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
@@ -84,6 +88,90 @@ struct CosmicTextSystemState {
     // `new_with_font_dirs`) rather than reported missing.
     missing_families_use_system_font: bool,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+    /// Aspen fork: faces read once text needs them (`add_lazy_fonts`).
+    lazy: LazyFonts,
+}
+
+/// Aspen fork: the faces a text system reads once text needs them, as a browser fetches an
+/// `@font-face` source only once the page holds a character in its `unicode-range`.
+#[derive(Default)]
+struct LazyFonts {
+    faces: Vec<LazyFace>,
+    /// Each family's members, in the order given, which is the order a chain tries them in.
+    by_family: FxHashMap<SharedString, Vec<usize>>,
+    /// For each character asked about, the members whose ranges hold it.
+    by_char: FxHashMap<char, SmallVec<[usize; 2]>>,
+    /// The member each face read into the font database was read from.
+    by_id: FxHashMap<cosmic_text::fontdb::ID, usize>,
+}
+
+struct LazyFace {
+    font: LazyFont,
+    /// `font.ranges`, shared with each font loaded from the face.
+    ranges: Arc<[RangeInclusive<u32>]>,
+    read: LazyRead,
+}
+
+enum LazyRead {
+    Unread,
+    /// Read into the font database as these faces.
+    Read(SmallVec<[cosmic_text::fontdb::ID; 1]>),
+    /// Its bytes could not be read, or were no font; logged once and not asked again.
+    Failed,
+}
+
+impl LazyFonts {
+    fn add(&mut self, fonts: Vec<LazyFont>) {
+        for font in fonts {
+            self.by_family
+                .entry(font.family.clone())
+                .or_default()
+                .push(self.faces.len());
+            self.faces.push(LazyFace {
+                ranges: Arc::from(font.ranges.as_slice()),
+                font,
+                read: LazyRead::Unread,
+            });
+        }
+        self.by_char.clear();
+    }
+
+    fn is_lazy(&self, family: &str) -> bool {
+        self.by_family.contains_key(family)
+    }
+
+    /// The faces whose ranges hold `character`, of every family.
+    fn holding(&mut self, character: char) -> SmallVec<[usize; 2]> {
+        let faces = &self.faces;
+        self.by_char
+            .entry(character)
+            .or_insert_with(|| {
+                let code = character as u32;
+                faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, face)| face.font.ranges.iter().any(|range| range.contains(&code)))
+                    .map(|(ix, _)| ix)
+                    .collect()
+            })
+            .clone()
+    }
+
+    /// The member read as `id`, where it is one.
+    fn member(&self, id: cosmic_text::fontdb::ID) -> Option<&LazyFace> {
+        self.by_id.get(&id).map(|&ix| &self.faces[ix])
+    }
+
+    /// The size adjustment of the member read as `id`, 1 for any other face.
+    fn size_adjust(&self, id: cosmic_text::fontdb::ID) -> f32 {
+        self.member(id).map_or(1., |face| face.font.size_adjust)
+    }
+
+    /// The characters the member read as `id` draws, `None` for any other face, which draws
+    /// every character it has.
+    fn ranges(&self, id: cosmic_text::fontdb::ID) -> Option<Arc<[RangeInclusive<u32>]>> {
+        self.member(id).map(|face| Arc::clone(&face.ranges))
+    }
 }
 
 struct LoadedFont {
@@ -93,6 +181,14 @@ struct LoadedFont {
     /// resolved at load time so `layout_line` shares one chain across faces.
     /// `Arc` keeps clone cheap on the per-run hot path.
     user_fallback_chain: Arc<[(FontId, SharedString)]>,
+    /// Aspen fork: what `user_fallback_chain` is resolved from, so it is resolved again when a
+    /// lazy face is read (`rebuild_chains`).
+    chain_of: Option<(FontFallbacks, FontFeatures)>,
+    /// Aspen fork: how much larger than its font size the face is drawn (`LazyFont::size_adjust`).
+    size_adjust: f32,
+    /// Aspen fork: the characters a lazy face is drawn for (`LazyFont::ranges`), as CSS's
+    /// `unicode-range` limits a face to them whatever else it has; `None` for any other face.
+    ranges: Option<Arc<[RangeInclusive<u32>]>>,
     /// Aspen fork: the weight the face is shaped and drawn at, a weight on its weight axis or the
     /// face's own weight.
     weight: Weight,
@@ -228,7 +324,11 @@ impl CosmicTextSystem {
             data,
             index: face.index,
             path,
-            family: face.families.first()?.0.clone(),
+            // Aspen fork: a lazy face by its family's name, not its slice's own.
+            family: match state.lazy.member(face.id) {
+                Some(member) => member.font.family.to_string(),
+                None => face.families.first()?.0.clone(),
+            },
             weight: loaded.weight.0,
             has_weight_axis: loaded.weight_axis.is_some(),
         })
@@ -262,6 +362,7 @@ impl CosmicTextSystem {
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: false, // Aspen fork
             missing_glyph_sink: None,
+            lazy: LazyFonts::default(), // Aspen fork
         }))
     }
 
@@ -283,6 +384,7 @@ impl CosmicTextSystem {
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: false, // Aspen fork
             missing_glyph_sink: None,
+            lazy: LazyFonts::default(), // Aspen fork
         }))
     }
 
@@ -316,6 +418,7 @@ impl CosmicTextSystem {
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: true,
             missing_glyph_sink: None,
+            lazy: LazyFonts::default(), // Aspen fork
         }))
     }
 }
@@ -333,17 +436,26 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().add_fonts(fonts)
     }
 
+    // Aspen fork.
+    fn add_lazy_fonts(&self, fonts: Vec<LazyFont>) -> bool {
+        let mut state = self.0.write();
+        state.lazy.add(fonts);
+        state.rebuild_chains();
+        true
+    }
+
     fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
         self.0.write().missing_glyph_sink = sink;
     }
 
     fn all_font_names(&self) -> Vec<String> {
-        let mut result = self
-            .0
-            .read()
+        let state = self.0.read();
+        let mut result = state
             .font_system
             .db()
             .faces()
+            // Aspen fork: lazy faces are fallbacks, not fonts to choose.
+            .filter(|face| state.lazy.member(face.id).is_none())
             .filter_map(|face| face.families.first().map(|family| family.0.clone()))
             .collect_vec();
         result.sort_unstable();
@@ -520,43 +632,8 @@ impl CosmicTextSystemState {
             fallbacks.cloned(),
         );
 
-        // recurse with `fallbacks = None` so a fallback family cannot pull in
-        // another chain. missing fallback families are dropped so a typo in
-        // settings still lets the primary family load.
-        let user_fallback_chain: Arc<[(FontId, SharedString)]> = match fallbacks {
-            Some(fallbacks) if !fallbacks.fallback_list().is_empty() => {
-                let mut chain: Vec<(FontId, SharedString)> = Vec::new();
-                for fallback_name in fallbacks.fallback_list() {
-                    let fb_key = FontKey::new(
-                        SharedString::from(fallback_name.clone()),
-                        features.clone(),
-                        None,
-                    );
-                    let fb_ids = if let Some(cached) =
-                        self.fallback_ids_by_family_cache.get(&fb_key)
-                    {
-                        cached.clone()
-                    } else {
-                        let loaded =
-                            self.load_family(fallback_name, features, None, FaceRole::Fallback)?;
-                        self.fallback_ids_by_family_cache
-                            .insert(fb_key, loaded.clone());
-                        loaded
-                    };
-                    let Some(&fb_id) = fb_ids.first() else {
-                        continue;
-                    };
-                    let db_id = self.loaded_fonts[fb_id.0].font.id();
-                    if let Some(face) = self.font_system.db().face(db_id)
-                        && let Some(family) = face.families.first()
-                    {
-                        chain.push((fb_id, SharedString::from(family.0.clone())));
-                    }
-                }
-                Arc::from(chain)
-            }
-            _ => Arc::from(Vec::new()),
-        };
+        let user_fallback_chain = self.fallback_chain(fallbacks, features)?;
+        let chain_of = fallbacks.map(|fallbacks| (fallbacks.clone(), features.clone()));
 
         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
         // Aspen fork: see `missing_families_use_system_font`.
@@ -599,6 +676,7 @@ impl CosmicTextSystemState {
                     continue;
                 }
                 self.loaded_fonts[font_id.0].user_fallback_chain = Arc::clone(&user_fallback_chain);
+                self.loaded_fonts[font_id.0].chain_of = chain_of.clone();
                 loaded_font_ids.push(font_id);
                 continue;
             }
@@ -621,6 +699,9 @@ impl CosmicTextSystemState {
                 features: cosmic_features.clone(),
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
+                chain_of: chain_of.clone(),
+                size_adjust: self.lazy.size_adjust(database_id),
+                ranges: self.lazy.ranges(database_id),
                 weight,
                 weight_axis,
                 coords,
@@ -629,6 +710,246 @@ impl CosmicTextSystemState {
         }
 
         Ok(loaded_font_ids)
+    }
+
+    /// Aspen fork: the faces a run falls back to, resolved apart from `load_family` so that
+    /// `rebuild_chains` can resolve them again: each family's first face, or every face read of a
+    /// family given as lazy faces, one per slice. A fallback family is resolved with no fallbacks
+    /// of its own, so it cannot pull in another chain, and a family no face has is passed over, so
+    /// a typo in settings still lets the primary family load.
+    fn fallback_chain(
+        &mut self,
+        fallbacks: Option<&FontFallbacks>,
+        features: &FontFeatures,
+    ) -> Result<Arc<[(FontId, SharedString)]>> {
+        let Some(fallbacks) = fallbacks else {
+            return Ok(Arc::from(Vec::new()));
+        };
+        let mut chain: Vec<(FontId, SharedString)> = Vec::new();
+        for fallback_name in fallbacks.fallback_list() {
+            let fb_key = FontKey::new(
+                SharedString::from(fallback_name.clone()),
+                features.clone(),
+                None,
+            );
+            let fb_ids = if let Some(cached) = self.fallback_ids_by_family_cache.get(&fb_key) {
+                cached.clone()
+            } else {
+                let loaded = self.load_family(fallback_name, features, None, FaceRole::Fallback)?;
+                self.fallback_ids_by_family_cache
+                    .insert(fb_key, loaded.clone());
+                loaded
+            };
+            // Aspen fork: a lazy family's every slice read, since each covers other characters,
+            // the last given first, as CSS tries the last `@font-face` rule of a family first
+            // where several rules' ranges hold a character.
+            let members: SmallVec<[FontId; 4]> = if self.lazy.is_lazy(fallback_name) {
+                let mut members = fb_ids.clone();
+                members.sort_by_key(|id| {
+                    std::cmp::Reverse(
+                        self.lazy
+                            .by_id
+                            .get(&self.loaded_fonts[id.0].font.id())
+                            .copied(),
+                    )
+                });
+                members
+            } else {
+                fb_ids.iter().copied().take(1).collect()
+            };
+            for fb_id in members {
+                let db_id = self.loaded_fonts[fb_id.0].font.id();
+                if let Some(face) = self.font_system.db().face(db_id)
+                    && let Some(family) = face.families.first()
+                {
+                    chain.push((fb_id, SharedString::from(family.0.clone())));
+                }
+            }
+        }
+        Ok(Arc::from(chain))
+    }
+
+    /// Aspen fork: resolves every font's fallback chain again, after a lazy face is read or added
+    /// changes the faces its families have.
+    fn rebuild_chains(&mut self) {
+        self.fallback_ids_by_family_cache.clear();
+        let mut chains: FxHashMap<(FontFallbacks, FontFeatures), Arc<[(FontId, SharedString)]>> =
+            FxHashMap::default();
+        for ix in 0..self.loaded_fonts.len() {
+            let Some(key) = self.loaded_fonts[ix].chain_of.clone() else {
+                continue;
+            };
+            let chain = match chains.get(&key) {
+                Some(chain) => Arc::clone(chain),
+                None => match self.fallback_chain(Some(&key.0), &key.1) {
+                    Result::Ok(chain) => {
+                        chains.insert(key, Arc::clone(&chain));
+                        chain
+                    }
+                    Err(error) => {
+                        log::error!("could not resolve a fallback chain again: {error:#}");
+                        continue;
+                    }
+                },
+            };
+            self.loaded_fonts[ix].user_fallback_chain = chain;
+        }
+    }
+
+    /// Aspen fork: reads the lazy faces `text` needs in `font_runs`' chains, and says whether any
+    /// was read. A grapheme the run's own face draws needs none. Each character of any other is
+    /// looked for along the chain, as a browser walks `font-family`: up to the first family with
+    /// a face that has it, reading the unread members of each lazy family on the way whose ranges
+    /// hold it. A family whose members, read so, lack it after all is passed, as a browser passes
+    /// a slice whose `unicode-range` holds a character its `cmap` lacks.
+    fn read_lazy_faces(&mut self, text: &str, font_runs: &[FontRun]) -> bool {
+        if self.lazy.faces.is_empty() {
+            return false;
+        }
+        let mut read_any = false;
+        let mut offset = 0;
+        for run in font_runs {
+            let range = offset..(offset + run.len).min(text.len());
+            offset += run.len;
+            let Some((fallbacks, _)) = self.loaded_fonts[run.font_id.0].chain_of.clone() else {
+                continue;
+            };
+            let families = fallbacks.fallback_list();
+            if !families.iter().any(|family| self.lazy.is_lazy(family)) {
+                continue;
+            }
+            let italic = self
+                .font_system
+                .db()
+                .face(self.loaded_fonts[run.font_id.0].font.id())
+                .is_some_and(|face| face.style != Style::Normal);
+            let Some(run_text) = text.get(range) else {
+                continue;
+            };
+            for grapheme in run_text.graphemes(true) {
+                if grapheme.len() == 1 && grapheme.is_ascii() {
+                    continue;
+                }
+                let primary = run.font_id;
+                let loaded_fonts = &self.loaded_fonts;
+                if cosmic_text::face_draws(
+                    grapheme,
+                    |ch| charmap_covers(loaded_fonts, primary, ch),
+                    loaded_fonts[primary.0].has_color_glyphs,
+                ) {
+                    continue;
+                }
+                for character in grapheme.chars() {
+                    let holding = self.lazy.holding(character);
+                    for family in families {
+                        if self.family_has(
+                            primary,
+                            family,
+                            character,
+                            &holding,
+                            italic,
+                            &mut read_any,
+                        ) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        read_any
+    }
+
+    /// Aspen fork: whether `family` has a face with `character`, reading the members of a lazy
+    /// family among `holding` (the lazy faces whose ranges hold it) of the run's slant, or upright
+    /// where it has none of that slant, until one has it. Sets `read_any` where it reads one.
+    fn family_has(
+        &mut self,
+        primary: FontId,
+        family: &str,
+        character: char,
+        holding: &[usize],
+        italic: bool,
+        read_any: &mut bool,
+    ) -> bool {
+        if !self.lazy.is_lazy(family) {
+            let loaded_fonts = &self.loaded_fonts;
+            return loaded_fonts[primary.0]
+                .user_fallback_chain
+                .iter()
+                .any(|(id, name)| {
+                    **name == *family && charmap_covers(loaded_fonts, *id, character)
+                });
+        }
+        // The last given first, as CSS tries a family's `@font-face` rules.
+        let members: SmallVec<[usize; 2]> = holding
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&ix| *self.lazy.faces[ix].font.family == *family)
+            .collect();
+        let has_slant = members
+            .iter()
+            .any(|&ix| self.lazy.faces[ix].font.italic == italic);
+        for ix in members {
+            if has_slant && self.lazy.faces[ix].font.italic != italic {
+                continue;
+            }
+            if matches!(self.lazy.faces[ix].read, LazyRead::Unread) {
+                self.read_lazy_face(ix);
+                *read_any = true;
+            }
+            if let LazyRead::Read(ids) = &self.lazy.faces[ix].read
+                && ids.clone().into_iter().any(|id| {
+                    self.font_system
+                        .get_font(id, Weight::NORMAL)
+                        .is_some_and(|font| font.as_swash().charmap().map(character) != 0)
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Aspen fork: reads lazy face `ix` into the font database under its family's name alone.
+    fn read_lazy_face(&mut self, ix: usize) {
+        let font = self.lazy.faces[ix].font.clone();
+        let bytes = match (font.load)() {
+            Result::Ok(bytes) => bytes,
+            Err(error) => {
+                log::error!("could not read a face of {}: {error:#}", font.family);
+                self.lazy.faces[ix].read = LazyRead::Failed;
+                return;
+            }
+        };
+        let db = self.font_system.db_mut();
+        let mut ids = SmallVec::new();
+        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+            let Some(mut info) = db.face(id).cloned() else {
+                continue;
+            };
+            db.remove_face(id);
+            // Named first by a name of its own, which a chain names it by so that shaping draws
+            // from this slice and no other, and then by its family's, which finds every slice.
+            info.families = [format!("{} #{ix}", font.family), font.family.to_string()]
+                .into_iter()
+                .map(|name| (name, cosmic_text::fontdb::Language::English_UnitedStates))
+                .collect();
+            let read = db.push_face_info(info);
+            self.lazy.by_id.insert(read, ix);
+            ids.push(read);
+        }
+        // Drawn only where a chain names its family, never by cosmic-text's own fallback, which
+        // would draw from it what its ranges leave out.
+        for &id in &ids {
+            self.font_system.exclude_from_fallback(id);
+        }
+        self.lazy.faces[ix].read = if ids.is_empty() {
+            log::error!("a face of {} is not a font", font.family);
+            LazyRead::Failed
+        } else {
+            LazyRead::Read(ids)
+        };
     }
 
     /// Aspen fork: `font_id`'s face drawn at `requested` where its weight axis allows, loaded once
@@ -658,12 +979,17 @@ impl CosmicTextSystemState {
             // `load_family` resolves the chain afresh after `add_fonts`; the instance follows it.
             self.loaded_fonts[instance_id.0].user_fallback_chain =
                 Arc::clone(&self.loaded_fonts[font_id.0].user_fallback_chain);
+            self.loaded_fonts[instance_id.0].chain_of =
+                self.loaded_fonts[font_id.0].chain_of.clone();
             return Ok(instance_id);
         }
 
         let features = loaded.features.clone();
         let has_color_glyphs = loaded.has_color_glyphs;
         let user_fallback_chain = Arc::clone(&loaded.user_fallback_chain);
+        let chain_of = loaded.chain_of.clone();
+        let size_adjust = loaded.size_adjust;
+        let ranges = loaded.ranges.clone();
         let weight_axis = loaded.weight_axis;
         let font = self
             .font_system
@@ -676,6 +1002,9 @@ impl CosmicTextSystemState {
             features,
             has_color_glyphs,
             user_fallback_chain,
+            chain_of,
+            size_adjust,
+            ranges,
             weight,
             weight_axis,
             coords,
@@ -760,7 +1089,8 @@ impl CosmicTextSystemState {
     ) -> Result<Option<swash::scale::image::Image>> {
         let loaded_font = &self.loaded_fonts[params.font_id.0];
         let font_ref = loaded_font.font.as_swash();
-        let pixel_size = f32::from(params.font_size);
+        // Aspen fork: drawn at the size it was shaped at (`LazyFont::size_adjust`).
+        let pixel_size = f32::from(params.font_size) * loaded_font.size_adjust;
 
         let subpixel_offset = Vector::new(
             params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
@@ -860,6 +1190,9 @@ impl CosmicTextSystemState {
                 features: CosmicFontFeatures::new(),
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
                 user_fallback_chain: Arc::from(Vec::new()),
+                chain_of: None,
+                size_adjust: self.lazy.size_adjust(id),
+                ranges: self.lazy.ranges(id),
                 weight,
                 weight_axis,
                 coords,
@@ -871,6 +1204,21 @@ impl CosmicTextSystemState {
 
     #[profiling::function]
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        // Aspen fork: runs of one font are shaped as one, as GPUI splits them where only the
+        // colour changes (a selection) and the face each grapheme falls back to depends on the
+        // grapheme before it in its run: a selection never changes which face draws what.
+        let mut merged: SmallVec<[FontRun; 4]> = SmallVec::with_capacity(font_runs.len());
+        for run in font_runs {
+            match merged.last_mut() {
+                Some(last) if last.font_id == run.font_id => last.len += run.len,
+                _ => merged.push(*run),
+            }
+        }
+        let font_runs = &merged[..];
+        // Aspen fork: the lazy faces the line falls back to are read first.
+        if self.read_lazy_faces(text, font_runs) {
+            self.rebuild_chains();
+        }
         if contains_paragraph_separator(text) {
             self.layout_line_with_separators(text, font_size, font_runs)
         } else {
@@ -974,11 +1322,25 @@ impl CosmicTextSystemState {
                 continue;
             };
 
-            let primary_attrs = properties.attributes(run.font_id, &properties.primary_family_name);
+            // Aspen fork: a face drawn larger than the text around it (`LazyFont::size_adjust`) is
+            // shaped at its own size, so its glyphs take the room they are drawn in.
+            let loaded_fonts = &self.loaded_fonts;
+            let adjust = |font_id: FontId| loaded_fonts[font_id.0].size_adjust;
+            let primary_attrs = sized(
+                properties.attributes(run.font_id, &properties.primary_family_name),
+                font_size,
+                adjust(run.font_id),
+            );
             let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
                 .fallback_chain
                 .iter()
-                .map(|(font_id, family_name)| properties.attributes(*font_id, family_name))
+                .map(|(font_id, family_name)| {
+                    sized(
+                        properties.attributes(*font_id, family_name),
+                        font_size,
+                        adjust(*font_id),
+                    )
+                })
                 .collect();
 
             let spans = if properties.fallback_chain.is_empty() {
@@ -1089,9 +1451,10 @@ impl CosmicTextSystemState {
             }
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
+                // Aspen fork: offsets are in ems of the size the glyph was shaped at.
                 position: point(
-                    (glyph.x + glyph.x_offset * f32::from(font_size)).into(),
-                    (glyph.y - glyph.y_offset * f32::from(font_size)).into(),
+                    (glyph.x + glyph.x_offset * glyph.font_size).into(),
+                    (glyph.y - glyph.y_offset * glyph.font_size).into(),
                 ),
                 index: glyph.start,
                 is_emoji: loaded_font.has_color_glyphs,
@@ -1413,6 +1776,16 @@ fn compute_run_spans(
     spans
 }
 
+/// Aspen fork: `attrs` shaped at `adjust` times `font_size`, as a face drawn larger than the text
+/// around it is (`LazyFont::size_adjust`).
+fn sized(attrs: Attrs<'_>, font_size: Pixels, adjust: f32) -> Attrs<'_> {
+    if adjust == 1. {
+        return attrs;
+    }
+    let size = f32::from(font_size) * adjust;
+    attrs.metrics(cosmic_text::Metrics::new(size, size))
+}
+
 fn slot_font_id(
     slot: Option<usize>,
     primary: FontId,
@@ -1467,9 +1840,12 @@ fn pick_covering_slot(
 }
 
 fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
-    loaded_fonts
-        .get(id.0)
-        .is_some_and(|loaded| loaded.font.as_swash().charmap().map(ch) != 0)
+    loaded_fonts.get(id.0).is_some_and(|loaded| {
+        // Aspen fork: a lazy face draws only what its ranges hold.
+        loaded.ranges.as_ref().is_none_or(|ranges| {
+            ranges.iter().any(|range| range.contains(&u32::from(ch)))
+        }) && loaded.font.as_swash().charmap().map(ch) != 0
+    })
 }
 
 fn cosmic_font_features(features: &FontFeatures) -> Result<CosmicFontFeatures> {

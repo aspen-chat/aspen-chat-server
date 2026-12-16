@@ -61,6 +61,10 @@ path = "tests/variable_weight.rs"
 name = "colr"
 path = "tests/colr.rs"
 
+[[test]]
+name = "lazy_faces"
+path = "tests/lazy_faces.rs"
+
 [dependencies.anyhow]
 version = "1.0.86"
 

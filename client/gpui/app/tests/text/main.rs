@@ -18,6 +18,7 @@ use gpui_kit::{
     FontId, LineLayout, ShapedLine, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px,
 };
 use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
+use icu_properties::CodePointSetData;
 use known::Check;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +52,8 @@ impl Stack {
         let platform = Arc::new(CosmicTextSystem::new("IBM Plex Sans"));
         let text_system = Arc::new(TextSystem::new(platform.clone()));
         text_system.add_fonts(fonts::faces()).unwrap();
+        fonts::add_bundled(|faces| text_system.add_lazy_fonts(faces))
+            .expect("the faces the TypeScript client ships are in client/packages/app");
         Self {
             platform,
             text: WindowTextSystem::new(text_system),
@@ -121,6 +124,16 @@ impl Stack {
             })
             .clone()
     }
+}
+
+/// The size `face` is drawn at in text of [`FONT_SIZE`]: larger for a face the TypeScript client
+/// draws larger than the text around it, as CSS's `size-adjust` draws the emoji face.
+fn size_in(face: &FaceSource) -> f32 {
+    FONT_SIZE
+        * fonts::bundled_faces()
+            .iter()
+            .find(|bundled| bundled.family == face.family)
+            .map_or(1., |bundled| bundled.size_adjust)
 }
 
 /// One glyph of GPUI's layout, in the order its run gives it: by cluster, in either direction.
@@ -271,7 +284,7 @@ fn shaping_matches_harfbuzz() {
         let bidi = reference::Bidi::new(text);
         for (range, font, rtl) in items(text, &line, &bidi) {
             let face = stack.face(font);
-            let expected = reference::shape(&face, text, range.clone(), rtl, FONT_SIZE);
+            let expected = reference::shape(&face, text, range.clone(), rtl, size_in(&face));
             let actual: Vec<&Glyph> = line
                 .glyphs
                 .iter()
@@ -405,7 +418,8 @@ fn advances(
         .map(|&start| (start, 0.))
         .collect();
     for (range, font, rtl) in items(text, line, bidi) {
-        for glyph in reference::shape(&stack.face(font), text, range, rtl, FONT_SIZE) {
+        let face = stack.face(font);
+        for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
             *advances.get_mut(&line.cluster_of(glyph.cluster)).unwrap() += glyph.advance;
         }
     }
@@ -689,6 +703,7 @@ const BESIDE_THEIR_BASE: [char; 1] = ['\u{05B9}'];
 #[test]
 fn marks_sit_on_their_bases() {
     let stack = Stack::new();
+    let prepended = CodePointSetData::new::<icu_properties::props::PrependedConcatenationMark>();
     let mut report = Report::new(Check::Marks);
     for case in corpus::cases() {
         let text = case.text.as_str();
@@ -696,7 +711,8 @@ fn marks_sit_on_their_bases() {
         let bidi = reference::Bidi::new(text);
         let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
         for (range, font, rtl) in items(text, &line, &bidi) {
-            for glyph in reference::shape(&stack.face(font), text, range, rtl, FONT_SIZE) {
+            let face = stack.face(font);
+            for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
                 if glyph.advance == 0. {
                     nonspacing.insert((glyph.cluster, glyph.id));
                 }
@@ -709,7 +725,7 @@ fn marks_sit_on_their_bases() {
         for glyph in &line.glyphs {
             let source = stack.face(glyph.font);
             let face = parse(&source);
-            let scale = FONT_SIZE / f32::from(face.units_per_em());
+            let scale = size_in(&source) / f32::from(face.units_per_em());
             let id = ttf_parser::GlyphId(glyph.id as u16);
             let ink = outline_bounds(&face, id).map(|bounds| {
                 (
@@ -733,13 +749,28 @@ fn marks_sit_on_their_bases() {
                 bases.push(ink.unwrap_or((glyph.x, glyph.x)));
             }
         }
+        let graphemes = reference::grapheme_starts(text);
         let examined: usize = clusters.values().map(|(_, marks, _)| marks.len()).sum();
         if examined == 0 && DRAWN_WITH_MARKS.contains(&case.id.as_str()) {
             report.fail(&case, "none of its marks was drawn as one".to_owned());
         }
-        for (cluster, (bases, marks, has_base)) in clusters {
+        for (&cluster, (bases, marks, has_base)) in &clusters {
             let range = cluster..line.cluster_end(cluster, text);
-            if !has_base {
+            // A number after a sign that encloses it (U+06DD END OF AYAH) is one grapheme with
+            // the sign (UAX #29's Prepend), its digits drawn small inside the sign in clusters of
+            // their own: the sign is their base.
+            let grapheme = graphemes[graphemes.partition_point(|&start| start <= cluster) - 1];
+            let enclosing = text[grapheme..]
+                .chars()
+                .next()
+                .is_some_and(|first| prepended.contains(first))
+                .then(|| &clusters[&line.cluster_of(grapheme)])
+                .filter(|(_, _, sign)| *sign);
+            let bases = match enclosing {
+                Some((sign, ..)) if !has_base => sign,
+                _ => bases,
+            };
+            if !has_base && enclosing.is_none() {
                 if !marks.is_empty() {
                     report.fail(
                         &case,
@@ -750,7 +781,7 @@ fn marks_sit_on_their_bases() {
             }
             let left = bases.iter().map(|b| b.0).fold(f32::INFINITY, f32::min);
             let right = bases.iter().map(|b| b.1).fold(f32::NEG_INFINITY, f32::max);
-            for (id, mark_left, mark_right, family) in marks {
+            for &(id, mark_left, mark_right, ref family) in marks {
                 if mark_right < left - MARK_TOLERANCE || mark_left > right + MARK_TOLERANCE {
                     report.fail(
                         &case,
@@ -824,7 +855,10 @@ const HAN_READERS: [(&str, fonts::Han); 12] = [
 
 /// Every Han character is drawn in the regional face its reader's language calls for, through
 /// the fallbacks `aspen_gpui::fonts` gives a reader of that language, never the one the system's
-/// own fallback picks by the machine's language.
+/// own fallback picks by the machine's language. Where that face lacks the character, as the
+/// Traditional Chinese faces lack a character written only in Simplified Chinese, it is the next
+/// in the reader's order that has it, as a browser given the TypeScript client's stylesheets
+/// chooses: the face is found here from the slices' own character maps, read by `ttf-parser`.
 #[test]
 fn han_follows_the_readers_language() {
     let stack = Stack::new();
@@ -845,17 +879,159 @@ fn han_follows_the_readers_language() {
                 {
                     continue;
                 }
+                let character = text[start..].chars().next().unwrap();
+                let expected = fonts::han_order(locale)
+                    .into_iter()
+                    .skip_while(|first| *first != han)
+                    .find(|han| holds(han.family(), character))
+                    .map_or("none of the regional faces", fonts::Han::family);
                 let family = stack.face(font).family;
-                if family != han.family() {
+                if family != expected {
                     report.fail(
                         &case,
                         format!(
-                            "for {locale}, {} is drawn in {family}, not {}",
+                            "for {locale}, {} is drawn in {family}, not {expected}",
                             describe(text, start..end),
-                            han.family()
                         ),
                     );
                 }
+            }
+        }
+    }
+    report.finish();
+}
+
+/// Whether a bundled slice of `family` whose ranges hold `character` has a glyph for it.
+fn holds(family: &str, character: char) -> bool {
+    Coverage::default().holds(family, &[character])
+}
+
+/// What the faces the TypeScript client draws text in hold, as a browser given its stylesheets
+/// finds it: Inclusive Sans, then each slice of a bundled family, which draws a character only
+/// where its `unicode-range` holds it and its character map has it. Read with `ttf-parser`, from
+/// the files, sharing nothing with how the text system chooses.
+#[derive(Default)]
+struct Coverage {
+    read: RefCell<BTreeMap<usize, Vec<u8>>>,
+}
+
+impl Coverage {
+    /// Whether one upright face of `family` holds every one of `characters`.
+    fn holds(&self, family: &str, characters: &[char]) -> bool {
+        let maps = |bytes: &[u8]| {
+            let face = ttf_parser::Face::parse(bytes, 0).unwrap();
+            characters
+                .iter()
+                .all(|&character| face.glyph_index(character).is_some())
+        };
+        if family == fonts::TEXT_FAMILY {
+            return maps(&fonts::faces()[0]);
+        }
+        fonts::bundled_faces()
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| face.family == family && !face.italic)
+            .filter(|(_, face)| {
+                characters.iter().all(|&character| {
+                    face.ranges
+                        .iter()
+                        .any(|range| range.contains(&u32::from(character)))
+                })
+            })
+            .any(|(ix, face)| {
+                maps(
+                    self.read
+                        .borrow_mut()
+                        .entry(ix)
+                        .or_insert_with(|| (face.load)().unwrap()),
+                )
+            })
+    }
+}
+
+/// The families the TypeScript client's `--font-sans` tries for a reader of `locale`, before the
+/// system's: Inclusive Sans, Noto Sans, the emoji face, each script's face, and the regional CJK
+/// faces in that reader's order.
+fn typescript_stack(locale: &str) -> Vec<String> {
+    std::iter::once(fonts::TEXT_FAMILY.to_owned())
+        .chain(fonts::before_han())
+        .chain(
+            fonts::han_order(locale)
+                .into_iter()
+                .map(|han| han.family().to_owned()),
+        )
+        .collect()
+}
+
+/// Whether a grapheme asks to be drawn as an emoji: by variation selector 16, a skin tone, a
+/// flag's regional indicators or tags, a keycap, or a character drawn as an emoji by default.
+fn asks_for_emoji(grapheme: &str) -> bool {
+    use icu_properties::props::{EmojiModifier, EmojiPresentation, RegionalIndicator};
+    let presentation = CodePointSetData::new::<EmojiPresentation>();
+    let modifier = CodePointSetData::new::<EmojiModifier>();
+    let regional = CodePointSetData::new::<RegionalIndicator>();
+    !grapheme.contains('\u{FE0E}')
+        && grapheme.chars().any(|character| {
+            matches!(
+                character,
+                '\u{FE0F}' | '\u{20E3}' | '\u{E0020}'..='\u{E007F}'
+            ) || presentation.contains(character)
+                || modifier.contains(character)
+                || regional.contains(character)
+        })
+}
+
+/// Each grapheme is drawn in the first face of the TypeScript client's stack that holds all of it
+/// ([`Coverage`]): its own two, then the faces it ships, read from the same files, never a face
+/// of the system's while one of those holds it. A grapheme that asks for an emoji is drawn in
+/// the emoji face where that holds it, wherever the faces before it stand, and one that asks for
+/// text in no colour face. Chromium, given the TypeScript client's stylesheets, chooses so
+/// (`CSS.getPlatformFontsForNode` names the face it drew a node's text in).
+#[test]
+fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
+    let stack = Stack::new();
+    let coverage = Coverage::default();
+    let ignorable = CodePointSetData::new::<icu_properties::props::DefaultIgnorableCodePoint>();
+    let families = typescript_stack("en");
+    let emoji = &families[2];
+    let mut report = Report::new(Check::Faces);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let line = stack.line_for(text, "en");
+        let fonts = line.cluster_fonts();
+        let starts = reference::grapheme_starts(text);
+        for (at, &start) in starts.iter().enumerate() {
+            let end = starts.get(at + 1).copied().unwrap_or(text.len());
+            let grapheme = &text[start..end];
+            if reference::is_inkless(grapheme) {
+                continue;
+            }
+            let characters: Vec<char> = grapheme
+                .chars()
+                .filter(|&character| !ignorable.contains(character))
+                .collect();
+            // Chromium draws a grapheme asking for text (variation selector 15) in no colour face,
+            // though the stack names one before the system's.
+            let expected = if asks_for_emoji(grapheme) && coverage.holds(emoji, &characters) {
+                Some(emoji)
+            } else {
+                families
+                    .iter()
+                    .filter(|family| *family != emoji || !grapheme.contains('\u{FE0E}'))
+                    .find(|family| coverage.holds(family, &characters))
+            };
+            let Some(expected) = expected else {
+                continue;
+            };
+            let family = stack.face(fonts[&line.cluster_of(start)]).family;
+            if family != *expected {
+                report.fail(
+                    &case,
+                    format!(
+                        "{} is drawn in {family}, not {expected}",
+                        describe(text, start..end)
+                    ),
+                );
             }
         }
     }
@@ -1077,7 +1253,7 @@ fn selections_cover_what_they_select() {
                     for glyph in row {
                         let source = stack.face(glyph.font);
                         let face = parse(&source);
-                        let scale = FONT_SIZE / f32::from(face.units_per_em());
+                        let scale = size_in(&source) / f32::from(face.units_per_em());
                         if let Some(bounds) =
                             outline_bounds(&face, ttf_parser::GlyphId(glyph.id as u16))
                         {

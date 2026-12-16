@@ -6,15 +6,19 @@
 // GPUI says what to draw (`text_pixels plan`): the colours, the box, and for each case its
 // direction, the range selected, and the faces it draws the case in, which Chromium is given by
 // @font-face and no others, so the two draw from the same files and differ only in how they lay
-// out and rasterize them. Chromium's pictures are saved beside GPUI's, and for each pair over the
-// threshold a `.diff.png` (red where only Chromium drew, cyan where only GPUI did).
+// out and rasterize them. A third picture of each case is Chromium given the TypeScript client's
+// own stylesheets and font stack instead, choosing the faces itself from the same Fontsource
+// slices by `unicode-range`, which `fallbackFonts.ts` writes first, as the web client's build
+// does; GPUI's plain picture is held to it too. Chromium's pictures are saved beside GPUI's, and
+// for each pair over the threshold a `.diff.png` (red where only Chromium drew, cyan where only
+// GPUI did).
 //
 //   node client/gpui/scripts/text_pixels.mjs [directory]
 //
 // The directory defaults to target/text-pixels under client/gpui. Cargo builds into
 // CARGO_TARGET_DIR where it is set.
 
-/* global document, getSelection -- what `page.evaluate` runs, runs in the page */
+/* global document, getComputedStyle, getSelection -- what `page.evaluate` runs, runs in the page */
 
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -43,6 +47,12 @@ function example(args, capture) {
   return run;
 }
 
+// The TypeScript client's generated font stylesheets, as its build writes them.
+const { fallbackFonts } = await import(
+  new URL("../../packages/app/fallbackFonts.ts", import.meta.url)
+);
+fallbackFonts().configResolved();
+
 const planned = example(["plan", directory], true);
 if (planned.status !== 0) {
   process.exit(planned.status ?? 1);
@@ -54,7 +64,10 @@ const escape = (text) =>
 
 function page(entry) {
   const faces = entry.faces
-    .map((face) => `@font-face { font-family: "${face.family}"; src: ${face.src}; }`)
+    .map(
+      (face) =>
+        `@font-face { font-family: "${face.family}"; src: ${face.src}; size-adjust: ${face.sizeAdjust * 100}%; }`,
+    )
     .join("\n");
   const families = entry.faces.map((face) => `"${face.family}"`).join(", ");
   return `<!doctype html><meta charset="utf-8"><style>
@@ -68,6 +81,23 @@ html, body { margin: 0; background: ${plan.paper}; }
   overflow-wrap: anywhere; white-space: pre-wrap;
 }
 #line::selection { background: ${plan.selection}; color: ${plan.ink}; }
+</style><div id="line" dir="${entry.rightToLeft ? "rtl" : "ltr"}">${escape(entry.text)}</div>`;
+}
+
+/** The case as the TypeScript client draws a message's text, faces and stack its own. */
+function typescriptPage(entry) {
+  const { typescript } = plan;
+  const links = typescript.stylesheets
+    .map((href) => `<link rel="stylesheet" href="${escape(href)}">`)
+    .join("\n");
+  return `<!doctype html><html lang="${typescript.lang}"><meta charset="utf-8">${links}<style>
+html, body { margin: 0; background: ${plan.paper}; }
+#line {
+  box-sizing: border-box; width: ${plan.width}px; height: ${plan.height}px; padding: ${plan.padding}px;
+  font-family: ${typescript.fontFamily}; font-size: ${plan.fontSize}px; line-height: ${plan.lineHeight}px;
+  color: ${plan.ink}; overflow: hidden;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
 </style><div id="line" dir="${entry.rightToLeft ? "rtl" : "ltr"}">${escape(entry.text)}</div>`;
 }
 
@@ -92,6 +122,18 @@ for (const entry of plan.cases) {
     getSelection().addRange(range);
   }, entry.selected);
   await tab.screenshot({ path: `${directory}/${entry.id}.selected.chromium.png` });
+
+  const typescriptFile = `${directory}/${entry.id}.typescript.html`;
+  writeFileSync(typescriptFile, typescriptPage(entry));
+  await tab.goto(pathToFileURL(typescriptFile).href);
+  // Every slice the text calls for, loaded: `document.fonts.ready` settles before a face that
+  // `unicode-range` asks for is requested.
+  await tab.evaluate(async () => {
+    const line = document.getElementById("line");
+    await document.fonts.load(`16px ${getComputedStyle(line).fontFamily}`, line.textContent);
+    await document.fonts.ready;
+  });
+  await tab.screenshot({ path: `${directory}/${entry.id}.typescript.chromium.png` });
 }
 await browser.close();
 

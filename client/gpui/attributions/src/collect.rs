@@ -44,6 +44,9 @@ pub struct Shipped<'a> {
     pub app: &'a str,
     /// Whether the app plays the sounds of the Aspen Sound Effects Pack (the desktop's calls).
     pub sounds: bool,
+    /// Whether the app draws text it falls back for from the faces the TypeScript client ships
+    /// (Linux's, `aspen_gpui::fonts`): its Fontsource packages and Noto Color Emoji.
+    pub fallback_fonts: bool,
     /// Packages of the workspace shipped beside the app (the browser helper), listed as
     /// [`PartKind::Desktop`].
     pub beside: &'a [&'a str],
@@ -74,6 +77,9 @@ pub fn list(
     let (app_crates, versions) = crates(&metadata, &places, &[shipped.app])?;
     let mut app = app_crates;
     app.extend(assets(&places, shipped.sounds, &mut read)?);
+    if shipped.fallback_fonts {
+        app.extend(fallback_fonts(&places, &mut read)?);
+    }
     let mut parts = vec![(PartKind::App, app)];
     if !shipped.beside.is_empty() {
         let (beside, _) = crates(&metadata, &places, shipped.beside)?;
@@ -331,6 +337,79 @@ fn assets(places: &Places, sounds: bool, read: &mut Vec<PathBuf>) -> Result<Vec<
             declared: None,
         });
     }
+    read.extend(found.iter().map(|found| found.dir.clone()));
+    Ok(found)
+}
+
+/// The faces `aspen_gpui::fonts` falls back to, read where it reads them: Noto Sans and each
+/// family `client/packages/app/fallbackFonts.json` names, each a Fontsource package, and Noto
+/// Color Emoji as `client/scripts/noto_emoji.py` builds it.
+fn fallback_fonts(places: &Places, read: &mut Vec<PathBuf>) -> Result<Vec<Found>, String> {
+    let app = places.repository.join("client/packages/app");
+    let families = read_json(&app.join("fallbackFonts.json"), read)?;
+    let ids = |key: &str| -> Result<Vec<String>, String> {
+        families
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .ok_or(format!("fallbackFonts.json names no {key}"))?
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .map(str::to_owned)
+                    .ok_or(format!("fallbackFonts.json: {key} holds {id}"))
+            })
+            .collect()
+    };
+    let packages = std::iter::once("@fontsource-variable/noto-sans".to_owned())
+        .chain(
+            ids("variable")?
+                .into_iter()
+                .chain(ids("han")?)
+                .map(|id| format!("@fontsource-variable/noto-sans-{id}")),
+        )
+        .chain(
+            ids("static")?
+                .into_iter()
+                .map(|id| format!("@fontsource/noto-sans-{id}")),
+        )
+        .chain(
+            ids("serifVariable")?
+                .into_iter()
+                .map(|id| format!("@fontsource-variable/noto-serif-{id}")),
+        );
+    let mut found = Vec::new();
+    for package in packages {
+        let dir = app.join("node_modules").join(&package);
+        let manifest = read_json(&dir.join("package.json"), read)?;
+        found.push(Found {
+            name: string_at(&manifest, &["name"], &dir)?,
+            version: Some(string_at(&manifest, &["version"], &dir)?),
+            license: string_at(&manifest, &["license"], &dir)?,
+            url: Some(string_at(&manifest, &["repository", "url"], &dir)?),
+            dir,
+            depth: 0,
+            declared: None,
+        });
+    }
+    let emoji = app.join("fonts/noto-color-emoji");
+    let emoji_manifest = read_json(&emoji.join("manifest.json"), read)?;
+    found.push(Found {
+        name: "Noto Color Emoji".to_owned(),
+        version: Some(
+            string_at(&emoji_manifest, &["source", "commit"], &emoji)?
+                .chars()
+                .take(12)
+                .collect(),
+        ),
+        license: "OFL-1.1".to_owned(),
+        url: Some(format!(
+            "https://github.com/{}",
+            string_at(&emoji_manifest, &["source", "repository"], &emoji)?
+        )),
+        dir: emoji,
+        depth: 0,
+        declared: None,
+    });
     read.extend(found.iter().map(|found| found.dir.clone()));
     Ok(found)
 }

@@ -390,6 +390,44 @@
       "features": []
     },
     {
+      "id": "cyrillic-titlo",
+      "text": "Бг҃ъ, Гдⷭ҇ь, ст҃ъ, а҃ в҃ г҃",
+      "what": "Church Slavonic's titlo and letters written above, combining marks from Cyrillic Extended that a bundled face holds in another slice than the letters under them.",
+      "features": []
+    },
+    {
+      "id": "ipa-tone-marks",
+      "text": "[ma᷄] [ma᷅] [kʰa᷆] [ŋa᷇]",
+      "what": "Tone marks from the Combining Diacritical Marks Supplement over Latin letters, the letter in the text face and the mark in a slice of Noto Sans.",
+      "features": []
+    },
+    {
+      "id": "variation-selectors",
+      "text": "≩\ufe00 ⋚\ufe00 ⊊\ufe00 ↔\ufe0e ↔\ufe0f ⛵\ufe0e ⛵\ufe0f",
+      "what": "Standardized variants of mathematical symbols and text or emoji presentation of symbols, a base character with a variation selector the face drawing it must take with it.",
+      "features": []
+    },
+    {
+      "id": "cjk-ivs",
+      "text": "葛\udb40\udd00城市と葛\udb40\udd01飾区、辻\udb40\udd00堂、邊\udb40\udd10",
+      "what": "Ideographic variation sequences in Japanese place names, a Han character with a selector from Variation Selectors Supplement that picks its regional glyph.",
+      "features": [
+        "han-by-language"
+      ]
+    },
+    {
+      "id": "vedic-accents",
+      "text": "अ॒ग्निमी॑ळे पु॒रोहि॑तं य॒ज्ञस्य॑ दे॒वमृ॒त्विज॑म् ᳚",
+      "what": "Devanagari with the Rigveda's accents, the anudatta and svarita marks and Vedic Extensions, which the face must place on conjuncts.",
+      "features": []
+    },
+    {
+      "id": "quranic-marks",
+      "text": "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ۝١ ذَٰلِكَ ٱلْكِتَٰبُ لَا رَيْبَ ۛ فِيهِ ۛ",
+      "what": "Arabic with the Quran's marks: wasla, the dagger alif, small high signs, and the end of a verse around its number.",
+      "features": []
+    },
+    {
       "id": "emoji-zwj",
       "text": "👨\u200d👩\u200d👧\u200d👦 🧑🏽\u200d💻 👩🏿\u200d🤝\u200d👩🏻 🏳\ufe0f\u200d🌈 🏴\u200d☠\ufe0f ❤\ufe0f\u200d🔥",
       "what": "Emoji joined with zero-width joiners into one picture each: a family, people with a skin tone, flags, and a heart on fire.",
