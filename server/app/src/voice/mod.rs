@@ -125,6 +125,10 @@ pub async fn spawn_token_key_answerer(state: GlobalServerContext) -> crate::Resu
 /// fleet starting together.
 const REGISTRATION_LOOKUPS: usize = 2;
 
+/// Where each call is, its voice server and channel, as speaking changes are checked against it
+/// (`sessions::reported_by`): only calls found are kept.
+pub type SessionHomes = crate::recent::Recent<VoiceSessionId, (VoiceServerId, ChannelId)>;
+
 /// How often the reaper runs (`reap`).
 pub const REAPER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 

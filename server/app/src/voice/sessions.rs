@@ -4,8 +4,8 @@
 use super::ring::{end_ring, record_call, start_call};
 use super::servers::{offer_silence, reporting};
 use super::{
-    OptionalNotFound, VOICE_SESSION_COLUMNS, VoiceParticipant, VoiceServer, VoiceSession,
-    participant_record,
+    OptionalNotFound, SessionHomes, VOICE_SESSION_COLUMNS, VoiceParticipant, VoiceServer,
+    VoiceSession, participant_record,
 };
 use crate::context::GlobalServerContext;
 use crate::events::Publishing;
@@ -497,7 +497,7 @@ pub(super) async fn apply_report(
     published: DateTime<Utc>,
 ) -> crate::Result<()> {
     let mut conn = state.connection_pool.get().await?;
-    if !reported_by(state, conn.as_mut(), &report, from).await? {
+    if !reported_by(&state.voice_session_homes, conn.as_mut(), &report, from).await? {
         warn!(
             server = %from.0,
             report = <&'static str>::from(&report),
@@ -505,9 +505,6 @@ pub(super) async fn apply_report(
         );
         return Ok(());
     }
-    // A speaking change is only passed on: it writes nothing, so it needs no transaction, and
-    // the lookup of its session (`reported_by`, from `voice_session_homes` when it was asked
-    // of lately) is all it reads.
     if let VoiceReport::Speaking {
         channel,
         user,
@@ -515,16 +512,12 @@ pub(super) async fn apply_report(
         ..
     } = report
     {
-        let channel = ChannelId::from(channel);
-        return publish_event(
+        return pass_on_speaking(
             state,
             conn.as_mut(),
-            EventScope::Channel(channel),
-            &ServerEvent::VoiceSpeaking {
-                channel,
-                user: UserId::from(user),
-                speaking,
-            },
+            ChannelId::from(channel),
+            UserId::from(user),
+            speaking,
         )
         .await;
     }
@@ -795,6 +788,29 @@ pub(super) async fn apply_report(
     Ok(())
 }
 
+/// Tells the channel that `user` started or stopped speaking in its call. It writes nothing, so it
+/// needs no transaction, and the lookup of its session (`reported_by`, from
+/// `voice_session_homes` when it was found lately) is all it reads.
+async fn pass_on_speaking(
+    state: &impl Publishing,
+    conn: &mut AsyncPgConnection,
+    channel: ChannelId,
+    user: UserId,
+    speaking: bool,
+) -> crate::Result<()> {
+    publish_event(
+        state,
+        conn,
+        EventScope::Channel(channel),
+        &ServerEvent::VoiceSpeaking {
+            channel,
+            user,
+            speaking,
+        },
+    )
+    .await
+}
+
 /// What a report's handling leaves for after its transaction commits.
 #[derive(Default)]
 struct AfterCommit {
@@ -865,7 +881,7 @@ async fn end_if_signed_out(
 /// needing one there. So a voice server, limited by its NATS user to its own subjects, cannot
 /// report on another's calls or channels.
 async fn reported_by(
-    state: &GlobalServerContext,
+    homes: &SessionHomes,
     conn: &mut AsyncPgConnection,
     report: &VoiceReport,
     from: VoiceServerId,
@@ -897,12 +913,13 @@ async fn reported_by(
     let channel = ChannelId::from(channel);
     match session {
         // Speaking changes come many times a second in a lively call; where a session is never
-        // changes, so its home is remembered a few seconds rather than read for each.
+        // changes, so its home is remembered a few seconds rather than read for each. One not
+        // found is looked for again next time: its `sessionStarted` travels another lane, and
+        // may be applied a moment after the speaking it came before.
         Some(session) if matches!(report, VoiceReport::Speaking { .. }) => {
             let session = VoiceSessionId::from(session);
-            let home = state
-                .voice_session_homes
-                .get_or_work(session, || async {
+            let home = homes
+                .get_or_find(session, || async {
                     Ok(find_session(conn, session)
                         .await?
                         .map(|recorded| (recorded.voice_server, recorded.channel)))
@@ -1547,6 +1564,41 @@ mod tests {
         homes: crate::events::ChannelHomes,
     }
 
+    impl TestBus {
+        /// A bus in memory, holding the event stream.
+        async fn new() -> Self {
+            let state = TestBus {
+                bus: aspen_bus::Bus::Memory(aspen_bus::Memory::new(None)),
+                homes: crate::events::channel_homes(),
+            };
+            state
+                .bus
+                .create_or_update_stream(crate::event_feed::stream_config(64 << 20))
+                .await
+                .unwrap();
+            state
+        }
+
+        /// Every event the stream holds, in order.
+        async fn published(&self) -> Vec<serde_json::Value> {
+            use futures_util::StreamExt;
+            let (mut read, held) = self
+                .bus
+                .ordered(
+                    crate::ASPEN_NATS_STREAM_NAME,
+                    aspen_bus::Start::BySequence(0),
+                )
+                .await
+                .unwrap();
+            let mut published = Vec::new();
+            for _ in 0..held {
+                let message = read.next().await.unwrap().unwrap();
+                published.push(serde_json::from_slice(&message.payload).unwrap());
+            }
+            published
+        }
+    }
+
     impl Publishing for TestBus {
         fn bus(&self) -> &aspen_bus::Bus {
             &self.bus
@@ -1563,7 +1615,6 @@ mod tests {
     #[tokio::test]
     async fn ending_a_call_announces_the_session_and_none_of_its_people() {
         use diesel_async::SimpleAsyncConnection;
-        use futures_util::StreamExt;
         let Some(url) = crate::database::test_database_url() else {
             return;
         };
@@ -1595,15 +1646,7 @@ mod tests {
             ));
         }
         conn.batch_execute(&setup).await.unwrap();
-        let state = TestBus {
-            bus: aspen_bus::Bus::Memory(aspen_bus::Memory::new(None)),
-            homes: crate::events::channel_homes(),
-        };
-        state
-            .bus
-            .create_or_update_stream(crate::event_feed::stream_config(64 << 20))
-            .await
-            .unwrap();
+        let state = TestBus::new().await;
         let recorded = find_session(&mut conn, VoiceSessionId::from(session))
             .await
             .unwrap()
@@ -1630,24 +1673,93 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let (mut read, held) = state
-            .bus
-            .ordered(
-                crate::ASPEN_NATS_STREAM_NAME,
-                aspen_bus::Start::BySequence(0),
-            )
+        let published: Vec<String> = state
+            .published()
             .await
-            .unwrap();
-        let mut published = Vec::new();
-        for _ in 0..held {
-            let message = read.next().await.unwrap().unwrap();
-            let event: serde_json::Value = serde_json::from_slice(&message.payload).unwrap();
-            published.push(format!(
-                "{} {}",
-                event["serverEvent"].as_str().unwrap_or_default(),
-                event["type"].as_str().unwrap_or_default()
-            ));
-        }
+            .iter()
+            .map(|event| {
+                format!(
+                    "{} {}",
+                    event["serverEvent"].as_str().unwrap_or_default(),
+                    event["type"].as_str().unwrap_or_default()
+                )
+            })
+            .collect();
         assert_eq!(published, ["voiceSessionEnded ", "voiceSession delete"]);
+    }
+
+    /// A speaking change about a call whose `sessionStarted` is still on its way, in another
+    /// lane, finds no call; once the call is recorded, the next is passed on, since the miss
+    /// was not kept. Runs against the database `DATABASE_URL` names, inside a transaction that
+    /// is never committed; without one it checks nothing.
+    #[tokio::test]
+    async fn speaking_is_passed_on_once_a_call_missed_before_is_recorded() {
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let (community, channel, server, session, user) = (
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+        );
+        conn.batch_execute(&format!(
+            "INSERT INTO community (id, name) VALUES ('{community}', 'c');
+             INSERT INTO channel (id, community, name, ty, sort_index)
+                 VALUES ('{channel}', '{community}', 'v', 'voice', 0);
+             INSERT INTO voice_server (id, name, url, capacity, created_at)
+                 VALUES ('{server}', '{server}', 'https://voice.example.org', 5, now());"
+        ))
+        .await
+        .unwrap();
+        let state = TestBus::new().await;
+        let homes = SessionHomes::default();
+        let speaking = |speaking| VoiceReport::Speaking {
+            session,
+            channel,
+            user,
+            speaking,
+        };
+        let from = VoiceServerId::from(server);
+        assert!(
+            !reported_by(&homes, &mut conn, &speaking(true), from)
+                .await
+                .unwrap()
+        );
+        conn.batch_execute(&format!(
+            "INSERT INTO voice_session (id, channel, voice_server, created_at, had_company)
+                 VALUES ('{session}', '{channel}', '{server}', now(), false);"
+        ))
+        .await
+        .unwrap();
+        assert!(
+            reported_by(&homes, &mut conn, &speaking(false), from)
+                .await
+                .unwrap()
+        );
+        pass_on_speaking(
+            &state,
+            &mut conn,
+            ChannelId::from(channel),
+            UserId::from(user),
+            false,
+        )
+        .await
+        .unwrap();
+        let published = state.published().await;
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0]["serverEvent"], "voiceSpeaking");
+        assert_eq!(published[0]["user"], user.to_string());
+        assert_eq!(published[0]["speaking"], false);
+        // Another server's word about the call is not believed, now that it is known.
+        assert!(
+            !reported_by(&homes, &mut conn, &speaking(true), VoiceServerId::new())
+                .await
+                .unwrap()
+        );
     }
 }

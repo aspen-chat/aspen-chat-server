@@ -123,7 +123,9 @@ as a `voiceSpeaking` event to the channel it names, without a transaction.
 
 A session's server and channel never change, so where each session is is remembered for ten seconds
 (`voice_session_homes`, a `Recent`). A lively call's speaking reads the database once per call every
-ten seconds rather than once per change.
+ten seconds rather than once per change. A session not found is not remembered
+(`Recent::get_or_find`): its `sessionStarted` travels another lane, and may be applied a moment
+after a speaking change it came before, so the next change looks again.
 
 ## Acknowledgement and retries
 

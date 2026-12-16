@@ -38,18 +38,51 @@ impl<K: Hash + Eq, V: Clone> Recent<K, V> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = crate::Result<V>>,
     {
-        let cell = {
-            let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
-            match values.get(&key) {
-                Some((started, cell)) if started.elapsed() < FRESH_FOR => cell.clone(),
-                _ => {
-                    let cell = Arc::new(OnceCell::new());
-                    values.put(key, (Instant::now(), cell.clone()));
-                    cell
+        self.cell(key).get_or_try_init(work).await.cloned()
+    }
+
+    /// As [`get_or_work`](Self::get_or_work), for a value that may not exist yet: one `find`
+    /// finds is kept, and `None` is not, so the next request looks again. A record not yet
+    /// committed is then not taken for one that never will be.
+    pub async fn get_or_find<F, Fut>(&self, key: K, find: F) -> crate::Result<Option<V>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = crate::Result<Option<V>>>,
+    {
+        /// Why a look-up kept nothing.
+        enum Unkept {
+            Absent,
+            Failed(crate::Error),
+        }
+        let cell = self.cell(key);
+        let found = cell
+            .get_or_try_init(|| async {
+                match find().await {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => Err(Unkept::Absent),
+                    Err(e) => Err(Unkept::Failed(e)),
                 }
+            })
+            .await;
+        match found {
+            Ok(value) => Ok(Some(value.clone())),
+            Err(Unkept::Absent) => Ok(None),
+            Err(Unkept::Failed(e)) => Err(e),
+        }
+    }
+
+    /// The cell `key`'s value is kept in: one started within `FRESH_FOR`, or else a new one. A
+    /// cell whose work failed is empty, and the next request to find it works again.
+    fn cell(&self, key: K) -> Arc<OnceCell<V>> {
+        let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        match values.get(&key) {
+            Some((started, cell)) if started.elapsed() < FRESH_FOR => cell.clone(),
+            _ => {
+                let cell = Arc::new(OnceCell::new());
+                values.put(key, (Instant::now(), cell.clone()));
+                cell
             }
-        };
-        cell.get_or_try_init(work).await.cloned()
+        }
     }
 
     /// A new value for `key` from `work`, whatever is kept: for one known to have changed. It
@@ -65,5 +98,32 @@ impl<K: Hash + Eq, V: Clone> Recent<K, V> {
             .unwrap_or_else(|e| e.into_inner())
             .put(key, (Instant::now(), cell.clone()));
         cell.get_or_try_init(work).await.cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A look-up that finds nothing is asked again at once, and one that finds is kept.
+    #[tokio::test]
+    async fn only_what_is_found_is_kept() {
+        let recent: Recent<u8, &'static str> = Recent::default();
+        let looked = AtomicUsize::new(0);
+        let find = |found: Option<&'static str>| {
+            looked.fetch_add(1, Ordering::Relaxed);
+            async move { Ok(found) }
+        };
+        assert_eq!(recent.get_or_find(1, || find(None)).await.unwrap(), None);
+        assert_eq!(
+            recent.get_or_find(1, || find(Some("here"))).await.unwrap(),
+            Some("here")
+        );
+        assert_eq!(
+            recent.get_or_find(1, || find(Some("moved"))).await.unwrap(),
+            Some("here")
+        );
+        assert_eq!(looked.load(Ordering::Relaxed), 2);
     }
 }

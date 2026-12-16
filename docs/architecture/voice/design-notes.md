@@ -146,6 +146,9 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 - **Where each session is, is remembered for ten seconds for speaking changes.** A session's server
   and channel never change, so a lively call reads the database once per call every ten seconds
   rather than once per change. ([Voice reports](voice-reports.md#speaking-changes))
+- **A session not found is looked for again at the next speaking change.** Its start travels another
+  lane and may be applied after the change; kept, the miss would have every speaking change of a new
+  call dropped for ten seconds, and media tells a steady talker's start once.
 - **A load report from an unregistered id updates nothing.** It is noted for the dashboard instead.
 - **`load` records when the stream took the report.** A report that waited in the stream does not
   make a dead server look alive.
