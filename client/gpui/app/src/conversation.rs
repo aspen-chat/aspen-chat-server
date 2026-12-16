@@ -2266,7 +2266,6 @@ struct Editing {
     _events: Subscription,
 }
 
-/// The accent line under the last message read, with "New Messages" at its centre.
 /// How long a linked message's flash fades over (`--motion-highlight`).
 const FLASH: Duration = Duration::from_millis(1600);
 
@@ -2288,6 +2287,7 @@ fn flash(message: MessageId, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The accent line under the last message read, with "New Messages" at its centre.
 fn new_messages_line(cx: &App) -> impl IntoElement {
     let accent = cx.theme().primary;
     let rule = || div().h(px(1.)).flex_1().bg(accent);

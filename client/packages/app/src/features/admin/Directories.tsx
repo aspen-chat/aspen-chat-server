@@ -33,6 +33,7 @@ import { CommunityBanDialog } from "@/features/admin/CommunityBanDialog";
 import { UserBanDialog } from "@/features/admin/UserBanDialog";
 import { BulkBanDialog } from "@/features/community-settings/BulkBanDialog";
 import { BotBadge } from "@/features/users/BotBadge";
+import { displayNameOf } from "@/features/users/profile";
 import { ProfilePopover } from "@/features/users/ProfileCard";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
@@ -199,7 +200,7 @@ function UserActions({
 function UserCardName({ entry, actions }: { entry: AdminUserEntry; actions: ReactNode }) {
   const m = useMessages();
   const user = useUser(entry.id);
-  const name = entry.displayName ?? entry.name;
+  const name = displayNameOf(entry);
   const shown = (
     <span className="flex items-center gap-2">
       <Avatar name={name} iconId={entry.icon} size="sm" />
@@ -248,7 +249,7 @@ function UserBanControl({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = user.displayName ?? user.name;
+  const name = displayNameOf(user);
   const ban = user.ban;
   return (
     <span className="flex flex-col gap-1">
@@ -350,9 +351,7 @@ function DeleteOwnerlessBot({ user }: { user: AdminUserEntry }) {
           (confirming ? dangerButtonClass : secondaryButtonClass + " text-danger") + " self-start"
         }
       >
-        {confirming
-          ? format(m.bots.deleteNamed, { name: user.displayName ?? user.name })
-          : m.bots.delete}
+        {confirming ? format(m.bots.deleteNamed, { name: displayNameOf(user) }) : m.bots.delete}
       </Button>
       {error !== null && (
         <span role="alert" className="text-xs text-danger">
@@ -389,7 +388,7 @@ function UserRoles({
   const me = useMe();
   // Anyone may change their own roles below their highest; others must rank below them.
   const mayChange = manage && (me?.id === user.id || theirRank < rank);
-  const name = user.displayName ?? user.name;
+  const name = displayNameOf(user);
   const label = format(m.admin.deploymentRoleOf, { name });
   return (
     <span className="flex flex-wrap items-center gap-1">
@@ -467,7 +466,7 @@ function UserDms({ user }: { user: AdminUserEntry }) {
   const m = useMessages();
   const sync = useSync();
   const load = useCallback((cursor?: string) => sync.userDms(user.id, cursor), [sync, user.id]);
-  const name = user.displayName ?? user.name;
+  const name = displayNameOf(user);
   return (
     <DialogTrigger>
       <Button className={secondaryButtonClass + " py-0.5 text-xs"}>{m.admin.userDms}</Button>

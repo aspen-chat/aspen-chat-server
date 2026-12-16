@@ -7,6 +7,7 @@
 use crate::manage::labelled;
 use aspen_client_api::AdminUserEntry;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::identity::name_shown;
 use aspen_client_core::sync::{DirectoryQuery, Sync};
 use aspen_wire::UserId;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -25,10 +26,9 @@ const OFFERED: i64 = 10;
 /// Told whom the picker now names, or `None` once it names no one.
 pub type OnPick = Rc<dyn Fn(Option<UserId>, &mut Window, &mut App)>;
 
-fn name_of(user: &AdminUserEntry) -> String {
-    user.display_name
-        .clone()
-        .unwrap_or_else(|| user.name.clone())
+/// What a person in the deployment's directory is called (`identity::name_shown`).
+pub(super) fn name_of(user: &AdminUserEntry) -> String {
+    name_shown(user.display_name.as_deref(), &user.name).to_owned()
 }
 
 /// What the last search found, and for which text.
