@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{click, click_label, find_with_role, linger, save, sign_in, type_into};
+use support::drive::{
+    click, click_label, find_with_role, linger, save, shows_box, sign_in, type_into,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -88,11 +90,7 @@ fn main() {
         option_starting(window, &seeds.main_name).is_some()
     });
     click_option(&mut cx, window, &seeds.main_name);
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     linger(&mut cx, window, Duration::from_secs(2));
@@ -439,11 +437,7 @@ fn marking_unread(
     directory: &Path,
 ) {
     click_option(cx, window, "design");
-    settle(cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("design"))
-            .is_some()
-    });
+    settle(cx, window, |window| shows_box(window, "design"));
     let read = |owner: &Client| {
         block_on(owner.call(operations::get_read_state(&seeds.design)))
             .expect("reading design's read position")
@@ -457,11 +451,7 @@ fn marking_unread(
         |last| *last == seeds.design_newest,
     );
     click_option(cx, window, "general");
-    settle(cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(cx, window, |window| shows_box(window, "general"));
     click_label(cx, window, &tr::mute::options("design"));
     settle(cx, window, |window| {
         window.try_find_by_label(&tr::mark_unread()).is_some()

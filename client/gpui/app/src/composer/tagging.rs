@@ -9,8 +9,8 @@
 //! The list is the box's one suggestion list (`completions`), which emoji completion shares. The
 //! same search finds the people a command's argument may name (`commands`).
 
-use super::Composer;
-use super::completions::{Row, initial};
+use super::completions::{Chosen, Row, initial};
+use super::field::{Field, Writes};
 use crate::icons::Icon;
 use aspen_client_core::composer::picks::{PickKind, PickTarget, splice};
 use aspen_client_core::composer::tags::{
@@ -72,7 +72,7 @@ fn may_search(store: &RecordStore, community: CommunityId) -> bool {
     })
 }
 
-impl Composer {
+impl Field {
     /// What the `@` word at the caret may complete to, unless the list was dismissed there or
     /// nothing fits.
     pub(super) fn tag_completions(&self, store: &RecordStore) -> Option<Completions> {
@@ -144,7 +144,7 @@ impl Composer {
 
     /// Searches the community's members for the `@` word being typed, or a command's argument
     /// naming someone, once typing pauses, where the caller may search.
-    pub(super) fn search_members(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search_members<H: Writes>(&mut self, cx: &mut Context<H>) {
         let (community, text) = {
             let store = self.sync.store();
             let Some(community) = self.community(&store) else {
@@ -179,15 +179,16 @@ impl Composer {
         }
         let sync = self.sync.clone();
         let searching = text.clone();
-        let task = cx.spawn(async move |composer, cx| {
+        let task = cx.spawn(async move |host, cx| {
             cx.background_executor().timer(SEARCH_DELAY).await;
             let found = sync.search_members(community, &text).await;
-            let _ = composer.update(cx, |composer, cx| {
-                composer.tagging.searching = None;
+            let _ = host.update(cx, |host: &mut H, cx| {
+                let tagging = &mut host.field_mut().tagging;
+                tagging.searching = None;
                 match found {
                     Ok(users) => {
                         let ids = users.iter().map(|user| user.id).collect();
-                        composer.tagging.found = Some((community, text, ids));
+                        tagging.found = Some((community, text, ids));
                         cx.notify();
                     }
                     // The sample stays offered; the search is tried again as the word changes.
@@ -200,12 +201,12 @@ impl Composer {
 
     /// Writes `suggestion` over the `@` word and a space after it, remembered as what it tags,
     /// with the caret after the space.
-    pub(super) fn pick_tag(
+    pub(super) fn pick_tag<H: 'static>(
         &mut self,
         query: Query,
         suggestion: TagSuggestion,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<H>,
     ) {
         let (start, end) = (query.start, self.caret);
         self.written = splice(
@@ -230,7 +231,12 @@ impl Composer {
     /// Puts `user`'s tag at the end of what is written, after a space when the text does not end
     /// in one, as though picked from the list (`useTagging`'s `insert`), and focuses the box
     /// with the caret after it: Mention, from a person's menu.
-    pub fn insert_tag(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn insert_tag<H: 'static>(
+        &mut self,
+        user: UserId,
+        window: &mut Window,
+        cx: &mut Context<H>,
+    ) {
         let Some(name) = self.sync.store().user(user).map(|user| user.name.clone()) else {
             return;
         };
@@ -260,7 +266,7 @@ impl Composer {
     }
 
     /// The rows of the list for `completions`, each with what picks it.
-    pub(super) fn tag_rows(&self, completions: &Completions, cx: &mut Context<Self>) -> Vec<Row> {
+    pub(super) fn tag_rows(&self, completions: &Completions, cx: &App) -> Vec<Row> {
         let theme = cx.theme();
         completions
             .shown
@@ -287,15 +293,12 @@ impl Composer {
                         .into_any_element(),
                     None => initial(&label, cx),
                 };
-                let (query, chosen) = (completions.query.clone(), suggestion.clone());
                 Row {
                     label,
                     detail: Some(detail),
                     description: None,
                     leading,
-                    pick: Box::new(move |composer, window, cx| {
-                        composer.pick_tag(query.clone(), chosen.clone(), window, cx)
-                    }),
+                    chosen: Chosen::Tag(completions.query.clone(), suggestion.clone()),
                 }
             })
             .collect()

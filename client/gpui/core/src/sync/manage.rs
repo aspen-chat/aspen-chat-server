@@ -1,6 +1,7 @@
 //! What managing a community asks of the deployment: making, renaming, deleting, and arranging
 //! its channels and categories, who may use them (overrides), the caller's own mutes and
-//! notification levels, the community's own settings, its roles, and its members' roles.
+//! notification levels, the community's own settings, its roles, its members' roles, and its
+//! custom emoji.
 //!
 //! A write the caller's own events will tell of leaves the store to that event. A moderator of
 //! the deployment acting in a community they are not in reads no events of it, so such a write
@@ -18,17 +19,18 @@ use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::request::{
     CategoryCreateRequest, CategoryOverrideCreateRequest, CategoryUpdateRequest,
     ChannelCreateRequest, ChannelOverrideCreateRequest, ChannelUpdateRequest,
-    CommunityUpdateRequest, RoleCreateRequest, RoleUpdateRequest,
+    CommunityUpdateRequest, CustomEmojiCreateRequest, CustomEmojiUpdateRequest, RoleCreateRequest,
+    RoleUpdateRequest,
 };
 use aspen_wire::message_enum::server_event::{
-    CategoryEvent, ChannelEvent, ChannelOverrideEvent, CommunityEvent, RoleEvent, ServerEvent,
-    UserCommunityEvent,
+    CategoryEvent, ChannelEvent, ChannelOverrideEvent, CommunityEvent, CustomEmojiEvent, RoleEvent,
+    ServerEvent, UserCommunityEvent,
 };
-use aspen_wire::message_enum::{Category, Channel, ChannelOverride, Community, Role};
+use aspen_wire::message_enum::{Category, Channel, ChannelOverride, Community, CustomEmoji, Role};
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::permissions::{Override, Permissions, to_names};
 use aspen_wire::role::RoleOverride;
-use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId, UserId};
+use aspen_wire::{CategoryId, ChannelId, CommunityId, CustomEmojiId, RoleId, UserId};
 
 /// Whose overrides a write sets: a channel's or a category's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -593,6 +595,57 @@ impl Sync {
 
     pub async fn delete_role(&self, role: RoleId) -> Result<(), Error> {
         self.0.client.call(ops::delete_role(&role)).await?;
+        Ok(())
+    }
+
+    /// Adds a custom emoji to a community: the picture, already prepared within the deployment's
+    /// limits, is uploaded as an icon, then named. The store holds the emoji on return, ahead of
+    /// its event.
+    pub async fn create_custom_emoji(
+        &self,
+        community: CommunityId,
+        name: String,
+        picture: Vec<u8>,
+        mime_type: &str,
+    ) -> Result<CustomEmoji, Error> {
+        let icon = self.upload_icon(picture, mime_type).await?;
+        let request = CustomEmojiCreateRequest {
+            name,
+            icon: icon.id,
+        };
+        let emoji = self
+            .0
+            .client
+            .call(ops::create_emoji(&community, &request))
+            .await?;
+        if self.store().custom_emoji_by_id(emoji.id).is_none() {
+            self.write(|store| {
+                store.apply_event(ServerEvent::CustomEmoji(CustomEmojiEvent::Create(
+                    emoji.clone(),
+                )))
+            });
+        }
+        Ok(emoji)
+    }
+
+    /// Renames a custom emoji. The store follows the event.
+    pub async fn rename_custom_emoji(
+        &self,
+        emoji: CustomEmojiId,
+        name: String,
+    ) -> Result<(), Error> {
+        let request = CustomEmojiUpdateRequest { name: Some(name) };
+        self.0
+            .client
+            .call(ops::update_emoji(&emoji, &request))
+            .await?;
+        Ok(())
+    }
+
+    /// Removes a custom emoji, and with it every reaction made of it. The store follows the
+    /// event.
+    pub async fn delete_custom_emoji(&self, emoji: CustomEmojiId) -> Result<(), Error> {
+        self.0.client.call(ops::delete_emoji(&emoji)).await?;
         Ok(())
     }
 

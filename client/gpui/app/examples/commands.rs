@@ -29,7 +29,8 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
 use support::drive::{
-    Screen, clear, input, linger, press, save, settle, sign_in, type_into, within,
+    BoxOf, Screen, box_value, clear_box, input, linger, press, save, settle, shows_box, sign_in,
+    type_into_box, within,
 };
 
 fn main() {
@@ -97,16 +98,13 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &member_name);
-    let general = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&general).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     let screen = Screen {
-        label: general.clone(),
+        of: BoxOf::Channel("general"),
     };
 
     // "/" offers every bot's commands, the shared name once per bot.
-    type_into(&mut cx, window, &general, "/");
+    type_into_box(&mut cx, window, "general", "/");
     settle(&mut cx, window, |window| options(window).len() == 3);
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "commands-picker");
@@ -165,10 +163,7 @@ fn main() {
     press(&mut cx, window, "enter");
     let tagged = format!("/kick @{} ", moderator.bot.name);
     settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&general)
-            .and_then(|field| field.value().map(|value| value == tagged))
-            .unwrap_or(false)
+        box_value(window, "general") == tagged
     });
     let start: String = owner_name.chars().take(7).collect();
     input(&mut cx, window, &format!("@{start}"));
@@ -181,10 +176,7 @@ fn main() {
     press(&mut cx, window, "enter");
     let picked = format!("{tagged}@{owner_name} ");
     settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&general)
-            .and_then(|field| field.value().map(|value| value == picked))
-            .unwrap_or(false)
+        box_value(window, "general") == picked
     });
     press(&mut cx, window, "enter");
     screen.wait_empty(&mut cx, window);
@@ -209,7 +201,7 @@ fn main() {
     save(&mut cx, window, &directory, "commands-ambiguous");
     linger(&mut cx, window, Duration::from_millis(500));
     assert_eq!(newest().id, kicked.id, "nothing was sent");
-    clear(&mut cx, window, &general);
+    clear_box(&mut cx, window, "general");
 
     // A line naming no command here is a message.
     input(&mut cx, window, "/shrug");

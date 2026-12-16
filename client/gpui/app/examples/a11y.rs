@@ -45,7 +45,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
     Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
-    type_into,
+    shows_box, type_into,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -325,11 +325,7 @@ fn main() {
     type_into(&mut cx, window, &tr::username_label(), &name);
     type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
     press(&mut cx, window, "enter");
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_secs(2));
     let home = audit(
         &mut cx,

@@ -20,7 +20,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, save, settle, type_into,
+    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, save, settle, shows_box,
+    type_into, type_into_box,
 };
 
 fn main() {
@@ -120,11 +121,7 @@ fn main() {
     save(&mut cx, window, &directory, "sign-in-filled");
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_secs(2));
     save(&mut cx, window, &directory, "home");
     // The newest message is on screen, so looking at the window reads the channel to it.
@@ -145,12 +142,7 @@ fn main() {
     });
     save(&mut cx, window, &directory, "reacted");
 
-    type_into(
-        &mut cx,
-        window,
-        &tr::message_placeholder("general"),
-        "Sent from the GPUI client",
-    );
+    type_into_box(&mut cx, window, "general", "Sent from the GPUI client");
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
     linger(&mut cx, window, Duration::from_secs(2));
@@ -190,12 +182,7 @@ fn main() {
         window.try_find_by_label(&tr::replies::cancel()).is_some()
     });
     save(&mut cx, window, &directory, "replying");
-    type_into(
-        &mut cx,
-        window,
-        &tr::message_placeholder("general"),
-        "A reply from the GPUI client",
-    );
+    type_into_box(&mut cx, window, "general", "A reply from the GPUI client");
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
     settle(&mut cx, window, |window| {
@@ -230,11 +217,7 @@ fn main() {
     save(&mut cx, window, &directory, "deleted");
 
     click_label(&mut cx, window, "random");
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("random"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "random"));
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "empty-channel");
 

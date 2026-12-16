@@ -134,6 +134,10 @@ pub enum Setting {
     CommunityTabRoles,
     #[strum(serialize = "community.tab.members")]
     CommunityTabMembers,
+    #[strum(serialize = "community.tab.emoji")]
+    CommunityTabEmoji,
+    #[strum(serialize = "community.emoji.add")]
+    CommunityEmojiAdd,
     #[strum(serialize = "community.tab.plugins")]
     CommunityTabPlugins,
     #[strum(serialize = "community.banned")]
@@ -655,6 +659,7 @@ pub struct CommunityContext {
     pub owner: bool,
     pub ban_members: bool,
     pub manage_calls: bool,
+    pub manage_emoji: bool,
 }
 
 impl CommunityContext {
@@ -675,6 +680,7 @@ impl CommunityContext {
             owner: access.as_ref().is_some_and(|access| access.owner),
             ban_members: has(Permissions::BAN_MEMBERS),
             manage_calls: has(Permissions::MANAGE_CALLS),
+            manage_emoji: has(Permissions::MANAGE_CUSTOM_EMOJI),
         }
     }
 }
@@ -692,6 +698,10 @@ fn joining() -> Vec<String> {
 
 fn members() -> Vec<String> {
     vec![tr::community_settings::members_tab()]
+}
+
+fn emoji() -> Vec<String> {
+    vec![tr::community_settings::emoji_tab()]
 }
 
 fn ownership() -> Vec<String> {
@@ -840,6 +850,21 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
             tr::members::voice_muted_heading,
             members,
             CommunityTab::Members,
+        )
+    },
+    community(
+        Setting::CommunityTabEmoji,
+        tr::community_settings::emoji_tab,
+        nowhere,
+        CommunityTab::Emoji,
+    ),
+    Entry {
+        availability: Some(|c| allowed_if(c.manage_emoji)),
+        ..community(
+            Setting::CommunityEmojiAdd,
+            tr::emoji_panel::add_heading,
+            emoji,
+            CommunityTab::Emoji,
         )
     },
     Entry {

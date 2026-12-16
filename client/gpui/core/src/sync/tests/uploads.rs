@@ -561,3 +561,66 @@ fn a_name_past_the_limit_is_shortened_before_its_extension() {
         MAX_FILE_NAME_CHARS
     );
 }
+
+#[test]
+fn uploads_a_message_waits_for_are_noted_and_found_cut_off_by_the_next_session() {
+    let answers = Rc::new(Cell::new(Storage {
+        put: 403,
+        ..ANSWERING
+    }));
+    let mut h = live(storage(answers), vec![]);
+    let kept = h.sync.0.preferences.store.borrow().storage();
+    let someone_else = json!({
+        "userId": "0f0f0f0f-0f0f-70f0-80f0-000000000009", "attachmentId": ATTACHMENT,
+        "name": "theirs.png", "mimeType": "image/png", "byteSize": 3,
+    });
+    kept.set(
+        crate::sync::uploads::NOTED_KEY,
+        &serde_json::to_string(&json!([someone_else])).unwrap(),
+    );
+    let noted = || -> Vec<Value> {
+        kept.get(crate::sync::uploads::NOTED_KEY)
+            .map(|kept| serde_json::from_str(&kept).unwrap())
+            .unwrap_or_default()
+    };
+
+    // One in a message box is not noted; one a sent message waits for is, beside another
+    // account's.
+    let key = h.sync.add_upload(picture(), None);
+    h.run();
+    assert_eq!(noted(), vec![someone_else.clone()]);
+    h.sync.detach_uploads(&[key]);
+    let mine = json!({
+        "userId": ME, "attachmentId": ATTACHMENT, "name": "picture.png",
+        "mimeType": "image/png", "byteSize": 8,
+    });
+    assert_eq!(noted(), vec![someone_else.clone(), mine.clone()]);
+
+    // The run ends: what is noted stays for the next session, which finds it cut off.
+    h.sync.stop();
+    h.run();
+    assert!(h.sync.uploads().is_empty());
+    assert_eq!(noted(), vec![someone_else.clone(), mine]);
+    h.sync.restore_uploads();
+    let found = h.sync.uploads();
+    assert_eq!(found.len(), 1, "another account's is not found here");
+    assert_eq!(found[0].attachment, Some(attachment_id()));
+    assert_eq!(found[0].name, "picture.png");
+    assert!(found[0].detached);
+    assert!(matches!(
+        found[0].state,
+        UploadState::Failed {
+            cause: FailureCause::Interrupted,
+            retriable: false,
+            ..
+        }
+    ));
+    // Found once, however often the session starts.
+    h.sync.restore_uploads();
+    assert_eq!(h.sync.uploads().len(), 1);
+
+    // Its message gone, it is let go, and no longer noted.
+    h.sync.retain_uploads(&HashSet::new());
+    assert!(h.sync.uploads().is_empty());
+    assert_eq!(noted(), vec![someone_else]);
+}

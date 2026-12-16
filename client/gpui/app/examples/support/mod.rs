@@ -40,7 +40,7 @@ pub fn client(io: &Io, origin: &str) -> Client {
 }
 
 /// A request as JSON names its fields, so an example lists only those it sets.
-fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+pub fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
     serde_json::from_value(value).unwrap()
 }
 

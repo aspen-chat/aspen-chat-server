@@ -142,6 +142,55 @@ impl Composer {
         }
     }
 
+    /// The files of a message taken back into the box, in the order it named them: those that
+    /// arrived (`arrived`) as they are, and those still on their way from this device as the
+    /// box's uploads again, followed from where they have come, so no byte is sent twice. Every
+    /// one is here, or the message could not have been taken back (`taken_back`'s caller checks).
+    pub(super) fn files_taken_back(
+        &mut self,
+        named: &[AttachmentId],
+        arrived: Vec<Attachment>,
+        cx: &mut Context<Self>,
+    ) {
+        let loopback = self.sync.client().loopback_plain_text();
+        let mut handed_back = Vec::new();
+        for attachment in named {
+            let id = self.next_file_id();
+            if let Some(record) = arrived.iter().find(|record| record.id == *attachment) {
+                self.files
+                    .push(Pending::arrived(id, record.clone(), loopback));
+                continue;
+            }
+            let Some(upload) = self.sync.upload_of(*attachment) else {
+                continue;
+            };
+            let thumbnail = upload
+                .body
+                .as_ref()
+                .filter(|_| is_image_type(&upload.mime_type))
+                .map(|body| Thumbnail {
+                    src: Media::global(cx).hold_local(body.clone()),
+                    local: true,
+                });
+            self.files.push(Pending {
+                id,
+                name: file_name_shown(&upload.name),
+                mime_type: upload.mime_type.clone(),
+                description: String::new(),
+                spoiler: false,
+                thumbnail,
+                state: State::Uploading {
+                    upload: upload.key,
+                    attachment: Some(*attachment),
+                },
+                _following: Vec::new(),
+            });
+            handed_back.push(upload.key);
+            self.follow(id, upload.key, cx);
+        }
+        self.take_over(&handed_back, cx);
+    }
+
     fn next_file_id(&mut self) -> u64 {
         self.next_file += 1;
         self.next_file
@@ -260,7 +309,7 @@ impl Composer {
             text.clear();
         }
         let replaced = {
-            let input = self.input.read(cx);
+            let input = self.field.input.read(cx);
             let range = input.selected_range();
             input.value()[range].to_owned()
         };
@@ -302,7 +351,8 @@ impl Composer {
         let Some(limits) = self.sync.client().known_limits() else {
             return false;
         };
-        let length = aspen_client_core::composer::message_length(&self.encoded(&self.sync.store()));
+        let length =
+            aspen_client_core::composer::message_length(&self.field.encoded(&self.sync.store()));
         !text.is_empty()
             && self.may_attach(&self.sync.store())
             && self.files.len() < limits.message_attachments as usize
@@ -312,7 +362,8 @@ impl Composer {
 
     /// Writes `text` in over the box's selection.
     fn write_in(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.input
+        self.field
+            .input
             .update(cx, |input, cx| input.replace(text.to_owned(), window, cx));
     }
 

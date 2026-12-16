@@ -32,7 +32,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click_label, linger, reveal, save, sign_in, type_into};
+use support::drive::{
+    click_label, linger, reveal, save, shows_box, sign_in, type_into, type_into_box,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -175,7 +177,9 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &home_origin, &me);
-    wait_for(&mut cx, window, &tr::message_placeholder("general"));
+    settle(&mut cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
     save(&mut cx, window, &directory, "home");
 
     // The add dialog's last option signs in at another server, at the invite given there.
@@ -204,7 +208,9 @@ fn main() {
 
     // Joining opens the community, which stands on the rail named with its deployment.
     click_label(&mut cx, window, &tr::join());
-    wait_for(&mut cx, window, &tr::message_placeholder("general"));
+    settle(&mut cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
     let foreign_row = tr::deployments::community_at(&abroad_name, &other_domain);
     wait_for(&mut cx, window, &foreign_row);
     linger(&mut cx, window, Duration::from_secs(1));
@@ -212,7 +218,7 @@ fn main() {
 
     // What is posted there is posted on that deployment.
     let text = format!("Hello from home {}", fastrand::u16(..));
-    type_into(&mut cx, window, &tr::message_placeholder("general"), &text);
+    type_into_box(&mut cx, window, "general", &text);
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
     until_held(
@@ -231,12 +237,12 @@ fn main() {
     );
     click_label(&mut cx, window, &home_name);
     settle(&mut cx, window, "the home's community", |window| {
-        chosen(window, &home_name) && shows(window, &tr::message_placeholder("general"))
+        chosen(window, &home_name) && shows_box(window, "general")
     });
     save(&mut cx, window, &directory, "back-home");
     click_label(&mut cx, window, &foreign_row);
     settle(&mut cx, window, "the other server's community", |window| {
-        chosen(window, &foreign_row) && shows(window, &tr::message_placeholder("general"))
+        chosen(window, &foreign_row) && shows_box(window, "general")
     });
     save(&mut cx, window, &directory, "abroad-again");
 
@@ -386,7 +392,7 @@ fn several_accounts(
     cx.update_window(window, |_, window, cx| window.press("escape", cx))
         .unwrap();
     settle(cx, window, "the first account alone", |window| {
-        !posting_as(window, me) && shows(window, &tr::message_placeholder("general"))
+        !posting_as(window, me) && shows_box(window, "general")
     });
     save(cx, window, directory, "signed-out-other");
 

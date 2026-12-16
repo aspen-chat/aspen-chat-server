@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click, linger, reveal_in, save, settings_scroller, sign_in, type_into, within,
+    BoxOf, click, linger, reveal_in, save, settings_scroller, shows_box, sign_in, type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -264,7 +264,9 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me.name);
-    wait_for(&mut cx, window, &tr::message_placeholder("general"));
+    settle(&mut cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     save(&mut cx, window, &directory, "home");
@@ -525,7 +527,6 @@ fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 
 /// Back to the seeded community's general channel.
 fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    let general = tr::message_placeholder("general");
     cx.update_window(window, |_, window, cx| {
         let community = window
             .find_all_by_role(Role::ListBoxOption)
@@ -538,7 +539,9 @@ fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         click(window, &community, cx);
     })
     .unwrap();
-    wait_for(cx, window, &general);
+    settle(cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
 }
 
 /// Message on the pal's card opens their DM, made then; their name in its header opens the card
@@ -562,8 +565,9 @@ fn message_from_the_card(
     })
     .unwrap();
     press_label(cx, window, &tr::profile::message());
-    let placeholder = tr::dms::placeholder(&pal.name);
-    wait_for(cx, window, &placeholder);
+    settle(cx, window, "the DM's message box", |window| {
+        shows_box(window, BoxOf::Dm(&pal.name))
+    });
     until_held(
         cx,
         window,

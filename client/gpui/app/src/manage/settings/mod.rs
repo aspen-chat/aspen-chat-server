@@ -3,6 +3,7 @@
 //! settings search over them (`settings_search::index::COMMUNITY_SETTINGS`). Every member can
 //! open it; each tab offers only what they may do.
 
+mod emoji;
 mod layout;
 mod members;
 mod overview;
@@ -35,26 +36,14 @@ fn tab_name(tab: CommunityTab) -> String {
 }
 
 /// What the settings search goes to for a whole tab: its panel.
-fn tab_setting(tab: CommunityTab) -> Option<Setting> {
+fn tab_setting(tab: CommunityTab) -> Setting {
     match tab {
-        CommunityTab::Overview => Some(Setting::CommunityTabOverview),
-        CommunityTab::Layout => Some(Setting::CommunityTabLayout),
-        CommunityTab::Roles => Some(Setting::CommunityTabRoles),
-        CommunityTab::Members => Some(Setting::CommunityTabMembers),
-        CommunityTab::Plugins => Some(Setting::CommunityTabPlugins),
-        CommunityTab::Emoji => None,
-    }
-}
-
-/// The tabs this client draws: a community's emoji are not managed here yet.
-fn drawn(tab: CommunityTab) -> bool {
-    match tab {
-        CommunityTab::Overview
-        | CommunityTab::Layout
-        | CommunityTab::Roles
-        | CommunityTab::Members
-        | CommunityTab::Plugins => true,
-        CommunityTab::Emoji => false,
+        CommunityTab::Overview => Setting::CommunityTabOverview,
+        CommunityTab::Layout => Setting::CommunityTabLayout,
+        CommunityTab::Roles => Setting::CommunityTabRoles,
+        CommunityTab::Members => Setting::CommunityTabMembers,
+        CommunityTab::Plugins => Setting::CommunityTabPlugins,
+        CommunityTab::Emoji => Setting::CommunityTabEmoji,
     }
 }
 
@@ -67,6 +56,7 @@ pub struct CommunitySettings {
     /// The tabs that hold what is typed until it is saved, once made, for the guard to ask.
     overview: Option<Entity<overview::Overview>>,
     roles: Option<Entity<roles::Roles>>,
+    emoji: Option<Entity<emoji::Emoji>>,
     plugins: Option<Entity<plugins::Plugins>>,
     search: Entity<InputState>,
     /// The panel's scroller, which a setting the search picked is scrolled to the middle of.
@@ -75,8 +65,8 @@ pub struct CommunitySettings {
     _searching: Subscription,
 }
 
-/// What the Overview's name, the Roles editor, and the plugins' settings hold unsaved, as the
-/// TypeScript client's `useUnsavedChanges` in each tab reports it.
+/// What the Overview's name, the Roles editor, an emoji's rename, and the plugins' settings hold
+/// unsaved, as the TypeScript client's `useUnsavedChanges` in each tab reports it.
 impl crate::unsaved::Unsaved for CommunitySettings {
     fn unsaved(&self, cx: &App) -> bool {
         self.overview
@@ -86,6 +76,10 @@ impl crate::unsaved::Unsaved for CommunitySettings {
                 .roles
                 .as_ref()
                 .is_some_and(|roles| roles.read(cx).unsaved(cx))
+            || self
+                .emoji
+                .as_ref()
+                .is_some_and(|emoji| emoji.read(cx).unsaved(cx))
             || self
                 .plugins
                 .as_ref()
@@ -111,14 +105,9 @@ impl CommunitySettings {
         Reveal::go(setting, self.scroll.clone(), &self.surface, window, cx);
     }
 
-    fn view(
-        &mut self,
-        tab: CommunityTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyView> {
+    fn view(&mut self, tab: CommunityTab, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
         if let Some(view) = self.views.get(&tab) {
-            return Some(view.clone());
+            return view.clone();
         }
         let (sync, community) = (self.sync.clone(), self.community);
         let view: AnyView = match tab {
@@ -141,20 +130,21 @@ impl CommunitySettings {
                 self.plugins = Some(plugins.clone());
                 plugins.into()
             }
-            CommunityTab::Emoji => return None,
+            CommunityTab::Emoji => {
+                let emoji =
+                    cx.new(|cx| emoji::Emoji::new(sync, self.io.clone(), community, window, cx));
+                self.emoji = Some(emoji.clone());
+                emoji.into()
+            }
         };
         self.views.insert(tab, view.clone());
-        Some(view)
+        view
     }
 }
 
 impl Render for CommunitySettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs: Vec<CommunityTab> =
-            community_tabs_for(self.sync.store().access(self.community).as_ref())
-                .into_iter()
-                .filter(|tab| drawn(*tab))
-                .collect();
+        let tabs = community_tabs_for(self.sync.store().access(self.community).as_ref());
         let query = self.search.read(cx).value().to_string();
         if !query.trim().is_empty() {
             let context = CommunityContext::of(&self.sync.store(), self.community);
@@ -189,10 +179,7 @@ impl Render for CommunitySettings {
         }
         let selected = tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0);
         let shown = self.view(self.tab, window, cx);
-        let shown = match tab_setting(self.tab) {
-            Some(setting) => shown.map(|shown| anchor(setting, shown, cx)),
-            None => shown.map(IntoElement::into_any_element),
-        };
+        let shown = anchor(tab_setting(self.tab), shown, cx);
         let picks = tabs.clone();
         v_flex()
             .gap_4()
@@ -217,7 +204,7 @@ impl Render for CommunitySettings {
                     .max_h(rems(34.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(shown)
+                    .child(shown)
                     .test_support(),
             )
     }
@@ -244,6 +231,7 @@ pub fn open_settings(
             views: HashMap::new(),
             overview: None,
             roles: None,
+            emoji: None,
             plugins: None,
             search,
             scroll: ScrollHandle::new(),
@@ -254,7 +242,8 @@ pub fn open_settings(
     let sync = sync.clone();
     // Titled as the community is named now, which a rename in the dialog changes.
     let guarded = settings.clone();
-    // Each tab's fields save on Enter: the Overview's name and the Roles editor's.
+    // Each tab's fields save on Enter: the Overview's name, the Roles editor's, and the Emoji
+    // tab's name and renames.
     let enter = Enter::InFields;
     crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
         let name = sync

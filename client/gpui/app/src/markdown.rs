@@ -18,7 +18,8 @@ use aspen_client_markup::draw::{Block, Footnote, List, Piece, RichText, Run, Sty
 use aspen_client_markup::links::SelfLinkTarget;
 use aspen_client_markup::syntax::{Align, MentionKind};
 use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
-use aspen_wire::{CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
+use aspen_wire::mention::Mentions;
+use aspen_wire::{ChannelId, CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -79,7 +80,21 @@ pub struct Drawing<'a> {
     pub loopback: bool,
     /// The size and spacing the message is drawn at, which part its paragraphs.
     pub text: MessageText,
+    /// The tags the deployment counted in the message (`Message.mentions`): each is a chip, a
+    /// person's opening their card, and a tag it did not count (its author could not make it)
+    /// is plain text naming whom it would have tagged. [`NO_MENTIONS`] for text that is not a
+    /// posted message's.
+    pub mentions: &'a Mentions,
+    /// The channel the message was sent in, which a tagged person's card is opened in.
+    pub channel: Option<ChannelId>,
 }
+
+/// No tag counted: every tag in the text drawn plain.
+pub static NO_MENTIONS: Mentions = Mentions {
+    users: Vec::new(),
+    roles: Vec::new(),
+    everyone: false,
+};
 
 /// A mark drawn faint where a message's text ends (`MessageBody`'s `afterText`): its edited
 /// mark, or the plugins that changed it, each with what its tooltip says.
@@ -432,6 +447,26 @@ impl Drawer<'_, '_> {
                 keys.push((range_of(range), self.spoiler_key(key)));
             }
         }
+        // A tag counted of a person is a button over its text, opening their card.
+        for (at, run) in text.runs.iter().enumerate() {
+            let Piece::Mention {
+                kind: MentionKind::User,
+                id,
+                ..
+            } = &run.piece
+            else {
+                continue;
+            };
+            let Some(user) = self.counted_user(id) else {
+                continue;
+            };
+            let range = range_of(&(at..at + 1));
+            if range.is_empty() || keys.iter().any(|(taken, _)| overlaps(taken, &range)) {
+                continue;
+            }
+            let name = self.called(user).unwrap_or_else(tr::unknown_user);
+            keys.push((range, self.person_key(at, user, name)));
+        }
         // A chip's address is its tooltip, as a link's title is.
         let mut tips: Vec<(Range<usize>, String)> = text
             .links
@@ -526,6 +561,69 @@ impl Drawer<'_, '_> {
             .into_any_element(),
         ))
         .into_any_element()
+    }
+
+    /// What the keyboard and the pointer reach a tagged person by, as the TypeScript client's
+    /// `UserMention` is reached: a button over their name, named as showing their card, that
+    /// Enter, Space, or a click opens it by.
+    fn person_key(&self, at: usize, user: UserId, name: String) -> MakeKey {
+        let ring = self.cx.theme().ring;
+        let open = self.drawing.sync.cloned().map(|sync| {
+            let place = crate::profile_card::Place {
+                community: self.drawing.community,
+                channel: self.drawing.channel,
+            };
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                crate::profile_card::open(&sync, user, place, window, cx)
+            })
+        });
+        Box::new(move |focus: FocusHandle| {
+            let (on_click, on_key) = (open.clone(), open.clone());
+            div()
+                .id(("person-tag", at))
+                .test_support()
+                .size_full()
+                .rounded_sm()
+                .cursor_pointer()
+                .track_focus(&focus.tab_stop(true))
+                .role(Role::Button)
+                .aria_label(tr::profile::show(&name))
+                .focus_visible(|key| key.border_1().border_color(ring))
+                .on_click(move |_, window, cx| {
+                    if let Some(open) = &on_click {
+                        open(window, cx);
+                    }
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if matches!(keystroke.key.as_str(), "enter" | "space")
+                        && !keystroke.modifiers.modified()
+                    {
+                        if let Some(open) = &on_key {
+                            open(window, cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                })
+                .into_any_element()
+        })
+    }
+
+    /// The person a tag names, where the deployment counted it.
+    fn counted_user(&self, id: &str) -> Option<UserId> {
+        let user = UserId::from(uuid::Uuid::parse_str(id).ok()?);
+        self.drawing.mentions.users.contains(&user).then_some(user)
+    }
+
+    /// Whether the deployment counted the tag (`Mention.tsx`'s `counts`).
+    fn counts(&self, kind: MentionKind, id: &str) -> bool {
+        let mentions = self.drawing.mentions;
+        match kind {
+            MentionKind::Everyone => mentions.everyone,
+            MentionKind::User => self.counted_user(id).is_some(),
+            MentionKind::Role => uuid::Uuid::parse_str(id)
+                .is_ok_and(|role| mentions.roles.contains(&RoleId::from(role))),
+        }
     }
 
     /// What the keyboard reaches a concealed spoiler by, as the TypeScript client's `Spoiler`
@@ -623,18 +721,21 @@ impl Drawer<'_, '_> {
         let store = self.drawing.store;
         let named = match kind {
             MentionKind::Everyone => Some("everyone".to_owned()),
+            // Someone the store lacks is asked for, and named once they arrive, as the
+            // TypeScript client's `PersonName` does.
             MentionKind::User => {
                 uuid::Uuid::parse_str(id)
                     .ok()
                     .map(UserId::from)
                     .and_then(|user| {
-                        let nickname = self
-                            .drawing
-                            .community
-                            .and_then(|community| store.nickname(community, user));
-                        nickname
-                            .map(str::to_owned)
-                            .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
+                        self.called(user).or_else(|| {
+                            let sync = self.drawing.sync?;
+                            Some(crate::person_chip::name_in(
+                                user,
+                                self.drawing.community,
+                                sync,
+                            ))
+                        })
                     })
             }
             MentionKind::Role => uuid::Uuid::parse_str(id)
@@ -644,6 +745,17 @@ impl Drawer<'_, '_> {
                 .map(|role| role.name.clone()),
         };
         named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
+    }
+
+    /// What `user` is called where the message was sent: their nickname in its community, else
+    /// the name they show; `None` while the store lacks them.
+    fn called(&self, user: UserId) -> Option<String> {
+        let store = self.drawing.store;
+        self.drawing
+            .community
+            .and_then(|community| store.nickname(community, user))
+            .map(str::to_owned)
+            .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
     }
 
     fn run_style(&self, run: &Run, len: usize, marks: Marks) -> TextRun {
@@ -660,11 +772,14 @@ impl Drawer<'_, '_> {
             strikethrough,
         } = run.style;
         let code = matches!(run.piece, Piece::Code(_));
-        let mention = matches!(run.piece, Piece::Mention { .. });
+        let mention = match &run.piece {
+            Piece::Mention { kind, id, .. } => self.counts(*kind, id),
+            _ => false,
+        };
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
         let after = matches!(run.piece, Piece::AfterText);
         let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
-        if strong || mention || self.bold {
+        if strong || self.bold {
             font.weight = FontWeight::SEMIBOLD;
         }
         if emphasis {
@@ -675,14 +790,11 @@ impl Drawer<'_, '_> {
         if code {
             background = Some(theme.muted);
         }
-        if mention {
-            color = theme.link;
-            background = Some(theme.selection);
-        }
         if link {
             color = theme.link;
         }
-        if chip {
+        // A tag counted is a chip, as a link to a place in the app is.
+        if chip || mention {
             let tokens = self.cx.tokens();
             font.weight = FontWeight::MEDIUM;
             color = tokens.accent_strong.into();

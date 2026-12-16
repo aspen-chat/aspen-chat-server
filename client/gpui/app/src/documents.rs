@@ -175,6 +175,8 @@ impl Render for DocumentPage {
                     sync: None,
                     loopback: false,
                     text: MessageText::default(),
+                    mentions: &markdown::NO_MENTIONS,
+                    channel: None,
                 };
                 article
                     .children(updated.as_ref().map(|date| {

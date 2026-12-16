@@ -40,7 +40,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
     click, click_label, find_with_role, linger, press, reveal, reveal_in, save, settings_scroller,
-    sign_in, type_into,
+    shows_box, sign_in, type_into,
 };
 use support::mail::Mail;
 
@@ -216,7 +216,7 @@ fn main() {
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me.name);
     settle(&mut cx, window, "general", |window| {
-        shows(window, &tr::message_placeholder("general"))
+        shows_box(window, "general")
     });
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
@@ -541,7 +541,7 @@ fn enter_makes_a_channel(
         },
     );
     settle(cx, window, "the channel made open", |window| {
-        !shows(window, &field) && shows(window, &tr::message_placeholder("entered"))
+        !shows(window, &field) && shows_box(window, "entered")
     });
     save(cx, window, directory, "enter-channel-made");
 }

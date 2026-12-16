@@ -9,6 +9,7 @@
 //! deployment and stops its files.
 
 use super::Conversation;
+use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
 use crate::media::{Fit, Media, Seen};
@@ -57,6 +58,13 @@ impl<'a> Unsent<'a> {
         }
     }
 
+    fn held(self) -> Option<&'a HeldMessage> {
+        match self {
+            Unsent::Held(held) => Some(held),
+            Unsent::Scheduled(_) => None,
+        }
+    }
+
     fn attachments(self) -> &'a [AttachmentId] {
         match self {
             Unsent::Held(held) => &held.attachments,
@@ -69,6 +77,23 @@ impl<'a> Unsent<'a> {
         match self {
             Unsent::Held(held) => held.waiting == HeldWaiting::Uploads,
             Unsent::Scheduled(scheduled) => scheduled.status == ScheduledStatus::Uploading,
+        }
+    }
+
+    /// Whether it can be taken back into the box as written: a message or one scheduled, not a
+    /// command, whose text is the deployment's wording of it, nor another kind the box does not
+    /// write.
+    fn rewritable(self) -> bool {
+        match self {
+            Unsent::Scheduled(_) => true,
+            Unsent::Held(held) => match held.kind {
+                HeldKind::Message => true,
+                HeldKind::Command
+                | HeldKind::Edit
+                | HeldKind::Poll
+                | HeldKind::Echo
+                | HeldKind::Unrecognized => false,
+            },
         }
     }
 
@@ -182,9 +207,8 @@ impl Conversation {
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
-        let me = store.my_user_id();
+        let me = store.my_user_id().and_then(|me| store.user(me));
         let name: SharedString = me
-            .and_then(|me| store.user(me))
             .map(|user| {
                 community
                     .and_then(|community| store.nickname(community, user.id))
@@ -193,12 +217,13 @@ impl Conversation {
             })
             .unwrap_or_default()
             .into();
-        let initial: SharedString = name
-            .chars()
-            .next()
-            .map(String::from)
-            .unwrap_or_default()
-            .into();
+        let picture = avatar(
+            &name,
+            me.and_then(|user| user.icon),
+            AvatarSize::Md,
+            &self.sync,
+            cx,
+        );
         let mine: Vec<&Upload> = message
             .attachments()
             .iter()
@@ -261,6 +286,8 @@ impl Conversation {
                     sync: Some(&self.sync),
                     loopback: self.loopback,
                     text: self.text,
+                    mentions: &markdown::NO_MENTIONS,
+                    channel: Some(self.channel),
                 };
                 div()
                     .w_full()
@@ -317,7 +344,7 @@ impl Conversation {
                 .text_sm()
                 .text_color(theme.danger)
                 .child(Glyph::new(Icon::WarningCircle).small().mt_0p5())
-                .child(v_flex().child(said).children(reason))
+                .child(v_flex().flex_1().min_w_0().child(said).children(reason))
                 .into_any_element()
         });
         let error_line = request
@@ -331,7 +358,18 @@ impl Conversation {
                     .child(error)
                     .into_any_element()
             });
+        // Taken back into the box while it is open here, and only with every file: one another
+        // device is sending cannot be taken into this one's box.
+        let editable = message.rewritable()
+            && self.composer.read(cx).may_post(store)
+            && message.attachments().iter().all(|attachment| {
+                uploads
+                    .iter()
+                    .any(|upload| upload.attachment == Some(*attachment))
+                    || store.attachment(*attachment).is_some()
+            });
         let this = self.this.clone();
+        let edit = (self.this.clone(), message.held().cloned());
         let attachments = message.attachments().to_vec();
         let scheduled = matches!(message, Unsent::Scheduled(_));
         let sync = self.sync.clone();
@@ -350,6 +388,21 @@ impl Conversation {
                             for upload in &retriable {
                                 sync.retry_upload(*upload);
                             }
+                        }),
+                )
+            })
+            .when(editable, |row| {
+                row.child(
+                    Button::new(key("unsent-edit", id.0))
+                        .outline()
+                        .xsmall()
+                        .label(tr::pending::edit())
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            let (this, held) = edit.clone();
+                            let _ = this.update(cx, |conversation, cx| {
+                                conversation.take_back_unsent(id, held, window, cx)
+                            });
                         }),
                 )
             })
@@ -385,14 +438,10 @@ impl Conversation {
                             .flex_none()
                             .size(super::AVATAR)
                             .mt_0p5()
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .text_color(theme.secondary_foreground)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_sm()
-                            .child(initial),
+                            .child(picture),
                     )
                     .child(
                         v_flex()
@@ -586,6 +635,40 @@ impl Conversation {
 
     /// Cancels an unsent message with the deployment, and stops its files still on their way,
     /// which would arrive for nothing.
+    /// Takes an unsent message back into the box (`takeBackIn`): `held` when the deployment
+    /// holds it for its files, none when it is scheduled. What fails is said under it.
+    fn take_back_unsent(
+        &mut self,
+        id: HeldMessageId,
+        held: Option<HeldMessage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.unsent.entry(id).or_default();
+        if request.pending {
+            return;
+        }
+        request.pending = true;
+        request.error = None;
+        self.remeasure_foot();
+        cx.notify();
+        let taking = self.composer.update(cx, |composer, cx| match held {
+            Some(held) => composer.take_back_held(held, window, cx),
+            None => composer.take_back_scheduled(id, window, cx),
+        });
+        cx.spawn(async move |conversation, cx| {
+            let result = taking.await;
+            let _ = conversation.update(cx, |conversation, cx| {
+                let request = conversation.unsent.entry(id).or_default();
+                request.pending = false;
+                request.error = result.err();
+                conversation.remeasure_foot();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn delete_unsent(
         &mut self,
         id: HeldMessageId,

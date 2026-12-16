@@ -101,6 +101,12 @@ impl PreferenceStore {
         }
     }
 
+    /// The install's storage, where device preferences are kept beside what else the install
+    /// notes (the uploads sent messages wait for).
+    pub fn storage(&self) -> Rc<dyn Storage> {
+        Rc::clone(&self.storage)
+    }
+
     pub fn device<T>(&self, preference: &DevicePreference<T>) -> T {
         let key = preference.key.as_ref();
         let mut device = self.device.borrow_mut();

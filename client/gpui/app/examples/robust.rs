@@ -29,7 +29,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use support::drive::{Kept, answer_yes, click_label, linger, open, save, settle, type_into};
+use support::drive::{
+    Kept, answer_yes, click_label, linger, open, save, settle, shows_box, type_into,
+};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -109,11 +111,7 @@ fn main() {
     type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_secs(1));
     let url = url::Url::parse(&origin).unwrap();
     assert!(

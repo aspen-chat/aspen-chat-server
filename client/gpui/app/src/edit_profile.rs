@@ -335,6 +335,17 @@ pub(crate) fn pick_picture<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Task<Option<Vec<u8>>> {
+    let picking = pick_named_picture(io, window, cx);
+    cx.spawn(async move |_, _| picking.await.map(|(_, bytes)| bytes))
+}
+
+/// A picture the reader chooses from the device, by its file's name and its bytes; `None` when
+/// they choose none or it cannot be read.
+pub(crate) fn pick_named_picture<V: 'static>(
+    io: &Io,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Task<Option<(String, Vec<u8>)>> {
     #[cfg(not(target_family = "wasm"))]
     {
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -346,7 +357,8 @@ pub(crate) fn pick_picture<V: 'static>(
         let _ = (io, window);
         cx.background_spawn(async move {
             let path = picked.await.ok()?.ok()??.into_iter().next()?;
-            std::fs::read(path).ok()
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            Some((name, std::fs::read(path).ok()?))
         })
     }
     #[cfg(target_family = "wasm")]
@@ -356,7 +368,7 @@ pub(crate) fn pick_picture<V: 'static>(
         cx.spawn(async move |_, _| {
             let file = picking.await.ok()?.into_iter().next()?;
             match file.body {
-                aspen_client_core::net::FileBody::Bytes(bytes) => Some(bytes.to_vec()),
+                aspen_client_core::net::FileBody::Bytes(bytes) => Some((file.name, bytes.to_vec())),
             }
         })
     }

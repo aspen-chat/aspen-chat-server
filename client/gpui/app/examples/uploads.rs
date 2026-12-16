@@ -28,7 +28,10 @@ use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
-use support::drive::{click_label, linger, save, settle, sign_in, type_into};
+use support::drive::{
+    box_value, click_box, click_label, linger, message_box, save, settle, shows_box, sign_in,
+    type_into, type_into_box,
+};
 
 /// The deployment's default limit on a message's characters (`message_chars`).
 const MESSAGE_CHARS: usize = 10_000;
@@ -56,10 +59,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &member_name);
-    let general = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&general).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_secs(1));
     assert!(
         has(&mut cx, window, &tr::attach_file()),
@@ -70,7 +70,7 @@ fn main() {
     // Files dragged over the conversation veil it; dropped, each is attached and uploads.
     let over = cx
         .update_window(window, |_, window, _| {
-            let composer = window.find_by_label(&general).bounds();
+            let composer = message_box(window, "general").unwrap().bounds();
             point(composer.center().x, composer.origin.y - px(200.))
         })
         .unwrap();
@@ -141,11 +141,7 @@ fn main() {
 
     // A file kept in the draft comes back with it.
     click_label(&mut cx, window, "random");
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("random"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "random"));
     click_label(&mut cx, window, "general");
     settle(&mut cx, window, |window| {
         window
@@ -156,7 +152,7 @@ fn main() {
     save(&mut cx, window, &directory, "draft-files");
 
     // Sent, the message carries both, as described and marked, and storage holds their bytes.
-    type_into(&mut cx, window, &general, "Two files");
+    type_into_box(&mut cx, window, "general", "Two files");
     press(&mut cx, window, "enter");
     wait_tray_empty(&mut cx, window);
     let sent = &newest(1)[0];
@@ -183,7 +179,7 @@ fn main() {
             pasted.clone(),
         )))
     });
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     press(&mut cx, window, "ctrl-v");
     settle(&mut cx, window, |window| {
         window
@@ -191,7 +187,7 @@ fn main() {
             .is_some()
     });
     assert_eq!(
-        input_value(&mut cx, window, &general),
+        input_value(&mut cx, window, "general"),
         "",
         "a picture is not written in"
     );
@@ -220,10 +216,10 @@ fn main() {
             ],
         })
     });
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     press(&mut cx, window, "ctrl-v");
     wait_arrived(&mut cx, window, &["notes.txt"]);
-    assert_eq!(input_value(&mut cx, window, &general), "");
+    assert_eq!(input_value(&mut cx, window, "general"), "");
     save(&mut cx, window, &directory, "pasted-file");
     click_label(&mut cx, window, &tr::remove_attachment("notes.txt"));
     wait_tray_empty(&mut cx, window);
@@ -231,13 +227,13 @@ fn main() {
     // Text too long for a message is attached as a file instead, and sent whole.
     let long = "x".repeat(MESSAGE_CHARS + 5);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(long.clone())));
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     press(&mut cx, window, "ctrl-v");
     let text_file = tr::pasted_text_file_name();
     wait_arrived(&mut cx, window, &[&text_file]);
-    assert_eq!(input_value(&mut cx, window, &general), "");
+    assert_eq!(input_value(&mut cx, window, "general"), "");
     save(&mut cx, window, &directory, "pasted-long");
-    type_into(&mut cx, window, &general, "The whole of it");
+    type_into_box(&mut cx, window, "general", "The whole of it");
     press(&mut cx, window, "enter");
     wait_tray_empty(&mut cx, window);
     let sent = &newest(1)[0];
@@ -317,7 +313,7 @@ fn main() {
 
     // Files dragged in straight after typing are attached, the pointer having come no nearer than
     // the drag brings it, and what was typed stays.
-    type_into(&mut cx, window, &general, "Typed first");
+    type_into_box(&mut cx, window, "general", "Typed first");
     cx.update_window(window, |_, window, cx| {
         window.dispatch_event(
             PlatformInput::FileDrop(FileDropEvent::Entered {
@@ -333,7 +329,7 @@ fn main() {
     })
     .unwrap();
     wait_arrived(&mut cx, window, &["notes.txt"]);
-    assert_eq!(input_value(&mut cx, window, &general), "Typed first");
+    assert_eq!(input_value(&mut cx, window, "general"), "Typed first");
     save(&mut cx, window, &directory, "dropped-after-typing");
     click_label(&mut cx, window, &tr::remove_attachment("notes.txt"));
     wait_tray_empty(&mut cx, window);
@@ -343,10 +339,7 @@ fn main() {
     // Where the member may not attach files, the button is gone and a paste of a file says why.
     deny_attaching(&owner, seeded.channel);
     click_label(&mut cx, window, "random");
-    let random_box = tr::message_placeholder("random");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&random_box).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "random"));
     linger(&mut cx, window, Duration::from_millis(500));
     assert!(!has(&mut cx, window, &tr::attach_file()));
     cx.update(|cx| {
@@ -355,7 +348,7 @@ fn main() {
             pasted.clone(),
         )))
     });
-    click_label(&mut cx, window, &random_box);
+    click_box(&mut cx, window, "random");
     press(&mut cx, window, "ctrl-v");
     // The refusal is the box's alert, which has no name but its text; the screen shows which.
     settle(&mut cx, window, |window| {
@@ -421,14 +414,10 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
         .unwrap();
 }
 
-fn input_value(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> String {
+fn input_value(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) -> String {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window
-            .find_by_label(label)
-            .value()
-            .unwrap_or_default()
-            .to_owned()
+        box_value(window, channel)
     })
     .unwrap()
 }

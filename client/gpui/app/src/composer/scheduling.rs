@@ -12,6 +12,7 @@
 //! ([`Composer::take_back_scheduled`]) fills the box with its text, picks, reply, and time.
 
 use super::Composer;
+use super::field::{StoreNames, Writes};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::foot::CONTROL;
@@ -21,15 +22,15 @@ use crate::polls::create::open_create_poll;
 use crate::schedule_form::ScheduleForm;
 use crate::spoken::said;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
-use aspen_client_core::composer::picks::{PickNames, decode_picked};
 use aspen_client_core::composer::schedule::{ScheduleBounds, time_problem};
 use aspen_client_core::i18n::{self, LocalTime, tr};
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Reply;
+use aspen_wire::HeldMessageId;
+use aspen_wire::held::HeldMessage;
 use aspen_wire::held::ScheduledMessage;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{CommunityId, HeldMessageId, UserId};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -279,24 +280,13 @@ impl Composer {
     ) {
         let written = {
             let store = self.sync.store();
-            decode_picked(
-                &scheduled.content,
-                &StoreNames {
-                    store: &store,
-                    community: self.community(&store),
-                },
-            )
+            StoreNames {
+                store: &store,
+                community: self.community(&store),
+            }
+            .decode(&scheduled.content)
         };
-        let end = written.text.len();
-        self.input.update(cx, |input, cx| {
-            input.set_value(written.text.clone(), window, cx);
-            input.set_selected_range(end..end, cx);
-        });
-        self.written = written;
-        self.caret = end;
-        self.tagging.reset();
-        self.emoji_completing.reset();
-        self.commanding.reset();
+        self.field.set(written, window, cx);
         self.reply = scheduled.reply_to.map(|to| Reply {
             to,
             tag: scheduled.tag_replied,
@@ -305,20 +295,72 @@ impl Composer {
         self.scheduled_for = time_problem(at, self.io.now_ms(), self.schedule_bounds())
             .is_none()
             .then_some(at);
-        self.after_edit(cx);
+        Writes::changed(self, cx);
         self.focus(window, cx);
+    }
+
+    /// Takes `held`, a message the deployment holds until its files have arrived, back into the
+    /// box to be changed (`takeBack` in `Composer.tsx`): it is cancelled there, and its text with
+    /// its tags as picks, what it replies to, whether it is shown in the parent channel too, and
+    /// its files become what the box holds, those still on their way going on as the box's own.
+    /// Refused while the box holds something else, which this would replace; what fails is
+    /// answered for the row to say.
+    pub(crate) fn take_back_held(
+        &mut self,
+        held: HeldMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        if !self.field.written.text.trim().is_empty() || self.has_files_to_send() {
+            return Task::ready(Err(tr::scheduled::box_in_use()));
+        }
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |composer, cx| {
+            let cancelled = sync.cancel_held(held.id).await;
+            composer
+                .update_in(cx, |composer, window, cx| match cancelled {
+                    Ok(()) => {
+                        let (written, arrived) = {
+                            let store = composer.sync.store();
+                            let written = StoreNames {
+                                store: &store,
+                                community: composer.community(&store),
+                            }
+                            .decode(&held.content);
+                            let arrived = held
+                                .attachments
+                                .iter()
+                                .filter_map(|id| store.attachment(*id).cloned())
+                                .collect();
+                            (written, arrived)
+                        };
+                        composer.field.set(written, window, cx);
+                        composer.reply = held.reply_to.map(|to| Reply {
+                            to,
+                            tag: held.tag_replied,
+                        });
+                        composer.echo = held.echo_to_parent;
+                        composer.files_taken_back(&held.attachments, arrived, cx);
+                        Writes::changed(composer, cx);
+                        composer.focus(window, cx);
+                        Ok(())
+                    }
+                    Err(error) => Err(failure_text(&error, composer.sync.client().base_url())),
+                })
+                .unwrap_or(Ok(()))
+        })
     }
 
     /// Takes scheduled message `id` back into the box to be changed: it is deleted where it
     /// waited, and becomes what the box holds. Refused while the box holds something else,
     /// which this would replace; what fails is answered for the list to say.
-    pub(super) fn take_back_scheduled(
+    pub(crate) fn take_back_scheduled(
         &mut self,
         id: HeldMessageId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
-        if !self.written.text.trim().is_empty() || self.has_files_to_send() {
+        if !self.field.written.text.trim().is_empty() || self.has_files_to_send() {
             return Task::ready(Err(tr::scheduled::box_in_use()));
         }
         let sync = self.sync.clone();
@@ -328,7 +370,7 @@ impl Composer {
                 .update_in(cx, |composer, window, cx| match taken {
                     Ok((scheduled, attachments)) => {
                         composer.fill_scheduled(&scheduled, window, cx);
-                        composer.files_of_draft(attachments);
+                        composer.files_taken_back(&scheduled.attachments, attachments, cx);
                         window.close_dialog(cx);
                         Ok(())
                     }
@@ -336,34 +378,5 @@ impl Composer {
                 })
                 .unwrap_or(Ok(()))
         })
-    }
-}
-
-/// The names a scheduled message's references are shown by in the box: people and roles as the
-/// store knows them, and the community's own emoji.
-struct StoreNames<'a> {
-    store: &'a RecordStore,
-    community: Option<CommunityId>,
-}
-
-impl PickNames for StoreNames<'_> {
-    fn username_of(&self, id: &str) -> Option<String> {
-        let id = uuid::Uuid::parse_str(id).ok()?;
-        self.store
-            .user(UserId::from(id))
-            .map(|user| user.name.clone())
-    }
-
-    fn role_name_of(&self, id: &str) -> Option<String> {
-        let id = uuid::Uuid::parse_str(id).ok()?;
-        self.store.role(id.into()).map(|role| role.name.clone())
-    }
-
-    fn emoji_name_of(&self, id: &str) -> Option<String> {
-        let id = uuid::Uuid::parse_str(id).ok()?;
-        self.community?;
-        self.store
-            .custom_emoji_by_id(id.into())
-            .map(|emoji| emoji.name.clone())
     }
 }

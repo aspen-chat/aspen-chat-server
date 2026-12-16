@@ -25,8 +25,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Screen, clear, click_label, hover_newest, input, linger, paste, press, save, settle, sign_in,
-    type_into,
+    BoxOf, Screen, clear_box, click_label, hover_newest, input, linger, message_box, paste, press,
+    save, settle, shows_box, sign_in, type_into_box,
 };
 
 /// The deployment's default limit on a message's characters (`message_chars`).
@@ -49,14 +49,11 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &member_name);
-    let general = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&general).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "box");
     let screen = Screen {
-        label: general.clone(),
+        of: BoxOf::Channel("general"),
     };
 
     // Someone else typing is named on the line above the box, and gone once they stop.
@@ -81,7 +78,7 @@ fn main() {
 
     // "@" and the start of a name offers the member; Enter takes them as a tag of their id.
     let start: String = owner_name.chars().take(7).collect();
-    type_into(&mut cx, window, &general, &format!("@{start}"));
+    type_into_box(&mut cx, window, "general", &format!("@{start}"));
     settle(&mut cx, window, |window| {
         window
             .try_find_by_label(&tr::tagging::suggestions())
@@ -136,25 +133,19 @@ fn main() {
         "nice :) and 😃",
         "nothing past the limit is sent"
     );
-    clear(&mut cx, window, &general);
+    clear_box(&mut cx, window, "general");
 
     // What is written stays with its channel while another is open.
     input(&mut cx, window, "A draft to come back to");
     linger(&mut cx, window, Duration::from_secs(1));
     click_label(&mut cx, window, "random");
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("random"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "random"));
     click_label(&mut cx, window, "general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&general).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_millis(500));
     assert_eq!(screen.value(&mut cx, window), "A draft to come back to");
     save(&mut cx, window, &directory, "draft-kept");
-    clear(&mut cx, window, &general);
+    clear_box(&mut cx, window, "general");
 
     // Replying shows what is answered above the box; Escape puts it away.
     hover_newest(&mut cx, window, "general");
@@ -170,7 +161,7 @@ fn main() {
 
     // Scrolled a screen or more back, a pill brings the newest back.
     cx.update_window(window, |_, window, cx| {
-        let composer = window.find_by_label(&general).bounds();
+        let composer = message_box(window, "general").unwrap().bounds();
         let over = point(composer.center().x, composer.origin.y - px(200.));
         window.dispatch_event(
             ScrollEvent {

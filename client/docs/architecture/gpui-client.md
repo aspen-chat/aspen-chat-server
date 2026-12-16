@@ -337,6 +337,11 @@ What differs from the TypeScript client:
   player the TypeScript client frames plays in its card: pressing play swaps the provider's player
   in for the poster (`embed::player`), so nothing reaches the provider before the reader asks, and
   the player stays while the conversation holds its message.
+- **Tags in text.** A tag is drawn as a chip only where the message's `mentions` count it, as
+  `Mention.tsx` decides, and as plain text otherwise (`markdown::Drawing`'s `mentions`); a person's
+  chip is a button opening their card. Someone the store lacks is asked for and named once they
+  arrive (`person_chip::name_in`). A row whose message tags the reader is tinted and marked at its
+  start (`conversation::tagged_mark`, as `MessageItem.tsx` marks a row that `mentionsMe`).
 - **Custom emoji in text.** GPUI's text takes no element among its words, so an emoji keeps a run of
   no-break spaces, as wide as its box in the text's own face, and `custom_emoji::EmojiText` draws
   its picture over them and reads the line out with its `:name:`.
@@ -352,6 +357,16 @@ What differs from the TypeScript client:
   names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
   kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
   preferences either client reads.
+- **A message being edited** (`composer::editor::MessageEditor`) is written in the box's own field
+  (`composer::field::Field`, the text, tags and custom emoji as picks, the emoticons, the suggestion
+  list, and the emoji keyboard, which opens below the editor), so it decodes and offers what the box
+  does, and is held to `messageChars` with the same note. Enter saves, Escape cancels, and Save is
+  disabled while it is empty or too long.
+- **The box** is named Message and tells its placeholder apart (the gpui-component fork's
+  `aria_placeholder`), as the TypeScript client's `aria-label` and `placeholder` do. The suggestion
+  list's chosen row is the box's active descendant (the gpui fork's `aria_active_descendant_of`).
+  Reply focuses the box, and the draft is kept at once when the window loses focus or the app quits,
+  not only after its pause.
 - **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
   and folded into the + menu on a narrow one, as the TypeScript client folds them: attaching a file,
   opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a
@@ -431,8 +446,13 @@ checks every request itself.
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name,
   leaving, deleting), Roles (each role's name, colour, and permissions), Layout (the order of
-  channels and categories), and Members (finding a member, their roles and nickname, removing and
-  banning them, the bans that stand, and banning by join time).
+  channels and categories), Members (finding a member, their roles and nickname, removing and
+  banning them, the bans that stand, and banning by join time), Emoji (`manage::settings::emoji`:
+  the community's own emoji, added from a picture and a name, renamed, and removed), and Plugins. An
+  emoji's picture is prepared as `emojiPicture.ts` prepares it (`emoji::prepare`, decoded by the
+  `image` crate rather than a canvas): a PNG, JPEG, WebP, or GIF within 128 pixels a side and the
+  deployment's `customEmojiBytes` is sent as it is, a larger still picture is scaled to fit and sent
+  as a PNG, and a GIF too large is refused.
 - **Bans.** One member is banned from the members list or the mana bar's top senders
   (`manage::bans::open_ban`), with a ban already standing on them shown above what would replace it;
   many are banned at once by when they joined (`open_bulk_ban`), previewed first a page at a time
@@ -677,8 +697,17 @@ than shared:
 - The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
 - A message sent before its files arrived is drawn under the newest message, faded, until it is
   posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
-  from another device, or arrived; the first failure, Try again for files whose bytes are held, and
-  Delete, which cancels it and stops its files.
+  from another device, or arrived; the first failure, Try again for files whose bytes are held,
+  Edit, and Delete, which cancels it and stops its files. Edit, offered for a message or a scheduled
+  one while the box may post and every file is here or on its way from here, takes it back into the
+  box (`composer::scheduling::take_back_held` and `take_back_scheduled`): its text with its tags and
+  custom emoji, what it replied to, and its files, arrived ones as records and those still on their
+  way as the box's uploads again (`Composer::files_taken_back`). A file that fails here, or cannot
+  be reached, is said in a toast as well, once each time it fails (`home::telling`).
+- Uploads handed over to the session are noted in the device's storage under the account
+  (`core::sync::uploads::NOTED_KEY`, as `AttachmentUploads` notes them in `localStorage`), so the
+  next start finds those the app closed on and marks them cut off (`Sync::restore_uploads`): the
+  message says so and offers Delete and Edit.
 
 What differs from the TypeScript client:
 
@@ -687,8 +716,8 @@ What differs from the TypeScript client:
   hook, so pasting files there is the browser's to give and it gives none.
 - **Dragged text** is not given to the box: GPUI delivers only dragged files.
 - **The web build** reads a chosen file whole into memory before it uploads it.
-- **Unsent messages** cannot yet be taken back into the box (Edit), are drawn at full strength only
-  at more contrast (GPUI reports no forced colours), and their failures raise no toast.
+- **Unsent messages** are drawn at full strength only at more contrast: GPUI reports no forced
+  colours.
 
 `app/examples/uploads.rs` drops, pastes, describes, and sends files headlessly against a deployment,
 checks that the message names them and that storage holds their bytes, and saves a screen of each
@@ -1036,9 +1065,10 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   the dialog asks whether to discard it, and stays unless the reader says so; a form that closes
   itself after saving does not ask. They are the profile editor, the profile card (the caller's own
   nickname), a file's description, a folder's name, a channel's or category's name, community
-  settings (the Overview's name and the role being edited), and a channel's or category's access (a
-  preset or roles not applied, Advanced's settings not saved). `--example personal` types in the
-  profile editor, closes it, keeps it, and discards it; `--example a11y` audits the question.
+  settings (the Overview's name, the role being edited, and an emoji being renamed), and a channel's
+  or category's access (a preset or roles not applied, Advanced's settings not saved).
+  `--example personal` types in the profile editor, closes it, keeps it, and discards it;
+  `--example a11y` audits the question.
 - **Enter in a dialog** does what the web client's form submission does there, and never closes a
   dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and
   `app/clippy.toml` refuses gpui-kit's `open_dialog` and `Dialog::on_ok` everywhere else, so none

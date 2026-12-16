@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    Screen, click, linger, no_close_only_buttons, press, save, sign_in, type_into,
+    BoxOf, Screen, click, linger, no_close_only_buttons, press, save, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -208,7 +208,7 @@ fn main() {
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me);
     settle(&mut cx, window, "general", |window| {
-        shows(window, &tr::message_placeholder("general"))
+        shows_box(window, "general")
     });
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
@@ -371,8 +371,7 @@ fn pins(
 ) {
     click_where(cx, window, &tr::pins::jump(), |_| true);
     settle(cx, window, "general with its saved mark", |window| {
-        shows(window, &tr::message_placeholder("general"))
-            && window.find_all_by_label(&tr::saved::marker()).len() == 1
+        shows_box(window, "general") && window.find_all_by_label(&tr::saved::marker()).len() == 1
     });
     save(cx, window, directory, "saved-mark");
 
@@ -549,7 +548,7 @@ fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, 
     open_person_menu(cx, window, pal);
     click_where(cx, window, &tr::user_menu::mention(), |_| true);
     let written = Screen {
-        label: tr::message_placeholder("general"),
+        of: BoxOf::Channel("general"),
     }
     .value(cx, window);
     assert!(

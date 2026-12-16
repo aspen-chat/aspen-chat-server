@@ -251,6 +251,8 @@ impl Bodies {
                 sync: Some(&self.sync),
                 loopback: self.loopback,
                 text: MessageText::of(&self.sync),
+                mentions: &message.mentions,
+                channel: Some(message.channel_id),
             };
             let body = div()
                 .w_full()

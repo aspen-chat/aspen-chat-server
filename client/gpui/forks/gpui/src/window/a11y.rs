@@ -149,6 +149,9 @@ pub(crate) struct A11y {
     active_this_frame: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+    /// Aspen fork: the nodes claiming to be the active descendant while a focus is focused
+    /// (`aria_active_descendant_of`), weighed at the frame's end, once its focus is known.
+    descendant_claims: Vec<(NodeId, FocusId)>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
@@ -177,6 +180,7 @@ impl A11y {
             active_this_frame: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
+            descendant_claims: Vec::new(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
@@ -273,9 +277,31 @@ impl A11y {
         }
     }
 
+    /// Aspen fork: claims `node_id` as the active descendant while `focus` is focused.
+    pub(crate) fn claim_active_descendant_of(&mut self, node_id: NodeId, focus: FocusId) {
+        self.descendant_claims.push((node_id, focus));
+    }
+
+    /// Aspen fork: the claim made for the frame's focus, if any, becomes its active descendant.
+    fn settle_descendant_claims(&mut self) {
+        let Some(focused) = self.nodes.focus else {
+            return;
+        };
+        let Some(focus) = self.focus_ids.get(&focused).copied() else {
+            return;
+        };
+        let claims = std::mem::take(&mut self.descendant_claims);
+        for (node_id, of) in claims {
+            if of == focus && node_id != focused && self.nodes.has_node(node_id) {
+                self.nodes.set_active_descendant(node_id);
+            }
+        }
+    }
+
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
+        self.descendant_claims.clear();
         self.node_bounds.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
@@ -283,6 +309,7 @@ impl A11y {
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+        self.settle_descendant_claims();
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,

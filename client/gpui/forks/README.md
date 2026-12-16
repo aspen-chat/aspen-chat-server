@@ -91,6 +91,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
     column heading sorts its table, written into the node as AccessKit's sort direction and into the
     debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
+  - `StatefulInteractiveElement::aria_active_descendant_of` names an element the active descendant
+    of the field whose focus handle it is given, as `aria-activedescendant` on that field does: the
+    frame claims it while painting, and once the frame is written (`settle_descendant_claims`) the
+    field's node names it. So a completion list beside the message box, rather than inside it, tells
+    a screen reader which row is chosen while focus stays in the box. 0.3.0's
+    `aria_active_descendant` names one only inside the focused element.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -104,6 +110,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `HeadlessAppContext::opened_url` answers the page the app last opened in the system browser, as
     the test platform records it, so a driver sees where a link led. 0.3.0 keeps the record on a
     platform the headless context does not hand out.
+  - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
+    app is waiting on the system's file picker and answer it as the reader choosing files would, so
+    the client's `editor` driver adds a custom emoji from a picture on disk. 0.3.0 has both on the
+    test platform alone, which the headless context does not hand out.
   - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
     `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
     and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray
@@ -143,6 +153,7 @@ cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
   <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
+cp client/gpui/forks/gpui/src/window/a11y.rs <gpui>/crates/gpui/src/window/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
@@ -618,13 +629,18 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
     pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
     arrow key moved.
+  - `Input::aria_placeholder` and `Textarea::aria_placeholder` give assistive technology a
+    placeholder of their own, for a field that draws its own over itself (the message box's, cut
+    short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
+    the state's placeholder, which it also draws.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text, starts its overlays below an application's title bar, and
-  opens a menu opened from the keyboard on its first item.
+  opens a menu opened from the keyboard on its first item, and lets a field expose a placeholder it
+  does not draw.
 
 ### Running its tests
 
@@ -638,11 +654,12 @@ cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.r
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/input/{input.rs,textarea.rs} <gpui-kit>/crates/component/src/input/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
 cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border:: input::)
 ```
 
 ## `gpui_platform_linux`

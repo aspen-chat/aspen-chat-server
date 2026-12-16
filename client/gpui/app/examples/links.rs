@@ -28,7 +28,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{linger, open_app_link, save, sign_in};
+use support::drive::{BoxOf, linger, message_box, open_app_link, save, shows_box, sign_in};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -81,24 +81,24 @@ fn settled_within(
     }
 }
 
-/// Presses the link in the newest message of the conversation whose message box is labelled
-/// `box_label` until the screen is `done`: the message posted from another session may not
+/// Presses the link in the newest message of the conversation whose message box is `of` until
+/// the screen is `done`: the message posted from another session may not
 /// have arrived when first pressed. A press that left the conversation is not pressed again:
 /// what it opened may take longer than one wait to finish arriving.
 fn follow_newest_link(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    box_label: &str,
+    of: BoxOf<'_>,
     mut done: impl FnMut(&mut Window) -> bool,
 ) {
     for _ in 0..5 {
         let still_here = cx
-            .update_window(window, |_, window, _| shows(window, box_label))
+            .update_window(window, |_, window, _| shows_box(window, of))
             .unwrap();
         if !still_here {
             break;
         }
-        click_newest_text(cx, window, box_label, px(20.));
+        click_newest_text(cx, window, of, px(20.));
         if settled_within(cx, window, Duration::from_secs(2), &mut done) {
             return;
         }
@@ -143,22 +143,19 @@ fn shows(window: &Window, label: &str) -> bool {
     !window.find_all_by_label(label).is_empty()
 }
 
-/// Whether the conversation open is the channel named `name`, by its message box.
-fn showing(window: &Window, name: &str) -> bool {
-    shows(window, &tr::message_placeholder(name))
-}
-
 /// Clicks the newest message's last line of text, `into` it, in the conversation whose message
-/// box is labelled `box_label`: its body's column starts 4rem past the channel list's edge, and
+/// box is `of`: its body's column starts 4rem past the channel list's edge, and
 /// its last line ends a little above the box.
 fn click_newest_text(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    box_label: &str,
+    of: BoxOf<'_>,
     into: Pixels,
 ) {
     cx.update_window(window, |_, window, cx| {
-        let composer = window.find_by_label(box_label).bounds();
+        let composer = message_box(window, of)
+            .expect("the conversation's message box")
+            .bounds();
         // The edge the channel list is sized by lies on its end.
         let edge = window.find("pane-edge").bounds().center().x;
         let at = point(edge + px(64.) + into, composer.origin.y - px(46.));
@@ -191,7 +188,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me.name);
-    settle(&mut cx, window, |window| showing(window, "general"));
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
 
@@ -229,7 +226,7 @@ fn app_links(
             community.0, random.0
         ),
     );
-    settle(cx, window, |window| showing(window, "random"));
+    settle(cx, window, |window| shows_box(window, "random"));
     save(cx, window, directory, "app-link-channel");
 
     let theirs_name = format!("Theirs {}", fastrand::u16(..));
@@ -261,8 +258,7 @@ fn app_links(
     save(cx, window, directory, "app-link-not-found");
     support::drive::click_label(cx, window, &tr::back_home());
     settle(cx, window, |window| {
-        !shows(window, &tr::not_found_heading())
-            && shows(window, &tr::message_placeholder("general"))
+        !shows(window, &tr::not_found_heading()) && shows_box(window, "general")
     });
 }
 
@@ -313,7 +309,7 @@ fn links_in_messages(
     // A message linked to is shown beneath the link, read for a message that arrived by event;
     // the way to it opens its channel around it, flashed.
     click_role_starting(cx, window, Role::ListBoxOption, "random");
-    settle(cx, window, |window| showing(window, "random"));
+    settle(cx, window, |window| shows_box(window, "random"));
     pal.post(
         random,
         &format!("{}/messages/{}", place(community, general), far_back.0),
@@ -324,17 +320,17 @@ fn links_in_messages(
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "linked-message");
     click_role_starting(cx, window, Role::Link, &tr::reports::jump_to_message());
-    settle(cx, window, |window| showing(window, "general"));
+    settle(cx, window, |window| shows_box(window, "general"));
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "link-to-message");
 
     // A link to a channel opens it at its newest messages.
     click_role_starting(cx, window, Role::ListBoxOption, "random");
-    settle(cx, window, |window| showing(window, "random"));
+    settle(cx, window, |window| shows_box(window, "random"));
     pal.post(random, &place(community, general));
     linger(cx, window, Duration::from_millis(500));
-    follow_newest_link(cx, window, &tr::message_placeholder("random"), |window| {
-        showing(window, "general")
+    follow_newest_link(cx, window, BoxOf::Channel("random"), |window| {
+        shows_box(window, "general")
     });
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "link-to-channel");
@@ -348,9 +344,9 @@ fn links_in_messages(
     pal.post(dm, "Here is our DM.");
     pal.post(general, &format!("{base}/dms/{}", dm.0));
     linger(cx, window, Duration::from_millis(500));
-    let in_dm = tr::dms::placeholder(&pal.name);
-    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
-        shows(window, &in_dm)
+    let in_dm = BoxOf::Dm(&pal.name);
+    follow_newest_link(cx, window, BoxOf::Channel("general"), |window| {
+        shows_box(window, in_dm)
     });
     save(cx, window, directory, "link-to-dm");
 
@@ -369,8 +365,8 @@ fn links_in_messages(
         &format!("{}/threads/{}", place(community, general), thread.0),
     );
     linger(cx, window, Duration::from_millis(500));
-    follow_newest_link(cx, window, &in_dm, |window| {
-        showing(window, "general") && shows(window, &tr::threads::close())
+    follow_newest_link(cx, window, in_dm, |window| {
+        shows_box(window, "general") && shows(window, &tr::threads::close())
     });
     save(cx, window, directory, "link-to-thread");
     support::drive::click_label(cx, window, &tr::threads::close());
@@ -385,8 +381,8 @@ fn links_in_messages(
     .id;
     pal.post(general, &format!("{base}/communities/{}", elsewhere.0));
     linger(cx, window, Duration::from_millis(800));
-    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
-        shows(window, &elsewhere_name) && showing(window, "general")
+    follow_newest_link(cx, window, BoxOf::Channel("general"), |window| {
+        shows(window, &elsewhere_name) && shows_box(window, "general")
     });
     save(cx, window, directory, "link-to-community");
 
@@ -415,7 +411,7 @@ fn links_in_messages(
         &place(theirs, their_channel),
     );
     linger(cx, window, Duration::from_millis(800));
-    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
+    follow_newest_link(cx, window, BoxOf::Channel("general"), |window| {
         shows(window, &tr::community_not_found())
     });
     save(cx, window, directory, "link-not-a-member");
@@ -438,10 +434,10 @@ fn links_in_messages(
     .id;
     click_role_starting(cx, window, Role::Link, &tr::dms::label());
     click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
-    settle(cx, window, |window| shows(window, &in_dm));
+    settle(cx, window, |window| shows_box(window, in_dm));
     pal.post(dm, &format!("{base}/dms/{}", theirs_dm.0));
     linger(cx, window, Duration::from_millis(500));
-    follow_newest_link(cx, window, &in_dm, |window| {
+    follow_newest_link(cx, window, in_dm, |window| {
         shows(window, &tr::dms::not_found())
     });
     save(cx, window, directory, "link-not-in-dm");
@@ -451,7 +447,7 @@ fn links_in_messages(
     block_on(pal.client.call(operations::delete_message(&gone))).expect("deleting a message");
     let unreadable = stranger.post(their_channel, "Only for my community.");
     click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
-    settle(cx, window, |window| shows(window, &in_dm));
+    settle(cx, window, |window| shows_box(window, in_dm));
     pal.post(
         dm,
         &format!(
@@ -473,8 +469,8 @@ fn links_in_messages(
     // rather than leaving for the browser.
     pal.post(dm, &format!("{base}/admin/roles"));
     linger(cx, window, Duration::from_millis(500));
-    follow_newest_link(cx, window, &in_dm, |window| {
-        !shows(window, &in_dm) && shows(window, &tr::admin::not_allowed())
+    follow_newest_link(cx, window, in_dm, |window| {
+        !shows_box(window, in_dm) && shows(window, &tr::admin::not_allowed())
     });
     let tabs = cx
         .update_window(window, |_, window, _| {

@@ -36,7 +36,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, input, linger, press, save, sign_in, type_into};
+use support::drive::{
+    click, click_label, input, linger, press, save, shows_box, sign_in, type_into,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -186,8 +188,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &owner.name);
-    let placeholder = tr::message_placeholder(&general.name);
-    settle(&mut cx, window, |window| shows(window, &placeholder));
+    settle(&mut cx, window, |window| shows_box(window, &general.name));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
 
