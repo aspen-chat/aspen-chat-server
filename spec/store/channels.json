@@ -710,6 +710,79 @@
       ]
     },
     {
+      "name": "a DM the caller is not in, read for a moderator, is held but not among the caller's DMs",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "setDms": {
+            "dms": [
+              {
+                "$channel": {
+                  "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a",
+                  "community": null,
+                  "ty": "dm",
+                  "name": "",
+                  "recipients": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000002"]
+                }
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000f",
+                    "community": null,
+                    "ty": "dm",
+                    "name": "",
+                    "recipients": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000003"]
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000010",
+                    "community": null,
+                    "ty": "groupDm",
+                    "name": "",
+                    "recipients": [
+                      "11111111-1111-7111-8111-000000000002",
+                      "11111111-1111-7111-8111-000000000003",
+                      "11111111-1111-7111-8111-000000000004"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000f"],
+            "has": {"id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000f"}
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000010"],
+            "has": {"id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000010"}
+          }
+        },
+        {"expect": {"query": "dms", "has": [{"id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"}]}}
+      ]
+    },
+    {
       "name": "a DM's activity is the newest of what arrived, its newest message, and where the caller read",
       "steps": [
         {
