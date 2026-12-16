@@ -339,7 +339,8 @@ impl RecordStore {
     }
 
     /// Topic `Dms`: the caller's DMs and group DMs, those with activity seen since they were
-    /// listed first (newest first), then the rest in the server's order.
+    /// listed first (newest first), then the rest in the server's order. A DM held that the
+    /// caller is not in (one a moderator reads) is not theirs, and is not among them.
     pub fn dms(&self) -> Vec<&Channel> {
         let listed: std::collections::HashMap<ChannelId, usize> = self
             .dm_order
@@ -347,7 +348,11 @@ impl RecordStore {
             .enumerate()
             .map(|(index, id)| (*id, index))
             .collect();
-        let mut list: Vec<&Channel> = self.channels.values().filter(|c| is_dm(c)).collect();
+        let mut list: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| is_dm(c) && self.my_user_id.is_none_or(|me| c.recipients.contains(&me)))
+            .collect();
         list.sort_by(
             |a, b| match (self.dm_activity.get(&a.id), self.dm_activity.get(&b.id)) {
                 (Some(a), Some(b)) => b.cmp(a),

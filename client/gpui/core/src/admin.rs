@@ -5,6 +5,7 @@
 //! categories move. Every request is checked by the
 //! deployment itself; these decide only what is offered.
 
+use crate::i18n::tr;
 use aspen_client_api::{
     ActorKind, AdminAccess, DeploymentPermissionInclusion, RegistrationInvite, ReportCaseList,
 };
@@ -82,6 +83,28 @@ impl AdminTab {
         AdminTab::ALL
             .into_iter()
             .find(|tab| tab.segment() == segment)
+    }
+}
+
+/// What the tab is called, in its rail and in a link to it (`adminTabLabel`).
+pub fn tab_label(tab: AdminTab) -> String {
+    match tab {
+        AdminTab::Overview => tr::admin::overview(),
+        AdminTab::Fleet => tr::admin::fleet(),
+        AdminTab::Invites => tr::admin::invites(),
+        AdminTab::Roles => tr::admin::deployment_roles(),
+        AdminTab::Reports => tr::reports::title(),
+        AdminTab::ReportCategories => tr::reports::categories_title(),
+        AdminTab::Users => tr::admin::users(),
+        AdminTab::Communities => tr::admin::communities(),
+        AdminTab::Settings => tr::admin::settings(),
+        AdminTab::Newsletter => tr::email::newsletter_title(),
+        AdminTab::Federation => tr::federation::title(),
+        AdminTab::IdentityProviders => tr::identity_providers::admin::title(),
+        AdminTab::Plugins => tr::plugins::admin_tab(),
+        AdminTab::Moderation => tr::admin::moderation_log(),
+        AdminTab::Transfers => tr::admin::file_transfers(),
+        AdminTab::Jobs => tr::admin::jobs(),
     }
 }
 

@@ -260,12 +260,16 @@ impl Drawer<'_, '_> {
             .into_any_element()
     }
 
+    /// A table, each row holding only the cells written (`tableRow`), each cell one column's
+    /// share of the width, so the columns line up without drawing cells no one wrote: a wide
+    /// header over many short rows costs no more than what the rows hold.
     fn table(&mut self, table: &Table) -> AnyElement {
         let (line, head) = {
             let theme = self.cx.theme();
             (theme.border, theme.muted)
         };
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let share = relative(1. / columns.max(1) as f32);
         v_flex()
             .border_1()
             .border_color(line)
@@ -274,10 +278,14 @@ impl Drawer<'_, '_> {
                     .flex_row_dir(self.cx)
                     .when(row == 0, |row| row.bg(head))
                     .when(row > 0, |row| row.border_t_1().border_color(line))
-                    .children((0..columns).map(|column| {
+                    .children(cells.iter().enumerate().map(|(column, text)| {
                         let align = table.align.get(column).copied().unwrap_or(Align::None);
-                        let cell = div()
-                            .flex_1()
+                        self.bold = row == 0;
+                        let written = self.text(text);
+                        self.bold = false;
+                        div()
+                            .w(share)
+                            .flex_none()
                             .min_w_0()
                             .px_2()
                             .py_1()
@@ -292,16 +300,8 @@ impl Drawer<'_, '_> {
                                 Align::Left => cell.text_left(),
                                 Align::Center => cell.text_center(),
                                 Align::Right => cell.text_right(),
-                            });
-                        match cells.get(column) {
-                            Some(text) => {
-                                self.bold = row == 0;
-                                let line = self.text(text);
-                                self.bold = false;
-                                cell.child(line)
-                            }
-                            None => cell,
-                        }
+                            })
+                            .child(written)
                     }))
             }))
             .into_any_element()

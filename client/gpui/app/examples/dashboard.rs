@@ -178,7 +178,8 @@ fn users(
     );
 }
 
-/// Finds the member's community in the community directory and bans it, hiding what it holds.
+/// Finds the member's community in the community directory, opens it as a moderator, and bans it,
+/// hiding what it holds.
 fn communities(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -198,6 +199,77 @@ fn communities(
     let ban = tr::admin::ban_community_label(&logged.community_name);
     shows(cx, window, &ban);
     save(cx, window, directory, "communities");
+
+    // The community, which the administrator is not in, opens as a moderator's, said to be so.
+    press_label(
+        cx,
+        window,
+        &tr::admin::open_community_label(&logged.community_name),
+    );
+    let general = block_on(admin.client.call(operations::get_channel(&logged.channel)))
+        .expect("reading the community's channel as a moderator")
+        .name;
+    // Its channels are listed, its default channel among them.
+    settle(cx, window, "the community's channels", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| row.label().is_some_and(|label| label.starts_with(&general)))
+    });
+    shows(cx, window, &tr::community_settings::moderator_note());
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label(&tr::community_not_found())
+                .is_none(),
+            "a moderator is told the community they opened is not found"
+        );
+    })
+    .unwrap();
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "community-moderated");
+    // The rail's entry is named with the reports waiting, which there are by now.
+    let entry = tr::admin::open();
+    settle(cx, window, &entry, |window| {
+        window
+            .find_all_by_role(Role::Link)
+            .iter()
+            .any(|link| link.label().is_some_and(|label| label.starts_with(&entry)))
+    });
+    cx.update_window(window, |_, window, cx| {
+        let link = window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| link.label().is_some_and(|label| label.starts_with(&entry)))
+            .expect("the rail's dashboard entry");
+        support::drive::click(window, &link, cx);
+    })
+    .unwrap();
+    // The rail's tab, not the overview's total that links to it under the same name.
+    let tab = |window: &Window| {
+        window.elements().into_iter().find(|element| {
+            element.path().last().is_some_and(|last| {
+                matches!(last, ElementId::Name(name) if name.as_ref() == "admin-tab-communities")
+            })
+        })
+    };
+    settle(cx, window, "the Communities tab", |window| {
+        tab(window).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let tab = tab(window).expect("the Communities tab");
+        support::drive::click(window, &tab, cx);
+    })
+    .unwrap();
+    shows(cx, window, &tr::admin::search_communities());
+    type_into(
+        cx,
+        window,
+        &tr::admin::search_communities(),
+        &logged.community_name,
+    );
+    searched(cx, window);
+    shows(cx, window, &ban);
     let row_button = cx
         .update_window(window, |_, window, _| window.find_by_label(&ban).bounds())
         .unwrap();
@@ -241,8 +313,6 @@ fn communities(
     save(cx, window, directory, "community-banned");
 }
 
-/// Reads the moderation log: the community renamed, the message deleted, and the DM read, each
-/// named.
 /// Turns on developer mode in Settings, which leaves the ID wizard on, as it is unless turned off.
 fn developer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     // The button, not the dashboard's tab of the deployment's settings, which shares its name.
@@ -261,6 +331,9 @@ fn developer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     linger(cx, window, Duration::from_millis(300));
 }
 
+/// Reads the moderation log: the community renamed, the message deleted, and the DM read, each
+/// named: the community and its channel, deleted by then, by their names, and the DM as a link
+/// to it.
 fn moderation_log(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -276,7 +349,51 @@ fn moderation_log(
         &tr::admin::log_renamed_to(&logged.community_name),
     );
     shows(cx, window, &tr::admin::log_deleted_message());
-    let _ = (logged.community, logged.channel, logged.dm);
+    let entries = block_on(admin.client.call(operations::read_moderation_log(
+        &ReadModerationLogQuery {
+            cursor: None,
+            limit: None,
+        },
+    )))
+    .expect("reading the moderation log")
+    .data;
+    let deleting = entries
+        .iter()
+        .find(|entry| {
+            entry.actor == Some(admin.id)
+                && entry.action == "deleteMessage"
+                && entry.community == Some(logged.community)
+        })
+        .expect("the log holds the message deleted in the member's community");
+    assert_eq!(deleting.channel, Some(logged.channel));
+    let channel_name = &deleting
+        .details
+        .channel
+        .as_ref()
+        .expect("the log names the channel")
+        .name;
+    shows(cx, window, &tr::admin::log_deleted(&logged.community_name));
+    shows(
+        cx,
+        window,
+        &tr::admin::log_deleted(format!("#{channel_name}")),
+    );
+    let reading = entries
+        .iter()
+        .find(|entry| {
+            entry.actor == Some(admin.id)
+                && entry.action == "readDm"
+                && entry.channel == Some(logged.dm)
+        })
+        .expect("the log holds the DM read");
+    let dm_link = format!("log-dm-{}-{}", reading.id, logged.dm.0);
+    settle(cx, window, "the link to the DM read", |window| {
+        window.elements().iter().any(|element| {
+            element.path().last().is_some_and(
+                |last| matches!(last, ElementId::Name(name) if name.as_ref() == dm_link),
+            )
+        })
+    });
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "moderation-log");
 
@@ -315,19 +432,29 @@ struct Reported {
     profile_case: ReportCaseId,
 }
 
-/// The open or `status` cases about `subject`, as the administrator reads them.
+/// The `status` cases about `subject`, as the administrator reads them, every page of them: a
+/// deployment other drives ran against holds more than one page.
 fn cases_of(admin: &Person, subject: UserId, status: ReportStatus) -> Vec<ReportCase> {
-    let query = ListReportCasesQuery {
-        filter_status: Some(status),
-        cursor: None,
-        limit: Some(100),
-    };
-    block_on(admin.client.call(operations::list_report_cases(&query)))
-        .expect("reading report cases")
-        .cases
-        .into_iter()
-        .filter(|case| case.subject == subject)
-        .collect()
+    let mut cases = Vec::new();
+    let mut cursor = None;
+    loop {
+        let query = ListReportCasesQuery {
+            filter_status: Some(status),
+            cursor,
+            limit: Some(100),
+        };
+        let page = block_on(admin.client.call(operations::list_report_cases(&query)))
+            .expect("reading report cases");
+        cases.extend(
+            page.cases
+                .into_iter()
+                .filter(|case| case.subject == subject),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return cases,
+        }
+    }
 }
 
 /// `pal` reports a message `member` posts in a community of their own, and `member`'s profile.

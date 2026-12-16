@@ -11,7 +11,6 @@
 //! else by a plain cover, each keeping its room. A right click on an attachment offers its own
 //! actions before the message's. Playing a video opens it in the system's browser.
 
-use crate::dialogs::{self, Enter};
 use crate::files;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
@@ -28,10 +27,11 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::AttachmentId;
 use aspen_wire::message_enum::Message;
+use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -898,84 +898,19 @@ pub fn confirm_remove(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let confirm = cx.new(|_| RemoveConfirm {
-        sync: sync.clone(),
-        message,
-        attachment,
-        pending: false,
-        error: None,
+    let work: crate::manage::Send<()> = Rc::new(move |sync, ()| {
+        async move { sync.remove_attachment(message, attachment).await }.boxed_local()
     });
-    let heading = tr::remove_sent_attachment_heading(name);
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
-        dialog.title(heading.clone()).child(confirm.clone())
-    });
-}
-
-struct RemoveConfirm {
-    sync: Sync,
-    message: aspen_wire::MessageId,
-    attachment: AttachmentId,
-    pending: bool,
-    /// Why the last try failed, shown until the next.
-    error: Option<String>,
-}
-
-impl RemoveConfirm {
-    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        self.pending = true;
-        self.error = None;
-        cx.notify();
-        let (sync, message, attachment) = (self.sync.clone(), self.message, self.attachment);
-        cx.spawn_in(window, async move |confirm, cx| {
-            let removed = sync.remove_attachment(message, attachment).await;
-            let _ = confirm.update_in(cx, |confirm, window, cx| match removed {
-                Ok(()) => window.close_dialog(cx),
-                Err(error) => {
-                    confirm.pending = false;
-                    confirm.error = Some(crate::failure::failure_text(
-                        &error,
-                        confirm.sync.client().base_url(),
-                    ));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-}
-
-impl Render for RemoveConfirm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(tr::remove_sent_attachment_hint()),
-            )
-            .children(self.error.clone().map(|error| {
-                div()
-                    .id("remove-failed")
-                    .role(Role::Alert)
-                    .aria_label(error.clone())
-                    .text_sm()
-                    .text_color(theme.danger)
-                    .child(error)
-                    .test_support()
-            }))
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("remove-attachment")
-                        .danger()
-                        .loading(self.pending)
-                        .label(tr::remove_sent_attachment_action())
-                        .on_click(cx.listener(|confirm, _, window, cx| confirm.remove(window, cx))),
-                ),
-            )
-    }
+    crate::confirm::open(
+        tr::remove_sent_attachment_heading(name).into(),
+        crate::confirm::Confirm::new(
+            sync,
+            tr::remove_sent_attachment_hint().into(),
+            tr::remove_sent_attachment_action().into(),
+            None,
+            work,
+        ),
+        window,
+        cx,
+    );
 }

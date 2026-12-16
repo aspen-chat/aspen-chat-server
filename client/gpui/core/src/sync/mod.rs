@@ -287,6 +287,31 @@ impl Drop for PluginEventSubscription {
     }
 }
 
+/// The user's preferences, and every sync reading them: the home's and those of the deployments
+/// it signs in to. A change any of them makes is told to each (`Sync::tell_preferences`), as
+/// every `AspenSync` sharing a preference store subscribes to it in the TypeScript client.
+struct SharedPreferences {
+    store: RefCell<PreferenceStore>,
+    readers: RefCell<Vec<Weak<Inner>>>,
+}
+
+impl SharedPreferences {
+    fn join(&self, reader: Weak<Inner>) {
+        let mut readers = self.readers.borrow_mut();
+        readers.retain(|held| held.strong_count() > 0);
+        readers.push(reader);
+    }
+
+    fn readers(&self) -> Vec<Sync> {
+        self.readers
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(Sync)
+            .collect()
+    }
+}
+
 struct Inner {
     client: Client,
     runtime: Rc<dyn Runtime>,
@@ -294,7 +319,7 @@ struct Inner {
     store: RefCell<RecordStore>,
     /// The user's preferences: this sync's own, or the home's for a sync of another deployment,
     /// since preferences are the user's and kept at home.
-    preferences: Rc<RefCell<PreferenceStore>>,
+    preferences: Rc<SharedPreferences>,
     /// Where the account's preferences are read and written: `None` for this sync's own
     /// deployment, the home's client for a sync of another, which then neither reads nor
     /// clears them.
@@ -370,8 +395,6 @@ struct State {
     /// The home's name among deployments (`federationDomain`), in lower case, as the last
     /// bootstrap read it; `None` before one has, and where the home takes no part in federation.
     federation_domain: Option<String>,
-    /// Whether the caller lets others see that they are typing (`set_typing_notices`).
-    typing_notices: bool,
     /// The channels the deployment was told the caller is typing in, and when it was last told.
     typing_sent: HashMap<ChannelId, i64>,
     /// When the next of those shown typing runs out.
@@ -445,7 +468,6 @@ impl Default for State {
             attending_sent_at: None,
             web_client_build: None,
             federation_domain: None,
-            typing_notices: true,
             typing_sent: HashMap::new(),
             typing_timer: None,
             viewing: IndexMap::new(),
@@ -485,7 +507,10 @@ impl Sync {
         spawn: Spawn,
         storage: Rc<dyn Storage>,
     ) -> Result<Sync, String> {
-        let preferences = Rc::new(RefCell::new(PreferenceStore::new(storage)));
+        let preferences = Rc::new(SharedPreferences {
+            store: RefCell::new(PreferenceStore::new(storage)),
+            readers: RefCell::default(),
+        });
         Sync::made(client, runtime, connector, spawn, preferences, None)
     }
 
@@ -508,7 +533,7 @@ impl Sync {
         runtime: Rc<dyn Runtime>,
         connector: Rc<dyn crate::net::stream::Connector>,
         spawn: Spawn,
-        preferences: Rc<RefCell<PreferenceStore>>,
+        preferences: Rc<SharedPreferences>,
         preferences_home: Option<Client>,
     ) -> Result<Sync, String> {
         let url = event_stream_url(client.base_url())
@@ -516,6 +541,7 @@ impl Sync {
         let clock_runtime = runtime.clone();
         let store = RecordStore::new(Rc::new(move || clock_runtime.now_ms()));
         Ok(Sync(Rc::new_cyclic(|weak: &Weak<Inner>| {
+            preferences.join(weak.clone());
             let authenticating = client.clone();
             let authenticate: crate::net::stream::Authenticate = Rc::new(move |force_refresh| {
                 let client = authenticating.clone();
@@ -672,8 +698,8 @@ impl Sync {
     }
 
     /// Disconnects and forgets what is held. What the views keep asking for (the channels they
-    /// show, through their [`Viewing`] and [`PresenceWatch`]) and what the caller chose
-    /// (`set_typing_notices`) outlast it, for a `start` that follows.
+    /// show, through their [`Viewing`] and [`PresenceWatch`]) outlast it, for a `start` that
+    /// follows.
     pub fn stop(&self) {
         let left = {
             let mut state = self.0.state.borrow_mut();
@@ -682,7 +708,6 @@ impl Sync {
                 generation: state.generation + 1,
                 web_client_build: state.web_client_build.take(),
                 federation_domain: state.federation_domain.take(),
-                typing_notices: state.typing_notices,
                 viewing: std::mem::take(&mut state.viewing),
                 presence_channels: std::mem::take(&mut state.presence_channels),
                 ..State::default()

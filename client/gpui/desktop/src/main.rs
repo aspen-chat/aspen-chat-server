@@ -21,6 +21,13 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
+/// The app's id on the desktop, which its desktop entries are named by (`aspen-gpui.desktop`,
+/// apart from the Electron app's `aspen`, since both may be installed side by side). Its window
+/// carries it as the Wayland app id and the X11 class, so the desktop matches the window to its
+/// entry, and on Wayland the window asks for the activation token that lets the tray and a
+/// second launch raise it (`background::reveal`) under it; the tray item is known by it too.
+const APP_ID: &str = "aspen-gpui";
+
 /// What reaches the window from outside it: a link to open, or `None` to come to the front.
 type Handed = Option<String>;
 
@@ -110,6 +117,7 @@ fn main() {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
             show: !hidden,
             focus: !hidden,
+            app_id: Some(APP_ID.to_owned()),
             ..aspen_gpui::title_bar::window_options(&*profile.storage)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {

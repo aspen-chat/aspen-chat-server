@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 /// The argument a launch at sign-in carries, which keeps the window hidden.
 pub const BACKGROUND_ARG: &str = "--background";
 
-/// The entry's file name, apart from the Electron app's `aspen.desktop`, since both may be
-/// installed side by side.
-const FILE_NAME: &str = "aspen-gpui.desktop";
+/// The entry's file name, the app's id (`APP_ID`).
+fn file_name() -> String {
+    format!("{}.desktop", crate::APP_ID)
+}
 
 /// One argument of an `Exec` key, quoted as the Desktop Entry Specification asks: inside double
 /// quotes, with `"`, `` ` ``, `$`, and `\` escaped by a backslash. `%` starts a field code
@@ -51,7 +52,7 @@ pub fn file() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::home_dir().map(|home| home.join(".config")))?;
-    Some(config.join("autostart").join(FILE_NAME))
+    Some(config.join("autostart").join(file_name()))
 }
 
 /// The program the entry starts: the AppImage, which runs from a mount that changes each
@@ -121,7 +122,7 @@ mod tests {
             std::process::id(),
             fastrand::u64(..)
         ));
-        let file = directory.join("autostart").join(FILE_NAME);
+        let file = directory.join("autostart").join(file_name());
         assert!(!is_set(&file));
         set(&file, true, "Aspen GPUI").expect("written");
         assert!(is_set(&file));

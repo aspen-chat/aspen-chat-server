@@ -140,6 +140,11 @@ where
                             state.menu = Some(menu.clone());
                         });
                         menu.focus_handle(cx).focus(window, cx);
+                        // Aspen fork: opened from the keyboard, the menu opens on its
+                        // first item.
+                        if window.last_input_was_keyboard() {
+                            menu.update(cx, |menu, cx| menu.select_first_item(cx));
+                        }
 
                         // Listen for dismiss events from the PopupMenu to close the popover.
                         //
@@ -286,7 +291,7 @@ mod tests {
     };
     use std::cell::{Cell, RefCell};
 
-    actions!(dropdown_menu_test, [CopyText]);
+    actions!(dropdown_menu_test, [CopyText, PasteText]);
 
     const CONTEXT: &str = "dropdown_menu_test";
 
@@ -338,6 +343,79 @@ mod tests {
                     }),
             )
         }
+    }
+
+    /// A trigger whose menu has two items, recording which ran.
+    struct TwoItemsRoot {
+        trigger: FocusHandle,
+        ran: Rc<Cell<Option<&'static str>>>,
+    }
+
+    impl Render for TwoItemsRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (copied, pasted) = (self.ran.clone(), self.ran.clone());
+            div()
+                .size_full()
+                .on_action(move |_: &CopyText, _, _| copied.set(Some("copy")))
+                .on_action(move |_: &PasteText, _, _| pasted.set(Some("paste")))
+                .child(
+                    Button::new("trigger")
+                        .label("Edit")
+                        .w(px(100.))
+                        .h(px(30.))
+                        .track_focus(&self.trigger)
+                        .dropdown_menu(|menu, _, _| {
+                            menu.menu("Copy", Box::new(CopyText))
+                                .menu("Paste", Box::new(PasteText))
+                        }),
+                )
+        }
+    }
+
+    /// Aspen fork: a menu opened from the keyboard opens on its first item, so
+    /// Enter at once does what that item does; one opened by the pointer
+    /// highlights nothing until the pointer or a key moves to an item.
+    #[gpui::test]
+    fn opened_from_the_keyboard_the_menu_opens_on_its_first_item(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let ran = Rc::new(Cell::new(None));
+        let (view, cx) = cx.add_window_view({
+            let ran = ran.clone();
+            move |_, cx| TwoItemsRoot {
+                trigger: cx.focus_handle(),
+                ran,
+            }
+        });
+        let trigger = cx.update(|_, cx| view.read(cx).trigger.clone());
+        cx.update(|window, cx| {
+            trigger.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(ran.get(), Some("copy"));
+
+        ran.set(None);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_down(
+            point(px(10.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            point(px(10.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(ran.get(), None);
     }
 
     /// Opening the menu and closing the window without dismissing it must

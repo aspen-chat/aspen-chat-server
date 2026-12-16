@@ -17,8 +17,8 @@
 //! The deployment's settings are changed with its operator command, named by `ASPEN_UL`,
 //! `ASPEN_UL_DATA`, and `ASPEN_UL_RUNTIME` (an Ultra Lite deployment's); its mail is read from
 //! Mailpit's API at `MAILPIT` (`http://127.0.0.1:8025` by default). It must allow registration
-//! without an invite, and send mail. A development build only, since the address is plain HTTP at
-//! this machine.
+//! without an invite, send mail, and offer passkeys, which takes a `public_url` at localhost. A
+//! development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -76,6 +76,12 @@ fn main() {
     let name = format!("signin{}", fastrand::u32(..));
     let address = format!("{name}@example.test");
     let first = signed_out_window(&mut cx, &io, &origin);
+    // The child safety notice ends the sign-in form and the create-account form alike.
+    wait(&mut cx, first, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::child_safety())
+            .is_some()
+    });
     save(&mut cx, first, &directory, "sign-in");
 
     // Creating the account.
@@ -104,6 +110,11 @@ fn main() {
         &tr::confirm_password_label(),
         support::PASSWORD,
     );
+    wait(&mut cx, first, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::child_safety())
+            .is_some()
+    });
     save(&mut cx, first, &directory, "register");
     click_button(&mut cx, first, &tr::register());
 
@@ -278,6 +289,41 @@ fn main() {
     });
     println!("this device's code signed another device in");
     press(&mut cx, first, "escape");
+    wait(&mut cx, first, |window| {
+        by_id(window, "device-link-user-code").is_none()
+            && window
+                .try_find_by_label(&tr::security::change_password())
+                .is_some()
+    });
+
+    // A password typed into Sign-in and security and not saved is asked about before closing,
+    // and keeping it keeps it.
+    tap(&mut cx, first, &tr::security::change_password());
+    fill(&mut cx, first, &tr::security::new_password(), "half typed");
+    press(&mut cx, first, "escape");
+    wait(&mut cx, first, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_some()
+    });
+    save(&mut cx, first, &directory, "security-unsaved");
+    press(&mut cx, first, "escape");
+    wait(&mut cx, first, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_none()
+            && window
+                .try_find_by_label(&tr::security::new_password())
+                .is_some()
+    });
+    press(&mut cx, first, "escape");
+    wait(&mut cx, first, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_some()
+    });
+    tap(&mut cx, first, &tr::unsaved::discard());
+    wait(&mut cx, first, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_none()
+            && window
+                .try_find_by_label(&tr::security::change_password())
+                .is_none()
+    });
+    println!("closing Sign-in and security with a password typed asked first");
 
     // Signing in on a second device with the password and an authenticator code.
     let second = signed_out_window(&mut cx, &io, &origin);
@@ -403,64 +449,66 @@ fn main() {
 
     // A passkey's hand-off: the browser is sent to the deployment's page, and backing out there
     // leaves the form as it was.
+    // Passkeys are offered only where `public_url` is https or at localhost, so this driver
+    // refuses a deployment without them rather than leaving their hand-off undriven.
+    let methods =
+        block_on(support::client(&io, &origin).call(operations::auth_methods(&Default::default())))
+            .expect("reading the ways to sign in");
+    assert!(
+        methods.passkeys.is_some(),
+        "the deployment offers no passkeys, so their hand-off cannot be driven: give it a \
+         public_url at localhost or https"
+    );
     let handing_off = signed_out_window(&mut cx, &io, &origin);
     // The ways to sign in are read apart from the form, which shows before they arrive.
-    linger(&mut cx, handing_off, Duration::from_secs(2));
-    let passkeys = cx
-        .update_window(handing_off, |_, window, _| {
-            window
-                .try_find_by_label(&tr::sign_in_with_passkey())
-                .is_some()
-        })
-        .unwrap();
-    if passkeys {
-        opened.borrow_mut().clear();
-        tap(&mut cx, handing_off, &tr::sign_in_with_passkey());
-        let page = settle_for(&mut cx, handing_off, |_| opened.borrow().first().cloned());
-        let page = url::Url::parse(&page).expect("the hand-off page parses");
-        assert_eq!(
-            page.path(),
-            "/auth/passkey",
-            "the deployment's passkey page"
-        );
-        let ceremony = page
-            .fragment()
-            .and_then(|fragment| fragment.strip_prefix("ceremony="))
-            .expect("the page names its ceremony")
-            .to_owned();
-        save(&mut cx, handing_off, &directory, "passkey-waiting");
-        let described = block_on(
-            support::client(&io, &origin).call(operations::get_passkey_ceremony(&ceremony)),
-        )
-        .expect("reading the ceremony as its page does");
-        let mut back = url::Url::parse(&described.return_to.expect("a handed-off ceremony"))
-            .expect("the return address parses");
-        back.query_pairs_mut()
-            .append_pair("ceremony", &ceremony)
-            .append_pair("outcome", "cancelled");
-        let answer = block_on(io.send(Request {
-            method: Method::Get,
-            url: back.into(),
-            headers: Vec::new(),
-            body: None,
-        }))
-        .expect("returning from the browser");
-        // The return is answered by sending the browser on to the deployment's page saying the
-        // ceremony is done, which `send` follows.
-        assert_eq!(
-            answer.status, 200,
-            "the browser is sent on to the page saying it is done"
-        );
-        wait(&mut cx, handing_off, |window| {
-            window
-                .try_find_by_label(&tr::sign_in_with_passkey())
-                .is_some()
-        });
-        save(&mut cx, handing_off, &directory, "passkey-backed-out");
-        println!("a passkey's hand-off came back, backed out of, with nothing shown");
-    } else {
-        println!("the deployment takes no passkeys: their hand-off is not driven");
-    }
+    wait(&mut cx, handing_off, |window| {
+        window
+            .try_find_by_label(&tr::sign_in_with_passkey())
+            .is_some()
+    });
+    opened.borrow_mut().clear();
+    tap(&mut cx, handing_off, &tr::sign_in_with_passkey());
+    let page = settle_for(&mut cx, handing_off, |_| opened.borrow().first().cloned());
+    let page = url::Url::parse(&page).expect("the hand-off page parses");
+    assert_eq!(
+        page.path(),
+        "/auth/passkey",
+        "the deployment's passkey page"
+    );
+    let ceremony = page
+        .fragment()
+        .and_then(|fragment| fragment.strip_prefix("ceremony="))
+        .expect("the page names its ceremony")
+        .to_owned();
+    save(&mut cx, handing_off, &directory, "passkey-waiting");
+    let described =
+        block_on(support::client(&io, &origin).call(operations::get_passkey_ceremony(&ceremony)))
+            .expect("reading the ceremony as its page does");
+    let mut back = url::Url::parse(&described.return_to.expect("a handed-off ceremony"))
+        .expect("the return address parses");
+    back.query_pairs_mut()
+        .append_pair("ceremony", &ceremony)
+        .append_pair("outcome", "cancelled");
+    let answer = block_on(io.send(Request {
+        method: Method::Get,
+        url: back.into(),
+        headers: Vec::new(),
+        body: None,
+    }))
+    .expect("returning from the browser");
+    // The return is answered by sending the browser on to the deployment's page saying the
+    // ceremony is done, which `send` follows.
+    assert_eq!(
+        answer.status, 200,
+        "the browser is sent on to the page saying it is done"
+    );
+    wait(&mut cx, handing_off, |window| {
+        window
+            .try_find_by_label(&tr::sign_in_with_passkey())
+            .is_some()
+    });
+    save(&mut cx, handing_off, &directory, "passkey-backed-out");
+    println!("a passkey's hand-off came back, backed out of, with nothing shown");
 
     // A sign-in code's link naming another deployment asks before moving there.
     open_app_link(

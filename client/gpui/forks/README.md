@@ -101,6 +101,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
+  - `HeadlessAppContext::opened_url` answers the page the app last opened in the system browser, as
+    the test platform records it, so a driver sees where a link led. 0.3.0 keeps the record on a
+    platform the headless context does not hand out.
   - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
     `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
     and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray
@@ -610,12 +613,18 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is
     left. 1.0.0 lays its overlays over the whole window.
+  - A dropdown or context menu opened from the keyboard (Enter or Space on its trigger, Shift+F10,
+    the Menu key) opens on its first item (`PopupMenu::select_first_item`), as WAI-ARIA's menu
+    button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
+    pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
+    arrow key moved.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
-  button's name and tooltip one text, and starts its overlays below an application's title bar.
+  button's name and tooltip one text, starts its overlays below an application's title bar, and
+  opens a menu opened from the keyboard on its first item.
 
 ### Running its tests
 
@@ -629,7 +638,8 @@ cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.r
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-component/src/menu/dropdown_menu.rs <gpui-kit>/crates/component/src/menu/
+cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
+  <gpui-kit>/crates/component/src/menu/
 cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
   button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)

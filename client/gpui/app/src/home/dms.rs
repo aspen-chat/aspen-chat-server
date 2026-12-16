@@ -30,12 +30,12 @@ use aspen_wire::channel::ChannelType;
 use aspen_wire::{ChannelId, UserId};
 use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -498,29 +498,17 @@ impl Home {
     /// Asks whether to leave the group DM `channel`, and leaves it when the caller agrees. Its
     /// event takes it from the store, and the DMs then show none open.
     fn confirm_leave(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
-        let sync = self.sync.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let sync = sync.clone();
-            dialog
-                .confirm()
-                .title(tr::dms::leave_heading())
-                .description(tr::dms::leave_hint())
-                .ok_text(tr::dms::leave())
-                .ok_variant(ButtonVariant::Danger)
-                .cancel_text(tr::cancel())
-                .on_ok(move |_, window, cx| {
-                    let sync = sync.clone();
-                    window
-                        .spawn(cx, async move |cx| {
-                            if let Err(error) = sync.leave_dm(channel).await {
-                                let _ =
-                                    cx.update(|window, cx| say_failure(&sync, &error, window, cx));
-                            }
-                        })
-                        .detach();
-                    true
-                })
+        let work: crate::manage::Send<()> = Rc::new(move |sync: Sync, ()| {
+            async move { sync.leave_dm(channel).await }.boxed_local()
         });
+        let confirm = crate::confirm::Confirm::new(
+            &self.sync,
+            tr::dms::leave_hint().into(),
+            tr::dms::leave().into(),
+            None,
+            work,
+        );
+        crate::confirm::open(tr::dms::leave_heading().into(), confirm, window, cx);
     }
 
     /// Asks whom to add to the group DM `channel`, then adds them one by one.

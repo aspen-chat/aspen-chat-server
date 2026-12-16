@@ -12,10 +12,10 @@
 pub mod create;
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::confirm::Confirm;
 use crate::dialogs::{self, Enter};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::{Icon, Weight};
-use crate::manage::Confirm;
 use crate::person_chip::name_in;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -665,19 +665,16 @@ fn confirm_removal(
     let work: crate::manage::Send<()> = Rc::new(move |sync: Sync, ()| {
         async move { sync.remove_write_in(poll, index).await }.boxed_local()
     });
-    let confirm = cx.new(|_| {
-        Confirm::new(
-            sync.clone(),
-            tr::poll::remove_write_in_hint(option).into(),
-            tr::poll::remove().into(),
-            Some(tr::poll::removing().into()),
-            work,
-        )
-    });
-    crate::manage::open(
+    let confirm = Confirm::new(
+        sync,
+        tr::poll::remove_write_in_hint(option).into(),
+        tr::poll::remove().into(),
+        Some(tr::poll::removing().into()),
+        work,
+    );
+    crate::confirm::open(
         tr::poll::remove_write_in_heading().into(),
         confirm,
-        Enter::Nothing,
         window,
         cx,
     );

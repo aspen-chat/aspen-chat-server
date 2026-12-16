@@ -37,7 +37,7 @@ use crate::settings_search::index::{ADMIN_SETTINGS, AdminContext};
 use crate::settings_search::{Pick, Reveal, Setting, Surface, anchor};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
-use aspen_client_core::admin::{AdminTab, allowed_tabs, offers_dashboard, tab_shown};
+use aspen_client_core::admin::{AdminTab, allowed_tabs, offers_dashboard, tab_label, tab_shown};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::Topic;
 use aspen_client_core::sync::Sync;
@@ -53,27 +53,6 @@ use std::rc::Rc;
 
 /// The widest the open tab's column is drawn (`max-w-5xl`).
 const CONTENT_WIDTH: f32 = 1024.;
-
-pub fn tab_label(tab: AdminTab) -> String {
-    match tab {
-        AdminTab::Overview => tr::admin::overview(),
-        AdminTab::Fleet => tr::admin::fleet(),
-        AdminTab::Invites => tr::admin::invites(),
-        AdminTab::Roles => tr::admin::deployment_roles(),
-        AdminTab::Reports => tr::reports::title(),
-        AdminTab::ReportCategories => tr::reports::categories_title(),
-        AdminTab::Users => tr::admin::users(),
-        AdminTab::Communities => tr::admin::communities(),
-        AdminTab::Settings => tr::admin::settings(),
-        AdminTab::Newsletter => tr::email::newsletter_title(),
-        AdminTab::Federation => tr::federation::title(),
-        AdminTab::IdentityProviders => tr::identity_providers::admin::title(),
-        AdminTab::Plugins => tr::plugins::admin_tab(),
-        AdminTab::Moderation => tr::admin::moderation_log(),
-        AdminTab::Transfers => tr::admin::file_transfers(),
-        AdminTab::Jobs => tr::admin::jobs(),
-    }
-}
 
 /// What the settings search goes to for a whole tab: its link in the rail.
 fn tab_setting(tab: AdminTab) -> Setting {
@@ -327,7 +306,13 @@ impl Dashboard {
         }
         let tokens = cx.tokens();
         let held = held(&self.sync);
-        let allowed = allowed_tabs(&held);
+        // Someone the dashboard is not offered to, who reached it by a link, is shown no tabs, as
+        // `AdminDashboard` shows them none, only what says it is not theirs.
+        let allowed = if offers_dashboard(&held) {
+            allowed_tabs(&held)
+        } else {
+            Vec::new()
+        };
         let open = tab_shown(&held, self.asked);
         let reports = self.sync.store().open_reports().unwrap_or(0);
         let links: Vec<AnyElement> = allowed

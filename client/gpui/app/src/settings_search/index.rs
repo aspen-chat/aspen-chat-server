@@ -3,7 +3,7 @@
 //! thing. Only what this client draws is listed; each entry is anchored once where it is drawn.
 
 use super::{Entry, SettingDialog, allowed_if, offered_if};
-use crate::admin::tab_label;
+use aspen_client_core::admin::tab_label;
 use aspen_client_core::admin::{AdminTab, allowed_tabs};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
 use aspen_client_core::i18n::tr;

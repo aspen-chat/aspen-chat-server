@@ -45,8 +45,9 @@ pub struct HeadlessAppContext {
     pub foreground_executor: ForegroundExecutor,
     dispatcher: TestDispatcher,
     text_system: Arc<TextSystem>,
-    /// Aspen fork: the platform, whose system notifications a test reads and answers.
-    test_platform: Rc<TestPlatform>,
+    /// Aspen fork: the platform, whose system notifications a test reads and answers and whose
+    /// opened pages a driver reads (`opened_url`).
+    platform: Rc<TestPlatform>,
 }
 
 impl HeadlessAppContext {
@@ -100,20 +101,25 @@ impl HeadlessAppContext {
             foreground_executor,
             dispatcher,
             text_system,
-            test_platform: platform,
+            platform,
         }
     }
 
     /// Aspen fork: every system notification shown so far, in order, as `TestAppContext` has
     /// them. The test platform shows none until the app has an identity (`set_app_identity`).
     pub fn shown_system_notifications(&self) -> Vec<SystemNotification> {
-        self.test_platform.shown_system_notifications()
+        self.platform.shown_system_notifications()
     }
 
     /// Aspen fork: answers a system notification as the user clicking it would.
     pub fn simulate_system_notification_response(&self, response: SystemNotificationResponse) {
-        self.test_platform
+        self.platform
             .simulate_system_notification_response(response);
+    }
+
+    /// Aspen fork: the page the app last opened in the system browser (`App::open_url`).
+    pub fn opened_url(&self) -> Option<String> {
+        self.platform.opened_url.borrow().clone()
     }
 
     /// Opens a window for headless rendering.

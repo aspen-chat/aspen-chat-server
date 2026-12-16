@@ -1,7 +1,7 @@
 //! Going somewhere in the app from a link, as the TypeScript client's router does for
 //! `SelfLink` and `InviteMessageLink`: the view that holds the screens (`Home`) hands every view
 //! that shows links a [`Navigate`], a link to the home's attributions opens them in place of the
-//! screen ([`crate::pages`]), and a link to what this client has no screen for opens in the
+//! screen ([`crate::pages`]), and a link to another deployment opens on its web client in the
 //! system's browser.
 
 use crate::pages::{self, Page};
@@ -45,8 +45,7 @@ pub fn follow(
         LinkTarget::Invite { code, domain } => {
             match invite_destination(&code, &domain, home_names) {
                 Some(destination) => return navigate(destination, window, cx),
-                // Another deployment's invite opens on its own web client, which this client,
-                // signed in to its home alone, cannot join for the reader.
+                // Another deployment's invite opens on its own web client.
                 None => invite_page(&domain, &code),
             }
         }
@@ -65,9 +64,9 @@ pub(crate) fn invite_page(domain: &str, code: &str) -> Option<String> {
     deployment_page(domain, &["invite", code], None)
 }
 
-/// The page another deployment's `link` names on that deployment's web client, which this
-/// client, signed in to its home alone, cannot show; `None` for a link to the home, and for a
-/// sign-in code, whose page approves a sign-in to a deployment this client has no session at.
+/// The page another deployment's `link` names on that deployment's web client, where it opens;
+/// `None` for a link to the home, and for a sign-in code, which `device_link::open_link` takes
+/// in the app.
 pub(crate) fn aspen_link_page(link: &AspenLink) -> Option<String> {
     match link {
         AspenLink::Invite { code, domain } => invite_page(domain.as_deref()?, code),

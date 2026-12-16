@@ -29,7 +29,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, save, sign_in, type_into};
+use support::drive::{click, linger, no_close_only_buttons, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -439,7 +439,10 @@ fn group_messages(
     save(cx, window, directory, "group-added");
 
     click_label(cx, window, &tr::dms::leave());
-    settle(cx, window, |window| shows(window, &tr::cancel()));
+    settle(cx, window, |window| {
+        shows(window, &tr::dms::leave_heading())
+    });
+    no_close_only_buttons(cx, window);
     save(cx, window, directory, "leaving");
     click_where(cx, window, &tr::dms::leave(), |button| {
         !within(button, "dm-leave")
@@ -753,7 +756,10 @@ fn blocking(
     settle(cx, window, |window| shows(window, &tr::blocking::block()));
     save(cx, window, directory, "dm-menu");
     click_label(cx, window, &tr::blocking::block());
-    settle(cx, window, |window| shows(window, &tr::cancel()));
+    settle(cx, window, |window| {
+        shows(window, &tr::blocking::block_title(&pal.name))
+    });
+    no_close_only_buttons(cx, window);
     save(cx, window, directory, "blocking");
     click_label(cx, window, &tr::blocking::block());
     until_held(cx, window, "the block", blocks, |held| {

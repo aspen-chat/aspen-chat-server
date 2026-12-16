@@ -170,6 +170,7 @@ pub struct EmailPanel {
 }
 
 impl crate::unsaved::Unsaved for EmailPanel {
+    /// An address typed into the form, which opens empty (`EmailPanel.tsx`).
     fn unsaved(&self, cx: &App) -> bool {
         self.editing
             .as_ref()

@@ -2134,13 +2134,17 @@ export class RecordStore {
 
   /**
    * Topic `dms`: the caller's DMs and group DMs, those with activity seen since they were
-   * listed first (newest first), then the rest in the server's order.
+   * listed first (newest first), then the rest in the server's order. A DM held that the caller
+   * is not in (one a moderator reads) is not theirs, and is not among them.
    */
   dms(): readonly Channel[] {
     return this.#memoized("dms", () => {
       const list: Channel[] = [];
       for (const channel of this.#channels.values()) {
-        if (isDm(channel)) {
+        if (
+          isDm(channel) &&
+          (this.#myUserId === null || channel.recipients.includes(this.#myUserId))
+        ) {
           list.push(channel);
         }
       }

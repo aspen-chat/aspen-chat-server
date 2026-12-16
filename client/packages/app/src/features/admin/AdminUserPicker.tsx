@@ -15,16 +15,13 @@ import { fieldClass, inputClass, labelClass } from "@/features/auth/styles";
 import { optionClass } from "@/features/invites/dialog";
 import { RowsSkeleton } from "@/features/layout/ScreenSkeletons";
 import { type PersonOption, useAnyoneOption } from "@/features/users/anyoneOption";
+import { displayNameOf } from "@/features/users/profile";
 import { useMessages } from "@/i18n/context";
 
 /** How long typing pauses before the search is sent. */
 const SEARCH_DELAY_MS = 300;
 /** How many people a search offers. */
 const OFFERED = 10;
-
-function nameOf(user: AdminUserEntry): string {
-  return user.displayName ?? user.name;
-}
 
 /**
  * Chooses one of the deployment's users by typing their username or display name, searched in
@@ -52,7 +49,7 @@ export function AdminUserPicker({
     error: string | null;
   }>({ of: null, users: [], error: null });
   // While the field shows the chosen person's name, the list is not narrowed by it.
-  const typed = chosen !== null && query === nameOf(chosen) ? "" : query.trim();
+  const typed = chosen !== null && query === displayNameOf(chosen) ? "" : query.trim();
   const searching = result.of !== typed;
   const found = result.users;
   const error = result.error;
@@ -97,7 +94,7 @@ export function AdminUserPicker({
       onChange={(key) => {
         const user = anyone.personOf(key);
         setChosen(user);
-        setQuery(user === null ? "" : nameOf(user));
+        setQuery(user === null ? "" : displayNameOf(user));
         // Choosing again whom the field already shows tells the caller nothing.
         if (user?.id !== chosen?.id) {
           onChange(user);
@@ -131,8 +128,8 @@ export function AdminUserPicker({
                 {anyoneLabel}
               </ListBoxItem>
             ) : (
-              <ListBoxItem id={id} textValue={nameOf(user)} className={optionClass}>
-                {nameOf(user)}
+              <ListBoxItem id={id} textValue={displayNameOf(user)} className={optionClass}>
+                {displayNameOf(user)}
                 <span className="ms-2 text-xs text-ink-muted">
                   {user.homeDomain == null ? user.name : `${user.name}@${user.homeDomain}`}
                 </span>

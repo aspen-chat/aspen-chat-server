@@ -795,10 +795,12 @@ and pressed, `app::navigate::follow` takes it where it leads:
   `CommunityScreen` and `ChannelScreen` say them.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
+- **The home's dashboard** (`/admin`, `/admin/{tab}`) opens the Administration Dashboard at that
+  tab, or at the first the caller may open, as `AdminDashboard` does; someone it is not offered to
+  is told so, with no tabs.
 - **The home's attributions** open in place of the screen (see The shell around the app).
-- **What this client has no screen for** (the dashboard, adding a bot, a route of another
-  deployment) opens in the system's browser, at the deployment's web client; another deployment's
-  invite opens on that deployment's web client.
+- **A route of another deployment** opens in the system's browser, at that deployment's web client,
+  and so does its invite, even where the reader has a session there.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -1230,12 +1232,16 @@ audits Settings' accounts, the add dialog, and the switcher's menu.
   where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
   deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
-  second launch, or a link the system hands the app, shows the hidden window. Opening at sign-in is
-  the XDG autostart entry `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the
-  Electron app's, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the
-  Electron app's, and starting the app with `--background`, which opens its window hidden. Settings
-  shows both choices, the second read back from the entry and offered only in a release build
-  outside Flatpak. Windows and macOS have neither hiding nor a tray yet, so their window closes.
+  second launch, or a link the system hands the app, shows the hidden window. The window carries the
+  app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), as its Wayland app id and X11 class,
+  which names its desktop entries and the tray item too: the desktop matches the window to its entry
+  by it, and on Wayland the window asks for the XDG activation token that lets the tray and a second
+  launch raise it only under one. Opening at sign-in is the XDG autostart entry `aspen-gpui.desktop`
+  (`desktop/src/autostart.rs`, the same text as the Electron app's,
+  `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
+  starting the app with `--background`, which opens its window hidden. Settings shows both choices,
+  the second read back from the entry and offered only in a release build outside Flatpak. Windows
+  and macOS have neither hiding nor a tray yet, so their window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at

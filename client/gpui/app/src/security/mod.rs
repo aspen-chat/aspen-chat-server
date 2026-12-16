@@ -15,6 +15,7 @@ use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
+use crate::root::AccountsHandle;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
@@ -44,15 +45,23 @@ use std::rc::Rc;
 /// How wide the authenticator's QR code is shown, at most (`QrCode`'s default).
 const TOTP_CODE_SIZE: f32 = 160.;
 
-/// Opens Sign-in and security over what is open, for the account `sync` signs in, and goes to
-/// `setting`, one of its sections the settings search picked, once it is drawn. Asked to close
-/// while a password is half typed or a passkey half renamed, it asks first (`unsaved::open`).
-pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window, cx: &mut App) {
+/// Opens Sign-in and security over what is open, for the account `sync` signs in, which
+/// `accounts` holds, and goes to `setting`, one of its sections the settings search picked, once
+/// it is drawn. Asked to close while a password is half typed or a passkey half renamed, it asks
+/// first (`unsaved::open`).
+pub fn open(
+    sync: &Sync,
+    io: &Io,
+    accounts: &AccountsHandle,
+    setting: Option<Setting>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let panel = cx.new(|cx| {
         SecurityPanel::new(
             sync.client().clone(),
             io.clone(),
-            Some(sync.clone()),
+            Some((sync.clone(), accounts.clone())),
             window,
             cx,
         )
@@ -131,6 +140,8 @@ pub struct SecurityPanel {
     client: Client,
     io: Io,
     sync: Option<Sync>,
+    /// The window's accounts, which sign this one out everywhere once it is deleted.
+    accounts: Option<AccountsHandle>,
     settings: Option<SecuritySettings>,
     failed: bool,
     /// The providers the deployment offers, and whether it takes passkeys, as `GET
@@ -152,14 +163,37 @@ pub struct SecurityPanel {
     _changes: Option<(ChangeSubscription, Task<()>)>,
 }
 
+impl crate::unsaved::Unsaved for SecurityPanel {
+    /// What closing would lose: a password typed into the open form, or a passkey's name changed
+    /// from the one it has, as `SecurityPanel.tsx` registers them.
+    fn unsaved(&self, cx: &App) -> bool {
+        let typed = self.password.as_ref().is_some_and(|form| {
+            [&form.current, &form.new, &form.confirm]
+                .iter()
+                .any(|field| !field.read(cx).value().is_empty())
+        });
+        let renamed = self.renaming.as_ref().is_some_and(|(id, input)| {
+            let held = self
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.passkeys.iter().find(|passkey| passkey.id == *id));
+            held.is_some_and(|passkey| input.read(cx).value() != passkey.name.as_str())
+        });
+        typed || renamed
+    }
+}
+
 impl SecurityPanel {
+    /// `home` is the signed-in account's sync and the window's accounts holding it; `None` in
+    /// a gate the deployment holds the account at before its home opens.
     pub fn new(
         client: Client,
         io: Io,
-        sync: Option<Sync>,
+        home: Option<(Sync, AccountsHandle)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (sync, accounts) = home.unzip();
         let changes = sync.as_ref().map(|sync| {
             let (told, mut heard) = mpsc::unbounded();
             let subscription = sync.on_change(Rc::new(move |topics: &[Topic]| {
@@ -184,6 +218,7 @@ impl SecurityPanel {
             client,
             io,
             sync,
+            accounts,
             settings: None,
             failed: false,
             offered: Vec::new(),
@@ -1214,7 +1249,7 @@ impl SecurityPanel {
     }
 
     fn delete_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (client, io) = (self.client.clone(), self.io.clone());
+        let (client, io, accounts) = (self.client.clone(), self.io.clone(), self.accounts.clone());
         section(
             "security-delete-account",
             tr::security::delete_account_heading(),
@@ -1236,7 +1271,9 @@ impl SecurityPanel {
                         .outline()
                         .danger()
                         .label(tr::security::delete_account())
-                        .on_click(move |_, window, cx| delete::confirm(&client, &io, window, cx)),
+                        .on_click(move |_, window, cx| {
+                            delete::confirm(&client, &io, accounts.as_ref(), window, cx)
+                        }),
                 ),
         )
         .into_any_element()
@@ -1244,30 +1281,6 @@ impl SecurityPanel {
 }
 
 mod delete;
-
-/// What closing Sign-in and security would lose, as the TypeScript client's sections report it:
-/// anything typed into the password form while it is open, or a passkey's name changed while it
-/// is renamed.
-impl crate::unsaved::Unsaved for SecurityPanel {
-    fn unsaved(&self, cx: &App) -> bool {
-        let typed = self.password.as_ref().is_some_and(|form| {
-            [&form.current, &form.new, &form.confirm]
-                .into_iter()
-                .any(|input| !input.read(cx).value().is_empty())
-        });
-        let renamed = self.renaming.as_ref().is_some_and(|(passkey, input)| {
-            let draft = input.read(cx).value();
-            self.settings.as_ref().is_some_and(|settings| {
-                settings
-                    .passkeys
-                    .iter()
-                    .find(|each| each.id == *passkey)
-                    .is_some_and(|each| each.name != draft.as_ref())
-            })
-        });
-        typed || renamed
-    }
-}
 
 impl Render for SecurityPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

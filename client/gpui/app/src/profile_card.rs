@@ -29,6 +29,7 @@ use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Error;
 use aspen_client_core::presence::status_name;
 use aspen_client_core::profile::{CardFacts, CardReach, status_line};
+use aspen_client_core::safe_url::mailto_url;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
@@ -862,7 +863,7 @@ impl Render for ProfileCard {
                 )
             })
             .when_some(user.public_email.clone(), |who, email| {
-                let address = format!("mailto:{email}");
+                let address = mailto_url(&email);
                 who.child(
                     div()
                         .id("card-email")

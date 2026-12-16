@@ -238,6 +238,26 @@ pub fn find_with_role(window: &Window, label: &str, role: Role) -> ElementSnapsh
     found.remove(0)
 }
 
+/// Asserts the dialogs shown offer no button that only closes them (client/AGENTS.md, Menus and
+/// modals): no Cancel, and no Close but each dialog's X.
+pub fn no_close_only_buttons(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            window.try_find_by_label(&tr::cancel()).is_none(),
+            "a dialog offers Cancel"
+        );
+        let x = ElementId::Name("close".into());
+        for close in window.find_all_by_label(&tr::close()) {
+            assert!(
+                close.path().last() == Some(&x),
+                "a dialog offers Close beside its X: {:?}",
+                close.path()
+            );
+        }
+    })
+    .unwrap();
+}
+
 /// Puts the pointer over the newest message of `channel`, the row just above its message box, so
 /// its actions show.
 pub fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) {

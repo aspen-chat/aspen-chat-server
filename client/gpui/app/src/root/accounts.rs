@@ -415,10 +415,10 @@ impl Root {
         let client = self
             .screen_of(id)
             .and_then(|screen| client_of(screen).cloned());
-        let deployments = home.map(|home| home.read(cx).account_deployments().clone());
+        let signing_out = home.map(|home| home.read(cx).account_deployments().sign_out_all());
         cx.spawn_in(window, async move |root, cx| {
-            if let Some(deployments) = deployments {
-                deployments.sign_out_all().await;
+            if let Some(signing_out) = signing_out {
+                signing_out.await;
             }
             if let Some(client) = client {
                 client.logout().await;

@@ -87,24 +87,12 @@ impl Harness {
 
     /// What this client told the stream on its latest connection, past identifying itself.
     fn told(&self) -> Vec<ClientMessage> {
-        let connections = self.connector.sent.borrow();
-        let Some(latest) = connections.last() else {
-            return Vec::new();
-        };
-        latest
-            .0
-            .borrow()
-            .iter()
-            .map(|text| serde_json::from_str(text).unwrap())
-            .filter(|told| !matches!(told, ClientMessage::Identify { .. }))
-            .collect()
+        told(&self.connector)
     }
 
     /// Forgets what the latest connection was told so far.
     fn forget_told(&self) {
-        if let Some(latest) = self.connector.sent.borrow().last() {
-            latest.0.borrow_mut().clear();
-        }
+        forget_told(&self.connector);
     }
 
     /// Advances the device's clock by `ms`, then ends the waits `wait` long and lets what they
@@ -113,6 +101,29 @@ impl Harness {
         self.runtime.now.set(self.runtime.now.get() + ms);
         assert!(self.runtime.end_waits(wait) > 0, "nothing waited {wait:?}");
         self.run();
+    }
+}
+
+/// What a client told the stream on its latest connection through `connector`, past
+/// identifying itself.
+fn told(connector: &Scripted) -> Vec<ClientMessage> {
+    let connections = connector.sent.borrow();
+    let Some(latest) = connections.last() else {
+        return Vec::new();
+    };
+    latest
+        .0
+        .borrow()
+        .iter()
+        .map(|text| serde_json::from_str(text).unwrap())
+        .filter(|told| !matches!(told, ClientMessage::Identify { .. }))
+        .collect()
+}
+
+/// Forgets what the latest connection through `connector` was told so far.
+fn forget_told(connector: &Scripted) {
+    if let Some(latest) = connector.sent.borrow().last() {
+        latest.0.borrow_mut().clear();
     }
 }
 
@@ -564,16 +575,28 @@ fn typing_is_said_at_most_every_refresh_and_stopped_only_where_it_was_said() {
     );
 }
 
+/// The account's preferences as the deployment answers them, with typing notices `on`, written
+/// `at`.
+fn typing_notices(on: bool, at: &str) -> aspen_client_api::UserPreferences {
+    serde_json::from_value(json!({
+        "values": { "privacy.typingNotices": on },
+        "updatedAt": at,
+    }))
+    .unwrap()
+}
+
 #[test]
 fn typing_notices_turned_off_say_the_caller_stopped_and_keep_quiet_until_on() {
     let h = live(|_| None, vec![]);
     h.forget_told();
     let channel = channel_id();
     h.sync.note_typing(channel);
-    h.sync.set_typing_notices(false);
+    h.sync
+        .install_account_preferences(typing_notices(false, "2027-01-15T07:00:00Z"));
     h.runtime.now.set(NOW + TYPING_REFRESH_MS);
     h.sync.note_typing(channel);
-    h.sync.set_typing_notices(true);
+    h.sync
+        .install_account_preferences(typing_notices(true, "2027-01-15T08:00:00Z"));
     h.sync.note_typing(channel);
     let typing = ClientMessage::Typing {
         channel_id: channel,
@@ -607,13 +630,8 @@ fn typing_notices_follow_the_accounts_preference() {
     let channel = channel_id();
     h.sync.note_typing(channel);
     assert_eq!(h.told(), vec![], "turned off on another device");
-    h.sync.install_account_preferences(
-        serde_json::from_value(json!({
-            "values": { "privacy.typingNotices": true },
-            "updatedAt": "2027-01-15T08:00:00Z",
-        }))
-        .unwrap(),
-    );
+    h.sync
+        .install_account_preferences(typing_notices(true, "2027-01-15T08:00:00Z"));
     h.sync.note_typing(channel);
     assert_eq!(
         h.told(),
@@ -2330,7 +2348,7 @@ fn the_homes_word_of_other_deployments_reaches_its_listener_and_changes_nothing_
 }
 
 #[test]
-fn a_sync_abroad_holds_the_homes_preferences_and_neither_reads_nor_clears_them() {
+fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_clears_them() {
     use crate::preferences::TYPING_NOTICES;
     let mut home = live(
         |request| {
@@ -2359,10 +2377,11 @@ fn a_sync_abroad_holds_the_homes_preferences_and_neither_reads_nor_clears_them()
     })
     .unwrap();
     let spawner = home.pool.spawner();
+    let connector = Scripted::new(vec![Connection::open(vec![ready(true, None), caught_up()])]);
     let abroad = Sync::abroad(
         client,
         Rc::clone(&home.runtime) as Rc<dyn Runtime>,
-        Scripted::new(vec![Connection::open(vec![ready(true, None), caught_up()])]),
+        Rc::clone(&connector) as Rc<dyn crate::net::stream::Connector>,
         Rc::new(move |work| spawner.spawn_local(work).unwrap()),
         &home.sync,
     )
@@ -2377,6 +2396,30 @@ fn a_sync_abroad_holds_the_homes_preferences_and_neither_reads_nor_clears_them()
             .any(|sent| sent.ends_with("/preferences"))
     );
     assert!(!abroad.preferences().account(&TYPING_NOTICES));
+
+    // Typing notices follow the home's preference abroad too: kept quiet while it is off, and
+    // turning it off at home says the caller stopped there.
+    let channel = channel_id();
+    forget_told(&connector);
+    abroad.note_typing(channel);
+    assert_eq!(told(&connector), vec![], "typing notices are off at home");
+    home.sync
+        .install_account_preferences(typing_notices(true, "2027-01-15T09:00:00Z"));
+    abroad.note_typing(channel);
+    home.sync
+        .install_account_preferences(typing_notices(false, "2027-01-15T10:00:00Z"));
+    assert_eq!(
+        told(&connector),
+        vec![
+            ClientMessage::Typing {
+                channel_id: channel
+            },
+            ClientMessage::StoppedTyping {
+                channel_id: channel
+            },
+        ]
+    );
+
     abroad.stop();
     assert!(home.sync.preferences().account_loaded());
     assert!(!home.sync.preferences().account(&TYPING_NOTICES));

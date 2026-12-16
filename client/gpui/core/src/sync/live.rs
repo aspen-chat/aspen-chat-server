@@ -6,6 +6,7 @@
 use super::{Status, Sync};
 use crate::mana::ChannelMana;
 use crate::net::Error;
+use crate::preferences::TYPING_NOTICES;
 use crate::store::ChosenPresence;
 use aspen_client_api::PresenceOverrideRequest;
 use aspen_client_api::operations::{self as ops, GetStatusesQuery};
@@ -203,36 +204,29 @@ impl Sync {
         self.0.stream.send_viewing(channels);
     }
 
-    /// Whether others may see that the caller is typing: the caller's typing notices
-    /// preference (`TYPING_NOTICES`), which the sync follows as it changes. Turning it off says
-    /// at once that the caller stopped wherever they were typing. On until set; it outlasts
-    /// `stop`.
-    pub(super) fn set_typing_notices(&self, on: bool) {
-        let typing: Vec<ChannelId> = {
-            let mut state = self.0.state.borrow_mut();
-            state.typing_notices = on;
-            if on {
-                return;
-            }
-            state.typing_sent.keys().copied().collect()
-        };
+    /// Says the caller stopped wherever they were typing, as their typing notices preference
+    /// (`TYPING_NOTICES`) is turned off.
+    pub(super) fn stop_all_typing(&self) {
+        let typing: Vec<ChannelId> = self.0.state.borrow().typing_sent.keys().copied().collect();
         for channel in typing {
             self.stop_typing(channel);
         }
     }
 
     /// The caller wrote in a channel's message box. The server hears that they are typing
-    /// there at most every `TYPING_REFRESH_MS`, and not at all while typing notices are off
-    /// (`set_typing_notices`).
+    /// there at most every `TYPING_REFRESH_MS`, and not at all while the caller's typing notices
+    /// preference (`TYPING_NOTICES`, the home's on a sync of another deployment) is off.
     pub fn note_typing(&self, channel: ChannelId) {
         let now = self.0.runtime.now_ms();
+        if !self.preferences().account(&TYPING_NOTICES) {
+            return;
+        }
         {
             let state = self.0.state.borrow();
-            if !state.typing_notices
-                || state
-                    .typing_sent
-                    .get(&channel)
-                    .is_some_and(|sent| now - sent < TYPING_REFRESH_MS)
+            if state
+                .typing_sent
+                .get(&channel)
+                .is_some_and(|sent| now - sent < TYPING_REFRESH_MS)
             {
                 return;
             }

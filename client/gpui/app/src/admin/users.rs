@@ -6,6 +6,7 @@
 
 use super::directory::{Column, Directory, Load, Shape};
 use super::parts::{Cell, CursorLog, LoadPage, Read, Width};
+use super::user_picker::name_of;
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::IdThing;
 use crate::dialogs::{self, Enter};
@@ -245,7 +246,7 @@ impl Users {
     /// bot marked.
     fn name_cell(&self, entry: &AdminUserEntry, cx: &App) -> Cell {
         let tokens = cx.tokens();
-        let name = entry.display_name.clone().unwrap_or(entry.name.clone());
+        let name = name_of(entry);
         let handle = match &entry.home_domain {
             None => entry.name.clone(),
             Some(domain) => format!("{}@{domain}", entry.name),
@@ -312,7 +313,7 @@ impl Users {
             roles,
             mine: access,
         };
-        let name = entry.display_name.clone().unwrap_or(entry.name.clone());
+        let name = name_of(entry);
         let label = tr::admin::deployment_role_of(&name);
         let chips = roles
             .iter()
@@ -421,7 +422,7 @@ impl Users {
         let ban_users = has(sync, DeploymentPermission::BanUsers);
         let delete_ownerless = has(sync, DeploymentPermission::ManageDeploymentSettings);
         let me = sync.store().my_user_id() == Some(entry.id);
-        let name = entry.display_name.clone().unwrap_or(entry.name.clone());
+        let name = name_of(entry);
         let tokens = cx.tokens();
         let weak = users.downgrade();
         let dms = moderator.then(|| {
@@ -602,7 +603,7 @@ impl Users {
     }
 
     fn open_ban(&mut self, entry: &AdminUserEntry, window: &mut Window, cx: &mut Context<Self>) {
-        let name = entry.display_name.clone().unwrap_or(entry.name.clone());
+        let name = name_of(entry);
         let banned = Some(cx.entity().downgrade());
         open_user_ban(
             &self.sync, &self.io, entry.id, name, entry.bot, banned, window, cx,
