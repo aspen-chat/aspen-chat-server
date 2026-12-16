@@ -209,6 +209,7 @@ pub struct Conversation {
     _activation: Subscription,
     _arrivals: Subscription,
     _release: Subscription,
+    _text_size: [Subscription; 2],
 }
 
 /// Draws what heads a thread's replies in its list: the starter, drawn by its channel's
@@ -369,7 +370,7 @@ impl Conversation {
             let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
         });
         let shown = ShownSet::new(sync.clone());
-        let text = MessageText::of(&sync);
+        let text = MessageText::current(cx);
         let mut conversation = Conversation {
             this: cx.entity().downgrade(),
             sync,
@@ -432,6 +433,7 @@ impl Conversation {
             _activation: activation,
             _arrivals: arrivals,
             _release: release,
+            _text_size: message_text::observe(cx, Conversation::text_size_changed),
         };
         conversation.follow_line();
         conversation.settle_shown();
@@ -439,21 +441,23 @@ impl Conversation {
         conversation
     }
 
+    /// Every row is drawn afresh at the message text size now in force; the list keeps the row
+    /// at the top of the view where it was, and the groups are worked out again under the
+    /// metrics it gives (`measure`).
+    fn text_size_changed(&mut self, cx: &mut Context<Self>) {
+        let text = MessageText::current(cx);
+        if text != self.text {
+            self.text = text;
+            self.list.remeasure();
+            cx.notify();
+        }
+    }
+
     /// Follows what the store changed: the window grown or replaced, and messages edited, whose
     /// rows are laid out again.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if topics.contains(&Topic::Messages(self.channel)) {
             self.refresh(cx);
-        }
-        // Every row is drawn afresh at the new size; the list keeps the row at the top of the
-        // view where it was, and the groups are worked out again under the metrics it gives
-        // (`measure`).
-        if MessageText::changed(topics) {
-            let text = MessageText::of(&self.sync);
-            if text != self.text {
-                self.text = text;
-                self.list.remeasure();
-            }
         }
         let mut regroup = false;
         let mut foot = false;

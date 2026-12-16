@@ -1,0 +1,205 @@
+[
+  {
+    "name": "a static face's typographic family, weight, and italic",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAATE9TLzIAAAAAAAAAeAAAAGAAAAACAB4AAwABBAkAAQAgAAAAAwABBAkAEAAOACAARQB4AGEAbQBwAGwAZQAgAFMAZQBtAGkAYgBvAGwAZABFAHgAYQBtAHAAbABlAAQAAAJYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "info": {
+      "family": "Example",
+      "weight": 600,
+      "style": "italic"
+    }
+  },
+  {
+    "name": "English Windows names before other Windows names, before Macintosh ones",
+    "file": "T1RUTwABAAAAAAAAbmFtZQAAAAAAAAAcAAAAQAAAAAMAKgABAAAAAAABAAgAAAADAAEEDAABAAYACAADAAEECQABAAgADk1hYyBOYW1lAE4AbwBtAE4AYQBtAGU=",
+    "info": {
+      "family": "Name",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "another Windows language before Macintosh",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAALAAAAAIAHgABAAAAAAABAAgAAAADAAEEDAABAAYACE1hYyBOYW1lAE4AbwBt",
+    "info": {
+      "family": "Nom",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a Macintosh name alone, its bytes past ASCII as U+FFFD",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAAGgAAAAEAEgABAAAAAAABAAgAAE1hY6VOYW1l",
+    "info": {
+      "family": "Mac�Name",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a typographic family of blank text gives way to the legacy family",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAANAAAAAIAHgADAAEECQAQAAYAAAADAAEECQABABAABgAgACAAIAAgAEwAZQBnAGEAYwB5ACA=",
+    "info": {
+      "family": "Legacy",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a name beyond the Basic Multilingual Plane, Windows' full repertoire encoding",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAALgAAAAEAEgADAAoECQABABwAANg13QkAcgBhAGsAdAB1AHIAIABTAGUAcgBpAGY=",
+    "info": {
+      "family": "𝔉raktur Serif",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "names of other ids and other encodings are passed over",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAAbgAAAAQANgADAAEECQAEABIAAAADAAAECQABAAwAEgAAAAAAAAABAA4AHgADAAEECQABAAwALABGAHUAbABsACAATgBhAG0AZQBTAHkAbQBiAG8AbABVAG4AaQBjAG8AZABlAEYAYQBtAGkAbAB5",
+    "info": {
+      "family": "Family",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a variable font's weight axis and an oblique face",
+    "file": "AAEAAAADAAAAAAAAbmFtZQAAAAAAAAA8AAAAGk9TLzIAAAAAAAAAVgAAAGBmdmFyAAAAAAAAALYAAAA4AAAAAQASAAMAAQQJAAEACAAAAEYAbABlAHgABAAAAZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAACABQAAAAAd2R0aABLAAAASwAAAGQAAAAAAAB3Z2h0AMgAAADIAAADIAAAAAAAAA==",
+    "info": {
+      "family": "Flex",
+      "weight": [
+        200,
+        800
+      ],
+      "style": "oblique"
+    }
+  },
+  {
+    "name": "a weight axis written backwards, with halves rounded up",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAAGmZ2YXIAAAAAAAAARgAAACQAAAABABIAAwABBAkAAQAIAAAAQgBhAGMAawAAAAAAEAAAAAEAFAAAAAB3Z2h0AryAAAK8gAABLIAAAAAAAA==",
+    "info": {
+      "family": "Back",
+      "weight": [
+        301,
+        701
+      ],
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a variable font without a weight axis takes its OS/2 weight",
+    "file": "AAEAAAADAAAAAAAAbmFtZQAAAAAAAAA8AAAAGk9TLzIAAAAAAAAAVgAAAGBmdmFyAAAAAAAAALYAAAAkAAAAAQASAAMAAQQJAAEACAAAAFcAaQBkAGUABAAAASwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAABABQAAAAAd2R0aABLAAAASwAAAH0AAAAAAAA=",
+    "info": {
+      "family": "Wide",
+      "weight": 300,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "weights past CSS's bounds are brought within them",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAAHGZ2YXIAAAAAAAAASAAAACQAAAABABIAAwABBAkAAQAKAAAASABlAGEAdgB5AAAAAAAQAAAAAQAUAAAAAHdnaHT/zgAA/84AAASwAAAAAAAA",
+    "info": {
+      "family": "Heavy",
+      "weight": [
+        1,
+        1000
+      ],
+      "style": "normal"
+    }
+  },
+  {
+    "name": "an OS/2 weight of zero is the lightest CSS has",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAAGk9TLzIAAAAAAAAARgAAAGAAAAABABIAAwABBAkAAQAIAAAAWgBlAHIAbwAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "info": {
+      "family": "Zero",
+      "weight": 1,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "an OS/2 table too short for fsSelection says nothing",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAAHE9TLzIAAAAAAAAASAAAACgAAAABABIAAwABBAkAAQAKAAAAUwBoAG8AcgB0AAQAAAOEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "info": {
+      "family": "Short",
+      "weight": 400,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "italic outranks oblique",
+    "file": "AAEAAAACAAAAAAAAbmFtZQAAAAAAAAAsAAAAGk9TLzIAAAAAAAAARgAAAGAAAAABABIAAwABBAkAAQAIAAAAQgBvAHQAaAAEAAABkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "info": {
+      "family": "Both",
+      "weight": 400,
+      "style": "italic"
+    }
+  },
+  {
+    "name": "a WOFF file's tables inflated",
+    "file": "d09GRgAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABuYW1lAAAAVAAAACQAAAAeAAAAAE9TLzIAAAB4AAAAEQAAAGAAAAAAeNpjYGBgZBBiYGZgZOEEsngYGBgCGBIZkhmyGVIZUgARTQJ6eNpjYGFgYNrDQDMAAEVoAMM=",
+    "info": {
+      "family": "Packed",
+      "weight": 700,
+      "style": "normal"
+    }
+  },
+  {
+    "name": "a WOFF table stored as it is",
+    "file": "d09GRgAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABuYW1lAAAAVAAAAB4AAAAeAAAAAE9TLzIAAAByAAAAYAAAAGAAAAAAAAAAAQASAAMAAQQJAAEADAAAAFMAdABvAHIAZQBkAAQAAAH0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "info": {
+      "family": "Stored",
+      "weight": 500,
+      "style": "italic"
+    }
+  },
+  {
+    "name": "a WOFF table that inflates to another length than it says",
+    "file": "d09GRgAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABuYW1lAAAAQAAAACAAAAAbAAAAAHjaY2BgYGQQYmBmYGThBLI4GBgYfBgyGRIZigAI1wG2",
+    "problem": "unrecognized"
+  },
+  {
+    "name": "WOFF2",
+    "file": "d09GMgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "problem": "woff2"
+  },
+  {
+    "name": "a font collection",
+    "file": "dHRjZgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "problem": "collection"
+  },
+  {
+    "name": "not a font",
+    "file": "EjRWeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "problem": "unrecognized"
+  },
+  {
+    "name": "too short to be a font",
+    "file": "AAAAAA==",
+    "problem": "unrecognized"
+  },
+  {
+    "name": "a font with no name table",
+    "file": "AAEAAAABAAAAAAAAT1MvMgAAAAAAAAAcAAAAYAAEAAABkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "problem": "unnamed"
+  },
+  {
+    "name": "a name table with no family",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAAJAAAAAEAEgADAAEECQAEABIAAABGAHUAbABsACAATgBhAG0AZQ==",
+    "problem": "unnamed"
+  },
+  {
+    "name": "a file cut short of its tables",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAAGAAAAAEAEgADAAEECQ==",
+    "problem": "unrecognized"
+  },
+  {
+    "name": "a table directory longer than the file",
+    "file": "AAEAAAAoAAAAAAAA",
+    "problem": "unrecognized"
+  },
+  {
+    "name": "a name pointing past its table",
+    "file": "AAEAAAABAAAAAAAAbmFtZQAAAAAAAAAcAAAAFgAAAAEAEgADAAEECQABAAYAAABGAGE=",
+    "problem": "unrecognized"
+  }
+]

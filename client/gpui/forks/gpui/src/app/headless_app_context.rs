@@ -117,21 +117,24 @@ impl HeadlessAppContext {
             .simulate_system_notification_response(response);
     }
 
-    /// Aspen fork: whether the app is waiting on the system's file picker (`App::prompt_for_paths`).
+    /// Aspen fork: the page the app last opened in the system browser (`App::open_url`).
+    pub fn opened_url(&self) -> Option<String> {
+        self.platform.opened_url.borrow().clone()
+    }
+
+    /// Aspen fork: whether the app has asked for files or folders (`App::prompt_for_paths`) and
+    /// waits for an answer, as `TestAppContext` has it.
     pub fn did_prompt_for_paths(&self) -> bool {
         self.platform.did_prompt_for_paths()
     }
 
-    /// Aspen fork: answers the oldest waiting file picker with `paths` (`None` cancels it), as
-    /// the reader choosing them would. Panics when no picker is waiting.
-    pub fn simulate_path_prompt_response(&self, paths: Option<Vec<std::path::PathBuf>>) {
-        self.platform
-            .simulate_path_prompt_response(move |_| paths);
-    }
-
-    /// Aspen fork: the page the app last opened in the system browser (`App::open_url`).
-    pub fn opened_url(&self) -> Option<String> {
-        self.platform.opened_url.borrow().clone()
+    /// Aspen fork: answers the earliest prompt for paths with what `select_paths` returns from its
+    /// options, as the user picking those files would (`None` is cancelling).
+    pub fn simulate_path_prompt_response(
+        &self,
+        select_paths: impl FnOnce(&crate::PathPromptOptions) -> Option<Vec<std::path::PathBuf>>,
+    ) {
+        self.platform.simulate_path_prompt_response(select_paths);
     }
 
     /// Opens a window for headless rendering.

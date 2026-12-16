@@ -4,6 +4,7 @@
 //! for finding out why; the operator has `jobs list` and the logs for that.
 
 use super::parts::{Cell, Head, Read, TableShape, Width, every, note, read_failed, section, table};
+use crate::fonts::CodeFont;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{JobEntry, JobsOverview};
 use aspen_client_core::admin::jobs_count_text;
@@ -127,12 +128,7 @@ impl Jobs {
                     let kind = h_flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(
-                            div()
-                                .font_family(crate::fonts::CODE_FAMILY)
-                                .text_xs()
-                                .child(job.kind.clone()),
-                        )
+                        .child(div().code_font(cx).text_xs().child(job.kind.clone()))
                         .when(job.recurring, |kind| {
                             kind.child(
                                 div()

@@ -19,6 +19,14 @@ pub enum Check {
     HanByLanguage,
     Faces,
     Ink,
+    /// `Faces` in a family the reader chose.
+    ChosenFaces,
+    /// `Faces` in code.
+    CodeFaces,
+    /// `Selection` in a family the reader chose.
+    ChosenSelection,
+    /// `SelectionShaping` in a family the reader chose.
+    ChosenSelectionShaping,
 }
 
 /// Why a known failure is left.
@@ -67,6 +75,14 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
         ),
         (Check::Faces, "arabic-joining", Reason::KeepsTheRunsFace),
         (Check::Faces, "japanese", Reason::KeepsTheRunsFace),
+        (
+            Check::ChosenFaces,
+            "arabic-joining",
+            Reason::KeepsTheRunsFace,
+        ),
+        (Check::ChosenFaces, "japanese", Reason::KeepsTheRunsFace),
+        (Check::CodeFaces, "arabic-joining", Reason::KeepsTheRunsFace),
+        (Check::CodeFaces, "japanese", Reason::KeepsTheRunsFace),
         (Check::Caret, "chakma", Reason::ChromiumSplitsConjuncts),
         (Check::Caret, "khmer", Reason::ChromiumSplitsConjuncts),
         (Check::Caret, "myanmar", Reason::ChromiumSplitsConjuncts),

@@ -83,6 +83,7 @@ pub fn open(
             surface: Surface::default(),
             email_policy: None,
             sliders: Sliders::new(window, cx),
+            fonts: fonts_section(cx),
             _searching: searching,
         }
     });
@@ -109,6 +110,22 @@ pub fn open(
             .title(tr::settings::title())
             .child(settings.clone())
     });
+}
+
+/// The Fonts section, where this build keeps a font library and the app has said where.
+fn fonts_section(cx: &mut App) -> Option<AnyView> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if crate::fonts::library::installed(cx)
+        && let Some(storage) = cx.try_global::<InstallStorage>()
+    {
+        let storage = storage.0.clone();
+        return Some(
+            cx.new(|cx| crate::fonts::section::FontsSection::new(storage, cx))
+                .into(),
+        );
+    }
+    let _ = cx;
+    None
 }
 
 /// The storage this install keeps the palette, scheme, and contrast in.
@@ -145,6 +162,8 @@ pub struct Settings {
     /// Appearance's sliders: the zoom, the message text size, the message spacing, and the
     /// animation speed.
     sliders: Sliders,
+    /// The Fonts section, where this build keeps a font library (`fonts::library`).
+    fonts: Option<AnyView>,
     _searching: Subscription,
 }
 
@@ -789,7 +808,7 @@ impl Settings {
             .min(MESSAGE_TEXT_SIZES.len() - 1)];
         let spacing_shown = (sliders.spacing.shown(spacing_at as f32).round() as usize)
             .min(MESSAGE_SPACINGS.len() - 1);
-        let text = MessageText::new(size_shown, MESSAGE_SPACINGS[spacing_shown]);
+        let text = MessageText::current(cx).at(size_shown, MESSAGE_SPACINGS[spacing_shown]);
         let speed_shown = sliders.motion.shown(speed as f32);
         let view = cx.entity().downgrade();
         let palettes = {
@@ -1371,6 +1390,7 @@ impl Render for Settings {
                     .me()
                     .is_some_and(|me| me.home_domain.is_some()),
                 email: self.email_offered(),
+                fonts: self.fonts.is_some(),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,
@@ -1453,6 +1473,11 @@ impl Render for Settings {
                             .child(anchor(Setting::UserAppearance, appearance, cx))
                             .child(messages)
                             .child(accessibility)
+                            .children(
+                                self.fonts
+                                    .clone()
+                                    .map(|fonts| anchor(Setting::UserFonts, fonts, cx)),
+                            )
                             .child(privacy)
                             .child(anchor(Setting::UserBlocked, blocked, cx))
                             .children(

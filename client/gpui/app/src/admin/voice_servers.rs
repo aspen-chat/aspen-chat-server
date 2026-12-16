@@ -8,6 +8,7 @@ use super::parts::{
     Read, choice_checkbox, field, input_of, read_failed, section, typed, typed_count,
 };
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -325,7 +326,7 @@ impl VoiceServers {
                     .border_1()
                     .border_color(tokens.line)
                     .bg(tokens.surface)
-                    .font_family(crate::fonts::CODE_FAMILY)
+                    .code_font(cx)
                     .text_xs()
                     .child(text.clone()),
             )

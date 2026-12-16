@@ -20,6 +20,8 @@ pub mod deployments;
 pub mod device_link;
 pub mod dms;
 pub mod emoji;
+pub mod font_file;
+pub mod font_library;
 pub mod groups;
 pub mod i18n;
 pub mod identity;

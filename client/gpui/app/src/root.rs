@@ -166,8 +166,11 @@ impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        crate::fonts::library::apply_stored(&*profile.storage, cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);
+        crate::system_text_size::install(cx);
         crate::named_menu::bind_menu_key(cx);
         let this = cx.weak_entity();
         pages::serve(
@@ -686,7 +689,8 @@ impl Render for Root {
         // Before anything beneath draws a picture, which is decoded for the window's scale.
         crate::media::Media::note_window(window, cx);
         // The regional CJK face follows the language shown, which can change while it is open.
-        crate::fonts::fall_back(window);
+        crate::fonts::fall_back(window, cx);
+        crate::system_text_size::apply(window, cx);
         // Titled after where the reader is, no more closely than a community, as the TypeScript
         // client titles its page (`documentTitle.ts`).
         let page = match (&self.page, &self.screen) {

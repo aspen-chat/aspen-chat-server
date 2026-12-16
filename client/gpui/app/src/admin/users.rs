@@ -11,6 +11,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::IdThing;
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::bans::{BanFields, ban_terms_line, when};
 use crate::manage::{failed, hint};
@@ -136,12 +137,9 @@ impl Users {
                     width: Width::Fixed(120.),
                     numeric: false,
                     sort: None,
-                    cell: Rc::new(|entry, _, _| {
+                    cell: Rc::new(|entry, _, cx| {
                         let code = entry.registered_with.clone().unwrap_or_default();
-                        Cell::labelled(
-                            div().font_family("monospace").text_xs().child(code.clone()),
-                            code,
-                        )
+                        Cell::labelled(div().code_font(cx).text_xs().child(code.clone()), code)
                     }),
                 },
                 Column {

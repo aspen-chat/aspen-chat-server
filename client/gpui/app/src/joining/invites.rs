@@ -9,6 +9,7 @@
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::media::Media;
@@ -436,12 +437,7 @@ impl InviteManager {
                         .child(tr::qr::dual_made()),
                 )
                 .child(hint(tr::qr::dual_made_hint(), cx))
-                .child(
-                    div()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_xs()
-                        .child(link.clone()),
-                )
+                .child(div().code_font(cx).text_xs().child(link.clone()))
                 .children(invite_qr(
                     "invite-dual-code",
                     &self.io,
@@ -571,12 +567,7 @@ impl InviteManager {
             .border_1()
             .border_color(theme.border)
             .text_sm()
-            .child(
-                div()
-                    .truncate()
-                    .font_family(crate::fonts::CODE_FAMILY)
-                    .child(owned.clone()),
-            )
+            .child(div().truncate().code_font(cx).child(owned.clone()))
             .child(
                 div()
                     .id(("invite-end", at))

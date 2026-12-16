@@ -182,7 +182,7 @@ impl Render for DocumentPage {
                     }),
                     sync: None,
                     loopback: false,
-                    text: MessageText::default(),
+                    text: MessageText::plain(cx),
                     mentions: &markdown::NO_MENTIONS,
                     channel: None,
                     pointed: None,

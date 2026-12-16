@@ -115,8 +115,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     platform the headless context does not hand out.
   - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
     app is waiting on the system's file picker and answer it as the reader choosing files would, so
-    the client's `editor` driver adds a custom emoji from a picture on disk. 0.3.0 has both on the
-    test platform alone, which the headless context does not hand out.
+    the client's `editor` driver adds a custom emoji from a picture on disk and its `fonts` driver a
+    font from a file. 0.3.0 has both on the test platform alone, which the headless context does not
+    hand out.
   - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
     `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
     and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray
@@ -248,6 +249,15 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
   draw.
 
+- **The app's families hide the system's:** a family `add_fonts` adds hides every face of the
+  system's of the same name, as an `@font-face` rule hides a browser's, so Aspen's text and code
+  faces are drawn from the release it ships wherever a system has another release of Inclusive Sans
+  or Intel One Mono installed (Arch's `ttf-intel-one-mono` holds static faces without the Greek ones
+  the bundled release draws). Upstream adds the app's faces beside the system's, and a family name
+  resolves to whichever of them it found first. `add_fonts_as` adds faces under a family of the
+  caller's (a reader's own font, under an alias), left out of cosmic-text's own fallback as a lazy
+  face's slices are, so they draw only text that names them.
+
 - **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
   text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
   does not search on Android) into a font system in the device's locale, so a script's fallback face
@@ -293,14 +303,14 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
 
 ### Running its tests
 
-Aspen's tests of the changes are `tests/variable_weight.rs` and `tests/lazy_faces.rs`, which read
-the client's bundled fonts, and `tests/colr.rs`. The fork is a workspace of its own, so they run
-from its directory, against the versions the client builds:
+Aspen's tests of the changes are `tests/variable_weight.rs`, `tests/lazy_faces.rs`, and
+`tests/app_faces.rs`, which read the client's bundled fonts, and `tests/colr.rs`. The fork is a
+workspace of its own, so they run from its directory, against the versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --test variable_weight --test colr --test lazy_faces
+cargo test --test variable_weight --test colr --test lazy_faces --test app_faces
 rm Cargo.lock
 ```
 

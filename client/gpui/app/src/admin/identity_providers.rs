@@ -8,6 +8,7 @@
 
 use super::parts::{choice_checkbox, field, read_failed, section, subheading};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -645,7 +646,7 @@ impl IdentityProviders {
                             .py_1()
                             .rounded_sm()
                             .bg(tokens.surface)
-                            .font_family(crate::fonts::CODE_FAMILY)
+                            .code_font(cx)
                             .text_sm()
                             .child(value),
                     )

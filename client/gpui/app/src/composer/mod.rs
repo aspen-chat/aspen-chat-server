@@ -48,7 +48,7 @@ use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
-use crate::message_text::MessageText;
+use crate::message_text::{self, MessageText};
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::{LengthNote, message_length};
@@ -134,6 +134,7 @@ pub struct Composer {
     _release: Subscription,
     _hidden: Subscription,
     _quitting: Subscription,
+    _text_size: [Subscription; 2],
 }
 
 impl Composer {
@@ -223,7 +224,7 @@ impl Composer {
             composer.keep_now();
             async {}
         });
-        let text = MessageText::of(&sync);
+        let text = MessageText::current(cx);
         let mut composer = Composer {
             this: cx.entity().downgrade(),
             sync,
@@ -255,6 +256,10 @@ impl Composer {
             _release: release,
             _hidden: hidden,
             _quitting: quitting,
+            _text_size: message_text::observe(cx, |composer: &mut Composer, cx| {
+                composer.text = MessageText::current(cx);
+                cx.notify();
+            }),
         };
         composer.files_of_draft(draft.attachments);
         composer
@@ -263,9 +268,6 @@ impl Composer {
     /// Follows what the store changed: a refusal shown goes once the last of this place's held
     /// messages that failed is dealt with.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
-        if MessageText::changed(topics) {
-            self.text = MessageText::of(&self.sync);
-        }
         let place = self.held_place();
         if topics.contains(&place.topic()) {
             let failures = failures(&self.sync.store(), place);

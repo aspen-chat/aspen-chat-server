@@ -558,7 +558,7 @@ impl Reports {
             on_click: self.on_click.clone(),
             sync: Some(&self.sync),
             loopback: self.sync.client().loopback_plain_text(),
-            text: MessageText::default(),
+            text: MessageText::plain(cx),
             mentions: &message.mentions,
             channel: Some(message.channel_id),
             pointed: None,

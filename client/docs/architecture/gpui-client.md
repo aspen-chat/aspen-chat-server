@@ -96,10 +96,10 @@ the other's files or both run the same vectors.
   packages `pnpm install` lays out and fails when the two are different releases. What they lack
   falls back to the TypeScript client's own stack, set beneath every text style of the window
   (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws beside the app's
-  view, and named in the runs of a message's text (`fonts::face`), which carry their own font; the
-  window's is set as the root is drawn, so it follows a change of language. Left to the platform's
-  own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's black outlines
-  among them, and a Han character in the regional face of the machine's language.
+  view, and named in the runs of a message's text (`fonts::text`, `fonts::code`), which carry their
+  own font; the window's is set as the root is drawn, so it follows a change of language. Left to
+  the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
+  black outlines among them, and a Han character in the regional face of the machine's language.
 
   On Linux the stack is the TypeScript client's faces themselves, read from the same files
   (`fonts::bundled`): Noto Sans, Noto Color Emoji (Google's COLRv1 build, from
@@ -127,6 +127,41 @@ the other's files or both run the same vectors.
   draw with CoreText and DirectWrite, which read no lazy faces, so there the stack is the system's
   Noto Sans and Noto Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on
   Android; the web build keeps the browser's Canvas fallback.
+
+  Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
+  faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
+  `monospace` on Linux and FreeBSD (read with `font-kit`, so whatever the desktop configures, Noto
+  Sans Mono or DejaVu Sans Mono on most), SF Mono and Menlo on macOS, Consolas on Windows, and Droid
+  Sans Mono on Android. `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in
+  the text checks, holds it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono,
+  Menlo, and Consolas before Noto Sans, none of which a Linux browser has, so there it draws what
+  Intel One Mono lacks in Noto Sans. A family the app adds hides the system's faces of the same
+  name, as an `@font-face` rule hides a browser's, so an Intel One Mono the system has installed, of
+  another release, never draws in place of the bundled one (see `gpui_renderer_wgpu` in
+  `client/gpui/forks/README.md`).
+
+- **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux and FreeBSD, where
+  GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the font
+  for text and for code on this install, from Aspen's own and the families of the reader's font
+  library, each listed in itself, and adds and removes the files. The library (`fonts::library`)
+  keeps each file whole in the install's data directory, `fonts/files/<id>`, beside
+  `fonts/faces.json`, what each face says of itself (`aspen_client_core::font_file`, which
+  `spec/font_file_vectors.json` holds to the TypeScript client's `fontFile.ts`), so listing the
+  library reads no font data. TrueType, OpenType, and WOFF files are kept; WOFF2, collections, and
+  what cannot be read are refused, each by its file's name and the reason. A face of a family,
+  weight, and style already kept replaces it (`aspen_client_core::font_library::add`). The choice is
+  kept in the install's storage under the TypeScript client's keys and applied as the app opens
+  (`library::apply_stored`), before anyone signs in. A family is registered with the text system
+  when first drawn, under an alias of its own (`AspenFont<n>`, the gpui fork's `add_fonts_as`), kept
+  out of the system's fallback, and the chosen alias leads `fonts::font_for`'s stack, Aspen's own
+  face behind it, so the bundled faces draw what it lacks exactly as they would without it
+  (`a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest`, and the text checks'
+  selection checks and the pixel comparison's `.chosen` cases over Intel One Mono registered as a
+  chosen family). A family removed, or none of whose files the text system can draw, falls back to
+  Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next launch.
+  `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker answered
+  through the headless platform (`simulate_path_prompt_response`). macOS and Windows have no library
+  yet: CoreText and DirectWrite would need faces registered from memory under an alias.
 
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
@@ -191,6 +226,7 @@ the other's files or both run the same vectors.
   | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                              | `packages/protocol/test/blockedIdentityVectors.test.ts`                                               |
   | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                   | `packages/app/src/features/dms/mergeDms.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
+  | `spec/font_file_vectors.json`                   | `core/src/font_file.rs`                             | `packages/app/src/theme/fontFile.test.ts`                                                             |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
   | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/commandLine.test.ts`                                              |
@@ -230,7 +266,7 @@ message may hold, in real words, each case naming the checks it takes beyond tho
     `client/gpui/scripts/caret_vectors.mjs` from Chromium's own caret), and a press lands between
     graphemes;
   - a selection's boxes cover exactly the selected clusters' extent, several in bidirectional text,
-    and selecting never changes shaping;
+    and selecting never changes shaping, in Aspen's faces and again with a chosen family first;
   - each Han character is drawn in the regional CJK face its reader's language calls for, or the
     next in that reader's order whose slice has it, as Traditional Chinese's faces lack characters
     written only in Simplified Chinese (`han_follows_the_readers_language`, below);
@@ -238,7 +274,10 @@ message may hold, in real words, each case naming the checks it takes beyond tho
     faces one of whose slices holds all of it in its `unicode-range` and character map, read from
     the files with `ttf-parser`, the emoji face for a grapheme asking for an emoji and no colour
     face for one asking for text
-    (`each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses`).
+    (`each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses`);
+  - with a family the reader chose first, each grapheme it holds is drawn in it and every other in
+    the face Aspen's stack draws it in without it; and code draws what Intel One Mono lacks in the
+    system's monospace faces before the Noto faces, and at least one grapheme of the corpus in them.
 
   Each check gathers every failure before failing. What a check finds that is left is in `known.rs`
   with its reason, and the check fails when a listed case starts to pass. Left there: marks a face
@@ -268,7 +307,9 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   or overlay, so the TypeScript client draws those marks from the system's Noto Sans, where GPUI
   draws Inclusive Sans whole. It runs on a machine with a GPU, not in CI (see
   `docs/development/ci.md`); `node client/gpui/scripts/text_pixels.mjs <directory>` writes both
-  pictures of every case there, and a difference picture of each pair over the threshold.
+  pictures of every case there, and a difference picture of each pair over the threshold. Each case
+  is drawn plain and selected a second time (`<case>.chosen`) with Intel One Mono registered as a
+  family the reader chose, so a chosen family's selection is held to Chromium's too.
 
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
@@ -388,7 +429,19 @@ and holds the view by the row at its top and an offset into it. It does what the
   `field` at the size but never below 16 pixels. Settings' samples are drawn the same way. The
   list's estimates (the groups' metrics and how far an end lies) follow both, and a change redraws
   every row while the list keeps the row at the top of the view there (`ListState::remeasure`, which
-  keeps its place in proportion).
+  keeps its place in proportion). With several accounts they are the front account's
+  (`message_text::follow_account`), as every account preference is, whichever deployment a
+  conversation is on.
+- **The system's text size** (`app::system_text_size`) scales all text sized in rems, the window's
+  base text style (the gpui fork's `Window::set_base_text_scale`), so type grows and shrinks while
+  spacing, icons, pictures, and the layout keep their sizes, as the platforms' own apps' text does;
+  the message text size multiplies it inside messages (`MessageText::current`). GPUI reports the
+  factor and its changes: on Linux under Wayland, the XDG desktop portal's
+  `org.gnome.desktop.interface` `text-scaling-factor`, which GNOME's Large Text and text scaling set
+  and KDE Plasma writes through `kde-gtk-config`; under X11 desktops fold it into `Xft.dpi`, which
+  GPUI draws the whole window at, so the factor stays 1. macOS, Windows, and the web report none.
+  Controls of a fixed height in pixels (gpui-kit's buttons and fields) do not grow with it, so at
+  large factors their labels are cut.
 
 What differs from the TypeScript client:
 
@@ -451,7 +504,9 @@ What differs from the TypeScript client:
   start (`conversation::tagged_mark`, as `MessageItem.tsx` marks a row that `mentionsMe`).
 - **Custom emoji in text.** GPUI's text takes no element among its words, so an emoji keeps a run of
   no-break spaces, as wide as its box in the text's own face, and `custom_emoji::EmojiText` draws
-  its picture over them and reads the line out with its `:name:`.
+  its picture over them and reads the line out with its `:name:`. The picture is `emojiScale` times
+  the box (`fonts::emoji_scale`, as the TypeScript client's `--emoji-scale`), its foot on the text's
+  and rising into the space above, centred on the room, so it never makes its line taller.
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
 
@@ -1255,19 +1310,19 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
   `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
   that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
-  System draws Standard there. Neither client follows the system's text size on a desktop (the
-  TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
-  of their own, drawn a row at a time as the list scrolls and searched by name or handle without
-  regard to case or accents (`core::profile::finds`). The zoom, the message text size, the line
-  spacing, and the animation speed are sliders (`app::step_slider`, as `StepSlider.tsx` and
-  `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings' uneven steps, the
-  slider's value is the step's position and its words (`200%`, `18px`, Wide) are what a screen
-  reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out as a share of
-  the normal, as the TypeScript client's is. Each is chosen when its thumb is let go, or with each
-  key press, one write at a time, the value chosen while one is unanswered going after it, so a key
-  held down leaves the last value it reached and each press steps from the one before; the slider
-  shows the value chosen until it is written, and what is kept otherwise, which a change from
-  another device moves.
+  System draws Standard there. Text follows the system's text size where the platform reports one
+  (see The message list). Fonts, after accessibility, is Linux's and FreeBSD's (see The fonts).
+  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
+  searched by name or handle without regard to case or accents (`core::profile::finds`). The zoom,
+  the message text size, the line spacing, and the animation speed are sliders (`app::step_slider`,
+  as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
+  uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
+  what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
+  as a share of the normal, as the TypeScript client's is. Each is chosen when its thumb is let go,
+  or with each key press, one write at a time, the value chosen while one is unanswered going after
+  it, so a key held down leaves the last value it reached and each press steps from the one before;
+  the slider shows the value chosen until it is written, and what is kept otherwise, which a change
+  from another device moves.
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
   stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,

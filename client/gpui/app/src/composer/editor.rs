@@ -148,7 +148,7 @@ impl Render for MessageEditor {
         };
         let over = matches!(note, LengthNote::Over { .. });
         let empty = self.field.written().text.trim().is_empty();
-        let text = MessageText::of(&self.field.sync);
+        let text = MessageText::current(cx);
         let frame = self.field.frame("message-editor-field", cx);
         let smiley = field::smiley(&self.field, SMILEY, cx);
         let theme = cx.theme();

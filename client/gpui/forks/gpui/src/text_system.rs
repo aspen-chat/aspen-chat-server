@@ -336,6 +336,18 @@ impl TextSystem {
         true
     }
 
+    /// Aspen fork: adds `fonts` as the family `family` alone (see
+    /// [`PlatformTextSystem::add_fonts_as`]), returning how many faces were added.
+    pub fn add_fonts_as(&self, family: &str, fonts: Vec<Vec<u8>>) -> usize {
+        let added = self.platform_text_system.add_fonts_as(family, fonts);
+        if added > 0 {
+            self.font_ids_by_font.write().clear();
+            self.missing_glyph_reporter.reset();
+            self.font_generation.fetch_add(1, Ordering::Release);
+        }
+        added
+    }
+
     /// Get sorted, unique font family names available to the platform text system.
     ///
     /// Includes fonts registered with [`Self::add_fonts`].

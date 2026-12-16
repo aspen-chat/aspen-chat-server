@@ -16,6 +16,7 @@
 use super::Composer;
 use super::completions::{Chosen, Row, initial};
 use super::field::Field;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use aspen_client_api::{BotCommands, Command, Parameter, ParameterType};
 use aspen_client_core::composer::commands::{
@@ -498,7 +499,7 @@ impl Field {
         let form = h_flex()
             .flex_wrap()
             .gap_x_1()
-            .font_family(crate::fonts::CODE_FAMILY)
+            .code_font(cx)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(

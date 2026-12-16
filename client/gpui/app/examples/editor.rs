@@ -483,7 +483,7 @@ fn emoji_are_managed_in_community_settings(
         }
         linger(cx, window, Duration::from_millis(50));
     }
-    cx.simulate_path_prompt_response(Some(vec![file]));
+    cx.simulate_path_prompt_response(|_| Some(vec![file]));
     shows_within(cx, window, "emoji-add", &tr::emoji_panel::change_picture());
     settle(cx, window, |window| {
         in_scope(window, "emoji-add", &tr::emoji_panel::name_label())

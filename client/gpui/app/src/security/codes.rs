@@ -5,6 +5,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::files::save_made;
+use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -89,7 +90,7 @@ impl Render for RecoveryCodes {
                     .px_4()
                     .py_3()
                     .bg(tokens.surface)
-                    .font_family(crate::fonts::CODE_FAMILY)
+                    .code_font(cx)
                     .text_sm()
                     .children(rows)
                     .test_support(),

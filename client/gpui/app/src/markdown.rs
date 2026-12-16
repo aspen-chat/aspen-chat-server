@@ -7,7 +7,7 @@
 use crate::code_colours::code_text;
 use crate::contained::contained;
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
-use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::fonts::{self, CodeFont};
 use crate::icons::Icon;
 use crate::manage::colors::{name_color, role_color};
 use crate::message_text::{self, MessageText};
@@ -295,7 +295,7 @@ impl Drawer<'_, '_> {
                 .bg(theme.muted)
                 .border_1()
                 .border_color(theme.border)
-                .font_family(CODE_FAMILY)
+                .code_font(self.cx)
                 .text_size(message_text::CODE)
                 .child(code_text(
                     SharedString::from(text.trim_end_matches('\n').to_owned()),
@@ -919,9 +919,9 @@ impl Drawer<'_, '_> {
                     ),
                     _ => Glyph::Unknown,
                 };
-                let len = *self.room.get_or_insert_with(|| {
-                    custom_emoji::room_len(&fonts::face(TEXT_FAMILY), self.cx)
-                });
+                let len = *self
+                    .room
+                    .get_or_insert_with(|| custom_emoji::room_len(&fonts::text(self.cx), self.cx));
                 let room = custom_emoji::write_room(&mut line.text, len);
                 line.spoken.push_str(&glyph.spoken());
                 line.glyphs.push((room, glyph));
@@ -1024,7 +1024,11 @@ impl Drawer<'_, '_> {
         };
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
         let after = matches!(run.piece, Piece::AfterText);
-        let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
+        let mut font = if code {
+            fonts::code(self.cx)
+        } else {
+            fonts::text(self.cx)
+        };
         if strong || self.bold {
             font.weight = FontWeight::SEMIBOLD;
         }

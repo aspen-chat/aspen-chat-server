@@ -89,6 +89,7 @@ mod sounds;
 mod spoken;
 mod step_slider;
 mod system_contrast;
+pub mod system_text_size;
 pub mod theme;
 mod threads;
 pub mod title_bar;

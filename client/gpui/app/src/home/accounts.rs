@@ -179,6 +179,7 @@ impl Home {
             crate::activity::opened(&self.everywhere, window);
             self.language_followed = crate::language::follow_account(&self.home_sync, cx);
             crate::motion::follow_account(&self.home_sync, cx);
+            crate::message_text::follow_account(&self.home_sync, cx);
         } else {
             for sync in (self.everywhere)() {
                 sync.note_not_attending();

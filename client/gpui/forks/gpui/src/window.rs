@@ -1558,6 +1558,9 @@ pub struct Window {
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     /// Aspen fork: the text scales of `with_text_scale` in force, innermost last.
     text_scale_stack: SmallVec<[TextScale; 2]>,
+    /// Aspen fork: what every text size in rems in the window is multiplied by, beneath the
+    /// innermost `with_text_scale` (`set_base_text_scale`).
+    base_text_scale: f32,
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
@@ -2780,6 +2783,7 @@ impl Window {
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             text_scale_stack: SmallVec::new(),
+            base_text_scale: 1.,
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
@@ -3167,17 +3171,48 @@ impl Window {
     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
     ///
     /// Aspen fork: on top of the window's base text style (`set_base_text_style`), and scaled
-    /// by the innermost `with_text_scale`.
+    /// by the window's base text scale (`set_base_text_scale`) times the innermost
+    /// `with_text_scale`.
     pub fn text_style(&self) -> TextStyle {
         let mut style = TextStyle::default();
         style.refine(&self.base_text_style);
         for refinement in &self.text_style_stack {
             style.refine(refinement);
         }
-        if let Some(scale) = self.text_scale_stack.last() {
+        let inner = self.text_scale_stack.last().copied().unwrap_or(TextScale {
+            size: 1.,
+            line_height: 1.,
+        });
+        let scale = TextScale {
+            size: inner.size * self.base_text_scale,
+            ..inner
+        };
+        if scale.size != 1. || scale.line_height != 1. {
             scale.apply(&mut style, self.rem_size());
         }
         style
+    }
+
+    /// Aspen fork: scales every text size in rems in the window by `scale`, as a platform's own
+    /// text size scales type: line heights follow their text, and spacing, borders, pictures,
+    /// and text sized in pixels keep their sizes, so the layout is not zoomed (see
+    /// [`Window::set_zoom`] for that). It multiplies the scale of each `with_text_scale`, and
+    /// reaches what is drawn deferred too. A scale that is not finite and above zero is 1.
+    pub fn set_base_text_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0. {
+            scale
+        } else {
+            1.
+        };
+        if self.base_text_scale != scale {
+            self.base_text_scale = scale;
+            self.refresh();
+        }
+    }
+
+    /// Aspen fork: the scale [`Window::set_base_text_scale`] set, 1 until it is set.
+    pub fn base_text_scale(&self) -> f32 {
+        self.base_text_scale
     }
 
     /// Aspen fork: draws what `f` draws with its text scaled by `scale`, as a reader's own text

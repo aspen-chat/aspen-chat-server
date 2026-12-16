@@ -13,6 +13,7 @@ pub mod reauth;
 
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
+use crate::fonts::CodeFont;
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
@@ -872,7 +873,7 @@ impl SecurityPanel {
                                             .id("security-totp-secret")
                                             .role(Role::Label)
                                             .aria_label(secret.clone())
-                                            .font_family(crate::fonts::CODE_FAMILY)
+                                            .code_font(cx)
                                             .text_sm()
                                             .rounded_md()
                                             .px_2()

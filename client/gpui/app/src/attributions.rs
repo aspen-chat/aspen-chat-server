@@ -6,7 +6,7 @@
 
 use crate::about;
 use crate::dialogs::{self, Enter};
-use crate::fonts::CODE_FAMILY;
+use crate::fonts::CodeFont;
 use crate::manage::hint;
 use crate::theme::ActiveTokens as _;
 use aspen_attributions::{Attributions, Package, PartKind};
@@ -153,7 +153,7 @@ fn open_texts(
                         )
                         .child(
                             div()
-                                .font_family(CODE_FAMILY)
+                                .code_font(cx)
                                 .text_xs()
                                 .text_color(tokens.ink)
                                 .child(list.texts[file.text].clone()),

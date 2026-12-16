@@ -65,6 +65,10 @@ path = "tests/colr.rs"
 name = "lazy_faces"
 path = "tests/lazy_faces.rs"
 
+[[test]]
+name = "app_faces"
+path = "tests/app_faces.rs"
+
 [dependencies.anyhow]
 version = "1.0.86"
 
