@@ -52,7 +52,8 @@ A block the other person made is known only from the server's `blocked` refusal.
 
 - A blocked person is marked on their tile and row.
 - Their screens are left out of `VoiceScreen`.
-- Their menu offers no volume.
+- Their menu shows their voice volume disabled, says they are silenced while blocked, and offers no
+  stream volume (`CallVolumes`).
 
 ## Where a user blocks and unblocks
 
