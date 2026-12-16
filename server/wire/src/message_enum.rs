@@ -705,7 +705,9 @@ enum MessageEnumSource {
         /// What kind of channel it is.
         #[message_gen(permanent)]
         ty: ChannelType,
-        /// Where it sits in its category or community, lower first.
+        /// Where it sits in its category or community, lower first. Channels of equal
+        /// `sortIndex` are listed by name, compared by code point, then by id.
+        // `app::channel::listed_order`.
         sort_index: i32,
         /// A thread's parent channel; `null` for every other channel.
         #[message_gen(server_authoritative)]
@@ -758,7 +760,9 @@ enum MessageEnumSource {
         /// Its name, trimmed, from 1 character.
         // At most `app::community::MAX_NAME_CHARS`.
         name: String,
-        /// Where it sits in the community, lower first.
+        /// Where it sits in the community, lower first. Categories of equal `sortIndex` are
+        /// listed by name, compared by code point, then by id.
+        // `app::category::listed_order`.
         sort_index: i32,
     },
     /// A community.

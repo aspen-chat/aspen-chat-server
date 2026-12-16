@@ -288,16 +288,32 @@ fn names_order_by_code_point_and_ties_by_id_whatever_the_language() {
         community(5, "a"),
         community(4, "a"),
     ];
-    let channels = ["b", "á", "B", "a", "a"]
+    let mut channels: Vec<Channel> = ["b", "á", "B", "a", "a"]
         .iter()
         .enumerate()
-        .map(|(n, name)| channel(10 - n, json!({ "name": name })))
+        .map(|(n, name)| channel(10 - n, json!({ "name": name, "sortIndex": 1 })))
+        .collect();
+    // A lower sort index comes first whatever its name.
+    channels.push(channel(11, json!({ "name": "z", "sortIndex": 0 })));
+    let categories = ["b", "á", "B", "a", "a"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| -> Category {
+            record(
+                "category",
+                json!({
+                    "id": id("cacacaca-caca-7aca-8aca", 10 - n), "community": COMMUNITY,
+                    "name": name, "sortIndex": 1,
+                }),
+            )
+        })
         .collect();
     store.bootstrap(
         user(1),
         communities,
         Included {
             channels: Some(channels),
+            categories: Some(categories),
             ..Included::default()
         },
         None,
@@ -313,6 +329,15 @@ fn names_order_by_code_point_and_ties_by_id_whatever_the_language() {
         .channels(community)
         .iter()
         .map(|channel| (channel.name.as_str(), channel.id.0.as_u128() as u8))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [("z", 11), ("B", 8), ("a", 6), ("a", 7), ("b", 10), ("á", 9)]
+    );
+    let named = store
+        .categories(community)
+        .iter()
+        .map(|category| (category.name.as_str(), category.id.0.as_u128() as u8))
         .collect::<Vec<_>>();
     assert_eq!(named, [("B", 8), ("a", 6), ("a", 7), ("b", 10), ("á", 9)]);
 }

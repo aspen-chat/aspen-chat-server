@@ -1742,7 +1742,7 @@
           "type": "string"
         },
         "sortIndex": {
-          "description": "Where it sits in the community, lower first.",
+          "description": "Where it sits in the community, lower first. Categories of equal `sortIndex` are\nlisted by name, compared by code point, then by id.",
           "type": "integer",
           "format": "int32"
         }
@@ -1785,7 +1785,7 @@
               ]
             },
             "sortIndex": {
-              "description": "Where it sits in the community, lower first.",
+              "description": "Where it sits in the community, lower first. Categories of equal `sortIndex` are\nlisted by name, compared by code point, then by id.",
               "type": [
                 "integer",
                 "null"
@@ -2029,7 +2029,7 @@
           "format": "int32"
         },
         "sortIndex": {
-          "description": "Where it sits in its category or community, lower first.",
+          "description": "Where it sits in its category or community, lower first. Channels of equal\n`sortIndex` are listed by name, compared by code point, then by id.",
           "type": "integer",
           "format": "int32"
         },
@@ -2145,7 +2145,7 @@
               "format": "int32"
             },
             "sortIndex": {
-              "description": "Where it sits in its category or community, lower first.",
+              "description": "Where it sits in its category or community, lower first. Channels of equal\n`sortIndex` are listed by name, compared by code point, then by id.",
               "type": [
                 "integer",
                 "null"
