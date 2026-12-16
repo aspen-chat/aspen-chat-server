@@ -25,6 +25,17 @@ shown in each window, and the rest stay connected behind it.
 - Added accounts' sessions and device credentials are keyed by their local id. A home chooses the
   user ids it reports, so one must not be able to name another account's sessions. A device
   credential of its own keeps signing in from telling a deployment that two accounts share a device.
+- A session's key names its account, not its server, so each session records the deployment that
+  issued it, and a client presents a kept session to that deployment alone: one another deployment
+  issued is forgotten as the client is made (`sessionIsFrom`,
+  [saved sign-ins](sign-in.md#saved-sign-ins)). However the list changes, no account's session
+  reaches a server other than its own. Device credentials and other deployments' sessions are keyed
+  by their deployment already.
+- A session kept before sessions recorded their deployment is adopted as its client's on an install
+  that never turned multiple accounts on, whose one session at home is the chosen server's: the
+  server changes only while signed out. Once a list of accounts is kept, an account may have moved
+  between servers since, so which issued it cannot be told; it is forgotten, and that account signs
+  in again (`AccountRegistry.unrecordedSession`).
 - An install holds at most `MAX_ACCOUNTS` (5).
 - The web client adds accounts of its own deployment only. Its page is that deployment's code, which
   must not be given another deployment's password or sessions. Adding through an identity provider
@@ -61,6 +72,11 @@ the call bar brings that account to the front.
 `useSignOut` ends one account's sign-ins, at home and everywhere it signed in from there, and stops
 waking the phone for those alone. Others stay signed in, and the window moves to the next. Turning
 the setting off asks first, then signs out every account but the one in front.
+
+With the setting off, the one account is on the server the install chose, so changing the server on
+the signed-out screens moves it there. Turning the setting off keeps the account in front on its own
+server, which becomes the chosen one (`AccountRegistry.disable` answers it, and `AccountsHub` makes
+it chosen): the app stays on it, still connected, and opens there, signed in, from then on.
 
 ## When access changes
 

@@ -181,6 +181,55 @@ describe("AspenClient", () => {
     expect(JSON.parse(calls[0]?.body ?? "")).toEqual({ username: "kate", password: "hunter22" });
   });
 
+  it("records its deployment in every session it keeps", async () => {
+    const store = new MemorySessionStore();
+    const { fetch } = scriptedFetch([
+      () =>
+        jsonResponse(200, {
+          status: "signedIn",
+          userId: uuid,
+          refreshToken: "r",
+          sessionToken: "s",
+          sessionTokenExpires: farFuture(),
+          twoFactorEnrollmentRequired: false,
+        }),
+    ]);
+    const client = new AspenClient({ baseUrl: `${baseUrl}/`, sessionStore: store, fetch });
+    await client.login("kate", "hunter22");
+    expect(store.load()?.server).toBe(baseUrl);
+    expect(client.session?.server).toBe(baseUrl);
+  });
+
+  it("forgets, and never sends, a session another deployment issued", async () => {
+    const store = new MemorySessionStore();
+    store.save({ ...liveSession(), server: "https://elsewhere.test" });
+    const { fetch, calls } = scriptedFetch([() => jsonResponse(200, { ok: true })]);
+    const client = new AspenClient({ baseUrl, sessionStore: store, fetch });
+    expect(client.session).toBeNull();
+    expect(store.load()).toBeNull();
+    await client.api.GET("/api/v1/deployment");
+    expect(calls[0]?.authorization).toBeNull();
+  });
+
+  it("adopts a session that records no deployment, or forgets it when told to", () => {
+    const session = liveSession();
+    const adopting = new MemorySessionStore();
+    adopting.save(session);
+    const adopted = new AspenClient({ baseUrl, sessionStore: adopting });
+    expect(adopted.session).toEqual({ ...session, server: baseUrl });
+    expect(adopting.load()).toEqual({ ...session, server: baseUrl });
+
+    const forgetting = new MemorySessionStore();
+    forgetting.save(session);
+    const forgot = new AspenClient({
+      baseUrl,
+      sessionStore: forgetting,
+      unrecordedSession: "forget",
+    });
+    expect(forgot.session).toBeNull();
+    expect(forgetting.load()).toBeNull();
+  });
+
   it("leaves a two-factor sign-in waiting and finishes it with a code", async () => {
     const store = new MemorySessionStore();
     const { fetch, calls } = scriptedFetch([

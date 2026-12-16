@@ -35,7 +35,13 @@ import {
   type Problem,
 } from "./problem";
 import { ServerClock, type ClockOffsetStore } from "./serverClock";
-import { type Session, type SessionStore, sessionTokenExpiresSoon } from "./session";
+import {
+  type Session,
+  type SessionStore,
+  type UnrecordedSession,
+  sessionIsFrom,
+  sessionTokenExpiresSoon,
+} from "./session";
 import { API_PREFIX, requireSecure } from "./urls";
 import type {
   IdentityProviderOutcome,
@@ -60,7 +66,16 @@ export type AspenHttpClient = Client<paths>;
 export interface AspenClientOptions {
   /** Server origin, e.g. `https://chat.example.org`. Paths already include `/api/v1`. */
   baseUrl: string;
+  /**
+   * Where the session is kept. The client gives a kept session only to the deployment it records
+   * having issued it (`sessionIsFrom`), and forgets one issued by any other.
+   */
   sessionStore: SessionStore;
+  /**
+   * What becomes of a kept session that records no deployment (`UnrecordedSession`). Defaults to
+   * `adopt`, which records `baseUrl` in it.
+   */
+  unrecordedSession?: UnrecordedSession;
   /** Override for tests and non-browser shells. Defaults to the global `fetch`. */
   fetch?: typeof globalThis.fetch;
   /**
@@ -165,6 +180,8 @@ export class AspenClient {
   readonly clock: ServerClock;
 
   readonly #store: SessionStore;
+  /** The origin of `baseUrl`, which every session this client keeps records. */
+  readonly #origin: string;
   readonly #fetch: typeof globalThis.fetch;
   readonly #refreshLeewayMs: number;
   readonly #onSessionChange: SessionListener | undefined;
@@ -219,7 +236,8 @@ export class AspenClient {
     this.#onSessionChange = options.onSessionChange;
     this.#sleep =
       options.sleep ?? ((ms) => new Promise((resolve) => globalThis.setTimeout(resolve, ms)));
-    this.#session = this.#store.load();
+    this.#origin = new URL(this.baseUrl).origin;
+    this.#session = this.#kept(options.unrecordedSession ?? "adopt");
     this.#deviceStore = options.deviceStore ?? new MemoryDeviceCredentialStore();
     this.#solvePuzzle = options.solvePuzzle ?? solvePuzzle;
     this.api = createClient<paths>({
@@ -675,8 +693,7 @@ export class AspenClient {
       sessionTokenExpires: response.sessionTokenExpires,
       twoFactorEnrollmentRequired: response.twoFactorEnrollmentRequired,
     };
-    this.#setSession(session);
-    return session;
+    return this.#setSession(session);
   }
 
   /**
@@ -1297,7 +1314,33 @@ export class AspenClient {
     }
   }
 
-  #setSession(session: Session | null): void {
+  /**
+   * The session kept for this deployment, if it is this deployment's. One issued by another is
+   * forgotten, and one that records none is forgotten or recorded as this deployment's, as
+   * `unrecorded` says.
+   */
+  #kept(unrecorded: UnrecordedSession): Session | null {
+    const kept = this.#store.load();
+    if (kept === null) {
+      return null;
+    }
+    if (!sessionIsFrom(kept, this.#origin, unrecorded)) {
+      this.#store.clear();
+      return null;
+    }
+    if (kept.server === undefined) {
+      const recorded = { ...kept, server: this.#origin };
+      this.#store.save(recorded);
+      return recorded;
+    }
+    return kept;
+  }
+
+  /** Keeps `session`, recording this deployment as its issuer, and tells those listening. */
+  #setSession(session: null): null;
+  #setSession(session: Session): Session;
+  #setSession(given: Session | null): Session | null {
+    const session = given === null ? null : { ...given, server: this.#origin };
     if (session === null) {
       this.#store.clear();
     } else {
@@ -1308,6 +1351,7 @@ export class AspenClient {
     for (const listener of this.#listeners) {
       listener(session);
     }
+    return session;
   }
 }
 

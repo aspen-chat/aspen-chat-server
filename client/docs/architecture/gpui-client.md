@@ -1260,28 +1260,35 @@ where this one does it.
   a page of the app's own) while several are held, lists every account with its unread tags and
   offers Add account, which opens the sign-in screen's own forms in a dialog: an account already
   held, or one past `MAX_ACCOUNTS`, is signed out again and refused. Signing one out ends its
-  sessions at home and everywhere from there and lets go of it, the window moving to the next. Only
-  the account in front reports activity, follows its own language, and opens profile cards
-  (`Home::set_front`); the message box says which account it posts as while several are held
-  (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
-  rings: answering brings it to the front, and its call's bar shows over the account in front,
-  following it bringing its account forward.
+  sessions at home and everywhere from there and lets go of it, the window moving to the next.
+  Turning several off keeps the account in front on its own server, which becomes the chosen one
+  (`Saved::keep_alone`); while they are off, the one account follows the server its signed-out
+  screens choose (`Saved::remember_server`). A client presents a kept session only to the deployment
+  it records having issued it (`Session::is_from`, `ClientOptions::unrecorded_session`), so an
+  account opens on another server signed out rather than with another's session. Only the account in
+  front reports activity, follows its own language, and opens profile cards (`Home::set_front`); the
+  message box says which account it posts as while several are held (`home::acting_as`) and the
+  incoming call dialog which account is rung. An account behind still rings: answering brings it to
+  the front, and its call's bar shows over the account in front, following it bringing its account
+  forward.
 - **Not yet**: each window remembering its own account in front and each account its last route, and
   a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
-other deployment, switching back, signing it out, and turning several accounts off. `--example a11y`
-audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
-against the same pair, what an open app shows on one deployment of a change made on the other: a
-block made at home marking the person on their own deployment's card, and one made there marking
-them on the home's, a call in a DM there ringing the app as it shows the home, accepted, a status
-chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
-a message, the other's opened there, a new message started on the home chosen over the one shown,
-app links under `/at/{domain}` opening the other's channel and DM, a save made on each joining the
-open saved page and going to the other's, a search of all servers finding both and going to the
-other's, and the feed's All tab listing both newest first, taking in a message said there while it
-is open, and going to the other's.
+other deployment, switching back, signing it out, and turning several accounts off; then adding it
+again and turning several off with it in front, and opening the app again over the same storage,
+where it opens on that deployment, signed in. `--example a11y` audits Settings' accounts, the add
+dialog, and the switcher's menu. `app/examples/abroad.rs` drives, against the same pair, what an
+open app shows on one deployment of a change made on the other: a block made at home marking the
+person on their own deployment's card, and one made there marking them on the home's, a call in a DM
+there ringing the app as it shows the home, accepted, a status chosen in the user bar set on both,
+and both deployments' DMs in one list, reordered as either gets a message, the other's opened there,
+a new message started on the home chosen over the one shown, app links under `/at/{domain}` opening
+the other's channel and DM, a save made on each joining the open saved page and going to the
+other's, a search of all servers finding both and going to the other's, and the feed's All tab
+listing both newest first, taking in a message said there while it is open, and going to the
+other's.
 
 ## The shell around the app
 

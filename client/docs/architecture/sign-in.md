@@ -31,6 +31,11 @@ system. A browser tab has no key of the system's and keeps them in `localStorage
 - `AspenClient` reads its session as it is made, so `SavedSignInsGate` opens the `SessionVault`
   before the app starts. The vault holds every session in memory and writes changes behind it, in
   order.
+- Each session records the origin of the deployment that issued it (`server`), which `AspenClient`
+  writes into every session it keeps. A client presents a kept session to that deployment alone: one
+  that records another is forgotten as the client is made, and is never sent (`sessionIsFrom`). One
+  kept before sessions recorded their deployment is adopted as the client's, or forgotten where its
+  key cannot tell (`unrecordedSession`; see [Several accounts](accounts.md#what-an-account-is)).
 - Sessions an earlier version left in `localStorage` move into the vault, and leave `localStorage`
   once the vault has kept them.
 - On Linux a locked keyring may ask for its password once, as the app opens.

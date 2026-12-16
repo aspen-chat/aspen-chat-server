@@ -312,12 +312,10 @@ impl Root {
             .map(|account| {
                 let saved = saved.for_account(account);
                 let screen = match saved.starting_server() {
-                    StartingServer::Known(server) if saved.has_session() => {
-                        Some(Self::home(&saved, saved.client(server), window, cx))
-                    }
-                    StartingServer::Known(_)
-                    | StartingServer::Ask
-                    | StartingServer::InsecurePage(_) => None,
+                    StartingServer::Known(server) => saved
+                        .signed_in_client(server)
+                        .map(|client| Self::home(&saved, client, window, cx)),
+                    StartingServer::Ask | StartingServer::InsecurePage(_) => None,
                 };
                 (account.clone(), screen)
             })
@@ -357,13 +355,13 @@ impl Root {
             .as_ref()
             .expect("accounts follow opening")
             .for_account(account);
-        match saved.starting_server() {
-            StartingServer::Known(server) if saved.has_session() => {
-                Self::home(&saved, saved.client(server), window, cx)
-            }
-            StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
-                Self::signed_out(&saved, window, cx)
-            }
+        let signed_in = match saved.starting_server() {
+            StartingServer::Known(server) => saved.signed_in_client(server),
+            StartingServer::Ask | StartingServer::InsecurePage(_) => None,
+        };
+        match signed_in {
+            Some(client) => Self::home(&saved, client, window, cx),
+            None => Self::signed_out(&saved, window, cx),
         }
     }
 

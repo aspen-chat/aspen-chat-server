@@ -20,6 +20,47 @@ export interface Session {
    * is, the session can do nothing but verify, change, or resend it, or sign out.
    */
   emailVerificationRequired?: boolean;
+  /**
+   * The origin of the deployment that issued it, which `AspenClient` records on every session it
+   * keeps and is the only deployment it presents the session to (`sessionIsFrom`). Absent from a
+   * session kept before sessions recorded it.
+   */
+  server?: string;
+}
+
+/**
+ * What a client does with a kept session that records no deployment, one kept before sessions
+ * recorded theirs: `adopt` takes it as the client's own deployment's, where nothing else can have
+ * kept one under its key; `forget` drops it, where its deployment cannot be told.
+ */
+export type UnrecordedSession = "adopt" | "forget";
+
+/** `url`'s origin, or `null` for what is no web address or has no origin of its own. */
+function originOf(url: string): string | null {
+  try {
+    const { origin } = new URL(url);
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `session`, kept for a client of the deployment at `server`, may be presented to it: the
+ * deployment it records having issued it is `server`, compared as origins. One that records none
+ * is decided by `unrecorded`, and one that records anything other than an origin never may.
+ */
+export function sessionIsFrom(
+  session: Session,
+  server: string,
+  unrecorded: UnrecordedSession,
+): boolean {
+  const recorded: unknown = session.server;
+  if (recorded === undefined) {
+    return unrecorded === "adopt";
+  }
+  const here = originOf(server);
+  return typeof recorded === "string" && here !== null && originOf(recorded) === here;
 }
 
 /**

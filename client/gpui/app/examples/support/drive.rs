@@ -89,6 +89,19 @@ pub fn sign_in_over(
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };
+    sign_in_into(cx, io, origin, name, profile, window_size)
+}
+
+/// [`sign_in_at`] on a device that keeps what `profile` holds, which the driver may open the app
+/// over again afterwards, as a restart would.
+pub fn sign_in_into(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    profile: Profile,
+    window_size: Size<Pixels>,
+) -> AnyWindowHandle {
     let window = open_at(cx, io, profile, window_size);
     answer_yes(cx, window);
     settle(cx, window, |window| {

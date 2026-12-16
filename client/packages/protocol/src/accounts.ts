@@ -1,4 +1,4 @@
-import { SESSION_KEY } from "./session";
+import { SESSION_KEY, type UnrecordedSession } from "./session";
 
 /** The most accounts one install may hold: each keeps a sync per deployment it uses. */
 export const MAX_ACCOUNTS = 5;
@@ -110,6 +110,22 @@ export class AccountRegistry {
   }
 
   /**
+   * What becomes of a session kept at an account's home before sessions recorded their server.
+   * Its key names the account and not the server. Until a list is kept, as it is once multiple
+   * accounts have been turned on, the install's one session at home is the chosen server's, which
+   * changes only while signed out, so it is adopted. Once one is, an account may have moved
+   * between servers since, so which issued it cannot be told, and it is forgotten. Storage that
+   * cannot be read may hold a list.
+   */
+  unrecordedSession(): UnrecordedSession {
+    try {
+      return this.#storage.getItem(STORAGE_KEY) === null ? "adopt" : "forget";
+    } catch {
+      return "forget";
+    }
+  }
+
+  /**
    * The state as it stands, for an install whose chosen server is `chosenServer`. With multiple
    * accounts off there is one account, on that server.
    */
@@ -129,15 +145,18 @@ export class AccountRegistry {
     this.#keep({ ...this.state(chosenServer), enabled: true });
   }
 
-  /** Turns multiple accounts off, keeping `keep` alone. */
-  disable(chosenServer: string, keep: string): void {
+  /**
+   * Turns multiple accounts off, keeping `keep` alone, or the first when `keep` is not held, and
+   * answers the account kept, on its own server. With multiple accounts off the one account is on
+   * the chosen server, so the caller makes that server the chosen one: else the account kept
+   * would open signed out on another server, whose client refuses the session it holds.
+   */
+  disable(chosenServer: string, keep: string): Account {
     const state = this.state(chosenServer);
-    const kept = state.accounts.find((account) => account.id === keep) ?? state.accounts[0];
-    this.#keep({
-      enabled: false,
-      front: kept?.id ?? PRIMARY_ACCOUNT,
-      accounts: kept === undefined ? [] : [kept],
-    });
+    const kept = state.accounts.find((account) => account.id === keep) ??
+      state.accounts[0] ?? { id: PRIMARY_ACCOUNT, serverUrl: chosenServer };
+    this.#keep({ enabled: false, front: kept.id, accounts: [kept] });
+    return kept;
   }
 
   /** An account not yet held, for signing in to. */

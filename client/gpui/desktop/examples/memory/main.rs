@@ -30,7 +30,8 @@ mod allocator;
 use aspen_client_core::age_gate::store_age_answer;
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemoryStorage, Runtime,
-    SERVER_URL_KEY, SESSION_KEY, SessionVault, Storage, VaultBackend, VaultOpening, VaultRead,
+    SERVER_URL_KEY, SESSION_KEY, SessionVault, Storage, UnrecordedSession, VaultBackend,
+    VaultOpening, VaultRead,
 };
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
@@ -216,6 +217,7 @@ fn sign_in(io: &Io, options: &Options, vault: Rc<Kept>) {
         transport: Rc::new(io.clone()),
         runtime: Rc::new(io.clone()),
         sessions: vault.store(SESSION_KEY),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: io.solver(),

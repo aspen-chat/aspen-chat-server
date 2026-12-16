@@ -46,10 +46,12 @@ function keepWindowFront(id: string): void {
   }
 }
 
-function makeClient(account: Account): AspenClient {
+/** The client of `account` at its home. */
+function makeClient(account: Account, registry: AccountRegistry): AspenClient {
   return new AspenClient({
     baseUrl: account.serverUrl,
     sessionStore: sessionStore(accountSessionKey(account)),
+    unrecordedSession: registry.unrecordedSession(),
     deviceStore: deviceStore(account.serverUrl, account.id),
     clockStore: clockStore(account.serverUrl),
     solvePuzzle: solveInWorkers,
@@ -61,7 +63,8 @@ function makeClient(account: Account): AspenClient {
  * is in front. The rest stay signed in and connected behind it.
  */
 export class AccountsHub {
-  readonly chosenServer: string;
+  #chosenServer: string;
+  readonly #chooseServer: (serverUrl: string) => void;
   readonly #registry: AccountRegistry;
   readonly #clients = new Map<string, AspenClient>();
   readonly #runtimes = new Map<string, AccountRuntime>();
@@ -71,23 +74,37 @@ export class AccountsHub {
   #view: AccountsView;
   #sources: readonly Source[] = [];
 
-  constructor(chosenServer: string, registry = new AccountRegistry(window.localStorage)) {
-    this.chosenServer = chosenServer;
+  /**
+   * `chooseServer` makes a server the install's chosen one, as turning multiple accounts off
+   * does with the server of the account it keeps.
+   */
+  constructor(
+    chosenServer: string,
+    chooseServer: (serverUrl: string) => void,
+    registry = new AccountRegistry(window.localStorage),
+  ) {
+    this.#chosenServer = chosenServer;
+    this.#chooseServer = chooseServer;
     this.#registry = registry;
     this.#view = this.#read();
+  }
+
+  /** The server the install chose, which the one account is on while multiple accounts are off. */
+  get chosenServer(): string {
+    return this.#chosenServer;
   }
 
   #clientOf(account: Account): AspenClient {
     let client = this.#clients.get(account.id);
     if (client === undefined) {
-      client = makeClient(account);
+      client = makeClient(account, this.#registry);
       this.#clients.set(account.id, client);
     }
     return client;
   }
 
   #state(): AccountsState {
-    return this.#registry.state(this.chosenServer);
+    return this.#registry.state(this.#chosenServer);
   }
 
   #read(): AccountsView {
@@ -164,23 +181,30 @@ export class AccountsHub {
     }
     this.#front = id;
     keepWindowFront(id);
-    this.#registry.setFront(this.chosenServer, id);
+    this.#registry.setFront(this.#chosenServer, id);
     this.#changed();
   }
 
   enable(): void {
-    this.#registry.enable(this.chosenServer);
+    this.#registry.enable(this.#chosenServer);
     this.#changed();
   }
 
-  /** Signs out of every account but the one in front, and goes back to holding one. */
+  /**
+   * Signs out of every account but the one in front, and goes back to holding one, on its own
+   * server, which becomes the chosen one.
+   */
   async disable(): Promise<void> {
     const keep = this.#view.front;
     const others = this.#view.entries.filter(({ account }) => account.id !== keep);
     await Promise.all(others.map(({ account }) => this.#end(account.id)));
-    this.#registry.disable(this.chosenServer, keep);
+    const kept = this.#registry.disable(this.#chosenServer, keep);
     for (const { account } of others) {
       this.#forget(account);
+    }
+    if (kept.serverUrl !== this.#chosenServer) {
+      this.#chosenServer = kept.serverUrl;
+      this.#chooseServer(kept.serverUrl);
     }
     this.#changed();
   }
@@ -193,7 +217,7 @@ export class AccountsHub {
 
   /** Holds a signed-in draft and brings it to the front; `false` when no more may be held. */
   commit({ account }: AccountEntry): boolean {
-    if (!this.#registry.add(this.chosenServer, account)) {
+    if (!this.#registry.add(this.#chosenServer, account)) {
       return false;
     }
     this.#changed();
@@ -239,7 +263,7 @@ export class AccountsHub {
     if (this.#front === id) {
       this.#front = null;
     }
-    this.#registry.remove(this.chosenServer, id);
+    this.#registry.remove(this.#chosenServer, id);
     this.#forget(entry.account);
     this.#changed();
   }

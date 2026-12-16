@@ -1,7 +1,7 @@
 use super::*;
 use crate::net::{
     ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
-    SessionStore,
+    SessionStore, UnrecordedSession,
 };
 use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
 use futures::executor::LocalPool;
@@ -35,6 +35,7 @@ fn session() -> Session {
         session_token_expires: LATER.into(),
         two_factor_enrollment_required: false,
         email_verification_required: false,
+        server: None,
     }
 }
 
@@ -84,6 +85,7 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
         transport: Rc::new(ScriptedTransport(Rc::clone(script))),
         runtime: Rc::clone(runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
+        unrecorded_session: UnrecordedSession::Adopt,
         devices: Box::new(MemoryDeviceCredentialStore::default()),
         clock: None,
         solver: Rc::new(Solved(None)),

@@ -8,7 +8,9 @@
 //! Settings. Then several accounts are turned on, another account, of the other deployment, is
 //! added with the sign-in screen's forms and brought to the front, the switcher brings the
 //! first back, and the second is signed out from Settings before several accounts are turned
-//! off. Both deployments must allow registration without an invite, let their users sign
+//! off. Last, several accounts are turned on again, the second account added again, and several
+//! turned off with it in front: it stays signed in, its server becomes the one the install
+//! chose, and the app opened again over the same storage opens there, signed in. Both deployments must allow registration without an invite, let their users sign
 //! in at each other (`aspen-ul settings set --users-emigration open --users-immigration open`),
 //! and be reached over HTTPS: run the driver with `SSL_CERT_FILE` naming a bundle that trusts
 //! their certificates.
@@ -21,19 +23,22 @@
 mod support;
 
 use aspen_client_api::operations;
+use aspen_client_core::accounts::AccountRegistry;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::Client;
-use aspen_client_io::Io;
+use aspen_client_core::net::{Client, MemoryStorage, SERVER_URL_KEY, Storage};
+use aspen_client_io::{Io, Profile};
 use aspen_wire::message_enum::Community;
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click_label, linger, reveal, save, shows_box, sign_in, type_into, type_into_box,
+    Kept, WINDOW, answer_yes, click_label, linger, open, reveal, save, shows_box, sign_in_into,
+    type_into, type_into_box,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -175,8 +180,16 @@ fn main() {
     let (abroad, invite) = community_with_invite(&host, &abroad_name);
     let abroad_channel = support::default_channel(&abroad);
 
+    // One device's storage and saved sign-ins, which the app is opened over again at the end.
+    let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+    let vault = Rc::new(Kept::default());
+    let profile = || Profile {
+        storage: storage.clone(),
+        vault: Some(vault.clone()),
+        page_origin: None,
+    };
     let mut cx = support::drive::app();
-    let window = sign_in(&mut cx, &io, &home_origin, &me);
+    let window = sign_in_into(&mut cx, &io, &home_origin, &me, profile(), WINDOW);
     settle(&mut cx, window, "general's message box", |window| {
         shows_box(window, "general")
     });
@@ -286,6 +299,41 @@ fn main() {
         &home_name,
     );
     println!("several accounts: every step held");
+
+    kept_when_turned_off(
+        &mut cx,
+        window,
+        &directory,
+        &other_origin,
+        &host_name,
+        &abroad_name,
+        &storage,
+    );
+    // Opened again over the same storage and saved sign-ins, as after a restart, the app opens
+    // on the other server, signed in as the account kept.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    let window = open(&mut cx, &io, profile());
+    settle(&mut cx, window, "the app opened again", |window| {
+        shows(window, &tr::age_gate::question()) || shows_box(window, "general")
+    });
+    if cx
+        .update_window(window, |_, window, _| {
+            shows(window, &tr::age_gate::question())
+        })
+        .unwrap()
+    {
+        answer_yes(&mut cx, window);
+    }
+    settle(
+        &mut cx,
+        window,
+        "the account kept, signed in on its own server",
+        |window| chosen(window, &abroad_name) && shows_box(window, "general"),
+    );
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "reopened-on-kept");
+    println!("turned off with another in front: every step held");
 }
 
 /// Whether the account shown is the one named `name`: the message box says it posts as them.
@@ -407,4 +455,74 @@ fn several_accounts(
         !shows(window, &tr::accounts::switch())
     });
     save(cx, window, directory, "several-off");
+}
+
+/// Turns several accounts on again, adds the account `other` of `other_origin` and leaves it in
+/// front, then turns several accounts off: `other` stays signed in, alone, and the install keeps
+/// its server as the one it chose, so the one account it holds is on that server.
+fn kept_when_turned_off(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &std::path::Path,
+    other_origin: &str,
+    other: &str,
+    abroad_name: &str,
+    storage: &Rc<dyn Storage>,
+) {
+    press_label(cx, window, &tr::settings::title());
+    let several = tr::accounts::use_several();
+    wait_for(cx, window, &several);
+    reveal(cx, window, &several);
+    click_label(cx, window, &several);
+    wait_for(cx, window, &tr::accounts::add());
+    reveal(cx, window, &tr::accounts::add());
+    click_label(cx, window, &tr::accounts::add());
+    wait_for(cx, window, &tr::accounts::add_heading());
+    press_label(cx, window, &tr::change_server());
+    wait_for(cx, window, &tr::deployment_url_label());
+    type_into(cx, window, &tr::deployment_url_label(), other_origin);
+    click_label(cx, window, &tr::r#continue());
+    wait_for(cx, window, &tr::username_label());
+    type_into(cx, window, &tr::username_label(), other);
+    type_into(cx, window, &tr::password_label(), support::PASSWORD);
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    settle(cx, window, "the added account in front again", |window| {
+        posting_as(window, other) && shows(window, &tr::accounts::switch())
+    });
+
+    // Turning several off asks first, then keeps the account in front.
+    press_label(cx, window, &tr::settings::title());
+    wait_for(cx, window, &several);
+    reveal(cx, window, &several);
+    click_label(cx, window, &several);
+    wait_for(cx, window, &tr::accounts::turn_off());
+    reveal(cx, window, &tr::accounts::turn_off());
+    save(cx, window, directory, "turn-off-other-in-front");
+    click_label(cx, window, &tr::accounts::turn_off());
+    settle(cx, window, "several accounts off", |window| {
+        !shows(window, &tr::accounts::turn_off()) && !shows(window, &tr::accounts::add())
+    });
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    settle(cx, window, "the account kept, alone", |window| {
+        !shows(window, &tr::accounts::switch())
+            && chosen(window, abroad_name)
+            && shows_box(window, "general")
+    });
+    save(cx, window, directory, "kept-other");
+
+    // The install chose the kept account's server, and holds that account alone, on it.
+    let chosen = until_held(
+        cx,
+        window,
+        "the kept account's server chosen",
+        || storage.get(SERVER_URL_KEY),
+        |chosen| chosen.as_deref() == Some(other_origin),
+    )
+    .unwrap();
+    let state = AccountRegistry::new(storage.clone()).state(&chosen);
+    assert!(!state.enabled);
+    let servers: Vec<&str> = state.accounts.iter().map(|a| &*a.server_url).collect();
+    assert_eq!(servers, [other_origin]);
 }
