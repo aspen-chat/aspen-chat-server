@@ -32,13 +32,25 @@ Screen sharing and game capture in the client are in
    needing a section to connect at all. The offer follows `ready`, being asked for under the room's
    lock. When others are in the call, `slots` then says whom each slot carries, those still to be
    offered among them.
-4. The client answers (`answer`, with the offer's revision), and asks to send its microphone
-   (`send {source: "microphone"}`).
+4. The client asks to send its microphone (`send {source: "microphone"}`) as soon as `ready` comes,
+   and answers the offer (`answer`, with the offer's revision).
 5. Once the first offer is answered, the next adds a slot for each other microphone in the call, up
    to `audioSlots`, and a section for the microphone. The client answers with its track on that
    section.
 6. Once the microphone's first packet arrives, the server says `sending` to the client and `sources`
    to everyone.
+
+The client has its call connection's peer connection by the time it reads the first offer, though
+the two clients make it at different points:
+
+- The call engine (`voice_client`, which the phones and the desktop's GPUI client run) makes it on
+  `ready` (`admitted` in `voice_client/src/call.rs`). One task reads the socket's frames and handles
+  each whole before the next, `ready`'s making of the peer connection and asking for the microphone
+  included, so the offer behind `ready` is read only once there is a connection to answer it on.
+- The web client's `VoiceCall` makes it before `identify`
+  ([Media](../../../client/docs/architecture/voice/media.md#the-calls-connection)). It handles each
+  frame as it arrives, so an offer could otherwise come while the connection was still being made;
+  and a browser that cannot make one fails the join before any server is tried.
 
 ## Offers and answers
 

@@ -64,7 +64,7 @@ sequenceDiagram
     V-->>C: ready: who is in the call and what each sends,<br/>audio slots, a resume secret
     V-->>C: offer (revision 1): one audio slot
     V-->>C: slots: whom each audio slot carries,<br/>when others are in the call
-    C->>V: answer, then send {source: microphone}
+    C->>V: send {source: microphone}, then answer
     C-)V: ICE (UDP, else TCP), DTLS
     V-->>C: offer (revision 2): a slot per other microphone,<br/>and a section for the microphone
     C->>V: answer, the microphone's track on that section

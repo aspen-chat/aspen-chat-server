@@ -10,7 +10,10 @@ the `VoiceMedia` interface (`voiceMedia.ts`). It is loaded lazily (`lazyBrowserM
 - A call holds one peer connection (`VoiceMedia.createConnection`), which carries everything the
   user sends and receives: every media section on one transport (`bundlePolicy: "max-bundle"`,
   `rtcpMuxPolicy: "require"`). It is made before `identify`, so the offer that follows `ready` has a
-  connection to answer.
+  connection to answer: the call handles each frame as it arrives, and would otherwise meet that
+  offer while the connection was still being made. The call engine the phones and the GPUI client
+  run makes its own on `ready` instead, its one task reading the offer only once `ready` is handled
+  ([Signalling and media](../../../../docs/architecture/voice/signalling.md#joining)).
 - The voice server makes every offer, and the call only answers. An `offer` frame carries the
   connection (`call`), a `revision`, the SDP, and `sections`, what each media section carries by its
   mid: one of this client's sources (`sending`), an audio slot (`audioSlot`), another participant's
