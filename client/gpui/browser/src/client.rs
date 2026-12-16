@@ -23,8 +23,15 @@ use cef::{
     WrapFocusHandler, WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler,
     WrapPermissionHandler, WrapRenderHandler, WrapRequestHandler,
 };
-use std::os::raw::{c_int, c_ulong};
+use std::os::raw::c_int;
 use std::sync::Arc;
+
+/// The platform's cursor, as `DisplayHandler::on_cursor_change` hands it over; `cef` names it on
+/// Linux and Windows but not on macOS.
+#[cfg(not(target_os = "macos"))]
+use cef::CursorHandle;
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
 
 /// The client of `shared`'s view's browser.
 pub fn build(shared: Arc<Shared>) -> Client {
@@ -294,7 +301,7 @@ cef::wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: c_ulong,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> c_int {
