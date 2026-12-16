@@ -10,8 +10,8 @@
 //! to draw (`video::Videos`).
 
 use super::engine::CallEngine;
-use super::sounds::Looped;
 use super::video::{Bound, Videos, Wanted};
+use crate::sounds::{CallSpeaker, Looping, Sound, loop_on, notification_output, start_loop};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
     AUDIO_INPUT, AUDIO_OUTPUT, DeviceChoice, INPUT_VOLUME, OUTPUT_VOLUME, VIDEO_INPUT,
@@ -20,7 +20,7 @@ use aspen_client_core::preferences::{
 use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, Device, Playing, ScreenChoice, ShareState, WebRtc,
+    Audio, CameraChoice, CameraError, Device, ScreenChoice, ShareState, WebRtc,
 };
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
@@ -178,9 +178,10 @@ pub struct Calls {
     /// Whether the dialog saying why the call ended has been shown for the end the engine
     /// holds (`ended::show`).
     end_shown: bool,
-    /// The ringtone and the dial tone while each is wanted, with what plays it, `None` when it
-    /// could not start.
-    looping: HashMap<Looped, Option<Playing>>,
+    /// The ringtone and the dial tone while each is wanted, `None` when it could not start: the
+    /// ringtone through the speaker notification sounds play through, as the TypeScript
+    /// client's `IncomingCall` plays it, and the dial tone through the call's.
+    looping: HashMap<Sound, Option<Looping>>,
     _snapshots: Option<Task<()>>,
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
@@ -393,7 +394,9 @@ impl Calls {
     pub fn preferences_changed(&mut self, cx: &mut Context<Self>) {
         self.apply_volumes();
         self.follow_video(cx);
-        if self.apply_devices() {
+        let camera_changed = self.apply_devices();
+        self.follow_speaker(cx);
+        if camera_changed {
             let camera = self
                 .engine
                 .as_ref()
@@ -431,27 +434,60 @@ impl Calls {
     /// Plays the ringtone while `ringtone` and the dial tone while `dial_tone` (`calls::rings`),
     /// starting or stopping each only when its answer changes.
     pub fn loop_rings(&mut self, ringtone: bool, dial_tone: bool, cx: &mut Context<Self>) {
-        for (looped, wanted) in [(Looped::Ringtone, ringtone), (Looped::DialTone, dial_tone)] {
-            match (wanted, self.looping.contains_key(&looped)) {
+        // The dial tone plays under the user's own call, through it.
+        for (sound, wanted, under_call) in [
+            (Sound::Ringtone, ringtone, false),
+            (Sound::DialTone, dial_tone, true),
+        ] {
+            match (wanted, self.looping.contains_key(&sound)) {
                 (true, false) => {
-                    let playing = match self.webrtc(cx) {
-                        Ok(webrtc) => super::sounds::play_looped(&webrtc, looped),
-                        Err(reason) => {
-                            log::warn!("the {looped:?} cannot be played: {reason}");
-                            None
+                    let looping = if under_call {
+                        match self.webrtc(cx) {
+                            Ok(webrtc) => loop_on(&webrtc, sound),
+                            Err(reason) => {
+                                log::warn!("the {sound:?} cannot be played: {reason}");
+                                None
+                            }
                         }
+                    } else {
+                        start_loop(sound, &notification_output(&self.sync), cx)
                     };
-                    self.looping.insert(looped, playing);
+                    self.looping.insert(sound, looping);
                 }
                 (false, true) => {
-                    if let (Some(Some(playing)), Some(webrtc)) =
-                        (self.looping.remove(&looped), &self.webrtc)
-                    {
-                        webrtc.stop_playing(playing);
+                    if let Some(Some(looping)) = self.looping.remove(&sound) {
+                        looping.stop();
                     }
                 }
                 (true, true) | (false, false) => {}
             }
+        }
+    }
+
+    /// Tells the app's sounds of this account's call while the user is in it, and the speaker
+    /// it plays to, so a sound for that speaker plays through the call and its echo canceller
+    /// hears it (`crate::sounds`).
+    fn follow_speaker(&self, cx: &mut App) {
+        let in_call = self.engine.is_some()
+            && match self.state.status {
+                CallStatus::Joining | CallStatus::Connected | CallStatus::Rejoining => true,
+                CallStatus::Idle | CallStatus::Failed => false,
+            };
+        let Some(webrtc) = &self.webrtc else {
+            return;
+        };
+        let held = &mut cx.default_global::<CallSpeaker>().0;
+        if in_call {
+            let output = self
+                .applied
+                .as_ref()
+                .map_or(DeviceChoice::Default, |applied| applied.output.clone());
+            *held = Some((Arc::downgrade(webrtc), output));
+        } else if held
+            .as_ref()
+            .is_some_and(|(held, _)| std::ptr::eq(held.as_ptr(), Arc::as_ptr(webrtc)))
+        {
+            *held = None;
         }
     }
 
@@ -463,7 +499,7 @@ impl Calls {
         let audio = cx
             .try_global::<CallAudio>()
             .map_or(Audio::System, |audio| audio.0.clone());
-        let webrtc = WebRtc::new(audio)?;
+        let webrtc = WebRtc::new(audio, super::engine::speaker())?;
         self.webrtc = Some(webrtc.clone());
         self.apply_devices();
         Ok(webrtc)
@@ -957,6 +993,7 @@ impl Calls {
         }
         self.apply_volumes();
         self.follow_video(cx);
+        self.follow_speaker(cx);
         cx.notify();
     }
 

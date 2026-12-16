@@ -72,9 +72,11 @@ use aspen_wire::ephemeral::EphemeralEvent;
 use aspen_wire::held::{HeldMessage, HeldWaiting, ScheduledStatus};
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent, VoiceMuteEvent};
+use aspen_wire::plugin::PluginText;
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{
-    AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId, VoiceSessionId,
+    AttachmentId, ChannelId, CommunityId, IconId, MessageId, PluginNoticeId, PollId, UserId,
+    VoiceSessionId,
 };
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -99,6 +101,16 @@ const REPLAY_CLOCK_SLACK_MS: i64 = 5_000;
 /// How far a message's timestamp may fall before this sync's bootstrap and still be news to
 /// tell of (`on_arrival`), for the same reason.
 const NOTIFY_CLOCK_SLACK_MS: i64 = 5_000;
+/// When a UUIDv7 was made, in milliseconds since the Unix epoch, on the clock of whoever made it;
+/// `None` for an id of another version.
+fn made_at_ms(id: uuid::Uuid) -> Option<i64> {
+    let (seconds, nanos) = id.get_timestamp()?.to_unix();
+    i64::try_from(seconds)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(i64::from(nanos / 1_000_000))
+}
+
 /// How many DMs one read of the DM list asks for, the most the server lists at once.
 pub const DM_PAGE: i64 = 100;
 /// How many records one read of a list the deployment pages by cursor asks for (held
@@ -145,6 +157,42 @@ pub trait SyncListener {
     /// A message arrived live, posted since the sync began: news, which the replay a connection
     /// begins with is not.
     fn arrived(&self, message: &Message, notifies: bool);
+    /// A plugin told the user of something (`pluginNotice`), which the server sends only where
+    /// their notification settings would tell them of a message that tags them; live, and made
+    /// since the sync began, as an arrival is.
+    fn plugin_notice(&self, notice: &PluginNotice) {
+        let _ = notice;
+    }
+}
+
+/// What a plugin told the user of (`pluginNotice`), of which the store keeps nothing: telling
+/// them is the app's ([`SyncListener::plugin_notice`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginNotice {
+    pub id: PluginNoticeId,
+    pub plugin: String,
+    /// The channel it is about.
+    pub channel: ChannelId,
+    /// `channel`'s community; `None` for a DM.
+    pub community: Option<CommunityId>,
+    /// For a notice in a thread, the channel the thread is in.
+    pub parent_channel: Option<ChannelId>,
+    /// What it says, from the plugin's catalogue (`plugins::plugin_text`).
+    pub text: PluginText,
+    /// The message it is about, if any.
+    pub message: Option<MessageId>,
+}
+
+/// A handle to a [`Sync`] that does not keep it alive: what a listener the sync holds names it
+/// by, since naming it by a [`Sync`] would keep both alive for good.
+#[derive(Clone)]
+pub struct WeakSync(Weak<Inner>);
+
+impl WeakSync {
+    /// The sync, while anything else holds it.
+    pub fn upgrade(&self) -> Option<Sync> {
+        self.0.upgrade().map(Sync)
+    }
 }
 
 /// Keeps one deployment's [`RecordStore`] current; see the module's documentation.
@@ -549,6 +597,11 @@ impl Sync {
     /// Whether `other` is a handle to this same sync, not merely one of the same deployment.
     pub fn is(&self, other: &Sync) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A handle to this sync that does not keep it alive.
+    pub fn downgrade(&self) -> WeakSync {
+        WeakSync(Rc::downgrade(&self.0))
     }
 
     /// What is held, to read. Never hold it across a call into the sync, which may write.
@@ -1191,13 +1244,46 @@ impl Sync {
             ServerEvent::Message(MessageEvent::Create(message)) => Some(message.id),
             _ => None,
         };
-        self.apply(event);
-        let Some(id) = created else {
-            return;
+        let notice = match &event {
+            ServerEvent::PluginNotice {
+                id,
+                plugin,
+                channel,
+                community,
+                parent_channel,
+                text,
+                message,
+            } => Some(PluginNotice {
+                id: *id,
+                plugin: plugin.clone(),
+                channel: *channel,
+                community: *community,
+                parent_channel: *parent_channel,
+                text: text.clone(),
+                message: *message,
+            }),
+            _ => None,
         };
+        self.apply(event);
+        if created.is_none() && notice.is_none() {
+            return;
+        }
         let since = {
             let bootstrapped_at = self.0.state.borrow().bootstrapped_at;
             self.0.client.clock().at(bootstrapped_at) - NOTIFY_CLOCK_SLACK_MS
+        };
+        // A notice's id is a UUIDv7 the server made as it sent it, which says when; one sent
+        // before this sync began is the replay's, and no news.
+        if let Some(notice) = notice
+            && made_at_ms(notice.id.0).is_some_and(|made| made >= since)
+        {
+            let listener = self.0.listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener.plugin_notice(&notice);
+            }
+        }
+        let Some(id) = created else {
+            return;
         };
         let news = {
             let store = self.0.store.borrow();

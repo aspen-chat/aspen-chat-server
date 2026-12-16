@@ -149,7 +149,7 @@ pub fn post(io: &Io, origin: &str, name: &str, channel: &ChannelId, content: &st
 }
 
 /// Makes a community `owner` owns and `other` has joined by an invite.
-fn shared_community(owner: &Client, other: &Client) -> Community {
+pub fn shared_community(owner: &Client, other: &Client) -> Community {
     let name = format!("Screens {}", fastrand::u16(..));
     let community = block_on(owner.call(operations::create_community(&request(
         json!({ "name": name }),

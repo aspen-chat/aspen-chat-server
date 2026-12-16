@@ -25,10 +25,12 @@ aspen_embed_shell = { path = "../embed_shell" }
 aspen_wire.workspace = true
 # The dates and times of the schedule form, on the reader's clock.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-futures = { version = "0.3", default-features = false, features = ["std"] }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 # Reads a link preview's `themeColor`, which may be any CSS colour.
 csscolorparser = "0.9"
 gpui-kit.workspace = true
+# The app's sounds, recorded as WAV files the TypeScript client plays too (Apache-2.0).
+hound = "3"
 # Decodes the pictures messages show; the formats are those GPUI's own images take, whose
 # version this matches so its frames are GPUI's.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
@@ -50,6 +52,26 @@ sys-locale = { version = "0.3", features = ["js"] }
 url = "2"
 uuid = { version = "1.16.0", features = ["v7"] }
 
+# The browser's sounds and notifications (`sounds`, `notify`); in the tree through `aspen_client_io`.
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioScheduledSourceNode",
+    "BaseAudioContext",
+    "Notification",
+    "NotificationOptions",
+    "NotificationPermission",
+    "Window",
+] }
+
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.
 dirs = "6"
@@ -64,8 +86,6 @@ voice_client.workspace = true
 # The call's media sources, which the engine's commands name.
 voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
-# The call's cues, recorded as WAV files the TypeScript client plays too (Apache-2.0).
-hound = "3"
 
 [build-dependencies]
 cssparser = "0.36"

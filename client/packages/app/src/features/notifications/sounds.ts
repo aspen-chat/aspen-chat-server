@@ -90,7 +90,7 @@ function bufferOf(sound: Sound, context: BaseAudioContext): Promise<AudioBuffer>
  * reconnected sounds are said once when a network failure drops a call and its deployment
  * together.
  */
-const REPEAT_GAP_MS: Partial<Record<Sound, number>> = {
+export const REPEAT_GAP_MS: Partial<Record<Sound, number>> = {
   callJoined: 250,
   callLeft: 250,
   disconnected: 30_000,

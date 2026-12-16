@@ -53,6 +53,26 @@ pub enum Audio {
     },
 }
 
+/// How a factory's speakers wake and sleep for the sounds it plays (`WebRtc::play`), as the
+/// TypeScript client's speakers do (`speakers.ts`), which the app gives from the values both
+/// clients share (`aspen_client_core::sounds`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Speaker {
+    /// How much output a device that took none for a while (its first, a playout started anew,
+    /// or one the system suspended) must take before a sound starts, so a device waking from
+    /// sleep does not drop the sound's start.
+    pub wake: std::time::Duration,
+    /// How long a playout kept for the sounds alone runs on, in silence, after the last ends,
+    /// so the device stays awake for the next.
+    pub keep_awake: std::time::Duration,
+    /// How long a sound may wait for its output to start; past it, it is dropped rather than
+    /// heard late.
+    pub start_limit: std::time::Duration,
+    /// How long past its length a sound that has not ended (its output stalled) counts as ended,
+    /// so it keeps neither its place nor the playout.
+    pub end_grace: std::time::Duration,
+}
+
 /// A microphone, speaker, or camera the system lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -140,6 +160,7 @@ pub const AVAILABLE: bool = cfg!(webrtc_linked);
 mod unlinked {
     use super::{
         Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ShareEvents,
+        Speaker,
     };
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -155,7 +176,7 @@ mod unlinked {
     pub enum VideoWatch {}
 
     impl WebRtc {
-        pub fn new(_audio: Audio) -> Result<Arc<Self>, String> {
+        pub fn new(_audio: Audio, _speaker: Speaker) -> Result<Arc<Self>, String> {
             Err("this build of Aspen was made without WebRTC, so it cannot join calls".into())
         }
 

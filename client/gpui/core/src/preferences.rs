@@ -447,6 +447,50 @@ pub const AUDIO_OUTPUT: DevicePreference<DeviceChoice> = Preference {
     scope: PhantomData,
 };
 
+/// The speaker the app's notification sounds play through (the chime, the ringtone, and a
+/// deployment lost and back); [`NotificationChoice::SameAsVoice`] follows [`AUDIO_OUTPUT`].
+pub const NOTIFICATION_OUTPUT: DevicePreference<NotificationChoice> = Preference {
+    key: Cow::Borrowed("audio.notificationOutput"),
+    fallback: || NotificationChoice::SameAsVoice,
+    parse: NotificationChoice::parse,
+    scope: PhantomData,
+};
+
+/// Where notification sounds play: wherever voice chat plays, or a device of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationChoice {
+    /// The voice chat's speaker, kept as `"voice"`.
+    SameAsVoice,
+    Device(DeviceChoice),
+}
+
+impl NotificationChoice {
+    /// A choice as kept, or `None` when it is not one.
+    pub fn parse(raw: &Value) -> Option<NotificationChoice> {
+        if raw.as_str() == Some("voice") {
+            return Some(NotificationChoice::SameAsVoice);
+        }
+        DeviceChoice::parse(raw).map(NotificationChoice::Device)
+    }
+
+    /// The device it means, given the voice chat's.
+    pub fn resolve(&self, voice: &DeviceChoice) -> DeviceChoice {
+        match self {
+            NotificationChoice::SameAsVoice => voice.clone(),
+            NotificationChoice::Device(device) => device.clone(),
+        }
+    }
+}
+
+impl Serialize for NotificationChoice {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            NotificationChoice::SameAsVoice => serializer.serialize_str("voice"),
+            NotificationChoice::Device(device) => device.serialize(serializer),
+        }
+    }
+}
+
 /// The most UTF-16 code units a device's id is kept with, and its label cut to, as the
 /// TypeScript client counts a string's length.
 const DEVICE_ID_MAX: usize = 512;
@@ -963,6 +1007,7 @@ mod tests {
             ("AUDIO_INPUT", device(&AUDIO_INPUT)),
             ("VIDEO_INPUT", device(&VIDEO_INPUT)),
             ("AUDIO_OUTPUT", device(&AUDIO_OUTPUT)),
+            ("NOTIFICATION_OUTPUT", device(&NOTIFICATION_OUTPUT)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(
@@ -1084,6 +1129,15 @@ mod tests {
                 case["resolved"],
                 "{}",
                 case["choice"]
+            );
+        }
+        for case in vectors["notificationChoices"].as_array().unwrap() {
+            let parsed = NotificationChoice::parse(&case["raw"]);
+            assert_eq!(
+                parsed.map(|parsed| json!(parsed)).unwrap_or(Value::Null),
+                case["parsed"],
+                "{}",
+                case["raw"]
             );
         }
     }

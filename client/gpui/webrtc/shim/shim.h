@@ -59,8 +59,25 @@ enum {
   AWR_AUDIO_ROOM = 2,
 };
 
+// How the factory's speakers wake and sleep for its sounds (`awr_factory_play`), in
+// milliseconds: the output a device that took nothing for a while must take before a sound
+// starts (`wake_ms`), how long playout kept for the sounds alone runs on in silence after the
+// last (`keep_awake_ms`), how long a sound may wait for its output to start before it is dropped
+// (`start_limit_ms`), and how long past its length a sound that has not ended counts as ended
+// (`end_grace_ms`).
+typedef struct {
+  int64_t wake_ms;
+  int64_t keep_awake_ms;
+  int64_t start_limit_ms;
+  int64_t end_grace_ms;
+} AwrSpeaker;
+
 // `played` and `cues_played` are told what a tone factory's call and its cues would have played.
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played);
+AwrFactory* awr_factory_create(int32_t audio,
+                               double tone_hz,
+                               void* played,
+                               void* cues_played,
+                               AwrSpeaker speaker);
 void awr_factory_destroy(AwrFactory* factory);
 
 // A new audio track of the factory's microphone, with echo cancellation, noise suppression, and
@@ -84,8 +101,9 @@ int32_t awr_factory_recording(AwrFactory* factory);
 // Plays a sound of the call, `count` samples of mono 16-bit sound at 48 kHz, once, or over and
 // over until stopped when `looped`, mixed into what the factory's call plays, so the echo
 // canceller takes it out of what the microphone sends. The call's playout is kept running while
-// a sound plays, and started for one, so a sound given as the call ends is heard whole. At most
-// two of one `sound` play at once. Answers the sound's id for `awr_factory_stop_playing`, or 0
+// a sound plays and for the speaker's `keep_awake_ms` after, and started for one, waking the
+// device first (`AwrSpeaker`), so a sound given as the call ends is heard whole. At most two of
+// one `sound` play at once. Answers the sound's id for `awr_factory_stop_playing`, or 0
 // when it is not played. A tone factory measures the sounds apart from what its call plays.
 uint64_t awr_factory_play(AwrFactory* factory,
                           int32_t sound,

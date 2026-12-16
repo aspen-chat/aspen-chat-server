@@ -1,0 +1,300 @@
+//! The sounds the app plays (`sounds.ts`): each one's recording, the TypeScript client's own
+//! file (`Sound::file`), read once; how soon one may play again, held across every account and
+//! deployment and the call's own cues alike (`Sound::repeat_gap`), so a call and its deployment
+//! dropping together are heard once; and the speaker they play through.
+//!
+//! On the desktops a sound plays through a WebRTC factory's cues (`WebRtc::play`), the path the
+//! call's own sounds take: through the joined call's own while it plays to the speaker the sound
+//! is for, so its echo canceller hears the sound and takes it out of what the microphone sends,
+//! and otherwise through a factory kept for these sounds alone, whose playout runs only while
+//! they play (`aspen_client_core::sounds::KEEP_AWAKE`). On the web a sound plays through Web
+//! Audio, to the system's default speaker. The phones' builds play none yet.
+
+use aspen_client_core::preferences::{AUDIO_OUTPUT, DeviceChoice, NOTIFICATION_OUTPUT};
+use aspen_client_core::sounds::RepeatGaps;
+pub use aspen_client_core::sounds::Sound;
+use aspen_client_core::sync::Sync;
+use gpui_kit::App;
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+/// The rate every recording is made at, which `WebRtc::play` takes.
+const RATE: u32 = 48_000;
+
+macro_rules! recording {
+    ($file:literal) => {
+        include_bytes!(concat!(
+            "../../../packages/app/src/features/notifications/sounds/",
+            $file
+        ))
+    };
+}
+
+/// `sound`'s recording, the file `Sound::file` names (`a_recording_is_the_file_its_sound_names`
+/// holds the two together).
+fn recording(sound: Sound) -> &'static [u8] {
+    match sound {
+        Sound::Chime => recording!("aspen-sound-effects-pack/chime.wav"),
+        Sound::Ringtone => recording!("ringtone.wav"),
+        Sound::DialTone => recording!("dial-tone.wav"),
+        Sound::CallJoined => recording!("aspen-sound-effects-pack/call-joined.wav"),
+        Sound::CallLeft => recording!("aspen-sound-effects-pack/call-left.wav"),
+        Sound::Disconnected => recording!("aspen-sound-effects-pack/disconnected.wav"),
+        Sound::Reconnected => recording!("aspen-sound-effects-pack/reconnected.wav"),
+        Sound::StreamStarted => recording!("aspen-sound-effects-pack/stream-started.wav"),
+        Sound::TransferAccepted => recording!("aspen-sound-effects-pack/transfer-accepted.wav"),
+        Sound::TransferComplete => recording!("aspen-sound-effects-pack/transfer-complete.wav"),
+    }
+}
+
+/// `sound`'s samples, or why its recording cannot be played; every recording is read the first
+/// time any is.
+pub(crate) fn samples(sound: Sound) -> Result<&'static [i16], &'static str> {
+    static DECODED: OnceLock<HashMap<Sound, Result<Vec<i16>, String>>> = OnceLock::new();
+    let decoded = DECODED.get_or_init(|| {
+        Sound::ALL
+            .into_iter()
+            .map(|sound| (sound, decode(recording(sound))))
+            .collect()
+    });
+    match decoded.get(&sound) {
+        Some(Ok(samples)) => Ok(samples),
+        Some(Err(reason)) => Err(reason),
+        None => Err("it is not among the sounds read"),
+    }
+}
+
+/// A recording's samples: 16-bit mono at [`RATE`], as every one is recorded, or why not.
+fn decode(wav: &[u8]) -> Result<Vec<i16>, String> {
+    let reader = hound::WavReader::new(Cursor::new(wav)).map_err(|error| error.to_string())?;
+    let spec = reader.spec();
+    if spec.channels != 1
+        || spec.sample_rate != RATE
+        || spec.bits_per_sample != 16
+        || spec.sample_format != hound::SampleFormat::Int
+    {
+        return Err(format!(
+            "a recording is {spec:?}, not 16-bit mono at {RATE} Hz"
+        ));
+    }
+    reader
+        .into_samples::<i16>()
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
+}
+
+/// Whether `sound` may play now, counting it as played when it may: not when it played less
+/// than its `Sound::repeat_gap` ago, through whichever speaker.
+pub(crate) fn may_play(sound: Sound) -> bool {
+    static GAPS: Mutex<Option<RepeatGaps>> = Mutex::new(None);
+    GAPS.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(RepeatGaps::default)
+        .take(sound, now_ms())
+}
+
+/// Milliseconds on a clock that only moves forward, from whenever it was first read.
+#[cfg(not(target_family = "wasm"))]
+fn now_ms() -> i64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
+    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(target_family = "wasm")]
+fn now_ms() -> i64 {
+    js_sys::Date::now() as i64
+}
+
+/// The speaker notification sounds play through, as `sync`'s preferences choose: the voice
+/// chat's unless one of their own is chosen (`notificationOutputDevice`).
+pub fn notification_output(sync: &Sync) -> DeviceChoice {
+    let preferences = sync.preferences();
+    preferences
+        .device(&NOTIFICATION_OUTPUT)
+        .resolve(&preferences.device(&AUDIO_OUTPUT))
+}
+
+/// Plays `sound` once through `output`, unless it played within its repeat gap; a sound the
+/// speaker cannot play is not heard, and the log says why.
+pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {
+    if may_play(sound) {
+        speaker::play(sound, output, cx);
+    }
+}
+
+#[cfg(calls)]
+pub(crate) use speaker::{CallSpeaker, Looping, loop_on, start_loop};
+
+/// The desktops' speaker: a WebRTC factory's cues.
+#[cfg(calls)]
+mod speaker {
+    use super::{Sound, samples};
+    use crate::calls::live::{CallAudio, chosen};
+    use aspen_client_core::preferences::DeviceChoice;
+    use aspen_client_webrtc::{Audio, Playing, WebRtc};
+    use gpui_kit::{App, Global};
+    use std::sync::{Arc, Weak};
+
+    /// The joined call's WebRTC and the speaker it plays to, while the user is in a call, which
+    /// the call keeps (`Calls::follow_speaker`); held weakly, so a call whose account went
+    /// without leaving it is not played through.
+    #[derive(Default)]
+    pub(crate) struct CallSpeaker(pub(crate) Option<(Weak<WebRtc>, DeviceChoice)>);
+
+    impl Global for CallSpeaker {}
+
+    /// The factory these sounds play through outside a call, made with the first, and the
+    /// speaker it was last moved to.
+    #[derive(Default)]
+    struct OwnSpeaker {
+        webrtc: Option<Arc<WebRtc>>,
+        output: Option<DeviceChoice>,
+    }
+
+    impl Global for OwnSpeaker {}
+
+    /// A sound playing until it is stopped.
+    pub struct Looping {
+        webrtc: Arc<WebRtc>,
+        playing: Playing,
+    }
+
+    impl Looping {
+        pub fn stop(self) {
+            self.webrtc.stop_playing(self.playing);
+        }
+    }
+
+    /// The factory that plays to `output`: the joined call's while it plays there, so the
+    /// call's echo canceller hears what it plays, and else the one kept for these sounds.
+    fn speaker(output: &DeviceChoice, cx: &mut App) -> Result<Arc<WebRtc>, String> {
+        if let Some((webrtc, call_output)) = &cx.default_global::<CallSpeaker>().0
+            && call_output == output
+            && let Some(webrtc) = webrtc.upgrade()
+        {
+            return Ok(webrtc);
+        }
+        let audio = cx
+            .try_global::<CallAudio>()
+            .map_or(Audio::System, |audio| audio.0.clone());
+        let own = cx.default_global::<OwnSpeaker>();
+        let webrtc = match &own.webrtc {
+            Some(webrtc) => webrtc.clone(),
+            None => {
+                let webrtc = WebRtc::new(audio, crate::calls::engine::speaker())?;
+                own.webrtc = Some(webrtc.clone());
+                webrtc
+            }
+        };
+        if own.output.as_ref() != Some(output) {
+            let index = chosen(output, &webrtc.devices(false)).map(|device| device.index);
+            if !webrtc.use_device(false, index) {
+                log::warn!("the audio device module refused speaker {index:?} for sounds");
+            }
+            own.output = Some(output.clone());
+        }
+        Ok(webrtc)
+    }
+
+    pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {
+        let played = samples(sound).map_err(str::to_owned).and_then(|samples| {
+            speaker(output, cx).map(|webrtc| webrtc.play(super::number(sound), samples, false))
+        });
+        if let Err(reason) = played {
+            log::warn!("the {sound:?} sound cannot be played: {reason}");
+        }
+    }
+
+    /// Plays `sound` through `output` over and over until what this answers is stopped; `None`
+    /// when it could not start.
+    pub(crate) fn start_loop(sound: Sound, output: &DeviceChoice, cx: &mut App) -> Option<Looping> {
+        match speaker(output, cx) {
+            Ok(webrtc) => loop_on(&webrtc, sound),
+            Err(reason) => {
+                log::warn!("the {sound:?} cannot be played: {reason}");
+                None
+            }
+        }
+    }
+
+    /// Plays `sound` over and over through `webrtc`, a call's own, until it is stopped; `None`
+    /// when it could not start.
+    pub(crate) fn loop_on(webrtc: &Arc<WebRtc>, sound: Sound) -> Option<Looping> {
+        match samples(sound) {
+            Ok(samples) => webrtc
+                .play(super::number(sound), samples, true)
+                .map(|playing| Looping {
+                    webrtc: webrtc.clone(),
+                    playing,
+                }),
+            Err(reason) => {
+                log::warn!("the {sound:?} cannot be played: {reason}");
+                None
+            }
+        }
+    }
+}
+
+/// The web's speaker: Web Audio, to the system's default.
+#[cfg(target_family = "wasm")]
+mod speaker {
+    pub use super::web_speaker::play;
+}
+
+/// The phones' builds, which play no sound yet.
+#[cfg(not(any(calls, target_family = "wasm")))]
+mod speaker {
+    use super::Sound;
+    use aspen_client_core::preferences::DeviceChoice;
+    use gpui_kit::App;
+
+    pub fn play(sound: Sound, _: &DeviceChoice, _: &mut App) {
+        log::info!("this build plays no sounds, so not the {sound:?}");
+    }
+}
+
+#[cfg(target_family = "wasm")]
+mod web_speaker;
+
+/// The number a speaker knows `sound` by, which no other sound shares: its place in
+/// `Sound::ALL`.
+#[cfg(calls)]
+pub(crate) fn number(sound: Sound) -> u32 {
+    let place = Sound::ALL
+        .iter()
+        .position(|each| *each == sound)
+        .unwrap_or(Sound::ALL.len());
+    u32::try_from(place).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_is_the_file_its_sound_names() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/app/src/features/notifications/sounds/"
+        );
+        for sound in Sound::ALL {
+            let file = std::fs::read(format!("{folder}{}", sound.file()))
+                .unwrap_or_else(|error| panic!("{}: {error}", sound.file()));
+            assert!(
+                file == recording(sound),
+                "{sound:?} is not {}",
+                sound.file()
+            );
+        }
+    }
+
+    #[test]
+    fn every_sound_has_a_recording_it_can_play() {
+        for sound in Sound::ALL {
+            let samples = samples(sound).expect("the recording decodes");
+            assert!(!samples.is_empty(), "{sound:?}'s recording is empty");
+        }
+    }
+}

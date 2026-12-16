@@ -7,7 +7,7 @@
 
 #![cfg(webrtc_linked)]
 
-use aspen_client_webrtc::{Audio, ScreenChoice, ShareState, WebRtc};
+use aspen_client_webrtc::{Audio, ScreenChoice, ShareState, Speaker, WebRtc};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -70,11 +70,19 @@ fn a_share_with_no_portal_to_answer_it_ends() {
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::remove_var("DISPLAY");
     }
-    let webrtc = WebRtc::new(Audio::Tone {
-        hz: 0.0,
-        played: Arc::new(|_| {}),
-        cues: Arc::new(|_| {}),
-    })
+    let webrtc = WebRtc::new(
+        Audio::Tone {
+            hz: 0.0,
+            played: Arc::new(|_| {}),
+            cues: Arc::new(|_| {}),
+        },
+        Speaker {
+            wake: Duration::from_millis(150),
+            keep_awake: Duration::from_secs(10),
+            start_limit: Duration::from_secs(2),
+            end_grace: Duration::from_secs(1),
+        },
+    )
     .expect("WebRTC starts");
     let told = Arc::new(Mutex::new(Vec::new()));
     let kept = told.clone();

@@ -2,7 +2,7 @@
 
 use crate::{
     Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
-    ShareEvents, ShareState, VideoFrame,
+    ShareEvents, ShareState, Speaker, VideoFrame,
 };
 use async_trait::async_trait;
 use futures::channel::oneshot;
@@ -11,6 +11,7 @@ use std::ffi::c_void;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use voice_client::peer_connection::{
     Configuration, ConnectionState, DataChannel, DataChannelObserver, DataChannelState,
     DescriptionKind, Direction, IceCandidate, IceServer, MediaKind, PeerConnection,
@@ -89,6 +90,14 @@ mod ffi {
         pub bitrate_priority: f64,
     }
 
+    #[repr(C)]
+    pub struct AwrSpeaker {
+        pub wake_ms: i64,
+        pub keep_awake_ms: i64,
+        pub start_limit_ms: i64,
+        pub end_grace_ms: i64,
+    }
+
     pub const AWR_AUDIO_SYSTEM: i32 = 0;
     pub const AWR_AUDIO_TONE: i32 = 1;
     pub const AWR_AUDIO_ROOM: i32 = 2;
@@ -99,6 +108,7 @@ mod ffi {
             tone_hz: f64,
             played: *mut c_void,
             cues_played: *mut c_void,
+            speaker: AwrSpeaker,
         ) -> *mut AwrFactory;
         pub fn awr_factory_destroy(factory: *mut AwrFactory);
         pub fn awr_factory_microphone(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
@@ -619,7 +629,7 @@ pub struct WebRtc {
 }
 
 impl WebRtc {
-    pub fn new(audio: Audio) -> Result<Arc<Self>, String> {
+    pub fn new(audio: Audio, speaker: Speaker) -> Result<Arc<Self>, String> {
         let (mode, hz, played) = match audio {
             Audio::System => (ffi::AWR_AUDIO_SYSTEM, 0.0, None),
             Audio::Tone { hz, played, cues } => (
@@ -639,7 +649,14 @@ impl WebRtc {
             |(played, cues)| (pointer(played), pointer(cues)),
         );
         // SAFETY: `played` outlives the factory, which keeps it.
-        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr) };
+        let millis = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
+        let speaker = ffi::AwrSpeaker {
+            wake_ms: millis(speaker.wake),
+            keep_awake_ms: millis(speaker.keep_awake),
+            start_limit_ms: millis(speaker.start_limit),
+            end_grace_ms: millis(speaker.end_grace),
+        };
+        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr, speaker) };
         if raw.is_null() {
             return Err("WebRTC could not start".into());
         }
@@ -803,11 +820,12 @@ impl WebRtc {
     /// Plays a sound of the call, mono 16-bit samples at 48 kHz, once or, `looped`, over and
     /// over until stopped, mixed into what the call plays: through the call's speakers, and into
     /// the echo canceller's reference, which takes it out of what the microphone sends. The
-    /// call's playout is kept running while a sound plays, and started for one, so a sound given
-    /// as the call ends is heard whole. Sounds that overlap are mixed, but at most two of one
-    /// `sound` (the caller's number for it) at once: a third is not played, and answers `None`,
-    /// as does a sound the speakers could not start for. A tone factory measures the sounds
-    /// apart from what its call plays.
+    /// call's playout is kept running while a sound plays and for the [`Speaker`]'s
+    /// `keep_awake` after, and started for one, waking the device first, so a sound given as the
+    /// call ends is heard whole. Sounds that overlap are mixed, but at most two of one `sound`
+    /// (the caller's number for it) at once: a third is not played, and answers `None`, as does
+    /// a sound the speakers could not start for. A tone factory measures the sounds apart from
+    /// what its call plays.
     pub fn play(&self, sound: u32, samples: &[i16], looped: bool) -> Option<Playing> {
         let sound = i32::try_from(sound).unwrap_or(i32::MAX);
         // SAFETY: a live factory; the shim copies the samples before it returns.

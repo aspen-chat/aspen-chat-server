@@ -20,6 +20,7 @@ pub(crate) mod marks;
 mod pane;
 mod rail;
 pub(crate) mod rows;
+mod telling;
 mod user_bar;
 
 use crate::admin::Dashboard;
@@ -46,7 +47,9 @@ use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::{ADMIN_RAIL, CHANNEL_LIST, LANGUAGE};
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
-use aspen_client_core::sync::{ForeignNotice, PresenceWatch, Status, Sync, SyncListener};
+use aspen_client_core::sync::{
+    ForeignNotice, PluginNotice, PresenceWatch, Status, Sync, SyncListener, WeakSync,
+};
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
@@ -69,33 +72,56 @@ use std::rc::Rc;
 
 /// What a sync told, carried to the window's thread. A sync tells its listener while it writes
 /// the store, when no view may be updated, so each note waits for the window's turn. Every
-/// deployment's sync tells the same notes; topics name records by ids no two deployments share.
+/// deployment's sync tells the same notes; topics name records by ids no two deployments share,
+/// and what is told of one deployment alone names the sync that told it.
 enum Note {
     Changed(Vec<Topic>),
-    Status,
-    /// A message arrived live, which the activity feed may take in.
-    Arrived(Box<Message>),
+    Status(Status, WeakSync),
+    /// A message arrived live, which the activity feed may take in, and which is told of
+    /// (`telling`) where it `notifies`.
+    Arrived {
+        message: Box<Message>,
+        notifies: bool,
+        from: WeakSync,
+    },
+    /// A plugin told the user of something, live.
+    PluginNotice(Box<PluginNotice>, WeakSync),
     /// What the home said of the account's other deployments.
     Foreign(ForeignNotice),
     /// One of the other deployments was signed in to, failed, or was let go of.
     Deployments,
 }
 
-struct Notes(mpsc::UnboundedSender<Note>);
+/// One sync's listener: the notes, and the sync, held weakly as the sync holds its listener.
+struct Notes(mpsc::UnboundedSender<Note>, WeakSync);
+
+impl Notes {
+    fn of(sync: &Sync, notes: &mpsc::UnboundedSender<Note>) -> Rc<Notes> {
+        Rc::new(Notes(notes.clone(), sync.downgrade()))
+    }
+}
 
 impl SyncListener for Notes {
     fn changed(&self, topics: &[Topic]) {
         let _ = self.0.unbounded_send(Note::Changed(topics.to_vec()));
     }
 
-    fn status(&self, _: Status) {
-        let _ = self.0.unbounded_send(Note::Status);
+    fn status(&self, status: Status) {
+        let _ = self.0.unbounded_send(Note::Status(status, self.1.clone()));
     }
 
-    fn arrived(&self, message: &Message, _: bool) {
+    fn arrived(&self, message: &Message, notifies: bool) {
+        let _ = self.0.unbounded_send(Note::Arrived {
+            message: Box::new(message.clone()),
+            notifies,
+            from: self.1.clone(),
+        });
+    }
+
+    fn plugin_notice(&self, notice: &PluginNotice) {
         let _ = self
             .0
-            .unbounded_send(Note::Arrived(Box::new(message.clone())));
+            .unbounded_send(Note::PluginNotice(Box::new(notice.clone()), self.1.clone()));
     }
 }
 
@@ -206,6 +232,9 @@ pub struct Home {
     admin: Option<(Entity<Dashboard>, Subscription)>,
     /// The dashboard's rail of tabs' width.
     admin_pane: Pane,
+    /// What is told of the messages and notices that arrive, and of each deployment's
+    /// connection (`telling`).
+    telling: telling::Telling,
 }
 
 impl Home {
@@ -231,7 +260,7 @@ impl Home {
         )
         .expect("a deployment signed in to has an http or https origin");
         let (sender, mut notes) = mpsc::unbounded();
-        sync.listen(Rc::new(Notes(sender.clone())));
+        sync.listen(Notes::of(&sync, &sender));
         let foreign = sender.clone();
         sync.on_foreign(Rc::new(move |notice| {
             let _ = foreign.unbounded_send(Note::Foreign(notice));
@@ -251,7 +280,7 @@ impl Home {
                         &home,
                     )
                     .expect("another deployment is reached over https");
-                    sync.listen(Rc::new(Notes(made_sender.clone())));
+                    sync.listen(Notes::of(&sync, &made_sender));
                     sync
                 }),
                 sync_stopped: Box::new(|_| {}),
@@ -366,6 +395,7 @@ impl Home {
             rings: crate::calls::rings::Rings::default(),
             admin: None,
             admin_pane: Pane::new(ADMIN_RAIL, cx),
+            telling: telling::Telling::default(),
         }
     }
 
@@ -392,12 +422,23 @@ impl Home {
     fn noted(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {
         let mut topics = Vec::new();
         let mut arrivals = Vec::new();
+        let mut told = Vec::new();
         let mut deployments = false;
         for note in notes {
             match note {
                 Note::Changed(changed) => topics.extend(changed),
-                Note::Status => {}
-                Note::Arrived(message) => arrivals.push(message),
+                Note::Status(status, from) => self.follow_connection(status, &from, cx),
+                Note::Arrived {
+                    message,
+                    notifies,
+                    from,
+                } => {
+                    if notifies {
+                        told.push(telling::Told::Message(message.clone(), from));
+                    }
+                    arrivals.push(message);
+                }
+                Note::PluginNotice(notice, from) => told.push(telling::Told::Notice(notice, from)),
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
                     self.deployments.follow(&domain, used);
                 }
@@ -447,6 +488,9 @@ impl Home {
             calls.update(cx, |calls, cx| calls.preferences_changed(cx));
         }
         self.follow_rings(window, cx);
+        for told in told {
+            self.tell(told, window, cx);
+        }
         cx.notify();
     }
 
