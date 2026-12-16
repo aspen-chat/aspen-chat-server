@@ -11,6 +11,7 @@ use crate::navigate::aspen_link_page;
 use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
+use aspen_client_api::ProblemCode;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::{
     Destination, app_bot_add_destination, app_link, aspen_link, aspen_link_destination,
@@ -21,7 +22,7 @@ use aspen_client_markup::links::AspenLink;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
 use aspen_wire::permissions::Permission;
-use aspen_wire::{ChannelId, MessageId, UserId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -42,6 +43,16 @@ pub(super) enum Absent {
     /// What a link names could not be read, for a reason other than its not being there or not
     /// being the caller's (`RouteError`): trying again goes there anew.
     Unread(Destination),
+}
+
+/// Whether a community a link names may be shown, as far as the store can say.
+enum Reach {
+    /// The caller's, or, for a moderator of the deployment, held.
+    Here,
+    /// Not theirs, and not one they moderate, or one the deployment says is gone.
+    Gone,
+    /// Read for a moderator, or to be read once the sync is live.
+    Coming,
 }
 
 /// A record a link names, as far as the store can say.
@@ -76,6 +87,7 @@ impl Home {
         }
         self.going = None;
         self.reading = None;
+        self.reading_community = None;
         self.missing = None;
         self.invite = None;
         if !matches!(destination, Destination::Activity | Destination::Saved) {
@@ -139,17 +151,17 @@ impl Home {
         };
         let live = self.sync.status() == Status::Live;
         match going {
-            Destination::Community(community) => {
-                if self.sync.store().is_member(community) {
+            Destination::Community(community) => match self.reach(community, live, window, cx) {
+                Reach::Here => {
                     self.going = None;
                     self.dms = false;
                     self.community = Some(community);
                     let channel = landing(&self.sync.store(), community);
                     self.open(channel, window, cx);
-                } else if live {
-                    self.show_missing(Absent::Community, window, cx);
                 }
-            }
+                Reach::Gone => self.show_missing(Absent::Community, window, cx),
+                Reach::Coming => {}
+            },
             Destination::Channel {
                 community,
                 channel,
@@ -157,15 +169,13 @@ impl Home {
                 thread,
             } => {
                 let absent = match community {
-                    Some(community) if !self.sync.store().is_member(community) => {
-                        // A channel of a community the caller is not in is not looked for: the
-                        // community is what is missing, as `ChannelSidebarLayout` says.
-                        if live {
-                            self.show_missing(Absent::Community, window, cx);
-                        }
-                        return;
-                    }
-                    Some(_) => Absent::Channel,
+                    // A channel of a community the caller may not be shown is not looked for:
+                    // the community is what is missing, as `ChannelSidebarLayout` says.
+                    Some(community) => match self.reach(community, live, window, cx) {
+                        Reach::Here => Absent::Channel,
+                        Reach::Gone => return self.show_missing(Absent::Community, window, cx),
+                        Reach::Coming => return,
+                    },
                     None => Absent::Dm,
                 };
                 let held = match self.found(channel, live, window, cx) {
@@ -187,10 +197,12 @@ impl Home {
                         None => self.show_missing(absent, window, cx),
                     };
                 }
-                if let Some(community) = held.community
-                    && !self.sync.store().is_member(community)
-                {
-                    return self.show_missing(Absent::Community, window, cx);
+                if let Some(community) = held.community {
+                    match self.reach(community, live, window, cx) {
+                        Reach::Here => {}
+                        Reach::Gone => return self.show_missing(Absent::Community, window, cx),
+                        Reach::Coming => return,
+                    }
                 }
                 let starter = match thread.map(|thread| self.found(thread, live, window, cx)) {
                     None | Some(Found::Gone) => None,
@@ -217,6 +229,57 @@ impl Home {
             | Destination::Admin(_) => self.going = None,
         }
         cx.notify();
+    }
+
+    /// Whether `community` may be shown: the caller's, or for a moderator of the deployment any
+    /// community, read for them while the store lacks it, as `CommunityScreen` reads it. A
+    /// moderator reads no events of a community they are not in, so the read is what they see.
+    fn reach(
+        &mut self,
+        community: CommunityId,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Reach {
+        let store = self.sync.store();
+        let moderator = store.moderator();
+        if store.is_member(community) || (moderator && store.community(community).is_some()) {
+            return Reach::Here;
+        }
+        drop(store);
+        if !live {
+            return Reach::Coming;
+        }
+        if !moderator {
+            return Reach::Gone;
+        }
+        if self
+            .reading_community
+            .as_ref()
+            .is_none_or(|(reading, _)| *reading != community)
+        {
+            let sync = self.sync.clone();
+            let read = cx.spawn_in(window, async move |home, cx| {
+                let read = sync.load_community(community).await;
+                let _ = home.update_in(cx, |home, window, cx| {
+                    home.reading_community = None;
+                    match read {
+                        Ok(()) => home.arrive(window, cx),
+                        Err(error) if error.is(ProblemCode::NotFound) => {
+                            home.show_missing(Absent::Community, window, cx)
+                        }
+                        Err(error) => {
+                            log::warn!("reading the community a link names: {error}");
+                            if let Some(going) = home.going.clone() {
+                                home.show_missing(Absent::Unread(going), window, cx);
+                            }
+                        }
+                    }
+                });
+            });
+            self.reading_community = Some((community, read));
+        }
+        Reach::Coming
     }
 
     /// The channel `id` as the store holds it, asking the deployment for it once the sync is

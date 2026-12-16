@@ -150,15 +150,18 @@ impl Home {
             .child(bar)
             .when(moderating, |header| {
                 header.child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(tokens.line)
-                        .bg(tokens.accent_soft)
-                        .text_xs()
-                        .text_color(tokens.accent_strong)
-                        .child(tr::community_settings::moderator_note()),
+                    crate::spoken::said(
+                        "community-moderator-note",
+                        tr::community_settings::moderator_note(),
+                    )
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(tokens.line)
+                    .bg(tokens.accent_soft)
+                    .text_xs()
+                    .text_color(tokens.accent_strong)
+                    .test_support(),
                 )
             })
             .into_any_element()

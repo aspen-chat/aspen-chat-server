@@ -147,6 +147,9 @@ pub struct Home {
     going: Option<Destination>,
     /// Reading the channel `going` names, which the store lacks.
     reading: Option<(ChannelId, Task<()>)>,
+    /// Reading, for a moderator of the deployment, the community `going` names, which they are
+    /// not in ([`Home::reach`]).
+    reading_community: Option<(CommunityId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
     /// The screen a link opened in place of a channel: an invite's
@@ -338,6 +341,7 @@ impl Home {
             navigate,
             going: None,
             reading: None,
+            reading_community: None,
             missing: None,
             invite: None,
             join: None,
@@ -507,9 +511,13 @@ impl Home {
         }
         let (community, channel) = {
             let store = self.sync.store();
+            // A community a moderator of the deployment opened without being in it stays open
+            // while they moderate and it is held.
             let community = self
                 .community
-                .filter(|id| store.is_member(*id))
+                .filter(|id| {
+                    store.is_member(*id) || (store.moderator() && store.community(*id).is_some())
+                })
                 .or_else(|| store.communities().first().map(|community| community.id));
             let channel = if self.dms {
                 self.channel
