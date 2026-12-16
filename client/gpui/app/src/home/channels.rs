@@ -12,7 +12,7 @@
 //! from a right click or their options buttons.
 
 use super::marks::{mention_badge, mute_bell};
-use super::rows::{RowKey, Rows, row_key};
+use super::rows::{RowKey, Rows, drag_handle, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
@@ -234,8 +234,10 @@ impl Home {
         let Some(at) = keys.iter().position(|key| *key == focused) else {
             return;
         };
-        match row_key(&event.keystroke, at, keys.len()) {
+        let carrying = self.list.rows.carrying(window);
+        match row_key(&event.keystroke, at, keys.len(), carrying) {
             Some(RowKey::Focus(to)) => self.list.rows.focus(&keys[to], window, cx),
+            Some(RowKey::PutDown) => self.list.rows.put_down(cx),
             Some(RowKey::Move(step)) => {
                 let Some(community) = self.community else {
                     return;
@@ -257,6 +259,7 @@ impl Home {
                     channel.and_then(|channel| step_channel(&all, channel, step))
                 {
                     self.arrange(arranged, window, cx);
+                    self.list.rows.moved(step, cx);
                 }
             }
             None => return,
@@ -581,6 +584,16 @@ impl Home {
             .role(Role::ListBox)
             .aria_label(label)
             .gap_0p5()
+            // A row picked up takes its keys before the row does, so Enter and Space put it down
+            // without also pressing it.
+            .capture_key_down(cx.listener({
+                let list_keys = list_keys.clone();
+                move |home, event: &KeyDownEvent, window, cx| {
+                    if home.list.rows.carrying(window) {
+                        home.channels_key_down(&list_keys, event, window, cx)
+                    }
+                }
+            }))
             .on_key_down(cx.listener(move |home, event: &KeyDownEvent, window, cx| {
                 home.channels_key_down(&list_keys, event, window, cx)
             }))
@@ -770,6 +783,21 @@ impl Home {
             self.channel_menu(id, &listed.name, listed.ty, cx),
             cx,
         );
+        let handle = arrange.then(|| {
+            let home = cx.entity().downgrade();
+            let (name, carried) = (SharedString::from(listed.name.clone()), key.clone());
+            drag_handle(
+                ElementId::Name(format!("drag-{key}").into()),
+                tr::drag_channel(&listed.name).into(),
+                Some(row_group.clone()),
+                focused,
+                move |window, cx| {
+                    let _ = home.update(cx, |home, cx| {
+                        home.list.rows.pick_up(&carried, name.clone(), window, cx);
+                    });
+                },
+            )
+        });
         let label = h_flex_dir(cx)
             .flex_1()
             .min_w_0()
@@ -793,6 +821,7 @@ impl Home {
             .child(div().flex_1())
             .children(mention_badge(i64::from(*tags), cx))
             .children(bell)
+            .children(handle)
             .child(menu_button);
         let line = drop_by.map(|side| {
             div()

@@ -1140,7 +1140,7 @@ impl Conversation {
         });
         if let Some(at) = on_row
             && !keystroke.modifiers.alt
-            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len())
+            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len(), false)
         {
             if let Some(focus) = self.row_focus.get(&self.ids[to]) {
                 focus.focus(window, cx);

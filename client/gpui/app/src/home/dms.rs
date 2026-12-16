@@ -377,10 +377,10 @@ impl Home {
                         let Some(at) = keys.iter().position(|key| *key == focused) else {
                             return;
                         };
-                        match row_key(&event.keystroke, at, keys.len()) {
+                        match row_key(&event.keystroke, at, keys.len(), false) {
                             Some(RowKey::Focus(to)) => home.list.rows.focus(&keys[to], window, cx),
-                            // DMs keep the order of their latest messages.
-                            Some(RowKey::Move(_)) | None => return,
+                            // DMs keep the order of their latest messages, and none is picked up.
+                            Some(RowKey::Move(_) | RowKey::PutDown) | None => return,
                         }
                         cx.stop_propagation();
                     }))

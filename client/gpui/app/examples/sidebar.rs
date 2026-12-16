@@ -126,6 +126,7 @@ fn main() {
     marking_unread(&mut cx, window, &owner, &seeds, &directory);
     the_category_menu(&mut cx, window, &owner, &seeds, &directory);
     moving_a_channel_by_keyboard(&mut cx, window, &owner, &seeds);
+    carrying_a_channel_by_its_handle(&mut cx, window, &owner, &seeds);
     arranging_the_rail(&mut cx, window, &owner, &seeds, &directory);
     resizing_the_pane(&mut cx, window, &directory);
 }
@@ -530,6 +531,19 @@ fn the_category_menu(
     });
 }
 
+/// The names of the seeded community's channels outside every category, in their order.
+fn top_level(owner: &Client, seeds: &Seeds) -> Vec<String> {
+    let mut channels: Vec<_> =
+        block_on(owner.call(operations::list_community_channels(&seeds.main)))
+            .expect("listing the channels")
+            .data
+            .into_iter()
+            .filter(|channel| channel.parent_category.is_none())
+            .collect();
+    channels.sort_by_key(|channel| (channel.sort_index, channel.id));
+    channels.into_iter().map(|channel| channel.name).collect()
+}
+
 /// Alt+Down moves the focused channel past the one below it, as a drag would.
 fn moving_a_channel_by_keyboard(
     cx: &mut HeadlessAppContext,
@@ -537,20 +551,7 @@ fn moving_a_channel_by_keyboard(
     owner: &Client,
     seeds: &Seeds,
 ) {
-    let top_level = || {
-        let mut channels: Vec<_> =
-            block_on(owner.call(operations::list_community_channels(&seeds.main)))
-                .expect("listing the channels")
-                .data
-                .into_iter()
-                .filter(|channel| channel.parent_category.is_none())
-                .collect();
-        channels.sort_by_key(|channel| (channel.sort_index, channel.id));
-        channels
-            .into_iter()
-            .map(|channel| channel.name)
-            .collect::<Vec<_>>()
-    };
+    let top_level = || top_level(owner, seeds);
     // The deployment may give a community channels of its own beside those the drive made, so
     // the order expected is the one read, with random and the channel after it swapped.
     let mut expected = top_level();
@@ -565,6 +566,41 @@ fn moving_a_channel_by_keyboard(
     until_held(cx, window, "random moved down one", top_level, |names| {
         names == &expected
     });
+}
+
+/// A channel's drag handle picks it up, as a screen reader presses it: the arrows alone then move
+/// it until Enter puts it down, after which they move focus again. The a11y driver hears what each
+/// says.
+fn carrying_a_channel_by_its_handle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+) {
+    let top_level = || top_level(owner, seeds);
+    let mut expected = top_level();
+    let at = expected
+        .iter()
+        .position(|name| name == "random")
+        .expect("random is outside every category");
+    assert!(at > 0, "a channel precedes random");
+    expected.swap(at - 1, at);
+    click_label(cx, window, &tr::drag_channel("random"));
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, "up");
+    until_held(cx, window, "random carried up one", top_level, |names| {
+        names == &expected
+    });
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, "enter");
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, "down");
+    linger(cx, window, Duration::from_millis(500));
+    assert_eq!(
+        top_level(),
+        expected,
+        "Down after Enter moves focus, not the channel"
+    );
 }
 
 /// Steps a community into the folder below it and out again from the keyboard, closes the

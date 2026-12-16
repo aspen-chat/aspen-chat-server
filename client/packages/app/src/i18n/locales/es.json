@@ -1592,6 +1592,12 @@
   "dragChannel": "Arrastrar {channel}",
   "emptyChannelGroup": "Aún no hay canales; suelta uno aquí",
   "dragCommunity": "Arrastrar {community}",
+  "carrying": {
+    "pickedUp": "Tomaste {name}. Arriba y Abajo lo mueven, y Intro lo suelta.",
+    "movedUp": "{name} subió",
+    "movedDown": "{name} bajó",
+    "putDown": "Soltaste {name}"
+  },
   "showMembers": "Mostrar miembros",
   "hideMembers": "Ocultar miembros",
   "channelOnline": "{count, number} en línea",

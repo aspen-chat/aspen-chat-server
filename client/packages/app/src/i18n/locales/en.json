@@ -1594,6 +1594,12 @@
   "dragChannel": "Drag {channel}",
   "emptyChannelGroup": "No channels yet; drop one here",
   "dragCommunity": "Drag {community}",
+  "carrying": {
+    "pickedUp": "Picked up {name}. Up and Down move it, and Enter puts it down.",
+    "movedUp": "{name} moved up",
+    "movedDown": "{name} moved down",
+    "putDown": "{name} put down"
+  },
   "showMembers": "Show members",
   "hideMembers": "Hide members",
   "channelOnline": "{count, number} online",

@@ -582,6 +582,39 @@ fn main() {
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 
+    // A channel's drag handle, pressed as a screen reader presses it, picks the channel up: the
+    // arrows alone move it, each move said, until Enter puts it down. Alt with an arrow then moves
+    // it back, saying nothing, as nothing is carried.
+    expect_heard(&mut auditor, "before carrying", &[]);
+    auditor.press("button", &tr::drag_channel("random"));
+    linger(&mut cx, window, Duration::from_millis(300));
+    press(&mut cx, window, "up");
+    linger(&mut cx, window, Duration::from_millis(500));
+    press(&mut cx, window, "enter");
+    linger(&mut cx, window, Duration::from_millis(500));
+    expect_heard(
+        &mut auditor,
+        "carrying a channel",
+        &[
+            tr::carrying::picked_up("random"),
+            tr::carrying::moved_up("random"),
+            tr::carrying::put_down("random"),
+        ],
+    );
+    // Enter put it down without opening it: general, and their messages in it, are still shown.
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !window
+                .find_all_by_label(&tr::profile::show(&other))
+                .is_empty(),
+            "putting random down opened it"
+        );
+    })
+    .unwrap();
+    press(&mut cx, window, "alt-down");
+    linger(&mut cx, window, Duration::from_millis(500));
+    expect_heard(&mut auditor, "moving a channel put down", &[]);
+
     // Community settings, each tab of it.
     click_label(&mut cx, window, &tr::community_settings::open());
     for (tab, screen) in [

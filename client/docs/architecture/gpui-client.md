@@ -397,6 +397,15 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
   named for assistive technology with what it shows (unread, muted, its tags).
+- **Drag handles.** Each row that moves, on the rail, in the channel list, and in community
+  settings' Layout, holds a handle named for the drag (`dragCommunity`, `folders.drag`,
+  `dragChannel`, `channelLayout.dragCategory`), as the web client's `slot="drag"` buttons are, for
+  screen readers, the keyboard having Alt with the arrows: pressing it picks the row up
+  (`home::rows::Rows::pick_up`), and the arrows alone then move it, each move said through the
+  announcer, until Enter, Space, or Escape puts it down where it is, or focus leaves it. A handle is
+  no Tab stop, the row being one; the channel list's shows while the pointer is over its row or the
+  row holds focus, Layout's always, and the rail's never, as the web client's shows only while it
+  holds the keyboard's focus.
 - **Menus.** A channel's and a category's menu open from a right click, Shift+F10, the Menu key, and
   a button on the row named for it; a community's on the rail from a right click, Shift+F10, and the
   Menu key. A community's menu (`CommunityMenu.tsx`'s items) marks it read, sets what it tells of,
