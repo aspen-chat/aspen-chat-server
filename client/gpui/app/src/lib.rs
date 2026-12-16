@@ -45,6 +45,7 @@ mod listed;
 mod manage;
 mod markdown;
 mod media;
+mod members;
 mod message_actions;
 mod message_text;
 mod named_menu;

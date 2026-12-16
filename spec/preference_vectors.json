@@ -142,6 +142,24 @@
       "coarseFallback": 352,
       "min": 200,
       "max": 440
+    },
+    {
+      "name": "MEMBER_LIST",
+      "key": "layout.memberList.width",
+      "version": 1,
+      "fallback": 224,
+      "coarseFallback": 224,
+      "min": 180,
+      "max": 400
+    },
+    {
+      "name": "THREAD_PANEL",
+      "key": "layout.threadPanel.width",
+      "version": 1,
+      "fallback": 384,
+      "coarseFallback": 384,
+      "min": 300,
+      "max": 760
     }
   ],
   "messageTextSizes": [14, 16, 18, 20, 24],

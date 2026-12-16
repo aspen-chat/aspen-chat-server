@@ -1,6 +1,6 @@
 //! A pane beside the channel as wide as the reader last made it (`ResizablePane.tsx`). Its edge
-//! toward the channel is a separator: dragged, moved with the arrow keys (Shift for bigger
-//! steps), Home and End for the narrowest and widest, and a double click or Enter for the
+//! toward the channel ([`Edge`]) is a separator: dragged, moved with the arrow keys (Shift for
+//! bigger steps), Home and End for the narrowest and widest, and a double click or Enter for the
 //! default. The width is kept on this device ([`PaneSizing`]) when a drag ends, not as it moves.
 
 use crate::theme::ActiveTokens as _;
@@ -29,9 +29,19 @@ impl Render for NoPreview {
     }
 }
 
+/// Which side of a pane its movable edge is on, toward the channel: the inline end of a pane at
+/// the start of the row (the channel list), the inline start of one at its end (the member list,
+/// a thread's panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
 /// One pane's width as the reader sets it.
 pub struct Pane {
     sizing: PaneSizing,
+    edge: Edge,
     focus: FocusHandle,
     /// Where the pointer pressed the edge, and the width then, from which a drag measures.
     grabbed: Option<(Pixels, f32)>,
@@ -40,9 +50,10 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn new(sizing: PaneSizing, cx: &mut App) -> Pane {
+    pub fn new(sizing: PaneSizing, edge: Edge, cx: &mut App) -> Pane {
         Pane {
             sizing,
+            edge,
             focus: cx.focus_handle().tab_stop(true),
             grabbed: None,
             dragging: None,
@@ -62,18 +73,22 @@ impl Pane {
         sync.set_device_preference(&self.sizing.preference, &self.sizing.keeping(width));
     }
 
+    /// Whether moving the edge rightward widens the pane: for an edge at the pane's end left to
+    /// right, and at its start right to left.
+    fn rightward_widens(&self, cx: &App) -> bool {
+        (self.edge == Edge::End) != LayoutDirection::global(cx).is_rtl()
+    }
+
     /// Follows the pointer, now at `at`, during a drag of the edge; whether the width changed.
-    /// The pane is at the start of a row, so moving the edge toward the end widens it, which is
-    /// rightward left to right.
     pub fn dragged(&mut self, at: Pixels, cx: &App) -> bool {
         let Some((from, width)) = self.grabbed else {
             return false;
         };
         let moved = f32::from(at - from);
-        let outward = if LayoutDirection::global(cx).is_rtl() {
-            -moved
-        } else {
+        let outward = if self.rightward_widens(cx) {
             moved
+        } else {
+            -moved
         };
         let width = self.sizing.clamp(width + outward);
         let changed = self.dragging != Some(width);
@@ -96,11 +111,11 @@ impl Pane {
             return false;
         }
         let step = if modifiers.shift { BIG_STEP } else { STEP };
-        let rtl = LayoutDirection::global(cx).is_rtl();
+        let rightward = self.rightward_widens(cx);
         let width = self.width(sync);
-        let next = match (keystroke.key.as_str(), rtl) {
-            ("right", false) | ("left", true) => width + step,
-            ("left", false) | ("right", true) => width - step,
+        let next = match (keystroke.key.as_str(), rightward) {
+            ("right", true) | ("left", false) => width + step,
+            ("left", true) | ("right", false) => width - step,
             ("home", _) => self.sizing.min,
             ("end", _) => self.sizing.max,
             ("enter", _) => self.sizing.fallback,
@@ -110,7 +125,7 @@ impl Pane {
         true
     }
 
-    /// The separator along the pane's end edge, for a pane drawn in a `relative` element.
+    /// The separator along the pane's edge, for a pane drawn in a `relative` element.
     /// `this` reaches the pane where it is kept; `pane` names it. The view the pane is in follows
     /// a drag of [`EdgeDrag`] with [`Pane::dragged`] and ends it with [`Pane::dropped`].
     pub fn edge<V: 'static>(
@@ -127,12 +142,16 @@ impl Pane {
         let lighter = Hsla::from(tokens.accent).opacity(0.6);
         let (on_key, on_down) = (this.clone(), this);
         let (key_sync, down_sync) = (sync.clone(), sync.clone());
+        let edge = self.edge;
         div()
             .id("pane-edge")
             .absolute()
             .top_0()
             .bottom_0()
-            .inset_e(px(-4.), cx)
+            .map(|line| match edge {
+                Edge::End => line.inset_e(px(-4.), cx),
+                Edge::Start => line.inset_s(px(-4.), cx),
+            })
             .w(px(8.))
             .flex()
             .justify_center()

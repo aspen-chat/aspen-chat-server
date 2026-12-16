@@ -20,6 +20,8 @@ aspen_locale = { path = "../../../server/locale", default-features = false }
 aspen_wire.workspace = true
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 icu_calendar = "2"
+# Orders people's names in the reader's language, as `localeCompare` does (Unicode-3.0).
+icu_collator = "2"
 icu_datetime = "2"
 icu_decimal = "2"
 # Units named in full in the reader's language (a call's length), as `Intl.NumberFormat`'s

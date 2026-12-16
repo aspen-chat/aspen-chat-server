@@ -242,11 +242,12 @@ The role editors offer `HuePicker`:
 ## Roles shown apart
 
 A community role may be shown apart (`hoist`). The member list puts online holders under their
-highest such role, highest first, above Online and Offline (`shownApartRole`).
+highest such role, highest first, above Online and Offline, each sorted by name in the reader's
+language (`memberGroups`, which `spec/member_group_vectors.json` holds to the GPUI client's).
 
 The server puts connected holders first in the member sample. So `AspenSync` reads the sample again
 (`loadMemberSample`, after a random pause of at most `MEMBER_RESAMPLE_SPREAD_MS`) when:
 
 - a role comes to be shown apart, or stops being;
 - a role shown apart moves or is deleted;
-- a role is given or taken.
+- a role shown apart is given or taken.

@@ -140,6 +140,32 @@ pub fn name_button(
     )
 }
 
+/// A button showing `user`'s card, named for them as `name`, to which the caller adds what it
+/// shows: a row of a list of people (`MemberRow` in `MemberList.tsx`).
+pub fn row_button(
+    id: impl Into<ElementId>,
+    sync: &Sync,
+    user: UserId,
+    name: &str,
+    place: Place,
+) -> PersonButton {
+    let menu = Person {
+        sync: sync.clone(),
+        user,
+        place,
+    };
+    let sync = sync.clone();
+    PersonButton(
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(tr::profile::show(name))
+            .cursor_pointer()
+            .on_click(move |_, window, cx| open(&sync, user, place, window, cx)),
+        menu,
+    )
+}
+
 /// `user`'s picture, a button showing their card, as a message's author is drawn.
 pub fn picture_button(
     id: impl Into<ElementId>,
@@ -191,6 +217,20 @@ impl Styled for PersonButton {
         self.0.style()
     }
 }
+
+impl ParentElement for PersonButton {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.0.extend(elements);
+    }
+}
+
+impl InteractiveElement for PersonButton {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for PersonButton {}
 
 impl RenderOnce for PersonButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {

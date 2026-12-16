@@ -2,9 +2,11 @@
 //! headlessly against a running deployment: messages by someone blocked collapsing into runs as
 //! the block arrives from another device, the groups they break, moving past a closed run by
 //! keyboard, reading marking a run's newest read, a link into a run opening it, Hide closing it,
-//! and a blocked thread starter collapsed at the head of its thread. Saves a screen of each
-//! state: `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The
-//! deployment must allow registration without an invite.
+//! and a blocked thread starter collapsed at the head of its thread; then the member list
+//! beside the channel, its groups, its colours and those of tags and reactors, its drawer on a
+//! smaller window, and the one-pane layout of a narrow one. Saves a screen of each state:
+//! `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The deployment
+//! must allow registration without an invite.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -19,14 +21,14 @@ use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
 use aspen_wire::{ChannelId, CommunityId, MessageId};
 use futures::executor::block_on;
-use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::admin::Person;
-use support::drive::{click, click_label, linger, press, save, sign_in, within};
+use support::drive::{click, click_label, linger, press, save, sign_in, sign_in_at, within};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -207,6 +209,8 @@ fn main() {
         channel,
     };
     blocked_runs(&mut cx, window, &cast);
+    let tagged = member_list(&mut cx, window, &cast);
+    member_list_narrower(&mut cx, &io, &cast, tagged);
     println!(
         "rows: every step passed; screens in {}",
         directory.display()
@@ -451,4 +455,180 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
             .any(|hide| within(hide, "thread-panel"))
     });
     shot(cx, window, "thread-starter-opened");
+}
+
+/// Whether the element whose path ends at `id` is drawn.
+fn drawn(window: &Window, id: &str) -> bool {
+    let id = ElementId::Name(id.to_owned().into());
+    window
+        .elements()
+        .iter()
+        .any(|element| element.path().last() == Some(&id))
+}
+
+/// The member list beside the channel on a large window: everyone online, `pal` marked blocked;
+/// then a hoisted role in a colour, given to `me` and `third`, who are shown apart under it, its
+/// colour on their names, on tags of `me` and of the role in text, and on the reactors; the
+/// members button hiding the pane and showing it again. Returns the message with the tags, the
+/// channel's newest.
+fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast) -> MessageId {
+    let Cast {
+        me,
+        pal,
+        third,
+        community,
+        channel,
+        ..
+    } = cast;
+    // The thread open since the runs are driven closes, leaving the channel room beside the
+    // list. Everyone is connected: the app's `me`, and the others away, by their sessions.
+    click_label(cx, window, &tr::threads::close());
+    let online = tr::online_group(3.);
+    settle(cx, window, "the member list", |window| {
+        shows(window, &online) && !shows(window, &tr::threads::close())
+    });
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            drawn(window, &format!("member-blocked-{}", pal.id.0)),
+            "the person blocked is marked so"
+        );
+        assert!(
+            !drawn(window, &format!("member-blocked-{}", third.id.0)),
+            "nobody else is"
+        );
+    })
+    .unwrap();
+    shot(cx, window, "members-pane");
+
+    let helpers = block_on(me.client.call(operations::create_role(
+        community,
+        &request(json!({ "name": "Helpers", "permissions": [], "hue": 120, "hoist": true })),
+    )))
+    .expect("making a role shown apart")
+    .id;
+    for person in [me, third] {
+        block_on(
+            me.client
+                .call(operations::add_member_role(community, &person.id, &helpers)),
+        )
+        .expect("giving the role");
+    }
+    let shown_apart = tr::role_group("Helpers", 2.);
+    settle(cx, window, "the role shown apart", |window| {
+        shows(window, &shown_apart) && shows(window, &tr::online_group(1.))
+    });
+    shot(cx, window, "members-shown-apart");
+
+    let tagged = post(
+        third,
+        *channel,
+        &format!("Thanks <@{}> and <@&{}>", me.id.0, helpers.0),
+    );
+    for person in [me, third] {
+        block_on(
+            person
+                .client
+                .call(operations::add_reaction(&tagged, &"👍".to_owned())),
+        )
+        .expect("reacting");
+    }
+    let chip = tr::you_reacted_with("👍");
+    // The list stays where the link into the run left it, so the newest is scrolled to, the
+    // wheel turned over the list just above the message box.
+    let composer = tr::message_placeholder("general");
+    for _ in 0..40 {
+        let shown = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                if in_row(window, tagged, &chip).is_some() {
+                    return true;
+                }
+                let above =
+                    window.find_by_label(&composer).bounds().top_center() - point(px(0.), px(80.));
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: above,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                false
+            })
+            .unwrap();
+        if shown {
+            break;
+        }
+        cx.run_until_parked();
+    }
+    settle(cx, window, "the tags and the reaction", |window| {
+        in_row(window, tagged, &chip).is_some()
+    });
+    shot(cx, window, "tags-coloured");
+    cx.update_window(window, |_, window, cx| {
+        let at = in_row(window, tagged, &chip).unwrap().bounds().center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    // `me` owns the community, so beside each other reactor is the way to remove theirs.
+    let reactor = tr::remove_reactor(&third.name);
+    settle(cx, window, "who reacted", |window| shows(window, &reactor));
+    shot(cx, window, "reactors-coloured");
+    press(cx, window, "escape");
+    settle(cx, window, "the reactions closed", |window| {
+        !shows(window, &reactor)
+    });
+
+    click_label(cx, window, &tr::hide_members());
+    settle(cx, window, "the member list hidden", |window| {
+        !shows(window, &shown_apart) && shows(window, &tr::show_members())
+    });
+    shot(cx, window, "members-hidden");
+    click_label(cx, window, &tr::show_members());
+    settle(cx, window, "the member list shown again", |window| {
+        shows(window, &shown_apart)
+    });
+    tagged
+}
+
+/// Below the large breakpoint the member list is a drawer the members button opens; below the
+/// medium one a community's index is its channel list, and a channel shows alone, with the way
+/// back to the list. `newest` is the channel's newest message.
+fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newest: MessageId) {
+    let Cast { origin, me, .. } = cast;
+    let composer = tr::message_placeholder("general");
+    let shown_apart = tr::role_group("Helpers", 2.);
+
+    let medium = sign_in_at(cx, io, origin, &me.name, size(px(900.), px(720.)));
+    settle(cx, medium, "the channel on a medium window", |window| {
+        shows(window, &composer) && !shows(window, &shown_apart)
+    });
+    click_label(cx, medium, &tr::show_members());
+    settle(cx, medium, "the member drawer", |window| {
+        shows(window, &shown_apart) && shows(window, &tr::hide_members())
+    });
+    shot(cx, medium, "members-drawer");
+    press(cx, medium, "escape");
+    settle(cx, medium, "the member drawer closed", |window| {
+        !shows(window, &shown_apart)
+    });
+
+    let narrow = sign_in_at(cx, io, origin, &me.name, size(px(600.), px(720.)));
+    settle(cx, narrow, "the community's index", |window| {
+        !shows(window, &composer) && shows(window, "general")
+    });
+    shot(cx, narrow, "one-pane-index");
+    click_label(cx, narrow, "general");
+    settle(cx, narrow, "the channel alone", |window| {
+        shows(window, &tr::back_to_channels()) && row_of(window, newest).is_some()
+    });
+    shot(cx, narrow, "one-pane-channel");
+    click_label(cx, narrow, &tr::back_to_channels());
+    settle(cx, narrow, "back at the index", |window| {
+        !shows(window, &composer) && shows(window, "general")
+    });
 }

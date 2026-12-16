@@ -28,9 +28,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// How wide the panel is drawn (`THREAD_PANEL`'s fallback).
-const PANEL_WIDTH: Pixels = px(384.);
-
 /// The summary under `thread`'s starter: how many replies it has, or View thread for none, and
 /// when the last came; pressing it opens the thread.
 pub fn summary_link(
@@ -431,13 +428,10 @@ impl Render for ThreadPanel {
                 .child(composer.clone())
                 .into_any_element(),
         };
+        // The landmark is the pane the panel is drawn in (`home`), which holds its edge too.
         v_flex()
             .id("thread-panel")
-            .role(Role::Complementary)
-            .aria_label(tr::threads::heading())
-            .w(PANEL_WIDTH)
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(tokens.surface)
             .border_s(px(1.), cx)
             .border_color(tokens.line)

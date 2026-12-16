@@ -28,6 +28,7 @@ pub mod layout;
 pub mod layout_order;
 pub mod mana;
 pub mod media;
+pub mod member_groups;
 pub mod message_actions;
 pub mod name_colors;
 pub mod net;

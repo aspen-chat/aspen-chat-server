@@ -732,6 +732,36 @@ pub const ADMIN_RAIL: PaneSizing = PaneSizing {
     max: 440.,
 };
 
+/// The member list, beside the channel on a large screen.
+pub const MEMBER_LIST: PaneSizing = PaneSizing {
+    preference: Preference {
+        key: Cow::Borrowed("layout.memberList.width"),
+        fallback: || None,
+        parse: |raw| pane_width(raw).map(Some),
+        scope: PhantomData,
+    },
+    version: 1,
+    fallback: 224.,
+    coarse_fallback: 224.,
+    min: 180.,
+    max: 400.,
+};
+
+/// A thread's panel, beside its channel.
+pub const THREAD_PANEL: PaneSizing = PaneSizing {
+    preference: Preference {
+        key: Cow::Borrowed("layout.threadPanel.width"),
+        fallback: || None,
+        parse: |raw| pane_width(raw).map(Some),
+        scope: PhantomData,
+    },
+    version: 1,
+    fallback: 384.,
+    coarse_fallback: 384.,
+    min: 300.,
+    max: 760.,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,7 +1097,12 @@ mod tests {
             }
         }
 
-        let panes = [("CHANNEL_LIST", &CHANNEL_LIST), ("ADMIN_RAIL", &ADMIN_RAIL)];
+        let panes = [
+            ("CHANNEL_LIST", &CHANNEL_LIST),
+            ("ADMIN_RAIL", &ADMIN_RAIL),
+            ("MEMBER_LIST", &MEMBER_LIST),
+            ("THREAD_PANEL", &THREAD_PANEL),
+        ];
         let listed = vectors["panes"].as_array().unwrap();
         assert_eq!(listed.len(), panes.len(), "every pane sized is listed");
         for (name, sizing) in panes {

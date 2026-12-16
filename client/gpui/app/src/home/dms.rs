@@ -169,41 +169,24 @@ impl Home {
 
     /// "Direct messages", heading the DMs, with the button that starts one.
     pub(super) fn dms_header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = cx.tokens();
         let title = self.sidebar_title();
-        div()
-            .flex_row_dir(cx)
-            .flex_none()
-            .min_h(super::header::head_height(window))
-            .items_center()
-            .gap_2()
-            .py_2()
-            .ps(px(16.), cx)
-            .pe(px(16.), cx)
-            .border_b_1()
-            .border_color(tokens.line)
-            .child(
-                div()
-                    .id("dms-heading")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(title.clone())
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(
-                Button::new("dms-new")
-                    .ghost()
-                    .small()
-                    .icon(Icon::NotePencil)
-                    .accessibility_label(tr::dms::new_message())
-                    .tooltip(tr::dms::new_message())
-                    .on_click(cx.listener(|home, _, window, cx| home.new_message(window, cx))),
-            )
-            .into_any_element()
+        let new = Button::new("dms-new")
+            .ghost()
+            .small()
+            .icon(Icon::NotePencil)
+            .accessibility_label(tr::dms::new_message())
+            .tooltip(tr::dms::new_message())
+            .on_click(cx.listener(|home, _, window, cx| home.new_message(window, cx)))
+            .into_any_element();
+        super::header::sidebar_bar(
+            "dms-heading",
+            title.clone(),
+            div().truncate().child(title),
+            [new],
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Asks whom to message, and on which deployment the account uses (the one shown unless
@@ -625,7 +608,7 @@ impl Home {
     }
 
     /// The bar over the DM open: its people's names, and a group's ways to add people and to
-    /// leave.
+    /// leave; on a window showing one pane at a time, led by the way back to the DMs.
     pub(super) fn dm_header(
         &self,
         channel: ChannelId,
@@ -695,6 +678,9 @@ impl Home {
                 .py_3()
                 .border_b_1()
                 .border_color(tokens.line)
+                .when(!crate::layout::medium_window(window), |header| {
+                    header.child(self.back_button(cx))
+                })
                 .child(
                     div()
                         .id("channel-heading")

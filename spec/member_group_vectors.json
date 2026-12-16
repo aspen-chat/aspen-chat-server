@@ -1,0 +1,63 @@
+{
+  "description": "The member list's groups, as both clients make them: the TypeScript client's memberGroups (packages/app/src/features/members/memberGroups.ts) and the GPUI client's aspen_client_core::member_groups both pass. A member is shown by `name` (their nickname in the community, else their display name), is connected unless their status is `offline` or `invisible`, and holds `roles` besides everyone's. Connected holders of a role shown apart (`hoist`) are grouped under the highest such role they hold (by `position`), highest first; then the other connected members (`online`), then every member not connected (`offline`), whatever their roles. A group with nobody in it is left out. Each group's members are in the order of their names as English sorts text (`localeCompare` and `i18n::collate`), not by code unit: case and accents count only between names whose letters are the same.",
+  "cases": [
+    {
+      "name": "nobody",
+      "roles": [],
+      "members": [],
+      "groups": []
+    },
+    {
+      "name": "online and offline, sorted by name as English sorts it",
+      "roles": [],
+      "members": [
+        { "id": "zed", "name": "Zed", "status": "online", "roles": [] },
+        { "id": "emile", "name": "Émile", "status": "online", "roles": [] },
+        { "id": "bob", "name": "Bob", "status": "online", "roles": [] },
+        { "id": "emma", "name": "Emma", "status": "away", "roles": [] },
+        { "id": "alice", "name": "alice", "status": "doNotDisturb", "roles": [] },
+        { "id": "eli", "name": "Eli", "status": "online", "roles": [] },
+        { "id": "olga", "name": "Olga", "status": "offline", "roles": [] },
+        { "id": "ivan", "name": "ivan", "status": "invisible", "roles": [] }
+      ],
+      "groups": [
+        { "heading": "online", "members": ["alice", "bob", "eli", "emile", "emma", "zed"] },
+        { "heading": "offline", "members": ["ivan", "olga"] }
+      ]
+    },
+    {
+      "name": "roles shown apart, highest first, each holder under their highest",
+      "roles": [
+        { "id": "admins", "name": "Admins", "position": 3, "hoist": true },
+        { "id": "helpers", "name": "Helpers", "position": 2, "hoist": false },
+        { "id": "mods", "name": "Mods", "position": 1, "hoist": true }
+      ],
+      "members": [
+        { "id": "mira", "name": "Mira", "status": "online", "roles": ["mods"] },
+        { "id": "ada", "name": "Ada", "status": "online", "roles": ["mods", "admins"] },
+        { "id": "hal", "name": "Hal", "status": "online", "roles": ["helpers"] },
+        { "id": "ben", "name": "Ben", "status": "away", "roles": ["mods", "helpers"] },
+        { "id": "nia", "name": "Nia", "status": "online", "roles": [] },
+        { "id": "otto", "name": "Otto", "status": "offline", "roles": ["admins"] }
+      ],
+      "groups": [
+        { "heading": "role:admins", "members": ["ada"] },
+        { "heading": "role:mods", "members": ["ben", "mira"] },
+        { "heading": "online", "members": ["hal", "nia"] },
+        { "heading": "offline", "members": ["otto"] }
+      ]
+    },
+    {
+      "name": "a role shown apart that no one connected holds has no group",
+      "roles": [{ "id": "mods", "name": "Mods", "position": 1, "hoist": true }],
+      "members": [
+        { "id": "mira", "name": "Mira", "status": "offline", "roles": ["mods"] },
+        { "id": "nia", "name": "Nia", "status": "online", "roles": [] }
+      ],
+      "groups": [
+        { "heading": "online", "members": ["nia"] },
+        { "heading": "offline", "members": ["mira"] }
+      ]
+    }
+  ]
+}

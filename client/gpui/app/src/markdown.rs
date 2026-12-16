@@ -6,6 +6,7 @@
 
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::manage::colors::{name_color, role_color};
 use crate::message_text::{self, MessageText};
 use crate::selectable::SelectableLine;
 use crate::theme::ActiveTokens as _;
@@ -646,6 +647,23 @@ impl Drawer<'_, '_> {
         named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
     }
 
+    /// The colour a tag is drawn in (`Mention`): a person's name colour where the message is,
+    /// a role's own; `None` for a tag of everyone, or of someone or a role without one.
+    fn mention_color(&self, kind: MentionKind, id: &str) -> Option<Hsla> {
+        let sync = self.drawing.sync?;
+        let id = uuid::Uuid::parse_str(id).ok()?;
+        match kind {
+            MentionKind::Everyone => None,
+            MentionKind::User => {
+                name_color(sync, UserId::from(id), self.drawing.community, self.cx)
+            }
+            MentionKind::Role => {
+                let hue = self.drawing.store.role(RoleId::from(id))?.hue;
+                role_color(sync, hue, self.cx)
+            }
+        }
+    }
+
     fn run_style(&self, run: &Run, len: usize, marks: Marks) -> TextRun {
         let Marks {
             link,
@@ -675,8 +693,8 @@ impl Drawer<'_, '_> {
         if code {
             background = Some(theme.muted);
         }
-        if mention {
-            color = theme.link;
+        if let Piece::Mention { kind, id, .. } = &run.piece {
+            color = self.mention_color(*kind, id).unwrap_or(theme.link);
             background = Some(theme.selection);
         }
         if link {

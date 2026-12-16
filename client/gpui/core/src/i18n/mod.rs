@@ -212,6 +212,8 @@ struct Shown {
     /// The locale figures are written in, and the dashboard's formatters, made when first asked.
     locale: Locale,
     figures: std::cell::OnceCell<figures::Figures>,
+    /// Orders text as the shown language sorts it, made when first asked.
+    collator: std::cell::OnceCell<icu_collator::CollatorBorrowed<'static>>,
 }
 
 thread_local! {
@@ -452,6 +454,7 @@ pub fn show(resolved: Resolved) {
         lists: list_formatter(&locale),
         durations: Durations::of(&locale),
         figures: std::cell::OnceCell::new(),
+        collator: std::cell::OnceCell::new(),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
@@ -470,6 +473,13 @@ pub fn shown() -> Resolved {
     current().resolved.clone()
 }
 
+/// How `a` sorts against `b` in the shown language, as the TypeScript client's `localeCompare`
+/// sorts them (by default, which is at its third level: case and accents count only where the
+/// letters are the same): people's names in a list.
+pub fn collate(a: &str, b: &str) -> std::cmp::Ordering {
+    current().collator().compare(a, b)
+}
+
 fn current() -> Rc<Shown> {
     if let Some(shown) = SHOWN.with(|cell| cell.borrow().clone()) {
         return shown;
@@ -484,6 +494,15 @@ impl Shown {
     fn figures(&self) -> &figures::Figures {
         self.figures
             .get_or_init(|| figures::Figures::of(&self.locale))
+    }
+
+    fn collator(&self) -> &icu_collator::CollatorBorrowed<'static> {
+        self.collator.get_or_init(|| {
+            let options = icu_collator::options::CollatorOptions::default();
+            icu_collator::Collator::try_new((&self.locale).into(), options)
+                .or_else(|_| icu_collator::Collator::try_new((&locale_of(ENGLISH)).into(), options))
+                .expect("compiled data has English's collation")
+        })
     }
 
     /// The template of `key` and whether it is in the shown language (else English's).

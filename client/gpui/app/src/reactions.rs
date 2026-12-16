@@ -11,11 +11,13 @@
 //! [`pick_reaction`] opens the emoji picker (`emoji_picker`) for a message, from every control
 //! that adds a reaction, and reacts with what is picked.
 
+use crate::avatar::{AvatarSize, avatar};
 use crate::custom_emoji::{Glyph, TEXT_BOX};
 use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
+use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::emoji::custom_id_of;
@@ -600,11 +602,15 @@ impl Render for ReactionsDialog {
                     .unwrap_or_else(tr::unknown_user);
                 let removable = moderate && Some(*user) != me;
                 let (emoji, user) = (shown.clone(), *user);
+                let icon = store.user(user).and_then(|held| held.icon);
+                let color = name_color(&self.sync, user, self.community, cx);
                 h_flex()
+                    .items_center()
                     .gap_2()
                     .px_1()
                     .py_1()
                     .text_sm()
+                    .child(avatar(&name, icon, AvatarSize::Sm, &self.sync, cx))
                     .child(
                         crate::profile_card::name_button(
                             ("reactor", at),
@@ -618,7 +624,8 @@ impl Render for ReactionsDialog {
                         )
                         .flex_1()
                         .min_w_0()
-                        .truncate(),
+                        .truncate()
+                        .when_some(color, |name, color| name.text_color(color)),
                     )
                     .when(removable, |row| {
                         let label = tr::remove_reactor(&name);

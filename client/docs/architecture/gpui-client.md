@@ -176,6 +176,7 @@ the other's files or both run the same vectors.
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                      | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                            |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`   | `packages/app/src/features/notifications/notificationVectors.test.ts`                                 |
   | `spec/blocked_run_vectors.json`                 | `core/src/blocked_runs.rs`                          | `packages/app/src/features/messages/blocked.test.ts`                                                  |
+  | `spec/member_group_vectors.json`                | `core/src/member_groups.rs`                         | `packages/app/src/features/members/memberGroups.test.ts`                                              |
 
 ## Text
 
@@ -421,8 +422,27 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 - **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
   channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
   across the end of its category into the next.
-- **The channel list's width** is a device preference (`CHANNEL_LIST`), set by dragging its edge or
-  from the keyboard on the edge, whose arrows follow the reading direction.
+- **The panes' widths**, the channel list's (`CHANNEL_LIST`), the member list's (`MEMBER_LIST`), and
+  the thread panel's (`THREAD_PANEL`), are device preferences (`spec/preference_vectors.json`), each
+  set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
+  it, whose arrows follow the reading direction.
+- **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
+  is its channel list and the DMs' their list, a channel or a DM shows alone, and its header leads
+  with the way back. At medium and wider, opening a community opens a channel (`home::landing_in`).
+- **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
+  `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
+  channel's head ends with the members button.
+- **The member list** (`app::members`, `MemberList.tsx`) groups the community's member sample by
+  `core::member_groups`, which `spec/member_group_vectors.json` holds to the TypeScript client's
+  `memberGroups`: online holders of roles shown apart (`hoist`) under the highest such role, highest
+  first, then Online and Offline, each sorted by name in the reader's language (`i18n::collate`,
+  over ICU4X's collator, as `localeCompare` sorts). A row shows the person's picture and status,
+  their name in their colour (plain while offline, the row dimmed), Bot for a bot, what they are up
+  to, and a mark when the reader blocked them; it opens their card and their menu. On a large window
+  (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
+  below that, the button opens it as a drawer at the inline end. A change to a role shown apart, or
+  a role shown apart given or taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the
+  TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`).
 - **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
@@ -430,7 +450,10 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
-same for a community's menu, as a member and as its owner.
+same for a community's menu, as a member and as its owner. `app/examples/rows.rs` drives the member
+list: its groups, the blocked mark, a role shown apart given from another device, its colour on
+names, on tags in text, and on reactors, the members button, the drawer on a medium window, and one
+pane at a time on a narrow one.
 
 ## Managing and moderating a community
 

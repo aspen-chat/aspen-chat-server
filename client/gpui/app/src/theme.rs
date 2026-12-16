@@ -200,7 +200,12 @@ pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
     };
     let config = Rc::new(kit_theme(look.tokens(), look.scheme, choices.palette));
     cx.set_global(look);
-    Theme::update(cx, |theme| theme.apply_config(&config));
+    Theme::update(cx, |theme| {
+        theme.apply_config(&config);
+        // A sheet already stands below the title bar the app draws; the kit's own margin for
+        // one would leave a strip above the sheet.
+        theme.sheet.margin_top = gpui_kit::px(0.);
+    });
 }
 
 fn hex(color: Rgba) -> Option<SharedString> {
