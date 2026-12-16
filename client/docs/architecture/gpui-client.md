@@ -267,13 +267,16 @@ and holds the view by the row at its top and an offset into it. It does what the
   itself Up and Down move to the row before and after, and Home and End to the first and last the
   window holds; the last brought into view leaves the list at its end, following what arrives, as
   scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
-  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu; a message
-  being edited offers none, and a system notice, a row like the rest, has neither actions nor menu.
-  Each row is an article, and a row continuing its author's group is labelled with the author and
-  time it does not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s
-  keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
-  is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
-  move it a screen at a time.
+  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row whose
+  actions are not drawn holds an unseen button, "Show message actions", that focuses the row and so
+  draws them, as `ActionsStandIn` does, so a screen reader moving through the messages without
+  moving focus finds them in every row; it is no Tab stop, the row being one. A message being edited
+  offers none, and a system notice, a row like the rest, has neither actions nor menu. Each row is
+  an article, and a row continuing its author's group is labelled with the author and time it does
+  not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
+  Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
+  view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
+  screen at a time.
 - **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
   [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
   messages waiting to send under them, and the message box are drawn at. At the normal size a body
@@ -410,6 +413,15 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
   named for assistive technology with what it shows (unread, muted, its tags).
+- **Drag handles.** Each row that moves, on the rail, in the channel list, and in community
+  settings' Layout, holds a handle named for the drag (`dragCommunity`, `folders.drag`,
+  `dragChannel`, `channelLayout.dragCategory`), as the web client's `slot="drag"` buttons are, for
+  screen readers, the keyboard having Alt with the arrows: pressing it picks the row up
+  (`home::rows::Rows::pick_up`), and the arrows alone then move it, each move said through the
+  announcer, until Enter, Space, or Escape puts it down where it is, or focus leaves it. A handle is
+  no Tab stop, the row being one; the channel list's shows while the pointer is over its row or the
+  row holds focus, Layout's always, and the rail's never, as the web client's shows only while it
+  holds the keyboard's focus.
 - **Menus.** A channel's and a category's menu open from a right click, Shift+F10, the Menu key, and
   a button on the row named for it; a community's on the rail from a right click, Shift+F10, and the
   Menu key. A community's menu (`CommunityMenu.tsx`'s items) marks it read, sets what it tells of,
@@ -442,7 +454,13 @@ checks every request itself.
 - **Channels and categories.** The channel list's Add new menu, and each channel's and category's
   menu, make, rename, move, and delete them, and open the access dialog, which sets a channel's or
   category's overrides from presets or permission by permission, for a role or a member chosen
-  through the member picker (`manage::picker`, over `manage::search`).
+  through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
+  `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
+  beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
+  allowed. Channel mana, on a text channel for a holder of Manage channels, sets how much mana the
+  channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty to
+  follow the deployment's, which each field's placeholder names and is also the most it may be
+  (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name,
   leaving, deleting), Roles (each role's name, colour, and permissions), Layout (the order of
@@ -755,11 +773,14 @@ state.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
-  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults).
-  Picking any other emoji goes through `reactions::pick_reaction`, the one place the emoji picker
-  opens from for a reaction: in a dialog titled Add a reaction, its search taking the keyboard,
-  closing on a pick, where the TypeScript client opens it in a popover by the control. A refusal is
-  said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
+  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults), then,
+  right-clicked on a link that opens elsewhere, Open link and Copy link address
+  (`markdown::Pointed`, set by the press on the line), as `MessageContextMenu`'s under-pointer
+  section offers. Picking any other emoji goes through `reactions::pick_reaction`, the one place the
+  emoji picker opens from for a reaction: in a dialog titled Add a reaction, its search taking the
+  keyboard, closing on a pick, where the TypeScript client opens it in a popover by the control. A
+  refusal is said in a toast once the dialog has gone, where the TypeScript client says it in the
+  picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
@@ -1038,8 +1059,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   Unblock; Report profile, and Report nickname where they have one; and, by
   `community_settings::member_moderation`, the roles given and taken, Clear nickname, and Ban. The
   caller's own card sets their nickname where Change nickname allows. Nothing of the system
-  account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
-  client anchors a popover by the name.
+  account's is offered. The card opens below what was pressed, at its start, or above it where there
+  is no room below, as the TypeScript client's `ProfilePopover` does ("bottom start"): beside the
+  control pressed from the keyboard, at the pointer otherwise (a tag, and the person menu's Profile,
+  open it at the point). It is a dialog shown beside its opener (the `gpui-component` fork's
+  `Dialog::beside`), which dims nothing, closes on a press outside, and keeps the focus, so it opens
+  alike from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
@@ -1055,10 +1080,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`Composer::insert_tag`), where that box is shown (`Home::composer_in`: the conversation's or the
   open thread's) and the reader may post and tag members there. A member whose membership the reader
   does not hold is read as the menu opens, where the reader could act on members, and the menu is
-  built again (`PopupMenu::rebuild`) when it arrives. Choosing a role closes the menu, where the
-  TypeScript client's submenu stays open for another. `--example personal` opens a member's menu on
-  their name, copies their username, and mentions them; `--example integration` copies their id and
-  bans them from the deployment; `--example a11y` audits it.
+  built again (`PopupMenu::rebuild`) when it arrives. The Roles submenu stays open while roles are
+  given and taken (`PopupMenuItem::keeps_menu_open`), each tick following the store's `Topic::Roles`
+  (`PopupMenu::refresh`, which keeps the highlighted item). A tag in a message's text opens the
+  tagged person's menu on a right click and their card on a click (`Clicked::Person`), as the
+  TypeScript client's `ProfilePopover` does. A one-to-one DM's menu is the DM's own items, its Copy
+  ID among them, then this menu after a rule (`home::dms::dm_menu`). `--example personal` opens a
+  member's menu on their name, copies their username, and mentions them; `--example integration`
+  copies their id and bans them from the deployment; `--example menus` gives and takes a role
+  through the submenu, opens a tag's menu and card, and a DM's menu; `--example a11y` audits it.
 - **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
   saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
   close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
@@ -1657,11 +1687,22 @@ client's axe audit holds by construction where it can:
   `NamedContextMenu::named_context_menu` take the name, and `app/clippy.toml` refuses gpui-kit's
   unnamed `dropdown_menu` and `context_menu` everywhere else. `named_menu::bind_menu_key` binds the
   Menu key to what Shift+F10 does, so it opens the menu of whatever holds focus.
+- **Where a menu opens, and which** (the `gpui-component` fork's `ContextMenu`, as `wantsNativeMenu`
+  decides for the web client): at the point, by its top start corner, turned to whichever side of
+  the point has room on each axis, and snapped inside the window only when neither has. A right
+  click with Shift held opens none of the app's; one in a text field opens the field's own (cut,
+  copy, paste, spelling), which claims the press (`GlobalState::claim_context_menu` in the
+  `gpui-base` fork); one over text selected within what was clicked opens a menu that copies it
+  (`TextSelection::selected_within`), and a press in any menu keeps the selection. A right click on
+  an open menu does nothing, and one behind it closes it and opens the next at once. A player has no
+  menu of the platform's to keep, as a browser's playing video does: GPUI draws the player.
+  `--example menus` drives each against a deployment.
 - **The kit's Close buttons** are named in the app's language (`language.rs`, through the
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
   as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
-  differ; a hint is its `accessibility_description`, as the thread's follow button's is.
+  differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
+  button's is.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are; `app/clippy.toml` refuses `overflow_x_scroll` and
   `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches itself, marked `#[expect]`.
@@ -1675,6 +1716,18 @@ client's axe audit holds by construction where it can:
   whose arrival the store stamped within the last ten seconds (`RecordStore::arrived_within`), as
   its author's name and its text as a notification words it, leaving out the reader's own and
   blocked people's.
+- **What is on its way** stands in skeletons inside a region that says it is busy and names what it
+  waits for (`waiting::waiting`, "Loading…" where nothing is more particular), as `Skeleton` and
+  `LoadingLabel` do for the web client: the region is a status, marked busy through the `gpui`
+  fork's `aria_busy`, which the `accesskit_atspi_common` fork says to AT-SPI. Skeletons make no node
+  of their own, and are made only through `waiting::skeleton` (`app/clippy.toml` refuses gpui-kit's
+  `Skeleton::new`), within such a region or as part of something whose own name says what it waits
+  for: a person's picture, a card, a table marked busy.
+- **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
+  `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
+  fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at
+  the top of the window. A thread beside the channel leaves them to the channel. Each is an alert,
+  so a screen reader says it.
 
 `app/examples/a11y.rs` reads the tree as a screen reader on Linux does: it hands its headless
 window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of
@@ -1695,26 +1748,28 @@ Eleven crates are built from copies under `client/gpui/forks/`. Ten are put in p
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
-order (see Text), what its accessibility tree says of pressed controls and labels, Click pressing an
-element wherever it is, a test window that says its title, which way a sorted column heading sorts
-(`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`), and a window hidden
-and shown again in place (`Window::set_shown`); `gpui_platform_linux`, whose Wayland and X11 windows
-can be hidden and shown again, keeping their title, size, and state; `gpui_renderer_wgpu`, whose
-text system draws a variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a
-face by the whole grapheme and its presentation, and places a line's baseline by the font asked for;
-`cosmic-text`, which shapes a line whole and each grapheme in the face that draws it; `harfrust`,
-which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its
-selection by cluster, and whose popovers can be named and leave a menu to be the menu; `markdown`
-(markdown-rs), which reads `*` and `_` written against each other as micromark does;
+order (see Text), what its accessibility tree says of pressed controls, labels, and busy regions,
+Click pressing an element wherever it is, a test window that says its title, which way a sorted
+column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
+and a window hidden and shown again in place (`Window::set_shown`); `gpui_platform_linux`, whose
+Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
+`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
+colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
+baseline by the font asked for; `cosmic-text`, which shapes a line whole and each grapheme in the
+face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
+input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
+the menu, and which tells a context menu a control's own right click and a selection beneath it;
+`markdown` (markdown-rs), which reads `*` and `_` written against each other as micromark does;
 `accesskit_android`, which sends Android no accessibility event while accessibility is off;
 `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
-disabled, which way a sorted heading sorts, and which nodes are in a live region; and
-`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, and whose overlays start below the title bar the app draws. The eleventh,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+disabled, which way a sorted heading sorts, which nodes are in a live region, and which are busy;
+and `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, whose overlays start below the title bar the app draws, whose context
+menus open where and as a browser's do, whose dialogs can show beside what opened them, and whose
+toasts show in a region the app draws. The eleventh, `gpui_platform_android`, is GPUI's Android
+platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
+each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Android
 

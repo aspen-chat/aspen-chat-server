@@ -23,6 +23,9 @@ pub struct GlobalState {
     app_menus: Vec<OwnedMenu>,
     deferred_popovers: Vec<Weak<()>>,
     suppress_text_selection: bool,
+    /// Aspen fork: where the right press being handled was claimed by a
+    /// control for a menu of its own; see [`Self::claim_context_menu`].
+    context_menu_claim: Option<Point<Pixels>>,
     /// The text views being prepainted or painted, innermost last. Kept
     /// apart from what views read of this global: pushing and popping as
     /// they draw is not a change of it.
@@ -42,6 +45,7 @@ impl GlobalState {
             app_menus: Vec::new(),
             deferred_popovers: Vec::new(),
             suppress_text_selection: false,
+            context_menu_claim: None,
             text_view_state_stack: RefCell::new(Vec::new()),
             table_cell_stack: RefCell::new(Vec::new()),
             last_touch: None,
@@ -78,6 +82,26 @@ impl GlobalState {
     /// pointer event does not also start application text selection.
     pub fn suppress_text_selection(cx: &mut App) {
         Self::global_mut(cx).suppress_text_selection = true;
+    }
+
+    /// Aspen fork: claims the right press at `position` for a menu of the
+    /// caller's own (a text field's cut, copy, and paste), so a context menu
+    /// around it leaves the press alone, as a browser keeps its own menu for
+    /// a text field. A control that only takes focus on the press, as every
+    /// focusable element does by preventing default, does not claim it.
+    pub fn claim_context_menu(position: Point<Pixels>, cx: &mut App) {
+        Self::init(cx);
+        Self::global_mut(cx).context_menu_claim = Some(position);
+    }
+
+    /// Aspen fork: whether the right press at `position` was claimed (see
+    /// [`Self::claim_context_menu`]), forgetting the claim.
+    pub fn take_context_menu_claim(position: Point<Pixels>, cx: &mut App) -> bool {
+        Self::init(cx);
+        let state = Self::global_mut(cx);
+        let claimed = state.context_menu_claim == Some(position);
+        state.context_menu_claim = None;
+        claimed
     }
 
     /// Clears the current mouse-down text-selection suppression.

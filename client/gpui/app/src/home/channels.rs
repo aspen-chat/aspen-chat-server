@@ -12,7 +12,7 @@
 //! from a right click or their options buttons.
 
 use super::marks::{mention_badge, mute_bell};
-use super::rows::{RowKey, Rows, row_key};
+use super::rows::{RowKey, Rows, drag_handle, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
@@ -234,8 +234,10 @@ impl Home {
         let Some(at) = keys.iter().position(|key| *key == focused) else {
             return;
         };
-        match row_key(&event.keystroke, at, keys.len()) {
+        let carrying = self.list.rows.carrying(window);
+        match row_key(&event.keystroke, at, keys.len(), carrying) {
             Some(RowKey::Focus(to)) => self.list.rows.focus(&keys[to], window, cx),
+            Some(RowKey::PutDown) => self.list.rows.put_down(cx),
             Some(RowKey::Move(step)) => {
                 let Some(community) = self.community else {
                     return;
@@ -257,6 +259,7 @@ impl Home {
                     channel.and_then(|channel| step_channel(&all, channel, step))
                 {
                     self.arrange(arranged, window, cx);
+                    self.list.rows.moved(step, cx);
                 }
             }
             None => return,
@@ -581,6 +584,16 @@ impl Home {
             .role(Role::ListBox)
             .aria_label(label)
             .gap_0p5()
+            // A row picked up takes its keys before the row does, so Enter and Space put it down
+            // without also pressing it.
+            .capture_key_down(cx.listener({
+                let list_keys = list_keys.clone();
+                move |home, event: &KeyDownEvent, window, cx| {
+                    if home.list.rows.carrying(window) {
+                        home.channels_key_down(&list_keys, event, window, cx)
+                    }
+                }
+            }))
             .on_key_down(cx.listener(move |home, event: &KeyDownEvent, window, cx| {
                 home.channels_key_down(&list_keys, event, window, cx)
             }))
@@ -770,6 +783,21 @@ impl Home {
             self.channel_menu(id, &listed.name, listed.ty, cx),
             cx,
         );
+        let handle = arrange.then(|| {
+            let home = cx.entity().downgrade();
+            let (name, carried) = (SharedString::from(listed.name.clone()), key.clone());
+            drag_handle(
+                ElementId::Name(format!("drag-{key}").into()),
+                tr::drag_channel(&listed.name).into(),
+                Some(row_group.clone()),
+                focused,
+                move |window, cx| {
+                    let _ = home.update(cx, |home, cx| {
+                        home.list.rows.pick_up(&carried, name.clone(), window, cx);
+                    });
+                },
+            )
+        });
         let label = h_flex_dir(cx)
             .flex_1()
             .min_w_0()
@@ -793,6 +821,7 @@ impl Home {
             .child(div().flex_1())
             .children(mention_badge(i64::from(*tags), cx))
             .children(bell)
+            .children(handle)
             .child(menu_button);
         let line = drop_by.map(|side| {
             div()
@@ -930,11 +959,28 @@ fn id_thing(ty: ChannelType) -> IdThing {
 }
 
 /// The items of channel `channel`'s menu that act on the deployment `sync` is of alone, so a
-/// list mixing deployments gives each row its own: Mark unread, from its newest message by
+/// list mixing deployments gives each row its own: [`channel_actions`], then its id while the
+/// ID wizard is on.
+pub(super) fn channel_items(
+    sync: &Sync,
+    io: &Io,
+    channel: ChannelId,
+    name: &str,
+    ty: ChannelType,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let actions = channel_actions(sync, io, channel, name, ty);
+    let sync = sync.clone();
+    move |popup, window, cx| {
+        let popup = actions(popup, window, cx);
+        copy_id::menu_item(popup, &sync, channel.0, id_thing(ty))
+    }
+}
+
+/// What channel `channel`'s menu offers to do with it: Mark unread, from its newest message by
 /// someone else, on a text channel, a DM, or one a plugin shows that is read to its end, since
 /// marking one already unread would read the rest; its mute and notification settings; Copy
 /// link, the link to share for it on its deployment; and its management.
-pub(super) fn channel_items(
+pub(super) fn channel_actions(
     sync: &Sync,
     io: &Io,
     channel: ChannelId,
@@ -989,6 +1035,5 @@ pub(super) fn channel_items(
                 )
             })
             .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
-            .map(|popup| copy_id::menu_item(popup, &sync, channel.0, id_thing(ty)))
     }
 }

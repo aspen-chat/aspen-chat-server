@@ -6,12 +6,12 @@ use crate::failure::failure_text;
 use crate::sideways::Sideways;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Error;
 use aspen_client_core::sync::{CursorPage, Sync};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -442,7 +442,7 @@ pub fn table(shape: TableShape, rows: Vec<(ElementId, Vec<Cell>)>, cx: &App) -> 
             .children((0..columns).map(move |column| {
                 let (width, numeric, _) = shapes[column].clone();
                 styled_cell(div(), width, numeric, cx).py(px(10.)).child(
-                    Skeleton::new().h(px(14.)).w(relative(if numeric {
+                    waiting::skeleton().h(px(14.)).w(relative(if numeric {
                         0.5
                     } else if (row + column) % 2 == 0 {
                         0.75
@@ -466,6 +466,8 @@ pub fn table(shape: TableShape, rows: Vec<(ElementId, Vec<Cell>)>, cx: &App) -> 
                 .test_support()
                 .role(Role::Table)
                 .aria_label(label)
+                // Rows on their way stand in skeletons; the table says it waits for them.
+                .when(skeleton_rows > 0, |table| table.aria_busy(true))
                 .aria_row_count(total)
                 .aria_column_count(columns)
                 .min_w(px(least))

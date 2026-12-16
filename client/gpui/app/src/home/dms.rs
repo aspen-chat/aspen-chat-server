@@ -16,12 +16,14 @@ use super::rail::{corner_badge, ring};
 use super::rows::{RowKey, row_key};
 use super::{Home, Source};
 use crate::avatar::{AvatarSize, avatar};
-use crate::blocking::{confirm_block, set_blocked};
+use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::people_picker::{self, Choosing, Host};
+use crate::person_menu;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::channel_list::{ChannelRow, PlaceMarks, RailMarks, dm_row, place_label};
 use aspen_client_core::dms::{dm_title_of, merge_dms, other_recipients};
 use aspen_client_core::i18n::tr;
@@ -35,7 +37,6 @@ use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
@@ -357,7 +358,11 @@ impl Home {
             .gap(px(2.))
             .overflow_y_scroll()
             .when(loading, |list| {
-                list.children((0..6).map(|_| Skeleton::new().h(px(40.)).w_full().rounded_md()))
+                list.child(
+                    waiting::loading("dms-loading").gap(px(2.)).children(
+                        (0..6).map(|_| waiting::skeleton().h(px(40.)).w_full().rounded_md()),
+                    ),
+                )
             })
             .child(
                 v_flex()
@@ -372,10 +377,10 @@ impl Home {
                         let Some(at) = keys.iter().position(|key| *key == focused) else {
                             return;
                         };
-                        match row_key(&event.keystroke, at, keys.len()) {
+                        match row_key(&event.keystroke, at, keys.len(), false) {
                             Some(RowKey::Focus(to)) => home.list.rows.focus(&keys[to], window, cx),
-                            // DMs keep the order of their latest messages.
-                            Some(RowKey::Move(_)) | None => return,
+                            // DMs keep the order of their latest messages, and none is picked up.
+                            Some(RowKey::Move(_) | RowKey::PutDown) | None => return,
                         }
                         cx.stop_propagation();
                     }))
@@ -547,49 +552,39 @@ impl Home {
         )
     }
 
-    /// A DM's menu: the channel's items, then blocking or unblocking the other person of a
-    /// one-to-one DM, or leaving a group.
+    /// A DM's menu. A group's is the channel's items, with leaving it among them; a one-to-one
+    /// DM's is the other person's menu with the channel's items first, parted by a rule, as the
+    /// web client's `ChannelMenu` holds them inside their `UserMenu`.
     fn dm_menu(
         &self,
         dm: &ListedDm,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let channel_items =
-            super::channels::channel_items(&dm.sync, &self.io, dm.id, &dm.title, ChannelType::Dm);
+        let actions =
+            super::channels::channel_actions(&dm.sync, &self.io, dm.id, &dm.title, ChannelType::Dm);
         let sync = dm.sync.clone();
-        let (id, other, group, title) = (dm.id, dm.other, dm.group, dm.title.clone());
+        let (id, other, group) = (dm.id, dm.other, dm.group);
         move |popup, window, cx| {
-            let popup = channel_items(popup, window, cx);
+            let popup = actions(popup, window, cx);
             if group {
-                let sync = sync.clone();
-                return popup.separator().item(
+                let leaving = sync.clone();
+                let popup = popup.separator().item(
                     PopupMenuItem::new(tr::dms::leave())
                         .icon(Icon::SignOut)
                         .on_click(move |_, window, cx| {
-                            confirm_leave(sync.clone(), id, window, cx);
+                            confirm_leave(leaving.clone(), id, window, cx);
                         }),
                 );
+                return copy_id::menu_item(popup, &sync, id.0, IdThing::Dm);
             }
+            let popup = copy_id::menu_item(popup, &sync, id.0, IdThing::Dm);
             let Some(other) = other else {
                 return popup;
             };
-            let blocked = sync.store().blocked(other);
-            let sync = sync.clone();
-            let title = title.clone();
-            popup.separator().item(
-                PopupMenuItem::new(if blocked {
-                    tr::blocking::unblock()
-                } else {
-                    tr::blocking::block()
-                })
-                .icon(Icon::Prohibit)
-                .on_click(move |_, window, cx| {
-                    if blocked {
-                        set_blocked(&sync, other, false, window, cx);
-                    } else {
-                        confirm_block(&sync, other, &title, window, cx);
-                    }
-                }),
-            )
+            let place = Place {
+                community: None,
+                channel: Some(id),
+            };
+            person_menu::items(popup.separator(), &sync, other, place, true, window, cx)
         }
     }
 

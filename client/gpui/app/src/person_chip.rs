@@ -62,7 +62,16 @@ pub fn person_chip(
         .role(Role::Button)
         .aria_label(tr::profile::show(&name))
         .tab_index(0)
-        .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx))
+        .on_click(move |event, window, cx| {
+            profile_card::open(
+                &sync,
+                user,
+                place,
+                profile_card::at_click(event),
+                window,
+                cx,
+            )
+        })
         .child(format!("@{name}"))
         .named_context_menu(menu, move |popup, window, cx| {
             crate::person_menu::menu(popup, &menu_sync, user, place, window, cx)

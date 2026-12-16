@@ -397,6 +397,9 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                                                     .compact()
                                                     .text()
                                                     .icon(IconName::CaseSensitive)
+                                                    // Aspen fork: an icon-only button is
+                                                    // named by its tooltip.
+                                                    .tooltip(t!("Input.Match Case"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.session.case_insensitive =
                                                             !this.session.case_insensitive;
@@ -435,6 +438,8 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                                 .xsmall()
                                 .ghost()
                                 .icon(IconName::Replace)
+                                // Aspen fork: an icon-only button is named by its tooltip.
+                                .tooltip(t!("Input.Replace"))
                                 .selected(self.session.replace_mode)
                                 .toggled(self.session.replace_mode)
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -447,6 +452,8 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                             .xsmall()
                             .ghost()
                             .icon(IconName::ChevronLeft)
+                            // Aspen fork: an icon-only button is named by its tooltip.
+                            .tooltip(t!("Input.Previous Match"))
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.prev(window, cx);
@@ -457,6 +464,8 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                             .xsmall()
                             .ghost()
                             .icon(IconName::ChevronRight)
+                            // Aspen fork: an icon-only button is named by its tooltip.
+                            .tooltip(t!("Input.Next Match"))
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.next(window, cx);
@@ -476,6 +485,8 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                             .xsmall()
                             .ghost()
                             .icon(IconName::Close)
+                            // Aspen fork: an icon-only button is named by its tooltip.
+                            .tooltip(t!("Dock.Close"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.on_action_escape(&Escape, window, cx);
                             })),

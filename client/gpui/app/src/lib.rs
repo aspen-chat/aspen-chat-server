@@ -89,6 +89,7 @@ mod threads;
 pub mod title_bar;
 mod unread;
 mod unsaved;
+mod waiting;
 mod welcome;
 pub mod zoom;
 

@@ -12,6 +12,7 @@ use crate::icons::Icon;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::AdminAccess;
 use aspen_client_core::admin::{deployment_permission_text, included_by, moved, rank_of};
 use aspen_client_core::i18n::tr;
@@ -23,7 +24,6 @@ use aspen_wire::message_enum::request::{DeploymentRoleCreateRequest, DeploymentR
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -391,9 +391,12 @@ impl DeploymentRoles {
             })
             .collect();
         let loading = (self.read.data.is_none() && self.read.error.is_none()).then(|| {
-            v_flex().gap_2().children(
-                [112., 80., 96.].map(|width| Skeleton::new().h(px(16.)).w(px(width)).my_1()),
-            )
+            waiting::loading("deployment-roles-loading")
+                .gap_2()
+                .children(
+                    [112., 80., 96.]
+                        .map(|width| waiting::skeleton().h(px(16.)).w(px(width)).my_1()),
+                )
         });
         v_flex()
             .w(rems(14.))

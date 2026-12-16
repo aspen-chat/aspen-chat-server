@@ -4,7 +4,7 @@ use gpui_base::TestSupportExt as _;
 use std::{rc::Rc, sync::LazyLock, time::Duration};
 
 use gpui::{
-    Action, Anchor, AnyElement, App, BoxShadow, ClickEvent, Edges, FocusHandle, Hsla,
+    Action, Anchor, AnyElement, App, BoxShadow, Bounds, ClickEvent, Edges, FocusHandle, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, WindowControlArea, anchored, div, hsla, point,
     prelude::FluentBuilder, px,
@@ -207,6 +207,8 @@ pub(crate) struct DialogProps {
     max_width: Option<Pixels>,
     margin_top: Option<Pixels>,
     centered: bool,
+    /// Aspen fork: see [`Dialog::beside`].
+    beside: Option<Bounds<Pixels>>,
     close_button: bool,
 
     overlay: bool,
@@ -221,6 +223,7 @@ impl Default for DialogProps {
         Self {
             margin_top: None,
             centered: false,
+            beside: None,
             width: px(448.),
             max_width: None,
             overlay: true,
@@ -544,6 +547,16 @@ impl Dialog {
         self
     }
 
+    /// Aspen fork: shows the dialog as a popover over what opened it: its
+    /// surface below `bounds` at their start, or above them where there is no
+    /// room below, and the window behind it left undimmed. A press outside it
+    /// still closes it, and it keeps the focus as any dialog does. `bounds`
+    /// may be a point (a size of zero), as where a context menu was opened.
+    pub fn beside(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.props.beside = Some(bounds);
+        self
+    }
+
     /// Sets the width of the dialog, defaults to 448px.
     ///
     /// The dialog is never wider than the viewport minus a margin on each side.
@@ -626,8 +639,10 @@ impl Dialog {
         }
     }
 
-    pub(crate) fn has_overlay(&self) -> bool {
-        self.props.overlay
+    /// Aspen fork: whether the window behind the dialog is dimmed, which a
+    /// popover ([`Self::beside`]) leaves undimmed.
+    pub(crate) fn dims(&self) -> bool {
+        self.props.overlay && self.props.beside.is_none()
     }
 
     pub(crate) fn with_props(mut self, props: DialogProps) -> Self {
@@ -827,10 +842,16 @@ impl RenderOnce for Dialog {
                                 }
                             })
                             .popup(
-                                gpui_base::Positioner::corner(
-                                    anchor,
-                                    point(window_paddings.left + x, window_paddings.top + y),
-                                )
+                                match self.props.beside {
+                                    Some(bounds) => gpui_base::Positioner::side(bounds)
+                                        .placement(gpui_base::Placement::Bottom)
+                                        .align(gpui_base::Align::Start)
+                                        .offset(px(4.)),
+                                    None => gpui_base::Positioner::corner(
+                                        anchor,
+                                        point(window_paddings.left + x, window_paddings.top + y),
+                                    ),
+                                }
                                 .margin(margin)
                                 .child(
                                     v_flex()
@@ -2289,6 +2310,36 @@ pub(crate) mod tests {
                  backdrop {backdrop}, overlay {overlay}, surface {surface}"
             );
         }
+    }
+
+    /// Aspen fork: a popover's dialog sits below what opened it at its start,
+    /// turns above it where there is no room below, dims nothing, and closes on
+    /// a press outside it.
+    #[gpui::test]
+    fn a_dialog_beside_its_opener_sits_below_it_or_above_without_room(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let opener = Bounds::new(point(px(200.), px(100.)), size(px(80.), px(20.)));
+        open(cx, move |dialog, _, _| {
+            dialog
+                .title("Card")
+                .child(div().h(px(200.)))
+                .beside(opener)
+        });
+        let card = surface(cx, 0);
+        assert_eq!(card.origin, point(px(200.), px(124.)), "{card:?}");
+        assert_eq!(backdrop_alpha(cx), 0., "a popover dimmed the window");
+
+        cx.simulate_click(point(px(900.), px(700.)), gpui::Modifiers::default());
+        frame(cx);
+        cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+
+        let at = Bounds::new(point(px(500.), px(700.)), size(px(0.), px(0.)));
+        open(cx, move |dialog, _, _| {
+            dialog.title("Card").child(div().h(px(200.))).beside(at)
+        });
+        let card = surface(cx, 0);
+        assert_eq!(card.bottom(), px(696.), "{card:?}");
+        assert_eq!(card.origin.x, px(500.), "{card:?}");
     }
 
     /// The alpha of the dim painted behind the dialog, sampled in a corner the

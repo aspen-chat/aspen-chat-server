@@ -277,6 +277,10 @@ fn node_to_json(
     if let Some(v) = node.sort_direction() {
         aria.insert("sort".into(), json!(format!("{v:?}")));
     }
+    // Aspen fork: what `aria_busy` sets.
+    if node.is_busy() {
+        aria.insert("busy".into(), json!(true));
+    }
 
     // Numeric properties.
     if let Some(v) = node.numeric_value() {

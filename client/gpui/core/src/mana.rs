@@ -78,9 +78,51 @@ impl ChannelMana {
     }
 }
 
+/// A channel's mana setting typed as something other than digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotAWholeNumber;
+
+/// What a field of a channel's mana settings (`ChannelManaDialog`) asks for, as typed: `Ok(None)`
+/// when it is empty, so the channel follows the deployment's; `Ok(Some(n))` for a whole number,
+/// at least 1 and at most `ceiling`, the deployment's, where it names one (`ManaPolicy`), as the
+/// web client's field clamps it; `Err` for anything else, which is not sent.
+pub fn channel_setting(typed: &str, ceiling: Option<u32>) -> Result<Option<u32>, NotAWholeNumber> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    if !typed.chars().all(|c| c.is_ascii_digit()) {
+        return Err(NotAWholeNumber);
+    }
+    // Past `u32` is past every ceiling: the most it may be.
+    let asked = typed.parse::<u32>().unwrap_or(u32::MAX);
+    Ok(Some(asked.max(1).min(ceiling.unwrap_or(u32::MAX).max(1))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mana_setting_is_empty_or_a_whole_number_within_the_deployments() {
+        assert_eq!(channel_setting("", Some(50)), Ok(None));
+        assert_eq!(channel_setting("  ", Some(50)), Ok(None));
+        assert_eq!(channel_setting("20", Some(50)), Ok(Some(20)));
+        assert_eq!(channel_setting(" 20 ", Some(50)), Ok(Some(20)));
+        // Past the deployment's, its; below one, one.
+        assert_eq!(channel_setting("51", Some(50)), Ok(Some(50)));
+        assert_eq!(channel_setting("0", Some(50)), Ok(Some(1)));
+        assert_eq!(channel_setting("99999999999999", Some(50)), Ok(Some(50)));
+        assert_eq!(channel_setting("99999999999999", None), Ok(Some(u32::MAX)));
+        assert_eq!(channel_setting("7", None), Ok(Some(7)));
+        for refused in ["-3", "2.5", "ten", "1e3", "٣"] {
+            assert_eq!(
+                channel_setting(refused, Some(50)),
+                Err(NotAWholeNumber),
+                "{refused}"
+            );
+        }
+    }
 
     fn mana(level: i64) -> ChannelMana {
         ChannelMana {

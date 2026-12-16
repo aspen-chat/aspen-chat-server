@@ -2396,6 +2396,26 @@ impl WindowSelectionState {
             })
     }
 
+    /// Aspen fork: whether text a participant painted within `bounds` is
+    /// selected, as the participant last projected the selection onto it.
+    fn selects_within(&self, bounds: Bounds<Pixels>, cx: &App) -> bool {
+        self.participants.borrow().values().any(|registration| {
+            registration.registration.bounds().intersects(&bounds)
+                && registration
+                    .participant
+                    .upgrade()
+                    .is_some_and(|participant| {
+                        let participant = participant.read(cx);
+                        participant.local_selection
+                            || participant
+                                .projected_copy_text
+                                .borrow()
+                                .as_deref()
+                                .is_some_and(|text| !text.is_empty())
+                    })
+        })
+    }
+
     /// Returns the current resolved selection endpoints.
     pub fn snapshot(&self) -> Option<TextSelectionSnapshot> {
         if !self.did_hit_text {
@@ -3610,6 +3630,15 @@ impl TextSelection {
     /// has an active participant-local selection such as select-all.
     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
         live_text_selection_state(window, cx).is_some_and(|state| state.read(cx).has_selection(cx))
+    }
+
+    /// Aspen fork: whether text painted within `bounds` (an element's, in
+    /// window coordinates) is selected, as a browser's selection intersects
+    /// an element. A right click there keeps the menu that copies it rather
+    /// than the element's own.
+    pub fn selected_within(bounds: Bounds<Pixels>, window: &Window, cx: &mut App) -> bool {
+        live_text_selection_state(window, cx)
+            .is_some_and(|state| state.read(cx).selects_within(bounds, cx))
     }
 
     /// Clears window selection and every participant's local selection.

@@ -57,6 +57,9 @@ pub enum PopupMenuItem {
         /// Destructive command: the label, icon, and highlight use the theme danger color.
         danger: bool,
         is_link: bool,
+        /// Aspen fork: choosing it leaves the menu open, for a menu of
+        /// several choices made one after another (a member's roles).
+        keeps_open: bool,
         action: Option<Box<dyn Action>>,
         // For link item
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -77,6 +80,9 @@ pub enum PopupMenuItem {
     Submenu {
         icon: Option<Icon>,
         label: SharedString,
+        /// Aspen fork: what it is set to, drawn faint at the row's end and
+        /// read after its label (a channel's notification level).
+        detail: Option<SharedString>,
         disabled: bool,
         menu: Entity<PopupMenu>,
     },
@@ -95,6 +101,7 @@ impl PopupMenuItem {
             danger: false,
             action: None,
             is_link: false,
+            keeps_open: false,
             handler: None,
         }
     }
@@ -123,6 +130,7 @@ impl PopupMenuItem {
         PopupMenuItem::Submenu {
             icon: None,
             label: label.into(),
+            detail: None,
             disabled: false,
             menu,
         }
@@ -227,6 +235,29 @@ impl PopupMenuItem {
         self
     }
 
+    /// Aspen fork: choosing the item leaves its menu open, as a list of
+    /// choices made several at a time does; it does what it does and stays
+    /// highlighted.
+    ///
+    /// Only works for [`PopupMenuItem::Item`].
+    pub fn keeps_menu_open(mut self) -> Self {
+        if let PopupMenuItem::Item { keeps_open, .. } = &mut self {
+            *keeps_open = true;
+        }
+        self
+    }
+
+    /// Aspen fork: what a submenu's item says it is set to, drawn faint
+    /// before its arrow and read after its label.
+    ///
+    /// Only works for [`PopupMenuItem::Submenu`].
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        if let PopupMenuItem::Submenu { detail: d, .. } = &mut self {
+            *d = Some(detail.into());
+        }
+        self
+    }
+
     /// Mark the item as a destructive action such as delete, stop, or close.
     ///
     /// Uses the theme danger color for the label, icon, and hover/selection highlight;
@@ -271,6 +302,7 @@ impl PopupMenuItem {
             danger: false,
             action: None,
             is_link: true,
+            keeps_open: false,
             handler: Some(Rc::new(move |_, _, cx| cx.open_url(&href))),
         }
     }
@@ -329,9 +361,11 @@ impl PopupMenuItem {
 
     fn a11y_label(&self) -> Option<SharedString> {
         match self {
-            PopupMenuItem::Item { label, .. }
-            | PopupMenuItem::Label(label)
-            | PopupMenuItem::Submenu { label, .. } => Some(label.clone()),
+            PopupMenuItem::Item { label, .. } | PopupMenuItem::Label(label) => Some(label.clone()),
+            PopupMenuItem::Submenu { label, detail, .. } => Some(match detail {
+                Some(detail) => format!("{label}, {detail}").into(),
+                None => label.clone(),
+            }),
             PopupMenuItem::ElementItem {
                 accessibility_label,
                 ..
@@ -796,9 +830,23 @@ impl PopupMenu {
 
     /// Add a Submenu item with icon
     pub fn submenu_with_icon(
+        self,
+        icon: Option<Icon>,
+        label: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self {
+        self.submenu_with_detail(icon, label, None, window, cx, f)
+    }
+
+    /// Aspen fork: add a Submenu item with icon that says what it is set to
+    /// (`detail`, see [`PopupMenuItem::detail`]).
+    pub fn submenu_with_detail(
         mut self,
         icon: Option<Icon>,
         label: impl Into<SharedString>,
+        detail: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
         f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -815,7 +863,9 @@ impl PopupMenu {
         });
 
         self.menu_items.push(
-            PopupMenuItem::submenu(label, submenu).when_some(icon, |this, icon| this.icon(icon)),
+            PopupMenuItem::submenu(label, submenu)
+                .when_some(icon, |this, icon| this.icon(icon))
+                .when_some(detail, |this, detail| this.detail(detail)),
         );
         self
     }
@@ -861,6 +911,24 @@ impl PopupMenu {
         menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
         *self = f(menu, window, cx);
         cx.notify();
+    }
+
+    /// Aspen fork: [`Self::rebuild`] for the same items drawn afresh (each
+    /// one's state changed), keeping the highlighted item where it still can
+    /// be chosen, so the keyboard carries on from it.
+    pub fn refresh(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(Self, &mut Window, &mut Context<Self>) -> Self,
+    ) {
+        let selected = self.selected_index;
+        self.rebuild(window, cx, f);
+        self.selected_index = selected.filter(|ix| {
+            self.menu_items
+                .get(*ix)
+                .is_some_and(PopupMenuItem::is_clickable)
+        });
     }
 
     fn add_menu_item(
@@ -979,15 +1047,21 @@ impl PopupMenu {
                 }
                 match item {
                     Some(PopupMenuItem::Item {
-                        handler, action, ..
+                        handler,
+                        action,
+                        keeps_open,
+                        ..
                     }) => {
+                        let keeps_open = *keeps_open;
                         if let Some(handler) = handler {
                             handler(event, window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
                         }
 
-                        self.dismiss(&Cancel, window, cx)
+                        if !keeps_open {
+                            self.dismiss(&Cancel, window, cx)
+                        }
                     }
                     Some(PopupMenuItem::ElementItem {
                         handler, action, ..
@@ -1583,6 +1657,7 @@ impl PopupMenu {
             PopupMenuItem::Submenu {
                 icon,
                 label,
+                detail,
                 menu,
                 disabled,
             } => this
@@ -1628,6 +1703,14 @@ impl PopupMenu {
                                         .text_ellipsis()
                                         .child(label.clone()),
                                 )
+                                .children(detail.clone().map(|detail| {
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(detail)
+                                }))
                                 .child(
                                     Icon::new(if LayoutDirection::global(cx).is_rtl() {
                                         IconName::ChevronLeft
@@ -1841,6 +1924,9 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
+            // Aspen fork: a press in a menu keeps the window's text selection,
+            // as a browser's menus do, so the item that copies it finds it.
+            .keep_text_selection("keep-text-selection")
     }
 }
 

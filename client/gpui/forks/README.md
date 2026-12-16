@@ -97,6 +97,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     field's node names it. So a completion list beside the message box, rather than inside it, tells
     a screen reader which row is chosen while focus stays in the box. 0.3.0's
     `aria_active_descendant` names one only inside the focused element.
+  - `StatefulInteractiveElement::aria_busy` marks an element busy, as `aria-busy` does, written into
+    the node as AccessKit's busy flag and into the debug tree as `busy`, so a region standing in
+    skeletons says it waits. 0.3.0 has no way to set it.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -409,6 +412,14 @@ rm Cargo.lock
   so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
   dialog, so every menu is read as an unnamed dialog with a menu in it.
 
+  And in which menu a right click opens, which `gpui-component`'s context menu asks:
+  - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
+    menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
+    copy, and paste menu for. Every focusable element prevents the default of every press, so the
+    default cannot say whether a control inside meant to keep it;
+  - `TextSelection::selected_within` says whether text selected in the window lies within some
+    bounds, so a right click over a selection is offered Copy, as a browser does.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
@@ -416,8 +427,8 @@ rm Cargo.lock
   its default, and one reads the crate's README rather than the repository's.
 
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
-  moves its arrows by the paragraph, and lets a popover be named or be a menu's, or if the client
-  moves off gpui-kit.
+  moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
+  tell a control's right click and a selection apart, or if the client moves off gpui-kit.
 
 ### Running its tests
 
@@ -581,6 +592,8 @@ cargo test
   - A sorted column heading says which way in its `sort` attribute (`sort_name`: `ascending`,
     `descending`, or `other`), as Chromium says `aria-sort` to AT-SPI. 0.19.1 says nothing of a
     sort, so a reader cannot tell which column a table is sorted by.
+  - A busy node is in AT-SPI's busy state, as a browser says `aria-busy`. 0.19.1 drops AccessKit's
+    busy flag, so a region standing in skeletons cannot say it waits.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -617,9 +630,12 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
-    repeats the name is not said again as the description. 1.0.0 shows no tooltip for a button named
-    alone and says a differing tooltip after the name, so a pointer and a screen reader can be told
-    different things.
+    repeats the name is not said again as the description. An icon-only button with neither name nor
+    tooltip fails a debug assertion, and the kit's own (the dock's menu, the search's case, replace,
+    previous, next, and close, the sidebar's toggle) are named by tooltips, from strings added to
+    `locales/ui.yml`, marked. 1.0.0 shows no tooltip for a button named alone, says a differing
+    tooltip after the name, so a pointer and a screen reader can be told different things, and
+    leaves those buttons unnamed.
   - `set_title_bar_height` says a window's application draws a title bar of that height across its
     top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is
@@ -633,20 +649,47 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - A context menu opens on the side of the point with room, turning up or to the left near the
+    window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
+    only shifts a menu that would overflow, so it covers the point it was opened at.
+  - A right click opens no menu with Shift held, which leaves the press to the platform, nor one a
+    control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
+    inside a trigger; over text selected within the trigger it opens a menu that copies it (a
+    `NativeMenu` with Copy). 1.0.0 opens the trigger's menu over all three.
+  - A menu item marked `keeps_menu_open` leaves the menu open when chosen, so a list of toggles (a
+    member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
+    highlight, so its ticks follow what changed. A submenu may show a detail beside its label
+    (`submenu_with_detail`), read after the label, as the level in force beside Notifications.
+  - `Dialog::beside` shows a dialog as a popover over what opened it, below it at its start or above
+    where there is no room below, leaving the window undimmed; it closes on a press outside and
+    keeps the focus as any dialog does, so a person's card opens by their name or at the point their
+    menu opened, as the web client's popover does. 1.0.0 places every dialog in the window's middle
+    over a dim.
+  - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
+    it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
+    channel's messages; while none is drawn they show in the window's layer. 1.0.0 shows them only
+    at the window's edges.
+  - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
+    copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
+    chooses the item.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
-  button's name and tooltip one text, starts its overlays below an application's title bar, and
-  opens a menu opened from the keyboard on its first item, and lets a field expose a placeholder it
-  does not draw.
+  button's name and tooltip one text and names every one, starts its overlays below an application's
+  title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
+  placeholder it does not draw, places and chooses context menus, keeps menus open, keeps a
+  selection through a menu, shows a dialog beside what opened it, and shows its notifications within
+  a region the app draws, as above.
 
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's changed sources, and gpui-base's popover they call, laid
-over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
+not compile here. Run them with the fork's changed sources, and gpui-base's changes they call, laid
+over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain. gpui-base's window selection
+calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the change the
+context menu calls in it is applied as a patch, from the commit that made it:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
@@ -654,13 +697,21 @@ cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.r
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-component/src/input/{input.rs,textarea.rs} <gpui-kit>/crates/component/src/input/
+cp client/gpui/forks/gpui-component/src/dock/tab_panel.rs <gpui-kit>/crates/component/src/dock/
+cp client/gpui/forks/gpui-component/src/input/{input.rs,textarea.rs,search.rs} \
+  <gpui-kit>/crates/component/src/input/
+cp client/gpui/forks/gpui-component/src/sidebar/mod.rs <gpui-kit>/crates/component/src/sidebar/
+cp client/gpui/forks/gpui-component/locales/ui.yml <gpui-kit>/crates/component/locales/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
-(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border:: input::)
+cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs} <gpui-kit>/crates/base/src/
+git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
+  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
+(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```
+
+The whole set runs, since the assertion on unnamed icon-only buttons reaches every test that draws
+one.
 
 ## `gpui_platform_linux`
 

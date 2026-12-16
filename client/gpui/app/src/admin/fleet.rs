@@ -16,6 +16,7 @@ use crate::copy_id::{self, CopyIdButton, IdThing};
 use crate::icons::Icon;
 use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     ApiServerHealth, DatabaseLatency, DatabaseLatencyPoint, Fleet as FleetRead, LatencyFigures,
     NatsMemory, NatsMemoryScope, NatsStreamMemory, VoiceServerHealth,
@@ -25,7 +26,6 @@ use aspen_client_core::i18n::{self, figures, tr};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::deployment::DeploymentPermission;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -692,7 +692,10 @@ impl Latency {
         let panel = panel(SharedString::from(id.clone()), cx).child(head);
         let Some((range, latency)) = shown else {
             return panel
-                .child(Skeleton::new().h(px(192.)).w_full())
+                .child(
+                    waiting::loading(SharedString::from(format!("{id}-loading")))
+                        .child(waiting::skeleton().h(px(192.)).w_full()),
+                )
                 .into_any_element();
         };
         let dimmed = range != self.range;

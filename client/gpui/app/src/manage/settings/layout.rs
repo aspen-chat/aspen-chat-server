@@ -7,7 +7,7 @@
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::home::DragGhost;
-use crate::home::rows::{RowKey, Rows, row_key};
+use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
 use crate::icons::Icon;
 use crate::manage::add::CreateCategory;
 use crate::manage::{failed, hint, open, open_confirm, open_name_form};
@@ -113,6 +113,7 @@ impl Layout {
         }
     }
 
+    /// Moves `dragged` to `side` of `target`; whether that asked for a change.
     fn drop_row(
         &mut self,
         dragged: LayoutRow,
@@ -120,13 +121,13 @@ impl Layout {
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.manages(dragged) {
-            return;
+            return false;
         }
         let rows: Vec<LayoutRow> = self.shown().into_iter().map(|s| s.row).collect();
         let Some(planned) = plan_move(&rows, dragged, target, side) else {
-            return;
+            return false;
         };
         self.error = None;
         let sync = self.sync.clone();
@@ -147,14 +148,21 @@ impl Layout {
         })
         .detach();
         cx.notify();
+        true
     }
 
     /// Moves the focused row one place: a channel past the row beside it, into the group there
-    /// when that is a heading; a category past the category beside it.
-    fn step(&mut self, row: LayoutRow, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    /// when that is a heading; a category past the category beside it. Whether it moved.
+    fn step(
+        &mut self,
+        row: LayoutRow,
+        step: Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let rows: Vec<LayoutRow> = self.shown().into_iter().map(|s| s.row).collect();
         let Some(at) = rows.iter().position(|r| *r == row) else {
-            return;
+            return false;
         };
         let target = match (row, step) {
             (LayoutRow::Channel { .. }, Step::Up) => {
@@ -180,9 +188,10 @@ impl Layout {
             }
             (LayoutRow::TopLevel, _) => None,
         };
-        if let Some((target, side)) = target {
-            self.drop_row(row, target, side, window, cx);
-        }
+        let Some((target, side)) = target else {
+            return false;
+        };
+        self.drop_row(row, target, side, window, cx)
     }
 
     fn key_down(
@@ -198,9 +207,15 @@ impl Layout {
         let Some(at) = keys.iter().position(|(key, _)| *key == focused) else {
             return;
         };
-        match row_key(&event.keystroke, at, keys.len()) {
+        let carrying = self.rows.carrying(window);
+        match row_key(&event.keystroke, at, keys.len(), carrying) {
             Some(RowKey::Focus(to)) => self.rows.focus(&keys[to].0, window, cx),
-            Some(RowKey::Move(step)) => self.step(keys[at].1, step, window, cx),
+            Some(RowKey::Move(step)) => {
+                if self.step(keys[at].1, step, window, cx) {
+                    self.rows.moved(step, cx);
+                }
+            }
+            Some(RowKey::PutDown) => self.rows.put_down(cx),
             None => return,
         }
         cx.stop_propagation();
@@ -401,15 +416,30 @@ impl Render for Layout {
                     })
                     .when(marked == Some(Side::On), |row| row.bg(tokens.accent_soft))
                     .focus_visible(|row| row.border_1().border_color(tokens.accent))
-                    .child(
-                        KitIcon::new(Icon::DotsSixVertical)
-                            .small()
-                            .text_color(if movable {
-                                Hsla::from(tokens.ink_faint)
-                            } else {
-                                gpui_kit::transparent_black()
-                            }),
-                    )
+                    .map(|line| match movable {
+                        true => {
+                            let layout = cx.entity().downgrade();
+                            let name = SharedString::from(s.name.clone());
+                            let carried = key.clone();
+                            line.child(drag_handle(
+                                SharedString::from(format!("drag-{key}")),
+                                drag_label.clone(),
+                                None,
+                                true,
+                                move |window, cx| {
+                                    let _ = layout.update(cx, |layout, cx| {
+                                        layout.rows.pick_up(&carried, name.clone(), window, cx);
+                                    });
+                                },
+                            ))
+                        }
+                        // Keeps the names in line with those of rows that move.
+                        false => line.child(
+                            KitIcon::new(Icon::DotsSixVertical)
+                                .small()
+                                .text_color(gpui_kit::transparent_black()),
+                        ),
+                    })
                     .children(glyph.map(|glyph| KitIcon::new(glyph).small()))
                     .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
                     .when(movable, |line| line.children(self.row_buttons(s)))
@@ -464,6 +494,16 @@ impl Render for Layout {
                     .id("layout-list")
                     .role(Role::List)
                     .aria_label(tr::channel_layout::list_label())
+                    // A row picked up takes its keys before the row does, so Enter and Space put
+                    // it down without also pressing it.
+                    .capture_key_down(cx.listener({
+                        let keys = keys.clone();
+                        move |layout, event: &KeyDownEvent, window, cx| {
+                            if layout.rows.carrying(window) {
+                                layout.key_down(&keys, event, window, cx)
+                            }
+                        }
+                    }))
                     .on_key_down(
                         cx.listener(move |layout, event: &KeyDownEvent, window, cx| {
                             layout.key_down(&keys, event, window, cx)

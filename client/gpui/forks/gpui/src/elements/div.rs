@@ -1517,6 +1517,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Aspen fork: mark this element as busy, as `aria-busy` does: what is in it is on its way, and
+    /// an assistive technology waits for it rather than reading it as it changes.
+    fn aria_busy(mut self, busy: bool) -> Self {
+        self.interactivity().aria.busy = busy;
+        self
+    }
+
     /// Set the heading level of this element.
     fn aria_level(mut self, level: usize) -> Self {
         self.interactivity().aria.level = Some(level);
@@ -2227,6 +2234,8 @@ pub(crate) struct AriaProperties {
     pub(crate) orientation: Option<accesskit::Orientation>,
     /// Aspen fork: see `aria_sort`.
     pub(crate) sort: Option<accesskit::SortDirection>,
+    /// Aspen fork: see `aria_busy`.
+    pub(crate) busy: bool,
     pub(crate) level: Option<usize>,
     pub(crate) position_in_set: Option<usize>,
     pub(crate) size_of_set: Option<usize>,
@@ -3768,6 +3777,9 @@ impl Interactivity {
         if let Some(sort) = self.aria.sort {
             node.set_sort_direction(sort);
         }
+        if self.aria.busy {
+            node.set_busy();
+        }
         if let Some(level) = self.aria.level {
             node.set_level(level);
         }
@@ -4767,6 +4779,23 @@ mod tests {
             accesskit::Role::Heading,
         );
         assert_eq!(heading.value(), None);
+    }
+
+    /// Aspen fork: `aria_busy` marks an element's node busy, and only where it is asked.
+    #[test]
+    fn test_aspen_a11y_busy() {
+        let busy = |element: Stateful<Div>| {
+            let mut node = accesskit::Node::new(accesskit::Role::Status);
+            element.element.interactivity.write_a11y_info(&mut node);
+            node.is_busy()
+        };
+        assert!(busy(
+            div()
+                .id("waiting")
+                .role(accesskit::Role::Status)
+                .aria_busy(true)
+        ));
+        assert!(!busy(div().id("shown").role(accesskit::Role::Status)));
     }
 
     struct FarClickView {

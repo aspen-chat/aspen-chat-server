@@ -515,7 +515,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   Settings' search opening Sign-in and security and Email on a part of each, Email's address,
   verification (by the code it reads from the Mailpit at `MAILPIT`, on a deployment that sends
   mail), and preferences, Enter in each kind of dialog, and a person's menu copying their id and
-  banning them from the deployment.
+  banning them from the deployment. `--example menus -- <origin> <directory>` drives the context
+  menus: a tag's person menu and its card, a link's items, a menu near the window's bottom turning
+  above its point, Copy over a selection, Shift's press and the message box's own menu, the Roles
+  submenu giving and taking a role while it stays open, the channel menu's order and its Channel
+  mana dialog, and a DM's menu joined with its person's, checking what the deployment holds and the
+  clipboard after each.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

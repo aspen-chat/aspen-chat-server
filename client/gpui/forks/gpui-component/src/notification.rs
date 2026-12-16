@@ -559,6 +559,39 @@ impl Render for Notification {
     }
 }
 
+/// Aspen fork: where the notifications show while it is drawn, as the web
+/// client's toasts drop in over the top of a channel's messages: placed by
+/// their anchors within what holds it, which must be positioned, rather than
+/// within the window. While no region is drawn they show in the window's own
+/// layer. Draw one at most per window, outside any cached view: the region
+/// counts only in the frames it renders.
+#[derive(IntoElement, Default)]
+pub struct ToastRegion;
+
+impl ToastRegion {
+    /// Inside a region, notifications keep this far from its edges.
+    pub const MARGINS: Edges<Pixels> = Edges {
+        top: px(12.),
+        right: px(16.),
+        bottom: px(16.),
+        left: px(16.),
+    };
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl gpui::RenderOnce for ToastRegion {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let list = crate::root::WindowState::try_read(window, cx).map(|state| {
+            state.toast_region.set(true);
+            state.notification.clone()
+        });
+        div().absolute().inset_0().children(list)
+    }
+}
+
 /// The settings for notifications.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -1050,8 +1083,14 @@ impl Render for NotificationList {
     ) -> impl IntoElement {
         let size = window.fully_visible_bounds().size;
         let settings = &cx.theme().notification;
-        let (placement, margins, width) =
+        let (placement, mut margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
+        // Aspen fork: inside a toast region the margins are the region's own.
+        if crate::root::WindowState::try_read(window, cx)
+            .is_some_and(|state| state.toast_region.get())
+        {
+            margins = ToastRegion::MARGINS;
+        }
 
         let groups = self.grouped(cx);
         self.stacks
@@ -1087,6 +1126,7 @@ impl Render for NotificationList {
                 )
                 .placement(anchor)
                 .focus_handle(stack.focus_handle.clone())
+                .debug_selector(move || format!("notifications-{anchor:?}"))
                 .v_flex()
                 .w(width)
                 .max_h(size.height)
@@ -1891,5 +1931,57 @@ mod tests {
                 "the notification pushed from on_close should be mounted: {remaining:?}"
             );
         });
+    }
+
+    /// Aspen fork: a toast region drawn shows the notifications within it,
+    /// kept its own margins from its edges, and none drawn leaves them to the
+    /// window's layer.
+    #[gpui::test]
+    fn a_toast_region_shows_the_notifications_within_it(cx: &mut TestAppContext) {
+        use crate::window_ext::WindowExt as _;
+
+        struct Content(Rc<std::cell::Cell<bool>>);
+        impl Render for Content {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .absolute()
+                        .top(px(200.))
+                        .left(px(100.))
+                        .w(px(600.))
+                        .h(px(300.))
+                        .when(self.0.get(), |pane| pane.child(ToastRegion::new())),
+                )
+            }
+        }
+
+        cx.update(crate::init);
+        let region = Rc::new(std::cell::Cell::new(true));
+        let drawn = region.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Content(drawn));
+            crate::Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.push_notification(
+                Notification::info("copied").id::<FooKind>().autohide(false),
+                cx,
+            );
+        });
+        let stack = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("notifications-TopRight")
+                .expect("the notifications were not drawn")
+        };
+
+        let within = stack(cx);
+        assert_eq!(within.top(), px(200.) + ToastRegion::MARGINS.top, "{within:?}");
+        assert_eq!(within.right(), px(700.) - ToastRegion::MARGINS.right, "{within:?}");
+
+        region.set(false);
+        let window = cx.update(|window, _| window.viewport_size());
+        let outside = stack(cx);
+        assert!(outside.top() < px(200.), "{outside:?}");
+        assert!(outside.right() > px(700.) && outside.right() <= window.width, "{outside:?}");
     }
 }

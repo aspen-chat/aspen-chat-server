@@ -10,11 +10,11 @@ use super::parts::{
 use crate::chart::{ChartSeries, LineChart};
 use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{AdminOverview, Growth, GrowthUnit};
 use aspen_client_core::admin::{AdminTab, GrowthRange};
 use aspen_client_core::i18n::{figures, tr};
 use aspen_client_core::sync::Sync;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -186,6 +186,7 @@ impl Overview {
             .test_support()
             .role(Role::Group)
             .aria_label(said)
+            .when(value.is_none(), |card| card.aria_busy(true))
             .flex_1()
             .min_w(px(180.))
             .gap_1()
@@ -212,7 +213,7 @@ impl Overview {
                     })
                     .child(value)
                     .into_any_element(),
-                None => Skeleton::new()
+                None => waiting::skeleton()
                     .h(px(if small { 28. } else { 36. }))
                     .w(px(if small { 112. } else { 64. }))
                     .into_any_element(),
@@ -377,13 +378,14 @@ impl Overview {
         });
         let body = match &self.growth.data {
             None if self.growth.error.is_none() => Some(
-                h_flex()
+                waiting::loading("admin-growth-loading")
+                    .flex_row()
                     .flex_wrap()
                     .gap_3()
                     .children((0..2).map(|at| {
                         panel(SharedString::from(format!("admin-growth-loading-{at}")), cx)
-                            .child(Skeleton::new().h(px(16.)).w(px(96.)))
-                            .child(Skeleton::new().h(px(192.)).w_full())
+                            .child(waiting::skeleton().h(px(16.)).w(px(96.)))
+                            .child(waiting::skeleton().h(px(192.)).w_full())
                     }))
                     .into_any_element(),
             ),

@@ -18,7 +18,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
@@ -28,6 +28,7 @@ use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
+use crate::waiting;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
@@ -52,7 +53,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -146,6 +146,8 @@ pub struct Conversation {
     on_click: OnClick,
     /// Where the pointer is, which decides whose actions show at its corner.
     pointer: Pointer,
+    /// The link in a message's text the last right click landed on, for that message's menu.
+    pointed: Pointed,
     /// Each row's focus handle, kept while its message is in the window.
     row_focus: HashMap<MessageId, FocusHandle>,
     /// The row focus last went into, which the Tab key stops at while it is on screen.
@@ -383,6 +385,7 @@ impl Conversation {
             revealed: HashSet::new(),
             on_click,
             pointer: Pointer::default(),
+            pointed: Pointed::default(),
             row_focus: HashMap::new(),
             chosen_row: None,
             focus_in: None,
@@ -621,6 +624,10 @@ impl Conversation {
                 window.defer(cx, move |window, cx| {
                     navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
+            }
+            Clicked::Person { user, place } => {
+                let at = crate::profile_card::at_pointer(window);
+                crate::profile_card::open(&self.sync, user, place, at, window, cx)
             }
         }
     }
@@ -1064,7 +1071,7 @@ impl Conversation {
         });
         if let Some(at) = on_row
             && !keystroke.modifiers.alt
-            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len())
+            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len(), false)
         {
             if let Some(focus) = self.row_focus.get(&self.ids[to]) {
                 focus.focus(window, cx);
@@ -1624,6 +1631,7 @@ impl Conversation {
                     text: self.text,
                     mentions: &message.mentions,
                     channel: Some(self.channel),
+                    pointed: Some(self.pointed.clone()),
                 };
                 let body = div()
                     .w_full()
@@ -1661,8 +1669,9 @@ impl Conversation {
         });
         let (menu_target, on_chosen, sync) =
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        let message_menu: MessageMenu =
-            Rc::new(move |popup| message_actions::menu(popup, &menu_target, &on_chosen, &sync));
+        let message_menu: MessageMenu = Rc::new(move |popup| {
+            message_actions::menu(popup, &menu_target, &on_chosen, &sync, None)
+        });
         let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
@@ -1788,6 +1797,25 @@ impl Conversation {
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
                 && editing.is_none();
         let menu = self.this.clone();
+        // A row whose actions are not drawn keeps one unseen button in their place, which hands
+        // focus to the row and so draws them (`ActionsStandIn`): a screen reader moving through
+        // the messages without moving focus comes upon it in every row. It is no Tab stop, since
+        // the row itself is one, and the pointer never meets it, as hovering draws the actions.
+        let stand_in = (!shows_actions && editing.is_none())
+            .then(|| self.row_focus_of(id, starter).cloned())
+            .flatten()
+            .map(|focus| {
+                div()
+                    .id(SharedString::from(format!("actions-stand-in-{id}")))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(tr::show_message_actions())
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .size(px(1.))
+                    .on_click(move |_, window, cx| focus.focus(window, cx))
+            });
         let row = self
             .row_frame(id, starter, cx)
             // A row continuing its author's group shows neither, so it says them.
@@ -1800,6 +1828,7 @@ impl Conversation {
             .when(tags_me, |row| row.child(tagged_mark(cx)))
             .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
+            .children(stand_in)
             .when(shows_actions, |row| {
                 let on_menu = move |open: &bool, _: &mut Window, cx: &mut App| {
                     let open = *open;
@@ -1827,8 +1856,10 @@ impl Conversation {
         }
         let (menu_target, on_chosen, sync) =
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
+        let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
         row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
-            message_actions::menu(popup, &menu_target, &on_chosen, &sync)
+            let link = pointed.take().map(|link| (link, on_click.clone()));
+            message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
         })
         .into_any_element()
     }
@@ -1882,11 +1913,11 @@ impl Conversation {
                     .into_any_element();
             }
             self.ask_for(reply, cx);
-            return v_flex()
+            return waiting::loading(SharedString::from(format!("reply-loading-{reply}")))
                 .gap_1p5()
                 .py_0p5()
-                .child(Skeleton::new().h(px(14.)).w(relative(0.75)))
-                .child(Skeleton::new().h(px(12.)).w(px(80.)))
+                .child(waiting::skeleton().h(px(14.)).w(relative(0.75)))
+                .child(waiting::skeleton().h(px(12.)).w(px(80.)))
                 .into_any_element();
         };
         let drawing = Drawing {
@@ -1901,6 +1932,7 @@ impl Conversation {
             text: self.text,
             mentions: &held.mentions,
             channel: Some(held.channel_id),
+            pointed: None,
         };
         let this = self.this.clone();
         v_flex()
@@ -2337,7 +2369,12 @@ impl Render for Conversation {
                     })
                     .child(messages)
                     .child(Scrollbar::vertical(&self.list))
-                    .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
+                    .when(self.offers_jump(), |list| list.child(self.jump_pill(cx)))
+                    // Toasts drop in over the top of a channel's messages (`Toasts` in
+                    // `ChannelScreen`); a thread beside it leaves them to the channel.
+                    .when(self.head.is_none(), |list| {
+                        list.child(gpui_kit::component::notification::ToastRegion::new())
+                    }),
             )
             // With no message to draw them under, unsent messages are drawn under the list.
             .when(self.ids.is_empty(), |conversation| {

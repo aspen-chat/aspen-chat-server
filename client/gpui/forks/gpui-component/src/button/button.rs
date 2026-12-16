@@ -699,7 +699,8 @@ impl RenderOnce for Button {
         // Aspen fork: an icon-only button's name and its tooltip are one text,
         // so the pointer and the screen reader are told the same: a name given
         // alone is shown as the tooltip too, and a tooltip given alone names it
-        // (below).
+        // (below). One given neither is named by nothing, and fails a debug
+        // assertion.
         let mut tooltip = self.tooltip;
         if self.icon.is_some() && self.label.is_none() && self.children.is_empty() {
             match (&self.accessibility_label, &tooltip) {
@@ -709,6 +710,11 @@ impl RenderOnce for Button {
                 (Some(name), Some((shown, _))) => debug_assert_eq!(
                     name, shown,
                     "an icon-only button's tooltip is its name; a hint is its accessibility_description"
+                ),
+                (None, None) => debug_assert!(
+                    self.tooltip_builder.is_some(),
+                    "an icon-only button is named: give it a tooltip or an accessibility_label ({:?})",
+                    self.id
                 ),
                 _ => {}
             }
@@ -1643,6 +1649,27 @@ mod tests {
 
         cx.update(crate::init);
         let (_, cx) = cx.add_window_view(|_, _| Disagreeing);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// Aspen fork: an icon-only button given neither a name nor a tooltip is
+    /// named by nothing a pointer or a screen reader is told.
+    #[cfg(all(feature = "test-support", debug_assertions))]
+    #[gpui::test]
+    #[should_panic(expected = "an icon-only button is named")]
+    fn an_icon_only_button_is_named(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+
+        struct Unnamed;
+
+        impl Render for Unnamed {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Button::new("unnamed").icon(IconName::Plus)
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Unnamed);
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 

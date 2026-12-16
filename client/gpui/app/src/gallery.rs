@@ -9,11 +9,11 @@
 
 use crate::icons::{Icon, Weight};
 use crate::media::{Arrived, Fit, Media, Seen};
+use crate::waiting;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Icon as Glyph, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -153,7 +153,7 @@ impl Gallery {
                 .object_fit(ObjectFit::Contain)
                 .occlude()
                 .into_any_element(),
-            Seen::Reading => Skeleton::new().size(rems(16.)).into_any_element(),
+            Seen::Reading => waiting::skeleton().size(rems(16.)).into_any_element(),
             Seen::Failed => div()
                 .text_color(gpui_kit::white())
                 .child(tr::attachment_unavailable())

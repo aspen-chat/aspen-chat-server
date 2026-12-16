@@ -5,13 +5,13 @@
 //! Enter chooses the first it offers.
 
 use crate::manage::labelled;
+use crate::waiting;
 use aspen_client_api::AdminUserEntry;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::name_shown;
 use aspen_client_core::sync::{DirectoryQuery, Sync};
 use aspen_wire::UserId;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -253,10 +253,10 @@ impl Render for AdminUserPicker {
             }
             let empty = match current {
                 None => Some(
-                    v_flex()
+                    waiting::loading("user-picker-loading")
                         .gap_1()
                         .p_1()
-                        .children((0..3).map(|_| Skeleton::new().h(px(20.)).w_full()))
+                        .children((0..3).map(|_| waiting::skeleton().h(px(20.)).w_full()))
                         .into_any_element(),
                 ),
                 Some(found) if found.users.is_empty() => Some(

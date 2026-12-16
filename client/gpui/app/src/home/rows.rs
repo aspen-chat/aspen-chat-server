@@ -1,10 +1,17 @@
 //! Moving through a list's rows from the keyboard, as a grid list does in the TypeScript client:
 //! the list is one stop of the Tab key, at the row focused last or the row selected, and the
 //! arrow keys, Home, and End move among its rows. Alt with an arrow moves the row itself, where
-//! the list lets the reader arrange it. The Menu key and Shift+F10 open a row's menu wherever
-//! focus is (`named_menu::bind_menu_key`).
+//! the list lets the reader arrange it, and so do the arrows alone while its drag handle has
+//! picked it up (`Rows::pick_up`). The Menu key and Shift+F10 open a row's menu wherever focus is
+//! (`named_menu::bind_menu_key`).
 
+use crate::announce::announce;
+use crate::icons::Icon;
+use aspen_client_core::i18n::tr;
 use aspen_client_core::reorder::Step;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
@@ -15,14 +22,24 @@ pub enum RowKey {
     Focus(usize),
     /// Move the focused row one place.
     Move(Step),
+    /// Put down the row picked up.
+    PutDown,
 }
 
-/// What `keystroke` asks of the row at `at` among `count` rows; `None` for a key the list leaves
-/// to others.
-pub fn row_key(keystroke: &Keystroke, at: usize, count: usize) -> Option<RowKey> {
+/// What `keystroke` asks of the row at `at` among `count` rows, `carrying` when that row is
+/// picked up; `None` for a key the list leaves to others.
+pub fn row_key(keystroke: &Keystroke, at: usize, count: usize, carrying: bool) -> Option<RowKey> {
     let modifiers = &keystroke.modifiers;
     if modifiers.control || modifiers.platform || modifiers.shift || count == 0 {
         return None;
+    }
+    if carrying && !modifiers.alt {
+        return match keystroke.key.as_str() {
+            "up" => Some(RowKey::Move(Step::Up)),
+            "down" => Some(RowKey::Move(Step::Down)),
+            "enter" | "space" | "escape" => Some(RowKey::PutDown),
+            _ => None,
+        };
     }
     let last = count - 1;
     match (keystroke.key.as_str(), modifiers.alt) {
@@ -40,6 +57,9 @@ pub fn row_key(keystroke: &Keystroke, at: usize, count: usize) -> Option<RowKey>
 #[derive(Default)]
 pub struct Rows {
     handles: HashMap<String, FocusHandle>,
+    /// The key and name of the row its drag handle picked up, which the arrows move while it
+    /// keeps focus; it is put down by a key (`RowKey::PutDown`) or when focus leaves it.
+    carried: Option<(String, SharedString)>,
 }
 
 impl Rows {
@@ -71,14 +91,56 @@ impl Rows {
         }
     }
 
+    /// Picks up the row keyed `key`, named `name`, as its drag handle does: focuses it, so the
+    /// arrows move it, and says so.
+    pub fn pick_up(&mut self, key: &str, name: SharedString, window: &mut Window, cx: &mut App) {
+        self.focus(key, window, cx);
+        announce(tr::carrying::picked_up(&name), cx);
+        self.carried = Some((key.to_owned(), name));
+    }
+
+    /// Whether the row picked up holds focus, which turns the arrows to moving it.
+    pub fn carrying(&self, window: &Window) -> bool {
+        self.carried
+            .as_ref()
+            .and_then(|(key, _)| self.handles.get(key))
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    /// Says that the row picked up moved a place.
+    pub fn moved(&self, step: Step, cx: &mut App) {
+        if let Some((_, name)) = &self.carried {
+            announce(
+                match step {
+                    Step::Up => tr::carrying::moved_up(name),
+                    Step::Down => tr::carrying::moved_down(name),
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Puts down the row picked up, and says so.
+    pub fn put_down(&mut self, cx: &mut App) {
+        if let Some((_, name)) = self.carried.take() {
+            announce(tr::carrying::put_down(&name), cx);
+        }
+    }
+
     /// The row the Tab key stops at among `keys`: the one focused, else `selected` when it is
     /// drawn, else the first.
+    ///
+    /// A row picked up whose focus has gone elsewhere is put down unannounced, so the arrows move
+    /// among the rows again when focus comes back to it.
     pub fn stop<'a>(
-        &self,
+        &mut self,
         keys: &'a [String],
         selected: Option<&str>,
         window: &Window,
     ) -> Option<&'a str> {
+        if !self.carrying(window) {
+            self.carried = None;
+        }
         let focused = self.focused(window);
         keys.iter()
             .find(|key| Some(key.as_str()) == focused.as_deref())
@@ -86,6 +148,33 @@ impl Rows {
             .or_else(|| keys.first())
             .map(String::as_str)
     }
+}
+
+/// The handle, named `label`, that screen reader users drag a row with, as the TypeScript client's
+/// `slot="drag"` button is: pressing it calls `pick_up`, which picks the row up (`Rows::pick_up`).
+/// It is no Tab stop, the row being one, and shows while the pointer is over the row's `group`,
+/// when there is one, or while `shown`.
+pub fn drag_handle(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    group: Option<SharedString>,
+    shown: bool,
+    pick_up: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(Icon::DotsSixVertical)
+        .tooltip(label)
+        .tab_stop(false)
+        .when(!shown, |button| button.opacity(0.))
+        .when_some(group, |button, group| {
+            button.group_hover(group, |style| style.opacity(1.))
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            pick_up(window, cx);
+        })
 }
 
 #[cfg(test)]
@@ -100,18 +189,42 @@ mod tests {
 
     #[test]
     fn arrows_move_focus_within_the_list_and_alt_moves_the_row() {
-        assert_eq!(row_key(&key("down"), 0, 3), Some(RowKey::Focus(1)));
-        assert_eq!(row_key(&key("down"), 2, 3), Some(RowKey::Focus(2)));
-        assert_eq!(row_key(&key("up"), 0, 3), Some(RowKey::Focus(0)));
-        assert_eq!(row_key(&key("end"), 0, 3), Some(RowKey::Focus(2)));
-        assert_eq!(row_key(&key("home"), 2, 3), Some(RowKey::Focus(0)));
-        assert_eq!(row_key(&key("alt-up"), 1, 3), Some(RowKey::Move(Step::Up)));
+        assert_eq!(row_key(&key("down"), 0, 3, false), Some(RowKey::Focus(1)));
+        assert_eq!(row_key(&key("down"), 2, 3, false), Some(RowKey::Focus(2)));
+        assert_eq!(row_key(&key("up"), 0, 3, false), Some(RowKey::Focus(0)));
+        assert_eq!(row_key(&key("end"), 0, 3, false), Some(RowKey::Focus(2)));
+        assert_eq!(row_key(&key("home"), 2, 3, false), Some(RowKey::Focus(0)));
         assert_eq!(
-            row_key(&key("alt-down"), 1, 3),
+            row_key(&key("alt-up"), 1, 3, false),
+            Some(RowKey::Move(Step::Up))
+        );
+        assert_eq!(
+            row_key(&key("alt-down"), 1, 3, false),
             Some(RowKey::Move(Step::Down))
         );
-        assert_eq!(row_key(&key("shift-down"), 1, 3), None);
-        assert_eq!(row_key(&key("left"), 1, 3), None);
-        assert_eq!(row_key(&key("down"), 0, 0), None);
+        assert_eq!(row_key(&key("shift-down"), 1, 3, false), None);
+        assert_eq!(row_key(&key("left"), 1, 3, false), None);
+        assert_eq!(row_key(&key("down"), 0, 0, false), None);
+    }
+
+    #[test]
+    fn a_row_picked_up_moves_with_the_arrows_until_put_down() {
+        assert_eq!(
+            row_key(&key("up"), 1, 3, true),
+            Some(RowKey::Move(Step::Up))
+        );
+        assert_eq!(
+            row_key(&key("down"), 1, 3, true),
+            Some(RowKey::Move(Step::Down))
+        );
+        assert_eq!(
+            row_key(&key("alt-down"), 1, 3, true),
+            Some(RowKey::Move(Step::Down))
+        );
+        for put_down in ["enter", "space", "escape"] {
+            assert_eq!(row_key(&key(put_down), 1, 3, true), Some(RowKey::PutDown));
+        }
+        assert_eq!(row_key(&key("home"), 1, 3, true), None);
+        assert_eq!(row_key(&key("escape"), 1, 3, false), None);
     }
 }

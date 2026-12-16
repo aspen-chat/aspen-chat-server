@@ -184,6 +184,10 @@ impl Reports {
                     navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
+            Clicked::Person { user, place } => {
+                let at = crate::profile_card::at_pointer(window);
+                crate::profile_card::open(&self.sync, user, place, at, window, cx)
+            }
         }
     }
 
@@ -561,6 +565,7 @@ impl Reports {
             text: MessageText::default(),
             mentions: &message.mentions,
             channel: Some(message.channel_id),
+            pointed: None,
         };
         let body = (!message.content.trim().is_empty())
             .then(|| markdown::body(&aspen_client_markup::parse(&message.content), &drawing, cx));

@@ -16,6 +16,7 @@ use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
 use crate::sideways::Sideways;
+use crate::waiting;
 use aspen_client_core::groups;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::media::{
@@ -30,7 +31,6 @@ use aspen_wire::message_enum::Message;
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -208,9 +208,10 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
                 .id(SharedString::from(format!("coming-{}", id.0)))
                 .role(Role::ListItem)
                 .aria_label(tr::loading())
+                .aria_busy(true)
                 .max_w_full()
                 .child(
-                    Skeleton::new()
+                    waiting::skeleton()
                         .w(rems(16.))
                         .h(rems(12.))
                         .max_w_full()
@@ -503,14 +504,12 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
         Head::Failed => return chip(drawing, file, cx),
         Head::Reading => {
             drawing.waits.wait(&file.download_url, drawing.message.id);
-            let skeleton = Skeleton::new().h(rems(6.)).rounded_sm();
+            let skeleton = waiting::skeleton().h(rems(6.)).rounded_sm();
             if still {
                 div().p_2().child(skeleton).into_any_element()
             } else {
-                div()
-                    .id(lines_id)
+                waiting::loading(lines_id)
                     .p_2()
-                    .aria_label(tr::loading())
                     .child(skeleton)
                     .into_any_element()
             }
@@ -753,7 +752,7 @@ fn picture_item(
             .size_full()
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
-        (Seen::Reading | Seen::Failed, _) => Skeleton::new().size_full().into_any_element(),
+        (Seen::Reading | Seen::Failed, _) => waiting::skeleton().size_full().into_any_element(),
     };
     let frame = sized(
         div()

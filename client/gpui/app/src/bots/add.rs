@@ -13,6 +13,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::navigate::Navigate;
 use crate::profile_card::badge;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::bots::{giving, grantable, may_add};
 use aspen_client_core::community_settings::{permission_hint, permission_name};
 use aspen_client_core::i18n::tr;
@@ -26,7 +27,6 @@ use aspen_wire::{CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -150,11 +150,12 @@ impl BotAddScreen {
 
     fn heading(&self, bot: Option<&User>, cx: &mut Context<Self>) -> AnyElement {
         let Some(bot) = bot else {
-            return h_flex()
+            return waiting::loading("bot-add-loading")
+                .flex_row()
                 .gap_3()
                 .items_center()
-                .child(Skeleton::new().size(px(48.)).rounded_full())
-                .child(Skeleton::new().h(px(24.)).w(px(192.)))
+                .child(waiting::skeleton().size(px(48.)).rounded_full())
+                .child(waiting::skeleton().h(px(24.)).w(px(192.)))
                 .into_any_element();
         };
         let name = shown_name(bot).to_owned();

@@ -6,6 +6,7 @@
 use crate::markdown::{self, Clicked, Drawing};
 use crate::message_text::{self, MessageText};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::operations::{GetDocumentHeaders, get_document};
 use aspen_client_api::{DocumentKind, PublishedDocument};
 use aspen_client_core::i18n::{self, tr};
@@ -15,7 +16,6 @@ use aspen_client_io::Io;
 use aspen_client_markup::links::message_link_url;
 use aspen_client_markup::{Document, KnownHosts, documents};
 use aspen_wire::MessageId;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -134,8 +134,9 @@ impl Render for DocumentPage {
                     .id("document-loading")
                     .role(Role::ProgressIndicator)
                     .aria_label(tr::loading())
+                    .aria_busy(true)
                     .gap_2()
-                    .children((0..6).map(|_| Skeleton::new().h(px(16.)).w_full()))
+                    .children((0..6).map(|_| waiting::skeleton().h(px(16.)).w_full()))
                     .test_support(),
             ),
             Read::Failed => article.child(
@@ -169,14 +170,16 @@ impl Render for DocumentPage {
                                 "not opening a link that is not a web page or an address"
                             ),
                         },
-                        // A document's text is drawn without spoilers.
-                        Clicked::Reveal(_) => {}
+                        // A document's text is drawn without spoilers, and outside any
+                        // deployment's session, whose people its tags could show.
+                        Clicked::Reveal(_) | Clicked::Person { .. } => {}
                     }),
                     sync: None,
                     loopback: false,
                     text: MessageText::default(),
                     mentions: &markdown::NO_MENTIONS,
                     channel: None,
+                    pointed: None,
                 };
                 article
                     .children(updated.as_ref().map(|date| {

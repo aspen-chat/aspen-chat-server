@@ -288,6 +288,7 @@ impl Conversation {
                     text: self.text,
                     mentions: &markdown::NO_MENTIONS,
                     channel: Some(self.channel),
+                    pointed: None,
                 };
                 div()
                     .w_full()

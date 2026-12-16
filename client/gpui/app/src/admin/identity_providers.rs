@@ -10,6 +10,7 @@ use super::parts::{choice_checkbox, field, read_failed, section, subheading};
 use crate::failure::failure_text;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{IdentityProvider, IdentityProviderList};
 use aspen_client_core::deployment_admin::{LINKED_COUNTED, ProviderDraft};
 use aspen_client_core::i18n::{figures, tr};
@@ -18,7 +19,6 @@ use aspen_client_io::Io;
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -682,9 +682,12 @@ impl Render for IdentityProviders {
         }
         let Some(list) = self.list.clone() else {
             if self.read_error.is_none() {
-                providers = providers
-                    .child(Skeleton::new().h(px(56.)).w_full())
-                    .child(Skeleton::new().h(px(56.)).w_full());
+                providers = providers.child(
+                    waiting::loading(SharedString::from(format!("{ID}-loading")))
+                        .gap_4()
+                        .child(waiting::skeleton().h(px(56.)).w_full())
+                        .child(waiting::skeleton().h(px(56.)).w_full()),
+                );
             }
             return v_flex().gap_4().child(providers);
         };

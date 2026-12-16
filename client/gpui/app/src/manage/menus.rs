@@ -1,10 +1,11 @@
 //! What a channel's and a category's menus add for muting, notifications, and managing them
 //! (`ChannelMenu.tsx`, `CategoryMenu.tsx`, `muteMenus.tsx`): Mute and Notifications submenus,
-//! and Who can use this, Rename, and Delete for those who may. A community's menu on the rail
+//! and Who can use this, Channel mana, Rename, and Delete for those who may. A community's menu on the rail
 //! (`home::rail`) takes its Notifications submenu from here too.
 
 use super::access::{AccessTarget, open_access};
 use super::add::{Opened, open_add};
+use super::mana::open_mana;
 use super::{Send, from_menu, open_confirm, open_name_form};
 use crate::icons::Icon;
 use aspen_client_core::channel_list::mute_text;
@@ -226,8 +227,8 @@ pub enum LevelOf {
     Community(CommunityId),
 }
 
-/// A Notifications submenu: Default, naming what the level would be without a setting of its
-/// own, and each level, the one chosen ticked.
+/// A Notifications submenu, naming the level in force: Default, naming what the level would be
+/// without a setting of its own, and each level, the one chosen ticked.
 pub fn notifications(
     popup: PopupMenu,
     sync: &Sync,
@@ -271,9 +272,12 @@ pub fn notifications(
             .boxed_local()
         }
     };
-    popup.submenu_with_icon(
+    popup.submenu_with_detail(
         Some(Icon::Bell.into()),
         tr::notifications::menu(),
+        Some(level_name(own.unwrap_or(inherited)))
+            .filter(|level| !level.is_empty())
+            .map(Into::into),
         window,
         cx,
         move |menu, _, _| {
@@ -297,8 +301,9 @@ pub fn notifications(
     )
 }
 
-/// What a community channel's menu offers to manage it: Who can use this, for holders of Manage
-/// channels; and Rename and Delete, for them or a moderator of the deployment. A DM's menu
+/// What a community channel's menu offers to manage it: Who can use this, and a text channel's
+/// Channel mana, for holders of Manage channels; and Rename and Delete, for them or a moderator of
+/// the deployment. A DM's menu
 /// (`home::channels`' `channel_menu` builds both) offers none of them.
 pub fn channel_management(
     popup: PopupMenu,
@@ -319,8 +324,9 @@ pub fn channel_management(
         return popup;
     };
     let name = name.to_owned();
-    let (access_sync, rename_sync, delete_sync) = (sync.clone(), sync.clone(), sync.clone());
-    let (renamed, deleted) = (name.clone(), name.clone());
+    let (access_sync, mana_sync, rename_sync, delete_sync) =
+        (sync.clone(), sync.clone(), sync.clone(), sync.clone());
+    let (mana_name, renamed, deleted) = (name.clone(), name.clone(), name.clone());
     popup
         .separator()
         .when(manage, |popup| {
@@ -335,6 +341,15 @@ pub fn channel_management(
                             window,
                             cx,
                         )
+                    }),
+            )
+        })
+        .when(manage && ty == ChannelType::Text, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::channel_actions::mana())
+                    .icon(Icon::Gauge)
+                    .on_click(move |_, window, cx| {
+                        open_mana(&mana_sync, channel, &mana_name, window, cx)
                     }),
             )
         })

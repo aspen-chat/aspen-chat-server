@@ -339,6 +339,10 @@ impl NodeWrapper<'_> {
         if state.is_modal() {
             atspi_state.insert(State::Modal);
         }
+        // Aspen fork: what is on its way says so, as browsers say `aria-busy`; 0.19.1 drops it.
+        if state.is_busy() {
+            atspi_state.insert(State::Busy);
+        }
         if let Some(selected) = state.is_selected() {
             if !state.is_disabled() {
                 atspi_state.insert(State::Selectable);
@@ -2043,6 +2047,14 @@ mod aspen_tests {
         let states = read(entry, |node| node.state(true));
         assert!(states.contains(State::ReadOnly));
         assert!(!states.contains(State::Sensitive));
+    }
+
+    #[test]
+    fn a_busy_region_says_so() {
+        let mut waiting = NodeData::new(Role::Group);
+        waiting.set_busy();
+        assert!(read(waiting, |node| node.state(true)).contains(State::Busy));
+        assert!(!read(NodeData::new(Role::Group), |node| node.state(true)).contains(State::Busy));
     }
 
     #[test]

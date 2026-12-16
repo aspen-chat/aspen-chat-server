@@ -30,13 +30,13 @@ use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::profile::{CardFacts, CardReach};
-use aspen_client_core::store::RecordStore;
+use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::Sync;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, RoleId, UserId};
-use futures::FutureExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -216,7 +216,16 @@ fn actions(
         popup = popup.item(
             PopupMenuItem::new(tr::user_menu::profile())
                 .icon(Icon::UserCircle)
-                .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx)),
+                .on_click(move |event, window, cx| {
+                    profile_card::open(
+                        &sync,
+                        user,
+                        place,
+                        profile_card::at_click(event),
+                        window,
+                        cx,
+                    )
+                }),
         );
     }
     if reach.message {
@@ -274,7 +283,16 @@ fn actions(
         popup = popup.item(
             PopupMenuItem::new(tr::user_menu::change_nickname())
                 .icon(Icon::Tag)
-                .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx)),
+                .on_click(move |event, window, cx| {
+                    profile_card::open(
+                        &sync,
+                        user,
+                        place,
+                        profile_card::at_click(event),
+                        window,
+                        cx,
+                    )
+                }),
         );
     }
     if other {
@@ -345,29 +363,14 @@ fn actions(
     {
         popup = popup.separator();
     }
-    if let (Some(community), Some(choices)) = (community, roles) {
+    if let Some(community) = community.filter(|_| roles.is_some()) {
         let (sync, named) = (sync.clone(), name.clone());
         popup = popup.submenu_with_icon(
             Some(Icon::IdentificationBadge.into()),
             tr::profile::roles(),
             window,
             cx,
-            move |menu, _, _| {
-                choices.iter().fold(
-                    menu.accessibility_label(tr::members::roles_of(&named)),
-                    |menu, choice| {
-                        let (sync, role, holds) = (sync.clone(), choice.role, choice.holds);
-                        menu.item(
-                            PopupMenuItem::new(choice.name.clone())
-                                .checked(holds)
-                                .disabled(!choice.changes)
-                                .on_click(move |_, window, cx| {
-                                    set_role(&sync, community, user, role, !holds, window, cx)
-                                }),
-                        )
-                    },
-                )
-            },
+            move |menu, window, cx| role_items(menu, &sync, community, user, &named, window, cx),
         );
     }
     if let Some(community) = moderating.filter(|_| clear_nickname) {
@@ -435,6 +438,63 @@ fn actions(
         );
     }
     popup
+}
+
+/// The Roles submenu's items: the community's roles, highest first, each ticked while `user`
+/// holds it, those the reader may change toggling it. Choosing one leaves the submenu open, so
+/// several can be changed at once, and it is drawn again as the roles held change, from this
+/// choice or anyone else's.
+fn role_items(
+    menu: PopupMenu,
+    sync: &Sync,
+    community: CommunityId,
+    user: UserId,
+    named: &str,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let menu = menu.accessibility_label(tr::members::roles_of(named));
+    let Some(choices) = roles(&sync.store(), community, user) else {
+        return menu;
+    };
+    // Held by the items, so it lasts as long as they do: until the submenu is drawn again or
+    // goes.
+    let (changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+    let following = Rc::new(sync.on_change(Rc::new(move |topics: &[Topic]| {
+        if topics.contains(&Topic::Roles(community)) {
+            let _ = changed.unbounded_send(());
+        }
+    })));
+    let (again, named) = (sync.clone(), named.to_owned());
+    cx.spawn_in(window, async move |menu, cx| {
+        if changes.next().await.is_some() {
+            let _ = menu.update_in(cx, |menu, window, cx| {
+                menu.refresh(window, cx, |menu, window, cx| {
+                    role_items(menu, &again, community, user, &named, window, cx)
+                })
+            });
+        }
+    })
+    .detach();
+    choices.into_iter().fold(menu, |menu, choice| {
+        let (sync, following) = (sync.clone(), following.clone());
+        let RoleChoice {
+            role,
+            name,
+            holds,
+            changes,
+        } = choice;
+        menu.item(
+            PopupMenuItem::new(name)
+                .checked(holds)
+                .disabled(!changes)
+                .keeps_menu_open()
+                .on_click(move |_, window, cx| {
+                    let _ = &following;
+                    set_role(&sync, community, user, role, !holds, window, cx)
+                }),
+        )
+    })
 }
 
 /// A role in a member's Roles submenu.

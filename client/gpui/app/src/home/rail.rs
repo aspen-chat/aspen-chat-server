@@ -19,7 +19,7 @@
 
 use super::dms::{RoundEntry, round_entry};
 use super::marks::{mention_badge, unread_dot};
-use super::rows::{RowKey, Rows, row_key};
+use super::rows::{RowKey, Rows, drag_handle, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
@@ -33,6 +33,7 @@ use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
     trimmed_folder_name,
@@ -57,7 +58,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
@@ -421,14 +421,17 @@ impl Home {
         let Some(at) = keys.iter().position(|key| *key == focused) else {
             return;
         };
-        match row_key(&event.keystroke, at, keys.len()) {
+        let carrying = self.rail.rows.carrying(window);
+        match row_key(&event.keystroke, at, keys.len(), carrying) {
             Some(RowKey::Focus(to)) => self.rail.rows.focus(&keys[to], window, cx),
             Some(RowKey::Move(step)) => {
                 if let Some(layout) = self.rail_change(|units| step_in_rail(units, &focused, step))
                 {
                     self.save_rail(layout, true, window, cx);
+                    self.rail.rows.moved(step, cx);
                 }
             }
+            Some(RowKey::PutDown) => self.rail.rows.put_down(cx),
             None => return,
         }
         cx.stop_propagation();
@@ -662,8 +665,15 @@ impl Home {
                     .bg(tokens.line),
             )
             .when(loading, |rail| {
-                rail.gap_2().children(
-                    (0..3).map(|_| Skeleton::new().size(px(48.)).flex_none().rounded_full()),
+                rail.gap_2().child(
+                    waiting::loading("rail-loading")
+                        .items_center()
+                        .gap_2()
+                        .children(
+                            (0..3).map(|_| {
+                                waiting::skeleton().size(px(48.)).flex_none().rounded_full()
+                            }),
+                        ),
                 )
             })
             .child(
@@ -672,6 +682,13 @@ impl Home {
                     .role(Role::ListBox)
                     .aria_label(tr::communities_label())
                     .items_center()
+                    // A row picked up takes its keys before the row does, so Enter and Space put
+                    // it down without also pressing it.
+                    .capture_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
+                        if home.rail.rows.carrying(window) {
+                            home.rail_key_down(event, window, cx)
+                        }
+                    }))
                     .on_key_down(cx.listener(Self::rail_key_down))
                     .children(drawn),
             )
@@ -841,6 +858,31 @@ impl Home {
                 })
         });
         let (click_key, over_key) = (key.clone(), key.clone());
+        let name: SharedString = match &row {
+            Row::Community { shown, .. } => rail_name(shown),
+            Row::Folder { folder, .. } => folder_name(folder),
+        }
+        .into();
+        // Shown only while the handle holds the keyboard's focus in the web client, which a handle
+        // that is no Tab stop never does: it is there for screen readers.
+        let handle = div()
+            .absolute()
+            .bottom_0()
+            .right(px((ROW_WIDTH - 48.) / 2. - 6.))
+            .child(drag_handle(
+                ElementId::Name(format!("drag-{key}").into()),
+                drag_label.clone().into(),
+                None,
+                false,
+                {
+                    let (home, carried) = (cx.entity().downgrade(), key.clone());
+                    move |window, cx| {
+                        let _ = home.update(cx, |home, cx| {
+                            home.rail.rows.pick_up(&carried, name.clone(), window, cx);
+                        });
+                    }
+                },
+            ));
         let drag = RailDrag {
             key: key.clone(),
             label: drag_label.into(),
@@ -936,6 +978,7 @@ impl Home {
                 home.rail_dropped(&drag.key, window, cx);
             }))
             .child(tile)
+            .child(handle)
             .children(line);
         match &row {
             Row::Folder { folder, .. } => with_menu(

@@ -8,8 +8,9 @@
 //! else's nickname and banning them to those who may, and reporting the nickname to anyone.
 //! What it offers is [`CardReach`]'s: the system account's card offers none of it.
 //!
-//! It opens as a dialog in the middle of the window rather than beside what was pressed, so it
-//! opens the same way from inside another dialog.
+//! It opens below what was pressed, at its start, or above where there is no room below
+//! (`ProfilePopover`'s "bottom start"), as a dialog shown beside it (`Dialog::beside`), so it
+//! keeps the focus and opens the same way from inside another dialog.
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::dialogs::Enter;
@@ -37,6 +38,7 @@ use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, IconId, RoleId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
@@ -80,7 +82,15 @@ impl Reach {
 }
 
 /// Opens `user`'s card, as it reads where it was opened (`place`).
-pub fn open(sync: &Sync, user: UserId, place: Place, window: &mut Window, cx: &mut App) {
+/// Shows `user`'s card as known at `place`, beside `at` (see [`at_click`] and [`at_pointer`]).
+pub fn open(
+    sync: &Sync,
+    user: UserId,
+    place: Place,
+    at: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if sync.store().user(user).is_none() {
         sync.ensure_user(user);
     }
@@ -94,9 +104,28 @@ pub fn open(sync: &Sync, user: UserId, place: Place, window: &mut Window, cx: &m
         let name = called(&sync, user, place.community).unwrap_or_else(tr::unknown_user);
         dialog
             .w(px(360.))
+            .beside(at)
+            .entrance(DialogEntrance::FadeSlide)
             .title(tr::profile::card_label(&name))
             .child(card.clone())
     });
+}
+
+/// Where a card opened by `event` shows: beside the control pressed from the keyboard, else at
+/// the pointer.
+pub fn at_click(event: &ClickEvent) -> Bounds<Pixels> {
+    match event {
+        ClickEvent::Keyboard(event) => event.bounds,
+        ClickEvent::Mouse(_) | ClickEvent::Touch(_) => {
+            Bounds::new(event.position(), Size::default())
+        }
+    }
+}
+
+/// Where a card opened by a press only the pointer can make (a tag in a message's text) shows:
+/// at the pointer.
+pub fn at_pointer(window: &Window) -> Bounds<Pixels> {
+    Bounds::new(window.mouse_position(), Size::default())
 }
 
 /// What `user` is called where the card was opened: their nickname in its community, else
@@ -134,7 +163,9 @@ pub fn name_button(
             .rounded_sm()
             .cursor_pointer()
             .hover(|style| style.underline())
-            .on_click(move |_, window, cx| open(&sync, user, place, window, cx))
+            .on_click(move |event, window, cx| {
+                open(&sync, user, place, at_click(event), window, cx)
+            })
             .child(name),
         menu,
     )
@@ -167,7 +198,9 @@ pub fn picture_button(
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .on_click(move |_, window, cx| open(&sync, user, place, window, cx))
+            .on_click(move |event, window, cx| {
+                open(&sync, user, place, at_click(event), window, cx)
+            })
             .child(picture),
         menu,
     )
