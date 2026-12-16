@@ -1058,6 +1058,8 @@ pub struct App {
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
+    /// Aspen fork: see [`App::motion_scale`].
+    pub(crate) motion_scale: f32,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
@@ -1177,6 +1179,7 @@ impl App {
                 quitting: false,
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
+                motion_scale: 1.0, // Aspen fork
                 synced_animation_epoch,
                 power_mode,
                 accessibility_force_disabled: false,
@@ -1524,6 +1527,29 @@ impl App {
     pub fn set_reduce_motion(&mut self, reduce_motion: bool) {
         if self.reduce_motion != reduce_motion {
             self.reduce_motion = reduce_motion;
+            self.refresh_windows();
+        }
+    }
+
+    /// Aspen fork: how much longer than asked every animation takes, the reader's animation speed
+    /// as a factor of time: 1 as each was written, 2 at half the speed, 0.5 at twice it. Every
+    /// [`Animation`](crate::Animation)'s duration and every spring's clock are scaled by it, so
+    /// motion written anywhere, in the app or a component library, follows one setting. Motion
+    /// turned off is [`App::reduce_motion`], not a scale of zero.
+    pub fn motion_scale(&self) -> f32 {
+        self.motion_scale
+    }
+
+    /// Aspen fork: sets [`App::motion_scale`]. A scale that is not finite and above zero is
+    /// taken as 1.
+    pub fn set_motion_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        if self.motion_scale != scale {
+            self.motion_scale = scale;
             self.refresh_windows();
         }
     }

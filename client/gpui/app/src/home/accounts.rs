@@ -178,6 +178,7 @@ impl Home {
             crate::profile_card::Reach::register(cx.entity().downgrade(), &self.io, window, cx);
             crate::activity::opened(&self.everywhere, window);
             self.language_followed = crate::language::follow_account(&self.home_sync, cx);
+            crate::motion::follow_account(&self.home_sync, cx);
         } else {
             for sync in (self.everywhere)() {
                 sync.note_not_attending();

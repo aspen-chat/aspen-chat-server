@@ -47,6 +47,7 @@ fn attributions() -> &'static [u8] {
         &Shipped {
             app: "aspen-desktop",
             sounds: true,
+            fallback_fonts: cfg!(any(target_os = "linux", target_os = "freebsd")),
             beside: &["aspen-browser"],
         },
     )

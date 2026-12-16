@@ -812,6 +812,7 @@ name = "aspen_gpui"
 version = "0.1.0"
 dependencies = [
  "accesskit_unix 0.22.1",
+ "anyhow",
  "ashpd 0.13.13",
  "aspen_attributions",
  "aspen_browser_protocol",

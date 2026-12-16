@@ -71,7 +71,10 @@ impl Presence {
             return stable_sample(self.present);
         }
 
-        let elapsed = now.saturating_duration_since(snapshot.started_at);
+        // Aspen fork: time runs at the reader's animation speed (`App::motion_scale`).
+        let elapsed = now
+            .saturating_duration_since(snapshot.started_at)
+            .div_f32(cx.motion_scale());
         let (progress, status) = self.transition.progress(elapsed, snapshot.duration);
         let sampled = interpolate(
             snapshot.from,

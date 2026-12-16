@@ -16,6 +16,7 @@ use crate::custom_emoji::{Glyph, TEXT_BOX};
 use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
+use crate::fonts;
 use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
@@ -124,10 +125,14 @@ impl Chips<'_> {
             None => emoji.to_owned(),
             Some(glyph) => glyph.spoken(),
         };
-        // An emoji glyph is drawn as text; a custom emoji's picture in the box one takes in
-        // text this size (`text_sm`, as the message's size scales it).
+        // An emoji glyph is drawn as text, at the text's size rather than larger as among words,
+        // since the chip is sized for it; a custom emoji's picture in the box one takes in text
+        // this size (`text_sm`, as the message's size scales it).
         let shown = match &glyph {
-            None => named.clone().into_any_element(),
+            None => div()
+                .font(fonts::emoji_unscaled())
+                .child(named.clone())
+                .into_any_element(),
             Some(glyph) => div()
                 .flex_none()
                 .size(self.text.sized(rems(TEXT_BOX * 0.875)))
@@ -210,7 +215,13 @@ fn emoji_key(
     cx: &App,
 ) -> (AnyElement, String) {
     match custom_id_of(emoji) {
-        None => (emoji.to_owned().into_any_element(), emoji.to_owned()),
+        None => (
+            div()
+                .font(fonts::emoji_unscaled())
+                .child(emoji.to_owned())
+                .into_any_element(),
+            emoji.to_owned(),
+        ),
         Some(id) => {
             let glyph = Glyph::of(
                 id,

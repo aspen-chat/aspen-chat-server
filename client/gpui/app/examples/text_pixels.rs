@@ -5,10 +5,13 @@
 //! - `text_pixels plan <directory>` prints, as JSON, what both draw: each case, its direction, the
 //!   range selected, and the faces GPUI draws it in, so Chromium is given those faces and no
 //!   others. A face GPUI holds only in memory is written into `<directory>` for Chromium to load.
-//! - `text_pixels compare <directory>` draws GPUI's pictures beside the `<case>.chromium.png` and
-//!   `<case>.selected.chromium.png` the script saved there, scores each pair, writes a
-//!   `.diff.png` for each pair over [`THRESHOLD`], and exits 1 if any is that [`KNOWN`] does not
-//!   list, or one it lists is not.
+//!   It names too the TypeScript client's own stylesheets and font stack, for a third picture of
+//!   each case: Chromium choosing the faces as the TypeScript client has it choose them, from
+//!   the same Fontsource slices by `unicode-range`.
+//! - `text_pixels compare <directory>` draws GPUI's pictures beside the `<case>.chromium.png`,
+//!   `<case>.selected.chromium.png`, and `<case>.typescript.chromium.png` the script saved there,
+//!   scores each pair, writes a `.diff.png` for each pair over [`THRESHOLD`], and exits 1 if any
+//!   is that [`KNOWN`] does not list, or one it lists is not.
 //!
 //! The score is perceptual rather than exact, since the two rasterize the same outlines with
 //! different antialiasing: each picture becomes how far each pixel is from the paper, blurred by
@@ -41,21 +44,38 @@ const LINE_HEIGHT: f32 = 24.;
 /// a stroke drawn half a pixel over by another rasterizer the same stroke.
 const BLUR_SIGMA: f32 = 1.5;
 /// The highest score a pair may have. Pairs whose every glyph GPUI places where Chromium does,
-/// to a hundredth of a pixel, score up to 0.125 (N'Ko in DejaVu Sans, whose hinted outlines the
-/// two rasterize differently); a face, glyph, presentation, baseline, line break, or selection
-/// that differs from Chromium's scored from 0.16 to 0.69. A glyph a point out of place scores
+/// to a hundredth of a pixel, score up to about 0.1, from how the two rasterize the same outlines;
+/// a face, glyph, presentation, baseline, line break, or selection that differs from Chromium's
+/// scored from 0.16 to 0.69. A glyph a point out of place scores
 /// little more than one in place: where glyphs sit is `tests/text`'s HarfBuzz check's to hold.
 const THRESHOLD: f32 = 0.15;
 /// The pairs known to differ, each with why GPUI is left drawing it as it does. The comparison
 /// fails on a pair listed here that no longer differs, so the list stays true.
-const KNOWN: [(&str, &str); 2] = [
+const KNOWN: [(&str, &str); 7] = [
     ("long-url", BREAKS_AFTER_SLASH),
     ("long-url.selected", BREAKS_AFTER_SLASH),
+    ("long-url.typescript", BREAKS_AFTER_SLASH),
+    ("latin-stacked-marks.typescript", MARKS_FROM_THE_SYSTEM),
+    ("mongolian-suffix", SUFFIX_APART),
+    ("mongolian-suffix.selected", SUFFIX_APART),
+    ("mongolian-suffix.typescript", SUFFIX_APART),
 ];
 /// GPUI breaks the URL after a slash before a letter, where UAX #14 allows a break and the
 /// wrapping check in `tests/text`, against ICU4X, holds that it does; Chromium allows none there,
 /// so it breaks inside a word instead (`overflow-wrap: anywhere`).
 const BREAKS_AFTER_SLASH: &str = "Chromium breaks no line after a slash before a letter";
+/// Fontsource's slices of Inclusive Sans and Noto Sans hold no combining circumflex, breve, or
+/// overlay (U+0302, U+0306, U+0335 to U+0338), so Chromium given the TypeScript client's
+/// stylesheets draws those marks from the system's Noto Sans. GPUI draws Inclusive Sans whole,
+/// which has them but anchors none to q or x (`tests/text`'s known `latin-stacked-marks`).
+const MARKS_FROM_THE_SYSTEM: &str =
+    "the TypeScript client draws marks its faces' slices leave out from the system's faces";
+/// Chromium draws a narrow no-break space in the first face of the stack, Inclusive Sans, from
+/// its own space, which splits a Mongolian word's run there, so the suffix after it is shaped as a
+/// word of its own and its first letter takes the form that begins a word. GPUI keeps the space in
+/// Noto Sans Mongolian and shapes the suffix with its word, as `tests/text`'s
+/// `a_mongolian_suffix_is_shaped_with_its_word` holds.
+const SUFFIX_APART: &str = "Chromium shapes a Mongolian suffix apart from its word";
 /// The language the pictures are drawn for, which chooses the regional CJK face.
 const LOCALE: &str = "en";
 
@@ -83,7 +103,19 @@ struct Plan {
     ink: String,
     paper: String,
     selection: String,
+    typescript: TypeScriptPage,
     cases: Vec<PlannedCase>,
+}
+
+/// How the TypeScript client sets a message's text: the stylesheets that declare its faces and
+/// stacks, as file URLs in the order its page loads them, and the `font-family` its messages
+/// take, for a page in [`LOCALE`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TypeScriptPage {
+    stylesheets: Vec<String>,
+    font_family: String,
+    lang: &'static str,
 }
 
 #[derive(Serialize)]
@@ -106,6 +138,9 @@ struct PlannedCase {
 struct PlannedFace {
     family: String,
     src: String,
+    /// How much larger than the text around it the face is drawn, as CSS's `size-adjust`
+    /// (`LazyFont::size_adjust`).
+    size_adjust: f32,
 }
 
 fn main() {
@@ -213,20 +248,30 @@ fn faces_of(
             None,
         )
     });
-    let chain: Vec<String> = std::iter::once(fonts::TEXT_FAMILY)
-        .chain(fonts::FALLBACK_FAMILIES)
-        .chain(fonts::han_order(LOCALE).into_iter().map(fonts::Han::family))
-        .map(str::to_owned)
+    let chain: Vec<String> = std::iter::once(fonts::TEXT_FAMILY.to_owned())
+        .chain(fonts::before_han())
+        .chain(
+            fonts::han_order(LOCALE)
+                .into_iter()
+                .map(|han| han.family().to_owned()),
+        )
         .collect();
-    // Each face by where it ranks: its place in the chain, or after the chain in the order the
-    // text first uses it.
+    // The face asked for comes first though the text draws nothing in it, since it places the
+    // baseline, in GPUI as the first available font does in CSS.
+    let asked = cx.update(|cx| cx.text_system().resolve_font(&runs[0].font));
+    // Each face by where it ranks: its family's place in the chain, or after the chain, and then
+    // the order the text first uses it, which orders the slices of one family.
     let mut ranked: BTreeMap<(usize, usize), FaceSource> = BTreeMap::new();
     let mut seen = Vec::new();
-    for (order, run) in layout.runs.iter().enumerate() {
+    let used = std::iter::once(asked).chain(layout.runs.iter().map(|run| run.font_id));
+    for (order, font_id) in used.enumerate() {
         let face = platform
-            .face_source(run.font_id)
+            .face_source(font_id)
             .expect("the text system made the font");
-        let key = (face.path.clone(), face.index, face.family.clone());
+        // A face read from memory is told apart by its bytes, since each slice of a bundled
+        // family is a face of its own under the family's one name.
+        let bytes = Arc::as_ptr(&face.data).cast::<u8>() as usize;
+        let key = (face.path.clone(), face.index, face.family.clone(), bytes);
         if seen.contains(&key) {
             continue;
         }
@@ -234,7 +279,7 @@ fn faces_of(
         let rank = chain
             .iter()
             .position(|family| *family == face.family)
-            .map_or((chain.len(), order), |at| (at, 0));
+            .map_or((chain.len(), order), |at| (at, order));
         ranked.insert(rank, face);
     }
     ranked
@@ -243,6 +288,10 @@ fn faces_of(
         .map(|(at, face)| PlannedFace {
             family: format!("aspen-face-{at}"),
             src: css_source(&face, directory),
+            size_adjust: fonts::bundled_faces()
+                .iter()
+                .find(|bundled| bundled.family == face.family)
+                .map_or(1., |bundled| bundled.size_adjust),
         })
         .collect()
 }
@@ -262,7 +311,15 @@ fn css_source(face: &FaceSource, directory: &Path) -> String {
     let path = match &face.path {
         Some(path) => path.clone(),
         None => {
-            let path = directory.join(format!("{}.ttf", face.family.replace(' ', "-")));
+            // Named by its contents too, since each slice of a family is a face of its own and
+            // every case's faces are written before Chromium reads any.
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(data, &mut hasher);
+            let path = directory.join(format!(
+                "{}-{:016x}.ttf",
+                face.family.replace(' ', "-"),
+                std::hash::Hasher::finish(&hasher)
+            ));
             std::fs::write(&path, data).unwrap();
             path
         }
@@ -314,9 +371,105 @@ fn plan(directory: &Path) {
         ink: hex(tokens.ink),
         paper: hex(tokens.surface),
         selection: hex(theme::selection(tokens)),
+        typescript: typescript_page(),
         cases,
     };
     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
+}
+
+/// The TypeScript client's stylesheets and message font, read from its sources: `faces.css`'s
+/// imports, resolved as its bundler resolves a package's, then the two `fallbackFonts.ts` writes
+/// (`text_pixels.mjs` has it write them first), and `styles.css`'s `--font-sans`.
+fn typescript_page() -> TypeScriptPage {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app");
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let url = |path: PathBuf| {
+        let path = path
+            .canonicalize()
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        format!("file://{}", path.display())
+    };
+    let stylesheets = css::imports(&read(&app.join("src/faces.css")))
+        .into_iter()
+        .map(|import| url(app.join("node_modules").join(import)))
+        .chain(
+            ["fontStacks.css", "fontFaces.css"]
+                .map(|name| url(app.join("src/generated").join(name))),
+        )
+        .collect();
+    let font_family = css::custom_property(&read(&app.join("src/styles.css")), "--font-sans")
+        .expect("styles.css sets --font-sans");
+    TypeScriptPage {
+        stylesheets,
+        font_family,
+        lang: LOCALE,
+    }
+}
+
+/// What the comparison reads of the TypeScript client's stylesheets, with a CSS tokenizer.
+mod css {
+    use cssparser::{Delimiter, Parser, ParserInput, Token};
+
+    /// The stylesheets a stylesheet's `@import` rules name, in order.
+    pub fn imports(css: &str) -> Vec<String> {
+        let mut input = ParserInput::new(css);
+        let mut parser = Parser::new(&mut input);
+        let mut imports = Vec::new();
+        while let Ok(token) = parser.next() {
+            if matches!(token, Token::AtKeyword(name) if name.eq_ignore_ascii_case("import")) {
+                match parser.next() {
+                    Ok(Token::QuotedString(name) | Token::UnquotedUrl(name)) => {
+                        imports.push(name.to_string())
+                    }
+                    other => panic!("an @import names no stylesheet: {other:?}"),
+                }
+            }
+        }
+        imports
+    }
+
+    /// The value a declaration of the custom property `name` gives it, in any block, as written.
+    pub fn custom_property(css: &str, name: &str) -> Option<String> {
+        let mut input = ParserInput::new(css);
+        find(&mut Parser::new(&mut input), name)
+    }
+
+    fn find(parser: &mut Parser, name: &str) -> Option<String> {
+        while let Ok(token) = parser.next_including_whitespace_and_comments() {
+            match token {
+                Token::CurlyBracketBlock => {
+                    // A nested block is read to its end, or the parser takes it for an error.
+                    let found = parser
+                        .parse_nested_block(|block| {
+                            let found = find(block, name);
+                            while block.next_including_whitespace_and_comments().is_ok() {}
+                            Ok::<_, cssparser::ParseError<()>>(found)
+                        })
+                        .ok()
+                        .flatten();
+                    if found.is_some() {
+                        return found;
+                    }
+                }
+                Token::Ident(ident) if **ident == *name => {
+                    parser.skip_whitespace();
+                    if parser.expect_colon().is_err() {
+                        continue;
+                    }
+                    let start = parser.position();
+                    let _ = parser.parse_until_before(Delimiter::Semicolon, |value| {
+                        while value.next().is_ok() {}
+                        Ok::<_, cssparser::ParseError<()>>(())
+                    });
+                    return Some(parser.slice_from(start).trim().to_owned());
+                }
+                _ => {}
+            }
+        }
+        None
+    }
 }
 
 /// One case drawn as a message's text is: in the text face with the chain behind it, aligned to
@@ -489,7 +642,11 @@ fn compare(directory: &Path) -> bool {
     for case in cases() {
         let range = selected(&case.text);
         let right_to_left = aspen_client_core::i18n::reads_right_to_left(&case.text);
-        for (variant, selected) in [("", None), (".selected", Some(range))] {
+        for (variant, selected) in [
+            ("", None),
+            (".selected", Some(range)),
+            (".typescript", None),
+        ] {
             let name = format!("{}{variant}", case.id);
             let chromium_path = directory.join(format!("{name}.chromium.png"));
             let chromium = image::open(&chromium_path)

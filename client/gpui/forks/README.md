@@ -134,6 +134,17 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     lights' positions, the input region, the exclusive zone) is multiplied on its way out. The
     window's own geometry (`bounds`, `resize`, `WindowOptions::window_bounds`) stays in the
     platform's units. 0.3.0 has no zoom: `rem_size` scales what is sized in rems and nothing else.
+  - Every animation runs at the reader's animation speed (`App::motion_scale`,
+    `App::set_motion_scale`): each `Animation`'s duration and each spring's clock are stretched by
+    the scale wherever the animation was written, so the client's own motion and gpui-kit's follow
+    one setting. 0.3.0 runs each animation for the duration written into it; its only switch is
+    `reduce_motion`, which stops them all.
+  - A text system can be given faces it reads only when text needs them (`LazyFont`,
+    `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
+    characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
+    system that does not read faces so answers false, and the platform's own faces are used as
+    before. 0.3.0 loads every face it is given at once.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -159,6 +170,8 @@ cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/element
 cp client/gpui/forks/gpui/src/window/a11y.rs <gpui>/crates/gpui/src/window/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
+cp client/gpui/forks/gpui/src/app.rs <gpui>/crates/gpui/src/
+cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/elements/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -202,7 +215,12 @@ cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src
   where it asks for text (variation selector 15), leaving a grapheme no face of the chain draws so
   to the system's faces. Upstream chooses by the grapheme's first character alone, and sends every
   grapheme starting with an ASCII character to the primary face, so a keycap (`1️⃣`) was drawn from
-  FreeMono's outline keycap, `©️` as text, and `☺︎` as an emoji.
+  FreeMono's outline keycap, `©️` as text, and `☺︎` as an emoji. A space the primary face has no
+  glyph of its own for, but which shaping draws from its U+0020 (a thin or narrow no-break space),
+  is drawn by the primary face as Chromium draws it, rather than taken from the first face whose
+  character map has it: Noto Sans Mongolian draws a narrow no-break space outside Mongolian as a
+  dotted box. A narrow no-break space after text of a face that has one stays in that face, since
+  Mongolian shapes the suffix after it with the word before it.
 
   A line's ascent and descent, which place its baseline in its line height, are those of the fonts
   its runs ask for (`asked_extent`), as CSS places a line's baseline by its first available font.
@@ -210,6 +228,21 @@ cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src
   Tibetan, Javanese, Korean, or another script drawn from a fallback face with its own metrics sat
   up to four points above or below where Chromium draws it, and moved when such a face appeared in
   it.
+
+  It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFonts`) as a browser
+  reads `@font-face` rules with `unicode-range`: before a line is shaped, each grapheme its primary
+  face does not draw reads, family by family down its fallback chain, the members whose ranges hold
+  its characters, the last given first as CSS tries a family's rules, until one has the character
+  (`read_lazy_faces`), and the chains are resolved again with the members read (`rebuild_chains`). A
+  face that cannot be read is logged with its family and never asked again. Each member read is
+  named by a name of its own before its family's, so a chain names the very slice that draws a
+  grapheme and shaping takes no other; a member draws only the characters its ranges hold
+  (`LoadedFont::ranges`), whatever else its file has; `face_source` and the font list name it by its
+  family, and leave the members out of the fonts a reader may choose. A member drawn larger than the
+  text around it (`LazyFont::size_adjust`, the emoji face's 1.2) is shaped and rasterized at that
+  size, and leaves the line's ascent and descent as they are. Runs of one font that GPUI splits
+  where only the colour changes, as a selection does, are shaped as one, since the face a grapheme
+  falls back to depends on the grapheme before it in its run.
 
   Upstream's unit test `index_for_position_past_line_width` is ignored, with the reason: it looks
   for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
@@ -260,14 +293,14 @@ cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src
 
 ### Running its tests
 
-Aspen's tests of the changes are `tests/variable_weight.rs`, which reads the client's bundled fonts,
-and `tests/colr.rs`. The fork is a workspace of its own, so they run from its directory, against the
-versions the client builds:
+Aspen's tests of the changes are `tests/variable_weight.rs` and `tests/lazy_faces.rs`, which read
+the client's bundled fonts, and `tests/colr.rs`. The fork is a workspace of its own, so they run
+from its directory, against the versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --test variable_weight --test colr
+cargo test --test variable_weight --test colr --test lazy_faces
 rm Cargo.lock
 ```
 
@@ -304,10 +337,12 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     forms never reach across a place a line may break (Japanese, Tibetan, and Latin kerning were
     lost);
   - each grapheme is drawn from the first face of the fallback order that has every character of it
-    but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`),
-    and each run of graphemes in one face is shaped together. Upstream shapes the run in its first
-    face and splices the clusters that face lacks in from another face's shaping of the whole run,
-    which can split a cluster between two faces.
+    but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`), a
+    space shaping draws from the face's own U+0020 (harfrust's `is_drawn_from_space`) counted as had
+    by a face with a space (`face_has`), as a browser draws a thin or narrow no-break space in the
+    first face of its stack, and each run of graphemes in one face is shaped together. Upstream
+    shapes the run in its first face and splices the clusters that face lacks in from another face's
+    shaping of the whole run, which can split a cluster between two faces.
 
   A grapheme that asks for an emoji (variation selector 16) is drawn from the first colour face that
   has it, and one that asks for text (variation selector 15) from the first face that is not colour
@@ -323,6 +358,16 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
   and kerned, where HarfBuzz's Hebrew shaper applies no `GPOS` from a face without Hebrew in it and
   Chromium does not kern it. Its manifest has a `[workspace]` table and names the `harfrust` fork
   below by path, both marked.
+
+  `FontSystem::exclude_from_fallback` keeps a face out of cosmic-text's own fallback (the script,
+  common, and any-face fallbacks of `FontFallbackIter`), so it is drawn only where text names its
+  family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
+  excludes the lazy faces it reads, each of which draws only the characters of its ranges.
+
+  `layout_spans`, laying a line out from its beginning, lays out all of its first span when that
+  span runs against the line's direction (`resumes`): upstream takes the first span's first glyph
+  for a place to resume at, which for such a span is where it ends, so the digits opening a
+  right-to-left line (`16/12/2026` before Arabic) were dropped from it.
 
 - **Upstream's own fix:** none. Drop this fork if cosmic-text gains a way to shape lines unwrapped
   whole and by coverage, or if GPUI's text system moves off cosmic-text.
@@ -353,8 +398,9 @@ rm Cargo.lock
     consonant has a below-base form when finding a syllable's base, and Noto Sans Bengali forms
     ra-phala with a format 3 lookup, so every প্র and দ্র was drawn as a visible virama and a whole
     র.
-  - `is_default_ignorable`, the characters shaping hides, made public for the `cosmic-text` fork,
-    which then need not keep a list of its own.
+  - `is_default_ignorable`, the characters shaping hides, and `is_drawn_from_space`, the spaces it
+    draws from a font's U+0020 where the font has no glyph of their own, made public for the
+    `cosmic-text` fork, which then need not keep lists of its own.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -420,6 +466,18 @@ rm Cargo.lock
   - `TextSelection::selected_within` says whether text selected in the window lies within some
     bounds, so a right click over a selection is offered Copy, as a browser does.
 
+  And in its motion: its transitions, presences, keyframes, sequences, and springs (`src/motion.rs`,
+  `src/motion/`) run at the reader's animation speed, GPUI's `App::motion_scale` above. Its reading
+  of the device's reduce-motion setting (`src/reduce_motion.rs`) is reported as the global
+  `SystemReducedMotion` whether or not the application has taken `reduce_motion` over, so the client
+  keeps fades on a device that reduces motion and stops only travel and growth, as the TypeScript
+  client does; upstream reads the setting into `reduce_motion` alone, which stops every animation. A
+  `Slider` says its value to assistive technology in words where the number would mislead
+  (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
+  upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
+  thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
+  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
@@ -441,7 +499,7 @@ are the ones its changes touch:
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider::
 rm Cargo.lock
 ```
 
@@ -677,6 +735,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     the trigger can take it as it bubbles, so a link drawn inside a message's selectable text opens
     its own menu on a long press. 1.0.0 opens a context menu on a long press only away from text a
     press may select, and after whatever inside it took the press.
+  - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
+    a press on its thumb focuses it (gpui-base's change above).
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -709,7 +769,8 @@ cp client/gpui/forks/gpui-component/src/sidebar/mod.rs <gpui-kit>/crates/compone
 cp client/gpui/forks/gpui-component/locales/ui.yml <gpui-kit>/crates/component/locales/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs} <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-component/src/slider.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs,slider.rs} <gpui-kit>/crates/base/src/
 git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)

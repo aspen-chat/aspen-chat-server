@@ -22,6 +22,8 @@ fn main() {
         &Shipped {
             app: &env("CARGO_PKG_NAME"),
             sounds: desktop,
+            // Only Linux's text system reads them (`aspen_gpui::fonts`).
+            fallback_fonts: matches!(os.as_str(), "linux" | "freebsd"),
             beside,
         },
     )

@@ -663,7 +663,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     });
     save(cx, window, directory, "settings-search-found");
     // With motion, the outline holds for a second and then fades, as the TypeScript client's does.
-    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.update(|cx| aspen_gpui::motion::hold_still(false, cx));
     cx.update_window(window, |_, window, cx| {
         let row = named(window, going).expect("the setting found");
         click(window, &row, cx);
@@ -749,7 +749,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
         "the outline went before its second was up"
     );
     assert!(fading, "the outline went before it faded");
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update(|cx| aspen_gpui::motion::hold_still(true, cx));
     press(cx, window, "escape");
     settle(cx, window, "settings closed", |window| {
         !shows(window, &tr::sign_out())

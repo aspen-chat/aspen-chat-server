@@ -23,6 +23,7 @@ use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
+use crate::motion;
 use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
 use crate::reactions::Chips;
@@ -63,7 +64,6 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
 
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
@@ -2495,11 +2495,9 @@ fn tagged_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// How long a linked message's flash fades over (`--motion-highlight`).
-const FLASH: Duration = Duration::from_millis(1600);
-
 /// Behind the row of the message a link led to, the accent's soft tint, fading as `motion-flash`
-/// fades it, or held while motion is reduced, as the TypeScript client holds it.
+/// fades it over `--motion-highlight`, or held while animations are off, as the TypeScript
+/// client holds it.
 fn flash(message: MessageId, cx: &App) -> AnyElement {
     let tint = cx.tokens().accent_soft;
     let ground = div().absolute().inset_0().bg(tint);
@@ -2510,7 +2508,7 @@ fn flash(message: MessageId, cx: &App) -> AnyElement {
         .with_animation(
             SharedString::from(format!("flash-{message}")),
             // `--motion-ease-in` starts slowly and ends at speed, as a square does.
-            Animation::new(FLASH).with_easing(quadratic),
+            Animation::new(motion::Token::Highlight.written()).with_easing(quadratic),
             move |ground, delta| ground.bg(tint.opacity(1. - delta)),
         )
         .into_any_element()

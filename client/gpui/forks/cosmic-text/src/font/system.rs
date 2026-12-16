@@ -171,6 +171,9 @@ pub struct FontSystem {
 
     /// Aspen fork: see [`FontSystem::set_lays_out_unwrapped`].
     pub(crate) lays_out_unwrapped: bool,
+
+    /// Aspen fork: see [`FontSystem::exclude_from_fallback`].
+    pub(crate) fallback_excluded: BTreeSet<fontdb::ID>,
 }
 
 impl fmt::Debug for FontSystem {
@@ -273,6 +276,7 @@ impl FontSystem {
             dyn_fallback: Box::new(impl_fallback),
             fallbacks,
             lays_out_unwrapped: false,
+            fallback_excluded: BTreeSet::default(),
         }
     }
 
@@ -285,6 +289,13 @@ impl FontSystem {
     /// can cut a syllable in two.
     pub fn set_lays_out_unwrapped(&mut self, lays_out_unwrapped: bool) {
         self.lays_out_unwrapped = lays_out_unwrapped;
+    }
+
+    /// Aspen fork: the face `id` is drawn from only where text asks for its family by name, never
+    /// as a fallback for what the faces asked for lack, as a browser draws from a web font only
+    /// for the pages whose stylesheets name it.
+    pub fn exclude_from_fallback(&mut self, id: fontdb::ID) {
+        self.fallback_excluded.insert(id);
     }
 
     /// Create a new [`FontSystem`] with a pre-specified locale and font database.

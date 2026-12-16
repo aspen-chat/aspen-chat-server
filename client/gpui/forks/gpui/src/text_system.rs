@@ -232,6 +232,40 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+/// Aspen fork: a face a text system reads only once text needs it, as a browser fetches an
+/// `@font-face` source only once the page holds a character in its `unicode-range`: a member of
+/// a fallback family, which a line asks for the first time it falls back past the family's faces
+/// already read for a character in `ranges`. A family given as lazy faces is one face per member
+/// in a fallback chain, so a family cut into slices by Unicode range is tried slice by slice.
+#[derive(Clone)]
+pub struct LazyFont {
+    /// The family it is a member of, which replaces any the face names itself, so it is found only
+    /// by this name, never by one a system face shares.
+    pub family: SharedString,
+    /// Whether it is an italic face, read for italic text; a family with no italic member is read
+    /// upright for italic text too.
+    pub italic: bool,
+    /// The characters it is read for, as inclusive ranges of code points.
+    pub ranges: Vec<std::ops::RangeInclusive<u32>>,
+    /// How much larger than the text around it the face is drawn, as CSS's `size-adjust`: its
+    /// glyphs and advances grow, and the line's height does not.
+    pub size_adjust: f32,
+    /// Reads the face's bytes: an OpenType or TrueType file of one face. An error is logged
+    /// with the family and not asked again, and the characters it was read for fall back past it.
+    pub load: Arc<dyn Fn() -> Result<Vec<u8>> + Send + Sync>,
+}
+
+impl fmt::Debug for LazyFont {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LazyFont")
+            .field("family", &self.family)
+            .field("italic", &self.italic)
+            .field("ranges", &self.ranges.len())
+            .field("size_adjust", &self.size_adjust)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -289,6 +323,19 @@ impl TextSystem {
         }
     }
 
+    /// Aspen fork: adds faces read only once text needs one, and says whether the platform's text
+    /// system reads faces so (`PlatformTextSystem::add_lazy_fonts`). Cached font resolution and
+    /// line layouts are invalidated, as by [`Self::add_fonts`], when it does.
+    pub fn add_lazy_fonts(&self, fonts: Vec<LazyFont>) -> bool {
+        if !self.platform_text_system.add_lazy_fonts(fonts) {
+            return false;
+        }
+        self.font_ids_by_font.write().clear();
+        self.missing_glyph_reporter.reset();
+        self.font_generation.fetch_add(1, Ordering::Release);
+        true
+    }
+
     /// Get sorted, unique font family names available to the platform text system.
     ///
     /// Includes fonts registered with [`Self::add_fonts`].
@@ -331,7 +378,7 @@ impl TextSystem {
         self.missing_glyph_reporter.reset();
     }
 
-    #[cfg(test)]
+#[cfg(test)]
     pub(crate) fn report_missing_glyphs_in_test(&self, missing_glyphs: Vec<MissingGlyph>) {
         self.missing_glyph_reporter.report(missing_glyphs);
     }

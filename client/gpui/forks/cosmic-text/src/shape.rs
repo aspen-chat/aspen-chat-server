@@ -492,11 +492,15 @@ pub fn face_draws(grapheme: &str, has: impl Fn(char) -> bool, colour: bool) -> b
     Presentation::of(grapheme).drawn_by(colour) && face_has(grapheme, has)
 }
 
-/// Aspen fork: whether `has` holds for every character of `grapheme` shaping does not hide.
+/// Aspen fork: whether `has` holds for every character of `grapheme` shaping does not hide, a
+/// space shaping draws from the face's own (`harfrust::is_drawn_from_space`) held where `has`
+/// holds for U+0020, as a browser draws such a space in the first face of its stack.
 pub fn face_has(grapheme: &str, has: impl Fn(char) -> bool) -> bool {
-    grapheme
-        .chars()
-        .all(|character| harfrust::is_default_ignorable(character) || has(character))
+    grapheme.chars().all(|character| {
+        harfrust::is_default_ignorable(character)
+            || has(character)
+            || (harfrust::is_drawn_from_space(character) && has(' '))
+    })
 }
 
 /// Aspen fork: whether `font` draws in colour (`COLR`, `CBDT`, or `sbix`), as an emoji face does.
@@ -1782,17 +1786,20 @@ impl ShapeLine {
         lines
     }
 
+    /// Aspen fork: `start` is `None` where the line is laid out from its beginning, and every
+    /// glyph of every word is then the line's, an incongruent span's first word among them.
     fn get_glyph_start_end(
         word: &ShapeWord,
-        start: SpanWordGlyphPos,
+        start: Option<SpanWordGlyphPos>,
         span_index: usize,
         word_idx: usize,
         _direction: LayoutDirection,
         congruent: bool,
     ) -> (usize, usize) {
-        if span_index != start.span || word_idx != start.word {
+        let Some(start) = start.filter(|start| span_index == start.span && word_idx == start.word)
+        else {
             return (0, word.glyphs.len());
-        }
+        };
         let (start_glyph_pos, end_glyph_pos) = if congruent {
             (start.glyph, word.glyphs.len())
         } else {
@@ -1804,7 +1811,7 @@ impl ShapeLine {
     fn fit_glyphs(
         word: &ShapeWord,
         font_size: f32,
-        start: SpanWordGlyphPos,
+        start: Option<SpanWordGlyphPos>,
         span_index: usize,
         word_idx: usize,
         direction: LayoutDirection,
@@ -1942,6 +1949,12 @@ impl ShapeLine {
         } else {
             SpanWordGlyphPos::ZERO
         };
+        // Aspen fork: whether the line resumes inside span `span_index`, after a line before it.
+        // Where it is laid out from its beginning (`start_opt` is `None`), `start` is the first
+        // span's first glyph, which is where an incongruent span ends rather than starts: taking
+        // it for a place to resume at would lay out nothing of a line's first span when that
+        // span runs against the line's direction (digits opening a right-to-left line).
+        let resumes = |span_index: usize| start_opt.is_some() && span_index == start.span;
 
         let span_indices: Vec<usize> = if matches!(direction, LayoutDirection::Forward) {
             (start.span..spans.len()).collect()
@@ -1993,9 +2006,9 @@ impl ShapeLine {
             };
             for word_idx in word_indices {
                 let word = &span.words[word_idx];
-                let word_width = if span_index == start.span && word_idx == start.word {
+                let word_width = if resumes(span_index) && word_idx == start.word {
                     let (start_glyph_pos, end_glyph_pos) = Self::get_glyph_start_end(
-                        word, start, span_index, word_idx, direction, congruent,
+                        word, start_opt, span_index, word_idx, direction, congruent,
                     );
                     let mut w = 0.;
                     for glyph_idx in start_glyph_pos..end_glyph_pos {
@@ -2036,7 +2049,7 @@ impl ShapeLine {
                     let (glyph_end, glyphs_w) = Self::fit_glyphs(
                         word,
                         font_size,
-                        start,
+                        start_opt,
                         span_index,
                         word_idx,
                         direction,
@@ -2067,7 +2080,7 @@ impl ShapeLine {
                         // For the backward direction (congruent span), the word
                         // indices are (start.word..word_count).rev() and
                         // span.words.len() is the correct end.
-                        let range_end = if span_index == start.span && !congruent {
+                        let range_end = if resumes(span_index) && !congruent {
                             start.word_glyph_pos()
                         } else {
                             WordGlyphPos::new(span.words.len(), 0)
@@ -2096,7 +2109,7 @@ impl ShapeLine {
                 // Backward-only: if we've reached the starting point, commit and stop.
                 if matches!(direction, LayoutDirection::Backward)
                     && word_idx == start.word
-                    && span_index == start.span
+                    && resumes(span_index)
                 {
                     let (start_pos, end_pos) = if word_forward {
                         (WordGlyphPos::ZERO, start.word_glyph_pos())
@@ -2132,7 +2145,7 @@ impl ShapeLine {
                 } else {
                     (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))
                 }
-            } else if span_index == start.span {
+            } else if resumes(span_index) {
                 (WordGlyphPos::ZERO, start.word_glyph_pos())
             } else {
                 (WordGlyphPos::ZERO, WordGlyphPos::new(span.words.len(), 0))

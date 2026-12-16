@@ -51,6 +51,11 @@ interface FallbackFamilies {
   hanLanguages: Record<string, readonly string[]>;
   /** Slices of a family that the faces before it already draw, or that are not its script. */
   sharedSubsets: readonly string[];
+  /**
+   * How much larger than the text around them emoji are drawn (`size-adjust`), and custom emoji's
+   * pictures with them (`--emoji-scale`, read by `CustomEmojiGlyph`).
+   */
+  emojiScale: number;
 }
 
 const HAN_IDS = ["sc", "tc", "hk", "jp", "kr"] as const;
@@ -82,6 +87,10 @@ const HAN: readonly Han[] = families.han.map((id) => {
 });
 if (new Set(HAN).size !== HAN.length || HAN.length !== HAN_IDS.length) {
   throw new Error("fallbackFonts.json: every regional face is in han, once");
+}
+
+if (!Number.isFinite(families.emojiScale) || families.emojiScale <= 0) {
+  throw new Error("fallbackFonts.json: emojiScale is a positive number");
 }
 
 const SHARED_SUBSETS = new Set(families.sharedSubsets);
@@ -166,11 +175,7 @@ const EMOJI_FAMILY = "Aspen Noto Color Emoji";
  */
 const EMOJI_UNSCALED_FAMILY = "Aspen Noto Color Emoji Unscaled";
 
-/**
- * How much larger than the text around them emoji are drawn (`size-adjust`), and custom emoji's
- * pictures with them (`--emoji-scale`, read by `CustomEmojiGlyph`).
- */
-const EMOJI_SCALE = 1.2;
+const EMOJI_SCALE = families.emojiScale;
 
 /** A fraction as a CSS percentage, to the precision a browser lays text out at. */
 function percent(fraction: number): string {

@@ -20,6 +20,7 @@ pub mod index;
 pub use index::Setting;
 
 use crate::icons::Icon;
+use crate::motion::{Motion, Token};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::settings_search::{Described, search};
@@ -39,7 +40,8 @@ use std::time::{Duration, Instant};
 const REVEAL_WAIT: Duration = Duration::from_secs(10);
 
 /// How long the outline stays, whatever the animation speed: it says where the reader was taken,
-/// which they need time to see.
+/// which they need time to see. It then fades over `--motion-slow` at the reader's animation speed
+/// (`Token::Slow`), and goes at once with animations off, as the TypeScript client's does.
 pub const HIGHLIGHT_HOLD: Duration = Duration::from_secs(1);
 
 /// How long a jump's scroll glides for where motion is not reduced, about as long as a browser's
@@ -48,10 +50,6 @@ const GLIDE: Duration = Duration::from_millis(400);
 
 /// How often a glide moves its scroller: once a frame at 60 Hz.
 const GLIDE_STEP: Duration = Duration::from_millis(16);
-
-/// How long the outline then fades over (`--motion-slow`), unless motion is reduced, when it goes
-/// at once, as the TypeScript client's goes with animations off.
-const HIGHLIGHT_FADE: Duration = Duration::from_millis(270);
 
 /// Whether the reader may use a setting the search found. Either refusal is listed, marked, and
 /// cannot be picked.
@@ -414,7 +412,9 @@ impl Reveal {
             jump: number,
             surface: pending.surface,
         });
-        let reduced = cx.reduce_motion();
+        let motion = Motion::of(cx);
+        // A glide is travel, which a device that reduces motion goes without.
+        let reduced = motion.off() || motion.reduced;
         jump.landing = Some(Landing {
             jump: number,
             scroll: scroll.clone(),
@@ -427,11 +427,7 @@ impl Reveal {
         if reduced {
             scroll.set_offset(to);
         }
-        let shown = if reduced {
-            HIGHLIGHT_HOLD
-        } else {
-            HIGHLIGHT_HOLD + HIGHLIGHT_FADE
-        };
+        let shown = HIGHLIGHT_HOLD + motion.duration(Token::Slow);
         // This frame is drawn already, with the offset it had and no outline; what follows waits
         // for it to be done, since focus moves by the order of the controls it drew, and a refresh
         // asked for while drawing is not kept.
@@ -634,11 +630,15 @@ pub fn anchor(setting: Setting, child: impl IntoElement, cx: &App) -> AnyElement
                 .rounded_lg()
                 .border_2()
                 .border_color(accent);
-            if cx.reduce_motion() {
+            let motion = Motion::of(cx);
+            if motion.off() {
                 return anchored.child(outline);
             }
-            let whole = HIGHLIGHT_HOLD + HIGHLIGHT_FADE;
-            let held = HIGHLIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
+            // GPUI stretches the whole animation by the reader's speed, and the hold is a second
+            // at any speed, so it is written as what that stretch makes a second of.
+            let hold = HIGHLIGHT_HOLD.div_f32(motion.scale());
+            let whole = hold + Token::Slow.written();
+            let held = hold.as_secs_f32() / whole.as_secs_f32();
             anchored.child(outline.with_animation(
                 SharedString::from(format!("setting-outline-{}", outlined.jump)),
                 Animation::new(whole),

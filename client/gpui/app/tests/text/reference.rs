@@ -169,10 +169,12 @@ pub fn grapheme_starts(text: &str) -> Vec<usize> {
 
 /// Whether `text` draws no ink in any face: only white space and default-ignorable characters,
 /// which HarfBuzz draws with the face's space glyph (UAX #44's `White_Space` and
-/// `Default_Ignorable_Code_Point`).
+/// `Default_Ignorable_Code_Point`), but for the Ogham space mark, which Ogham draws as a stroke
+/// along its stem line.
 pub fn is_inkless(text: &str) -> bool {
     let white = CodePointSetData::new::<WhiteSpace>();
     let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-    text.chars()
-        .all(|character| white.contains(character) || ignorable.contains(character))
+    text.chars().all(|character| {
+        character != '\u{1680}' && (white.contains(character) || ignorable.contains(character))
+    })
 }

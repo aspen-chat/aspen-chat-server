@@ -79,6 +79,19 @@ Windows the same files as DLLs beside the executables; on macOS the helper as an
 own inside the app's, with `Chromium Embedded Framework.framework` and CEF's helper apps, which is
 not built yet. CEF's standard build is shipped, which plays no H.264.
 
+### The GPUI client's fonts
+
+On Linux the GPUI desktop client falls back to the faces the TypeScript client ships, read from
+their files (`client/docs/architecture/gpui-client.md`, The fonts), and does not start without them.
+A Linux build ships them in `fonts/` beside the app's executable: the Fontsource packages
+`client/packages/app/fallbackFonts.json` names, and Noto Sans, laid out as
+`client/packages/app/node_modules` holds them (`fonts/@fontsource-variable/noto-sans/index.css` and
+its `files/`), and `client/packages/app/fonts/noto-color-emoji/` as `fonts/noto-color-emoji/`. The
+app reads each package's stylesheets and `files/*.woff2` and the emoji build's `manifest.json` and
+COLRv1 WOFF2; each `LICENSE` ships with them. `ASPEN_FONTS` names another directory laid out the
+same way. The attributions page lists them, with their OFL-1.1 licence, in a Linux build alone
+(`fallback_fonts` in `client/gpui/attributions/src/collect.rs`).
+
 ### Servers
 
 | What                                                     | Where                                                  | Built                                 |

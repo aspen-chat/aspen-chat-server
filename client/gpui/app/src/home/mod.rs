@@ -48,7 +48,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::{
-    ADMIN_RAIL, CHANNEL_LIST, LANGUAGE, MEMBER_LIST, THREAD_PANEL,
+    ADMIN_RAIL, CHANNEL_LIST, LANGUAGE, MEMBER_LIST, MOTION_SPEED, THREAD_PANEL,
 };
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
@@ -507,9 +507,11 @@ impl Home {
         // Account preferences are the front account's.
         if self.in_front.get()
             && (!self.language_followed
-                || topics.contains(&Topic::Preference(LANGUAGE.key.to_string())))
+                || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
+                || topics.contains(&Topic::Preference(MOTION_SPEED.key.to_string())))
         {
             self.language_followed = crate::language::follow_account(&self.home_sync, cx);
+            crate::motion::follow_account(&self.home_sync, cx);
         }
         self.settle(window, cx);
         if let Some(conversation) = &self.conversation {

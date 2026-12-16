@@ -94,16 +94,40 @@ the other's files or both run the same vectors.
   names) where the TypeScript client takes Fontsource's slices. `aspen_gpui`'s
   `fonts::tests::the_faces_are_the_release_the_typescript_client_bundles` reads the Fontsource
   packages `pnpm install` lays out and fails when the two are different releases. What they lack
-  falls back to Noto Sans, Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), and the five regional CJK
-  faces, the regional face of the language shown first as the TypeScript client's `--font-han` puts
-  it (`fonts::han_order`, read from `packages/app/fallbackFonts.json`), set beneath every text style
-  of the window (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws
-  beside the app's view, and named in the runs of a message's text (`fonts::face`), which carry
-  their own font. The window's is set as the root is drawn, so it follows a change of language. Left
-  to the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
-  black outlines among them, and a Han character in the regional face of the machine's language. The
-  faces are the system's: the client does not yet bundle the TypeScript client's Noto Color Emoji
-  slices.
+  falls back to the TypeScript client's own stack, set beneath every text style of the window
+  (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws beside the app's
+  view, and named in the runs of a message's text (`fonts::face`), which carry their own font; the
+  window's is set as the root is drawn, so it follows a change of language. Left to the platform's
+  own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's black outlines
+  among them, and a Han character in the regional face of the machine's language.
+
+  On Linux the stack is the TypeScript client's faces themselves, read from the same files
+  (`fonts::bundled`): Noto Sans, Noto Color Emoji (Google's COLRv1 build, from
+  `packages/app/fonts/noto-color-emoji`, drawn `emojiScale` times the text's size as the TypeScript
+  client's `size-adjust` draws it), a Noto face for each script, and the five regional CJK faces,
+  the language shown's first as `--font-han` puts it (`fonts::han_order`), all named in
+  `packages/app/fallbackFonts.json`. Each Fontsource package's stylesheet is read with cssparser
+  (`fonts::fontsource`), the slices `sharedSubsets` names left out as `fallbackFonts.ts` leaves
+  them, and each slice is given to the text system as a lazy face (the `gpui` fork's `LazyFont`)
+  under an `Aspen …` family of its own, for the characters of its `unicode-range`, decompressed from
+  WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
+  browser fetches it (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`). A slice draws only
+  what its range holds, a family's last slice is tried first, and cosmic-text's own fallback never
+  draws from one, so each script is drawn in the face the TypeScript client draws it in. The emoji
+  picker's cells and a reaction's emoji take `Aspen Noto Color Emoji Unscaled`, the same face at the
+  text's size (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
+
+  The files are looked for, in order: in the directory `ASPEN_FONTS` names; in `fonts/` beside the
+  executable, laid out as `client/packages/app/node_modules` holds the Fontsource packages
+  (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in `fonts/noto-color-emoji/`,
+  which is where a Linux package puts them; and in the checkout the executable was built from, after
+  `pnpm install`. Where none holds them all, `fonts::install` fails naming every place it looked,
+  and the app does not start: the client never draws in the system's Noto faces in their place. A
+  file that cannot be read later is logged with its family and not asked again. macOS and Windows
+  draw with CoreText and DirectWrite, which read no lazy faces, so there the stack is the system's
+  Noto Sans and Noto Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on
+  Android; the web build keeps the browser's Canvas fallback.
+
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
   (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the
@@ -193,6 +217,12 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   - its glyphs with HarfBuzz's shaping of the same face (`harfbuzz_rs_now`), each item in the script
     UAX #24 resolves it to, so a number after Hebrew is shaped as Hebrew;
   - no character a face on the machine draws is drawn as `.notdef`, and every mark sits on its base;
+  - no space or format character draws ink: not in the corpus, and not any of Unicode's, each alone
+    between two letters of every script the bundled faces draw
+    (`no_space_or_format_character_draws_ink_in_any_script`), since a face whose `unicode-range`
+    holds one can draw it as a visible placeholder (Noto Sans Mongolian's narrow no-break space
+    outside Mongolian); and a Mongolian suffix after a narrow no-break space is shaped with its
+    word;
   - the visual order with UAX #9 (`unicode-bidi` over ICU4X's classes), and each wrapped row's
     breaks with UAX #14 and ICU4X's dictionaries for Thai, Lao, Khmer, and Myanmar;
   - carets stop at every grapheme boundary and nowhere else (UAX #29), move under the arrow keys as
@@ -201,27 +231,44 @@ message may hold, in real words, each case naming the checks it takes beyond tho
     graphemes;
   - a selection's boxes cover exactly the selected clusters' extent, several in bidirectional text,
     and selecting never changes shaping;
-  - each Han character is drawn in the regional CJK face its reader's language calls for
-    (`han_follows_the_readers_language`, below).
+  - each Han character is drawn in the regional CJK face its reader's language calls for, or the
+    next in that reader's order whose slice has it, as Traditional Chinese's faces lack characters
+    written only in Simplified Chinese (`han_follows_the_readers_language`, below);
+  - each grapheme is drawn in the face the TypeScript client's stack draws it in: the first of its
+    faces one of whose slices holds all of it in its `unicode-range` and character map, read from
+    the files with `ttf-parser`, the emoji face for a grapheme asking for an emoji and no colour
+    face for one asking for text
+    (`each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses`).
 
   Each check gathers every failure before failing. What a check finds that is left is in `known.rs`
   with its reason, and the check fails when a listed case starts to pass. Left there: marks a face
-  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew), and Khmer, Myanmar, Chakma,
-  and Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole.
+  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew); Khmer, Myanmar, Chakma, and
+  Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole; and punctuation two
+  scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
+  stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
+  Arabic `؟` in Noto Sans Adlam). The sweep of spaces and format characters knows the control
+  characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a system
+  face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws as boxes
+  outside Duployan.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
   plain and with a third of it selected (Chromium's `::selection` in GPUI's selection colour), in
-  exactly the faces GPUI drew it in and with the TypeScript client's `.message-body` wrapping. Each
-  pair is scored by how much of its blurred ink the two do not share, at the best whole-line shift
-  within a point (Blink rounds a face's ascent and descent to whole pixels); the threshold, 0.15,
-  and how it was set are in the example. It catches what a reader sees at a glance: a wrong face,
-  glyph, presentation, baseline, line break, or selection. Where glyphs sit to the hundredth of a
-  pixel is the HarfBuzz check's. The one difference left, listed with its reason, is Chromium's: it
-  breaks no line after a slash before a letter, where UAX #14 allows one. It runs on a machine with
-  a GPU, not in CI (see `docs/development/ci.md`);
-  `node client/gpui/scripts/text_pixels.mjs <directory>` writes both pictures of every case there,
-  and a difference picture of each pair over the threshold.
+  exactly the faces GPUI drew it in and with the TypeScript client's `.message-body` wrapping, and a
+  third time plain in Chromium given the TypeScript client's own stylesheets (`faces.css`'s imports
+  and the two `fallbackFonts.ts` writes, which the script has it write first) and `styles.css`'s
+  `--font-sans`, so Chromium chooses each face from the Fontsource slices itself and GPUI's choice
+  is held to the TypeScript client's. Each pair is scored by how much of its blurred ink the two do
+  not share, at the best whole-line shift within a point (Blink rounds a face's ascent and descent
+  to whole pixels); the threshold, 0.15, and how it was set are in the example. It catches what a
+  reader sees at a glance: a wrong face, glyph, presentation, baseline, line break, or selection.
+  Where glyphs sit to the hundredth of a pixel is the HarfBuzz check's. The differences left, listed
+  with their reasons: Chromium breaks no line after a slash before a letter, where UAX #14 allows
+  one; and Fontsource's slices of Inclusive Sans and Noto Sans hold no combining circumflex, breve,
+  or overlay, so the TypeScript client draws those marks from the system's Noto Sans, where GPUI
+  draws Inclusive Sans whole. It runs on a machine with a GPU, not in CI (see
+  `docs/development/ci.md`); `node client/gpui/scripts/text_pixels.mjs <directory>` writes both
+  pictures of every case there, and a difference picture of each pair over the threshold.
 
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
@@ -946,7 +993,7 @@ and pressed, `app::navigate::follow` takes it where it leads:
   (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
   with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
   opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
-  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  tint (held while animations are off) until the reader scrolls. A community the caller is not in, a
   channel they may not see, and a DM not theirs are said in place of the channel, as
   `CommunityScreen` and `ChannelScreen` say them.
 - **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
@@ -1200,18 +1247,39 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
-  language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
-  colours), messages, accessibility, privacy, the people blocked, and developer mode, with About and
-  Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and
-  contrast on the install (`theme::Choices`), the device's preferences with the device, and the
-  account's with the account. Contrast: System follows the system's contrast
+  language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
+  animation speed, name colours), messages, accessibility, privacy, the people blocked, and
+  developer mode, with About and Sign out at its foot. Each is kept where `preferences.md` keeps it:
+  the palette, scheme, and contrast on the install (`theme::Choices`), the device's preferences with
+  the device, and the account's with the account. Contrast: System follows the system's contrast
   (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
   `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
   that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
   System draws Standard there. Neither client follows the system's text size on a desktop (the
   TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
   of their own, drawn a row at a time as the list scrolls and searched by name or handle without
-  regard to case or accents (`core::profile::finds`).
+  regard to case or accents (`core::profile::finds`). The zoom, the message text size, the line
+  spacing, and the animation speed are sliders (`app::step_slider`, as `StepSlider.tsx` and
+  `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings' uneven steps, the
+  slider's value is the step's position and its words (`200%`, `18px`, Wide) are what a screen
+  reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out as a share of
+  the normal, as the TypeScript client's is. Each is chosen when its thumb is let go, or with each
+  key press, one write at a time, the value chosen while one is unanswered going after it, so a key
+  held down leaves the last value it reached and each press steps from the one before; the slider
+  shows the value chosen until it is written, and what is kept otherwise, which a change from
+  another device moves.
+- **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
+  speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
+  stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,
+  so neither the app's motion nor the kit's needs its own reading of the speed; off is GPUI's
+  `reduce_motion`, under which each draws its last frame at once. The app's own durations are the
+  TypeScript client's tokens (`motion::Token`). The device's reduce-motion setting, which gpui-kit
+  reads on each desktop (macOS's Reduce motion, Windows' Animation effects, the desktop portal's
+  `reduced-motion` on Linux) and reports as `SystemReducedMotion`, keeps fades and drops travel and
+  growth (`Motion::distance`, `zoom`, `pop`, and gpui-kit's distance tokens go to nothing), as the
+  TypeScript client's `prefers-reduced-motion` block does; the app takes GPUI's flag over from
+  gpui-kit, which on its own would stop every animation there. The drivers hold motion still
+  (`motion::hold_still`), since their executor's clock stands still.
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It
   matches as `matchSetting` does (`core::settings_search`, held to it by
@@ -1227,15 +1295,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   lives in (Sign-in and security or Email, `SettingDialog`, each opened through `unsaved::open`, so
   closing either on something half typed asks first), and, once its anchor is drawn (within ten
   seconds, for a tab read from the server), glides its middle to its scroller's middle over `GLIDE`,
-  eased in and out, or puts it there at once where motion is reduced. While the outline is held it
-  keeps the setting there (`Landing`), since a tab whose parts are each read from the server may
-  draw one above it afterwards, until the reader presses a key, clicks, or scrolls, which also stops
-  the glide, so nothing they reach for moves under them. It focuses the first control inside the
-  anchor, or the anchor itself when it holds none, and outlines it in the accent colour for a
-  second, after which the outline fades as the TypeScript client's does, or goes at once where
-  motion is reduced. A newer pick replaces the jump; each surface holds a `Surface`, and once it
-  closes its jump is given up and its outline taken away. The fade has a fixed length, since this
-  client has no animation speed for it to follow.
+  eased in and out, or puts it there at once with animations off or where the device reduces motion.
+  While the outline is held it keeps the setting there (`Landing`), since a tab whose parts are each
+  read from the server may draw one above it afterwards, until the reader presses a key, clicks, or
+  scrolls, which also stops the glide, so nothing they reach for moves under them. It focuses the
+  first control inside the anchor, or the anchor itself when it holds none, and outlines it in the
+  accent colour for a second at any animation speed, after which the outline fades over
+  `--motion-slow` at the reader's speed, as the TypeScript client's does, or goes at once with
+  animations off. A newer pick replaces the jump; each surface holds a `Surface`, and once it closes
+  its jump is given up and its outline taken away.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`,
   `ADMIN_SETTINGS`) of entries named by the TypeScript client's ids, with the context that decides

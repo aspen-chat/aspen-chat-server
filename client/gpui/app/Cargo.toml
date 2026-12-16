@@ -86,6 +86,12 @@ voice_client.workspace = true
 # The call's media sources, which the engine's commands name.
 voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
+# The faces text falls back to, read from the files the TypeScript client ships (`fonts::bundled`):
+# Fontsource's stylesheets read by a CSS parser (MPL-2.0, already the build script's), and their
+# WOFF2 files decompressed (MIT), each once text needs it.
+anyhow = "1"
+cssparser = "0.36"
+wuff = "0.2.10"
 
 [build-dependencies]
 cssparser = "0.36"

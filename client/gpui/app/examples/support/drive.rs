@@ -31,8 +31,8 @@ pub fn app() -> HeadlessAppContext {
         gpui_kit::init(cx);
         aspen_gpui::fonts::install(cx).unwrap();
         // Motion is timed on the executor's clock, which stands still here, so a dialog would
-        // stay faded out; with motion reduced, each screen is captured as it settles.
-        cx.set_reduce_motion(true);
+        // stay faded out; held still, each screen is captured as it settles.
+        aspen_gpui::motion::hold_still(true, cx);
         // A call, and Settings' list of devices, take no sound from the machine, nor list its
         // devices: a tone, measured rather than played. The calls driver sets its own.
         #[cfg(calls)]

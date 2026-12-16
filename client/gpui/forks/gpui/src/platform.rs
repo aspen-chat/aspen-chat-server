@@ -1679,6 +1679,12 @@ pub trait PlatformDispatcher: Send + Sync {
 #[expect(missing_docs)]
 pub trait PlatformTextSystem: Send + Sync {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()>;
+    /// Aspen fork: adds faces that are read only once text needs one (see [`LazyFont`]), and
+    /// says whether this text system reads faces so. One that does not was given none of them,
+    /// and draws what its fonts lack from the platform's own faces.
+    fn add_lazy_fonts(&self, _fonts: Vec<crate::LazyFont>) -> bool {
+        false
+    }
     /// Installs a nonblocking sink for unresolved grapheme clusters.
     fn set_missing_glyph_sink(&self, _sink: Option<Arc<dyn MissingGlyphSink>>) {}
     /// Get all available font names.
