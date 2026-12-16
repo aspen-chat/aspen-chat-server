@@ -398,6 +398,14 @@ rm Cargo.lock
   so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
   dialog, so every menu is read as an unnamed dialog with a menu in it.
 
+  And in which menu a right click opens, which `gpui-component`'s context menu asks:
+  - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
+    menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
+    copy, and paste menu for. Every focusable element prevents the default of every press, so the
+    default cannot say whether a control inside meant to keep it;
+  - `TextSelection::selected_within` says whether text selected in the window lies within some
+    bounds, so a right click over a selection is offered Copy, as a browser does.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
@@ -405,8 +413,8 @@ rm Cargo.lock
   its default, and one reads the crate's README rather than the repository's.
 
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
-  moves its arrows by the paragraph, and lets a popover be named or be a menu's, or if the client
-  moves off gpui-kit.
+  moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
+  tell a control's right click and a selection apart, or if the client moves off gpui-kit.
 
 ### Running its tests
 
@@ -618,19 +626,36 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
     pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
     arrow key moved.
+  - A context menu opens on the side of the point with room, turning up or to the left near the
+    window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
+    only shifts a menu that would overflow, so it covers the point it was opened at.
+  - A right click opens no menu with Shift held, which leaves the press to the platform, nor one a
+    control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
+    inside a trigger; over text selected within the trigger it opens a menu that copies it (a
+    `NativeMenu` with Copy). 1.0.0 opens the trigger's menu over all three.
+  - A menu item marked `keeps_menu_open` leaves the menu open when chosen, so a list of toggles (a
+    member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
+    highlight, so its ticks follow what changed. A submenu may show a detail beside its label
+    (`submenu_with_detail`), read after the label, as the level in force beside Notifications.
+  - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
+    copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
+    chooses the item.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
-  button's name and tooltip one text, starts its overlays below an application's title bar, and
-  opens a menu opened from the keyboard on its first item.
+  button's name and tooltip one text, starts its overlays below an application's title bar, opens a
+  menu opened from the keyboard on its first item, and places and chooses context menus, keeps menus
+  open, and keeps a selection through a menu as above.
 
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's changed sources, and gpui-base's popover they call, laid
-over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
+not compile here. Run them with the fork's changed sources, and gpui-base's changes they call, laid
+over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain. gpui-base's window selection
+calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the change the
+context menu calls in it is applied as a patch, from the commit that made it:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
@@ -640,7 +665,9 @@ cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/compo
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs} <gpui-kit>/crates/base/src/
+git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
+  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
   button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
 ```

@@ -7,12 +7,13 @@ use gpui::{
     Anchor, AnyElement, App, Bounds, Context, DismissEvent, Element, ElementId, Entity,
     FocusHandle, Focusable, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, Position, Style, StyleRefinement, Styled,
+    MouseDownEvent, ParentElement, Pixels, Point, Position, Size, Style, StyleRefinement, Styled,
     Subscription, TouchPhase, Window, actions, anchored, deferred, div, point,
     prelude::FluentBuilder as _, px,
 };
 
-use crate::{input::AnyInputState, menu::PopupMenu, root::WindowState};
+use crate::{input::AnyInputState, menu::PopupMenu, native_menu::NativeMenu, root::WindowState};
+use rust_i18n::t;
 
 actions!(
     menu,
@@ -271,9 +272,18 @@ impl DeferredMenu {
             .into_any_element()
     }
 
+    /// Aspen fork: the menu hangs from the point by its anchor corner, and
+    /// turns to whichever side has room, along each axis on its own, as a
+    /// web popover's `bottom start` placement does; it is snapped inside the
+    /// window only when neither side has room. The point is a target of no
+    /// size, whose corner opposite the anchor is the point itself, so
+    /// `attach` flips the menu over it.
     fn menu(&self) -> impl IntoElement + use<> {
         anchored()
-            .position(self.position)
+            .attach(
+                Bounds::new(self.position, Size::default()),
+                self.anchor.opposite(),
+            )
             .snap_to_window_with_margin(px(8.))
             .anchor(self.anchor)
             .child(self.menu_view.clone())
@@ -489,13 +499,31 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         window.on_mouse_event({
             let trigger = trigger.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble()
-                    && event.button == MouseButton::Right
-                    && trigger.hitbox.is_hovered(window)
+                if !phase.bubble()
+                    || event.button != MouseButton::Right
+                    || !trigger.hitbox.is_hovered(window)
                 {
-                    cx.stop_propagation();
-                    open_menu(&trigger, event.position, window, cx);
+                    return;
                 }
+                // Aspen fork: the right clicks a browser keeps its own menu
+                // for get none of the app's. With Shift held the press is
+                // left to the platform, and one a control inside claimed (an
+                // input, for its cut, copy, and paste) stays that control's.
+                if event.modifiers.shift
+                    || gpui_base::GlobalState::take_context_menu_claim(event.position, cx)
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                // Aspen fork: over text selected within the trigger, the menu
+                // is the one that copies it.
+                if gpui_base::TextSelection::selected_within(trigger.hitbox.bounds, window, cx) {
+                    NativeMenu::new()
+                        .menu(t!("Input.Copy"), Box::new(gpui_base::input::Copy))
+                        .show(event.position, window, cx);
+                    return;
+                }
+                open_menu(&trigger, event.position, window, cx);
             }
         });
 
@@ -1374,6 +1402,181 @@ mod tests {
                     "{direction:?}: the menu {menu:?} must open at the trigger's start edge {trigger:?}"
                 );
             });
+        }
+    }
+
+    /// Two triggers side by side filling the window, the first 200 pixels
+    /// wide, each with a menu of an item named for it and a submenu, a
+    /// focusable button at the first's top start, which takes focus on any
+    /// press by preventing default, and a field at the second's top start
+    /// that claims its own right press, as an input does.
+    struct TwoTriggersRoot {
+        built: Rc<RefCell<Vec<&'static str>>>,
+        button: FocusHandle,
+    }
+
+    impl Render for TwoTriggersRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let trigger = |id: &'static str, built: Rc<RefCell<Vec<&'static str>>>| {
+                div()
+                    .id(id)
+                    .h_full()
+                    .context_menu(move |menu, window, cx| {
+                        built.borrow_mut().push(id);
+                        menu.menu(id, Box::new(RemoveTab))
+                            .submenu("More", window, cx, |menu, _, _| {
+                                menu.menu("Inner", Box::new(CopyText))
+                            })
+                    })
+            };
+            div()
+                .size_full()
+                .flex()
+                .child(
+                    trigger("first", self.built.clone()).w(px(200.)).child(
+                        div()
+                            .id("button")
+                            .size(px(40.))
+                            .track_focus(&self.button),
+                    ),
+                )
+                .child(
+                    trigger("second", self.built.clone()).flex_1().child(
+                        div()
+                            .id("field")
+                            .size(px(40.))
+                            .on_mouse_down(MouseButton::Right, |event, _, cx| {
+                                gpui_base::GlobalState::claim_context_menu(event.position, cx)
+                            }),
+                    ),
+                )
+        }
+    }
+
+    fn two_triggers(
+        cx: &mut TestAppContext,
+    ) -> (Rc<RefCell<Vec<&'static str>>>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::default());
+            super::super::popup_menu::init(cx);
+        });
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let built = built.clone();
+            move |_, cx| TwoTriggersRoot {
+                built,
+                button: cx.focus_handle(),
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (built, cx)
+    }
+
+    fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: gpui::Modifiers) {
+        cx.simulate_mouse_move(at, None, modifiers);
+        cx.simulate_mouse_down(at, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(at, MouseButton::Right, modifiers);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// The menus drawn, by the bounds of each.
+    fn menus_drawn(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+        cx.update(|window, _| {
+            gpui_base::test_support::find_all(window, &[], &"popup-menu".into())
+                .into_iter()
+                .map(|menu| menu.bounds())
+                .collect()
+        })
+    }
+
+    /// Aspen fork: a right click on the open menu does nothing: the menu stays
+    /// as it was, and its owner's is not built again.
+    #[gpui::test]
+    fn a_right_click_on_the_open_menu_does_nothing(cx: &mut TestAppContext) {
+        let (built, cx) = two_triggers(cx);
+        right_click(cx, point(px(100.), px(100.)), Default::default());
+        let [menu] = menus_drawn(cx)[..] else {
+            panic!("one menu must open");
+        };
+        right_click(cx, menu.center(), Default::default());
+        assert_eq!(*built.borrow(), ["first"], "the menu was built again");
+        assert_eq!(menus_drawn(cx), [menu], "the menu must stay as it was");
+    }
+
+    /// Aspen fork: a right click on another trigger while a menu is open, even
+    /// one with its submenu open, closes it and opens the other's at once.
+    #[gpui::test]
+    fn a_right_click_behind_an_open_menu_opens_the_next_at_once(cx: &mut TestAppContext) {
+        let (built, cx) = two_triggers(cx);
+        right_click(cx, point(px(20.), px(20.)), Default::default());
+        let [first] = menus_drawn(cx)[..] else {
+            panic!("the first trigger's menu must open");
+        };
+        // Its second row is the submenu: hovering it opens it.
+        let submenu_row = point(first.center().x, first.bottom() - px(16.));
+        cx.simulate_mouse_move(submenu_row, None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let next = point(px(380.), px(180.));
+        right_click(cx, next, Default::default());
+        assert_eq!(*built.borrow(), ["first", "second"]);
+        let menus = menus_drawn(cx);
+        assert_eq!(menus.len(), 1, "the first menu must close: {menus:?}");
+        assert_eq!(
+            menus[0].origin, next,
+            "the next menu must open at the pointer"
+        );
+    }
+
+    /// Aspen fork: with Shift held the right click is left to the platform,
+    /// and a press a control inside the trigger claimed stays that control's.
+    /// A control that only takes focus on the press does not claim it.
+    #[gpui::test]
+    fn shift_and_a_claimed_press_open_no_menu(cx: &mut TestAppContext) {
+        let (built, cx) = two_triggers(cx);
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        right_click(cx, point(px(100.), px(100.)), shift);
+        right_click(cx, point(px(210.), px(10.)), Default::default());
+        assert!(built.borrow().is_empty(), "built {:?}", built.borrow());
+        assert!(menus_drawn(cx).is_empty());
+
+        // A control that only takes focus leaves the press to the menu.
+        right_click(cx, point(px(10.), px(10.)), Default::default());
+        assert_eq!(*built.borrow(), ["first"]);
+        assert_eq!(menus_drawn(cx).len(), 1);
+    }
+
+    /// Aspen fork: the menu hangs from the point by its top start corner, and
+    /// turns to whichever side of the point has room, on each axis.
+    #[gpui::test]
+    fn the_menu_turns_to_the_side_of_the_point_with_room(cx: &mut TestAppContext) {
+        let (_, cx) = two_triggers(cx);
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let (left, top) = (px(300.), px(20.));
+        let (right, bottom) = (viewport.width - px(10.), viewport.height - px(10.));
+        for (at, corner) in [
+            (point(left, top), Anchor::TopLeft),
+            (point(right, top), Anchor::TopRight),
+            (point(left, bottom), Anchor::BottomLeft),
+            (point(right, bottom), Anchor::BottomRight),
+        ] {
+            right_click(cx, at, Default::default());
+            let [menu] = menus_drawn(cx)[..] else {
+                panic!("a menu must open at {at:?}");
+            };
+            assert_eq!(
+                menu.corner(corner),
+                at,
+                "the menu {menu:?} must hang from the point by its {corner:?} corner"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
         }
     }
 }

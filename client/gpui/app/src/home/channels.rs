@@ -930,11 +930,28 @@ fn id_thing(ty: ChannelType) -> IdThing {
 }
 
 /// The items of channel `channel`'s menu that act on the deployment `sync` is of alone, so a
-/// list mixing deployments gives each row its own: Mark unread, from its newest message by
+/// list mixing deployments gives each row its own: [`channel_actions`], then its id while the
+/// ID wizard is on.
+pub(super) fn channel_items(
+    sync: &Sync,
+    io: &Io,
+    channel: ChannelId,
+    name: &str,
+    ty: ChannelType,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let actions = channel_actions(sync, io, channel, name, ty);
+    let sync = sync.clone();
+    move |popup, window, cx| {
+        let popup = actions(popup, window, cx);
+        copy_id::menu_item(popup, &sync, channel.0, id_thing(ty))
+    }
+}
+
+/// What channel `channel`'s menu offers to do with it: Mark unread, from its newest message by
 /// someone else, on a text channel, a DM, or one a plugin shows that is read to its end, since
 /// marking one already unread would read the rest; its mute and notification settings; Copy
 /// link, the link to share for it on its deployment; and its management.
-pub(super) fn channel_items(
+pub(super) fn channel_actions(
     sync: &Sync,
     io: &Io,
     channel: ChannelId,
@@ -989,6 +1006,5 @@ pub(super) fn channel_items(
                 )
             })
             .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
-            .map(|popup| copy_id::menu_item(popup, &sync, channel.0, id_thing(ty)))
     }
 }

@@ -7,6 +7,9 @@
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
 use crate::message_text::{self, MessageText};
+use crate::named_menu::NamedContextMenu as _;
+use crate::person_menu;
+use crate::profile_card::Place;
 use crate::selectable::SelectableLine;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
@@ -24,6 +27,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -46,7 +50,25 @@ pub enum Clicked {
         target: LinkTarget,
         href: String,
     },
+    /// A tag of someone, whose card it shows as they are known at `place`, as the web client's
+    /// tag is their `ProfilePopover`.
+    Person {
+        user: UserId,
+        place: Place,
+    },
 }
+
+/// A link in a message's text that a right click landed on, which the message's menu offers to
+/// open and to copy the address of (`underPointer` in `MessageContextMenu.tsx`).
+#[derive(Debug, Clone)]
+pub struct PointedLink {
+    pub target: LinkTarget,
+    pub href: String,
+}
+
+/// Where a message's text records the link a right click lands on, for the message's menu, which
+/// opens next, to take.
+pub type Pointed = Rc<RefCell<Option<PointedLink>>>;
 
 /// Answers a click on a message's text.
 pub type OnClick = Rc<dyn Fn(Clicked, &mut Window, &mut App)>;
@@ -79,6 +101,9 @@ pub struct Drawing<'a> {
     pub loopback: bool,
     /// The size and spacing the message is drawn at, which part its paragraphs.
     pub text: MessageText,
+    /// Where a right click on a link records it, for a message whose menu offers links; `None`
+    /// where its menu does not.
+    pub pointed: Option<Pointed>,
 }
 
 /// A mark drawn faint where a message's text ends (`MessageBody`'s `afterText`): its edited
@@ -369,6 +394,9 @@ impl Drawer<'_, '_> {
         let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
         // Where each run lies in `written`, by byte.
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
+        // Where each tag of someone lies in `written`, with whom it tags; only where the text is
+        // of a deployment whose people can be shown.
+        let mut people: Vec<(Range<usize>, UserId)> = Vec::new();
         for (at, run) in text.runs.iter().enumerate() {
             let start = line.text.len();
             let spoken = line.spoken.len();
@@ -395,6 +423,18 @@ impl Drawer<'_, '_> {
             }
             let written = &line.text;
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
+            if let (
+                Piece::Mention {
+                    kind: MentionKind::User,
+                    id,
+                    ..
+                },
+                Some(_),
+            ) = (&run.piece, drawing.sync)
+                && let Ok(user) = uuid::Uuid::parse_str(id)
+            {
+                people.push((start..written.len(), UserId::from(user)));
+            }
             spans.push(start..written.len());
             if hidden {
                 concealed_rooms.push(start..written.len());
@@ -440,10 +480,23 @@ impl Drawer<'_, '_> {
             .filter(|(_, chip)| chip.is_some())
             .map(|(link, _)| (range_of(&link.runs), link.href.clone()))
             .collect();
+        // What a right click finds: the links that open somewhere, and the tags of people.
+        let mut pointed: Vec<(Range<usize>, PointedLink)> = Vec::new();
         for (link, target) in text.links.iter().zip(targets) {
             let range = range_of(&link.runs);
             if clicks.iter().any(|(taken, _)| overlaps(taken, &range)) {
                 continue;
+            }
+            // A link opening outside the app is offered by the message's menu, as the web
+            // client's `target="_blank"` links are; one opening in place is followed by a click.
+            if let LinkTarget::External(_) = target {
+                pointed.push((
+                    range.clone(),
+                    PointedLink {
+                        target: target.clone(),
+                        href: link.href.clone(),
+                    },
+                ));
             }
             match target {
                 LinkTarget::Text => {}
@@ -456,6 +509,12 @@ impl Drawer<'_, '_> {
                 )),
             }
         }
+        people.retain(|(range, _)| !clicks.iter().any(|(taken, _)| overlaps(taken, range)));
+        let tagged: Rc<Cell<Option<UserId>>> = Rc::default();
+        clicks.extend(people.iter().map(|(range, user)| {
+            let (user, place) = (*user, self.place());
+            (range.clone(), Clicked::Person { user, place })
+        }));
         let Written {
             text: written,
             spoken,
@@ -476,7 +535,10 @@ impl Drawer<'_, '_> {
                         on_click(action.clone(), window, cx);
                     }
                 });
-        let line = div().w_full().when(right_to_left, |line| line.text_right());
+        let line = div()
+            .w_full()
+            .when(right_to_left, |line| line.text_right())
+            .map(|line| self.on_right_click(line, layout.clone(), pointed, &people, &tagged));
         // Each emoji is named on hover, as its picture's title is.
         tips.extend(glyphs.iter().map(|(room, glyph)| {
             let name = match glyph {
@@ -502,9 +564,11 @@ impl Drawer<'_, '_> {
             )
         };
         if glyphs.is_empty() && keys.is_empty() {
-            return line
-                .child(selectable(interactive.into_any_element()))
-                .into_any_element();
+            return self.tags_menu(
+                line.child(selectable(interactive.into_any_element())),
+                &people,
+                &tagged,
+            );
         }
         let drawn = glyphs
             .into_iter()
@@ -514,7 +578,7 @@ impl Drawer<'_, '_> {
             })
             .map(|(room, glyph)| (room, glyph.draw(self.cx)))
             .collect();
-        line.child(selectable(
+        let line = line.child(selectable(
             EmojiText::new(
                 ElementId::NamedInteger("emoji-text".into(), index as u64),
                 layout.clone(),
@@ -524,7 +588,81 @@ impl Drawer<'_, '_> {
             )
             .with_keys(keys)
             .into_any_element(),
-        ))
+        ));
+        self.tags_menu(line, &people, &tagged)
+    }
+
+    /// Where the text is: the community its tags name people as they are known in, and the
+    /// channel of its message.
+    fn place(&self) -> Place {
+        Place {
+            community: self.drawing.community,
+            channel: self
+                .drawing
+                .store
+                .message(self.drawing.message)
+                .map(|message| message.channel_id),
+        }
+    }
+
+    /// `line`, noting where a right click lands, for the menu that opens next to read: a link,
+    /// for the message's menu ([`Drawing::pointed`]); someone's tag, for the line's own
+    /// ([`Self::tags_menu`]), into `tagged`.
+    fn on_right_click(
+        &self,
+        line: Div,
+        layout: TextLayout,
+        links: Vec<(Range<usize>, PointedLink)>,
+        people: &[(Range<usize>, UserId)],
+        tagged: &Rc<Cell<Option<UserId>>>,
+    ) -> Div {
+        let pointed = self.drawing.pointed.clone().filter(|_| !links.is_empty());
+        if pointed.is_none() && people.is_empty() {
+            return line;
+        }
+        let (people, tagged) = (people.to_vec(), tagged.clone());
+        line.on_mouse_down(MouseButton::Right, move |event, _, _| {
+            let at = layout.index_for_position(event.position).ok();
+            let within = |range: &Range<usize>| at.is_some_and(|at| range.contains(&at));
+            if let Some(pointed) = &pointed {
+                *pointed.borrow_mut() = links
+                    .iter()
+                    .find(|(range, _)| within(range))
+                    .map(|(_, link)| link.clone());
+            }
+            tagged.set(
+                people
+                    .iter()
+                    .find(|(range, _)| within(range))
+                    .map(|(_, user)| *user),
+            );
+        })
+    }
+
+    /// `line`, opening on a right click on a tag the menu of whom it tags, as every control
+    /// naming someone does (`ProfilePopover`); anywhere else, the press is left to the menu
+    /// around it.
+    fn tags_menu(
+        &self,
+        line: Div,
+        people: &[(Range<usize>, UserId)],
+        tagged: &Rc<Cell<Option<UserId>>>,
+    ) -> AnyElement {
+        let (Some(sync), Some((_, first))) = (self.drawing.sync, people.first()) else {
+            return line.into_any_element();
+        };
+        let place = self.place();
+        let (sync, tagged) = (sync.clone(), tagged.clone());
+        line.named_context_menu(
+            person_menu::label(&sync, *first, place),
+            move |popup, window, cx| {
+                let Some(user) = tagged.take() else {
+                    return popup;
+                };
+                let popup = popup.accessibility_label(person_menu::label(&sync, user, place));
+                person_menu::menu(popup, &sync, user, place, window, cx)
+            },
+        )
         .into_any_element()
     }
 

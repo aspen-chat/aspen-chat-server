@@ -169,12 +169,14 @@ impl Render for DocumentPage {
                                 "not opening a link that is not a web page or an address"
                             ),
                         },
-                        // A document's text is drawn without spoilers.
-                        Clicked::Reveal(_) => {}
+                        // A document's text is drawn without spoilers, and outside any
+                        // deployment's session, whose people its tags could show.
+                        Clicked::Reveal(_) | Clicked::Person { .. } => {}
                     }),
                     sync: None,
                     loopback: false,
                     text: MessageText::default(),
+                    pointed: None,
                 };
                 article
                     .children(updated.as_ref().map(|date| {

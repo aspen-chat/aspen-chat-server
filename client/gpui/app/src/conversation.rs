@@ -17,7 +17,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
@@ -146,6 +146,8 @@ pub struct Conversation {
     on_click: OnClick,
     /// Where the pointer is, which decides whose actions show at its corner.
     pointer: Pointer,
+    /// The link in a message's text the last right click landed on, for that message's menu.
+    pointed: Pointed,
     /// Each row's focus handle, kept while its message is in the window.
     row_focus: HashMap<MessageId, FocusHandle>,
     /// The row focus last went into, which the Tab key stops at while it is on screen.
@@ -383,6 +385,7 @@ impl Conversation {
             revealed: HashSet::new(),
             on_click,
             pointer: Pointer::default(),
+            pointed: Pointed::default(),
             row_focus: HashMap::new(),
             chosen_row: None,
             focus_in: None,
@@ -621,6 +624,9 @@ impl Conversation {
                 window.defer(cx, move |window, cx| {
                     navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
+            }
+            Clicked::Person { user, place } => {
+                crate::profile_card::open(&self.sync, user, place, window, cx)
             }
         }
     }
@@ -1691,6 +1697,7 @@ impl Conversation {
                     sync: Some(&self.sync),
                     loopback: self.loopback,
                     text: self.text,
+                    pointed: Some(self.pointed.clone()),
                 };
                 let body = div()
                     .w_full()
@@ -1728,8 +1735,9 @@ impl Conversation {
         });
         let (menu_target, on_chosen, sync) =
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        let message_menu: MessageMenu =
-            Rc::new(move |popup| message_actions::menu(popup, &menu_target, &on_chosen, &sync));
+        let message_menu: MessageMenu = Rc::new(move |popup| {
+            message_actions::menu(popup, &menu_target, &on_chosen, &sync, None)
+        });
         let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
@@ -1892,8 +1900,10 @@ impl Conversation {
         }
         let (menu_target, on_chosen, sync) =
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
+        let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
         row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
-            message_actions::menu(popup, &menu_target, &on_chosen, &sync)
+            let link = pointed.take().map(|link| (link, on_click.clone()));
+            message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
         })
         .into_any_element()
     }
@@ -1964,6 +1974,7 @@ impl Conversation {
             sync: Some(&self.sync),
             loopback: self.loopback,
             text: self.text,
+            pointed: None,
         };
         let this = self.this.clone();
         v_flex()

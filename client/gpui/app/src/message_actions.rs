@@ -7,6 +7,7 @@
 use crate::copy_id::IdThing;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::markdown::{Clicked, OnClick, PointedLink};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::reactions::{open_reactions, pick_reaction, quick_row};
 use crate::theme::ActiveTokens as _;
@@ -232,14 +233,22 @@ pub fn bar(
         .child(
             button("more", Icon::DotsThree.into(), tr::more_message_actions())
                 .named_menu(tr::message_actions_label(), move |popup, _, _| {
-                    menu(popup, &menu_target, &menu_chosen, &menu_sync)
+                    menu(popup, &menu_target, &menu_chosen, &menu_sync, None)
                 })
                 .on_open_change(on_menu),
         )
 }
 
-/// Every action the reader may take with the message, as a menu.
-pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync) -> PopupMenu {
+/// Every action the reader may take with the message, as a menu: after its quick reactions, Open
+/// link and Copy link address for `link`, the link in its text a right click landed on, opened
+/// through `on_click` as a click on it would.
+pub fn menu(
+    popup: PopupMenu,
+    target: &Target,
+    on_chosen: &OnChosen,
+    sync: &Sync,
+    link: Option<(PointedLink, OnClick)>,
+) -> PopupMenu {
     let chosen = |chosen: Chosen| {
         let (on_chosen, message) = (on_chosen.clone(), target.message);
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -276,6 +285,33 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                         .icon(Icon::Smiley)
                         .on_click(move |_, window, cx| {
                             pick_reaction(message, community, &picking, window, cx)
+                        }),
+                )
+                .separator()
+        })
+        .when_some(link, |popup, (link, on_click)| {
+            let PointedLink { target, href } = link;
+            let copied = href.clone();
+            popup
+                .item(
+                    PopupMenuItem::new(tr::context_menu::open_link())
+                        .icon(Icon::ArrowSquareOut)
+                        .on_click(move |_, window, cx| {
+                            on_click(
+                                Clicked::Open {
+                                    target: target.clone(),
+                                    href: href.clone(),
+                                },
+                                window,
+                                cx,
+                            )
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr::context_menu::copy_link_address())
+                        .icon(Icon::Link)
+                        .on_click(move |_, window, cx| {
+                            crate::files::copy_address(copied.clone(), window, cx)
                         }),
                 )
                 .separator()

@@ -118,6 +118,9 @@ impl Bodies {
                     navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
+            Clicked::Person { user, place } => {
+                crate::profile_card::open(&self.sync, user, place, window, cx)
+            }
         }
     }
 
@@ -251,6 +254,7 @@ impl Bodies {
                 sync: Some(&self.sync),
                 loopback: self.loopback,
                 text: MessageText::of(&self.sync),
+                pointed: None,
             };
             let body = div()
                 .w_full()

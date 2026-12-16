@@ -261,6 +261,7 @@ impl Conversation {
                     sync: Some(&self.sync),
                     loopback: self.loopback,
                     text: self.text,
+                    pointed: None,
                 };
                 div()
                     .w_full()

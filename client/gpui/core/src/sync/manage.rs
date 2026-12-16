@@ -131,6 +131,42 @@ impl Sync {
         Ok(())
     }
 
+    /// Sets a community channel's mana (`ChannelManaDialog`): how much it recharges a second
+    /// and how much it holds, each `None` to follow the deployment's.
+    pub async fn set_channel_mana(
+        &self,
+        channel: ChannelId,
+        recharge: Option<u32>,
+        max: Option<u32>,
+    ) -> Result<(), Error> {
+        let request = ChannelUpdateRequest {
+            mana_recharge: Some(recharge),
+            mana_max: Some(max),
+            ..Default::default()
+        };
+        let updated = self
+            .0
+            .client
+            .call(ops::update_channel(&channel, &request))
+            .await?;
+        if !self.reads_events_of(updated.community) {
+            self.write(|store| {
+                store.apply_event(ServerEvent::Channel(ChannelEvent::Update {
+                    id: channel,
+                    parent_category: None,
+                    name: None,
+                    sort_index: None,
+                    reply_count: None,
+                    last_reply_at: None,
+                    recipients: None,
+                    mana_recharge: Some(updated.mana_recharge),
+                    mana_max: Some(updated.mana_max),
+                }))
+            });
+        }
+        Ok(())
+    }
+
     pub async fn delete_channel(&self, channel: ChannelId) -> Result<(), Error> {
         let community = self
             .store()

@@ -184,6 +184,9 @@ impl Reports {
                     navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
+            Clicked::Person { user, place } => {
+                crate::profile_card::open(&self.sync, user, place, window, cx)
+            }
         }
     }
 
@@ -559,6 +562,7 @@ impl Reports {
             sync: Some(&self.sync),
             loopback: self.sync.client().loopback_plain_text(),
             text: MessageText::default(),
+            pointed: None,
         };
         let body = (!message.content.trim().is_empty())
             .then(|| markdown::body(&aspen_client_markup::parse(&message.content), &drawing, cx));

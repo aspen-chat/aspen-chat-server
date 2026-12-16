@@ -426,7 +426,13 @@ checks every request itself.
 - **Channels and categories.** The channel list's Add new menu, and each channel's and category's
   menu, make, rename, move, and delete them, and open the access dialog, which sets a channel's or
   category's overrides from presets or permission by permission, for a role or a member chosen
-  through the member picker (`manage::picker`, over `manage::search`).
+  through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
+  `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
+  beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
+  allowed. Channel mana, on a text channel for a holder of Manage channels, sets how much mana the
+  channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty to
+  follow the deployment's, which each field's placeholder names and is also the most it may be
+  (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name,
   leaving, deleting), Roles (each role's name, colour, and permissions), Layout (the order of
@@ -725,11 +731,14 @@ state.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
-  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults).
-  Picking any other emoji goes through `reactions::pick_reaction`, the one place the emoji picker
-  opens from for a reaction: in a dialog titled Add a reaction, its search taking the keyboard,
-  closing on a pick, where the TypeScript client opens it in a popover by the control. A refusal is
-  said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
+  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults), then,
+  right-clicked on a link that opens elsewhere, Open link and Copy link address
+  (`markdown::Pointed`, set by the press on the line), as `MessageContextMenu`'s under-pointer
+  section offers. Picking any other emoji goes through `reactions::pick_reaction`, the one place the
+  emoji picker opens from for a reaction: in a dialog titled Add a reaction, its search taking the
+  keyboard, closing on a pick, where the TypeScript client opens it in a popover by the control. A
+  refusal is said in a toast once the dialog has gone, where the TypeScript client says it in the
+  picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
@@ -991,10 +1000,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`Composer::insert_tag`), where that box is shown (`Home::composer_in`: the conversation's or the
   open thread's) and the reader may post and tag members there. A member whose membership the reader
   does not hold is read as the menu opens, where the reader could act on members, and the menu is
-  built again (`PopupMenu::rebuild`) when it arrives. Choosing a role closes the menu, where the
-  TypeScript client's submenu stays open for another. `--example personal` opens a member's menu on
-  their name, copies their username, and mentions them; `--example integration` copies their id and
-  bans them from the deployment; `--example a11y` audits it.
+  built again (`PopupMenu::rebuild`) when it arrives. The Roles submenu stays open while roles are
+  given and taken (`PopupMenuItem::keeps_menu_open`), each tick following the store's `Topic::Roles`
+  (`PopupMenu::refresh`, which keeps the highlighted item). A tag in a message's text opens the
+  tagged person's menu on a right click and their card on a click (`Clicked::Person`), as the
+  TypeScript client's `ProfilePopover` does. A one-to-one DM's menu is the DM's own items, its Copy
+  ID among them, then this menu after a rule (`home::dms::dm_menu`). `--example personal` opens a
+  member's menu on their name, copies their username, and mentions them; `--example integration`
+  copies their id and bans them from the deployment; `--example menus` gives and takes a role
+  through the submenu, opens a tag's menu and card, and a DM's menu; `--example a11y` audits it.
 - **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
   saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
   close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
@@ -1583,6 +1597,16 @@ client's axe audit holds by construction where it can:
   `NamedContextMenu::named_context_menu` take the name, and `app/clippy.toml` refuses gpui-kit's
   unnamed `dropdown_menu` and `context_menu` everywhere else. `named_menu::bind_menu_key` binds the
   Menu key to what Shift+F10 does, so it opens the menu of whatever holds focus.
+- **Where a menu opens, and which** (the `gpui-component` fork's `ContextMenu`, as `wantsNativeMenu`
+  decides for the web client): at the point, by its top start corner, turned to whichever side of
+  the point has room on each axis, and snapped inside the window only when neither has. A right
+  click with Shift held opens none of the app's; one in a text field opens the field's own (cut,
+  copy, paste, spelling), which claims the press (`GlobalState::claim_context_menu` in the
+  `gpui-base` fork); one over text selected within what was clicked opens a menu that copies it
+  (`TextSelection::selected_within`), and a press in any menu keeps the selection. A right click on
+  an open menu does nothing, and one behind it closes it and opens the next at once. A player has no
+  menu of the platform's to keep, as a browser's playing video does: GPUI draws the player.
+  `--example menus` drives each against a deployment.
 - **The kit's Close buttons** are named in the app's language (`language.rs`, through the
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone

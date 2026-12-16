@@ -148,6 +148,7 @@ impl Conversation {
             sync: Some(&self.sync),
             loopback: self.loopback,
             text: self.text,
+            pointed: None,
         };
         let media = attachments::contents(linked, store, Some(&self.sync), self.loopback);
         let text =

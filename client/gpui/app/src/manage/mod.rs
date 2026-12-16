@@ -7,6 +7,7 @@ pub mod access;
 pub mod add;
 pub mod bans;
 pub mod colors;
+pub mod mana;
 pub mod menus;
 pub mod picker;
 pub mod report;

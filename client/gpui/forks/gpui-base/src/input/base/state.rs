@@ -3071,6 +3071,10 @@ impl<M: InputModeKind> InputBaseState<M> {
                     self.move_to(offset, None, cx);
                 }
                 self.pending_context_menu = Some((event.position, offset, hit));
+                // Aspen fork: the press is the input's, for its own menu (cut,
+                // copy, paste, spelling), as a browser keeps its menu for a
+                // text field: a context menu around the input yields to it.
+                crate::GlobalState::claim_context_menu(event.position, cx);
             }
             return;
         }
