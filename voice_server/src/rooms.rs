@@ -1016,20 +1016,26 @@ impl Rooms {
                     let Some(p) = participants.get(&user) else {
                         return;
                     };
-                    // Answering the `send` that asked for the capture: a client stops what still
-                    // waited to be sent on it, and hears of what was already sent by `sources`.
-                    p.send(ServerMessage::Error {
-                        detail: "the game capture's connection to the voice server failed"
-                            .to_string(),
-                        fatal: false,
-                        retry_after_seconds: None,
-                        refused: Some("send".to_string()),
-                    });
-                    p.sending
+                    let external: Vec<MediaSource> = p
+                        .sending
                         .iter()
                         .filter(|(_, s)| s.external)
                         .map(|(source, _)| *source)
-                        .collect()
+                        .collect();
+                    // Each source sent on it is refused by name, waiting or live, so the client
+                    // stops those alone and keeps what goes on the call connection; everyone
+                    // hears by `sources` of what was live.
+                    for source in &external {
+                        p.send(ServerMessage::Error {
+                            detail: "the game capture's connection to the voice server failed"
+                                .to_string(),
+                            fatal: false,
+                            retry_after_seconds: None,
+                            refused: Some("send".to_string()),
+                            source: Some(*source),
+                        });
+                    }
+                    external
                 };
                 for source in external {
                     self.stop_source(room, user, source);
@@ -1970,6 +1976,62 @@ mod tests {
             rooms.send(alice.seat, MediaSource::Screen, false),
             Err(RoomError::NotPermitted(MediaSource::Screen))
         ));
+    }
+
+    /// The capture connection failing refuses each source sent on it, by name, whether it was
+    /// still waiting or live, and leaves what goes on the call connection alone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_capture_connection_refuses_each_of_its_sources_by_name() {
+        let (rooms, _reports) = rooms().await;
+        let channel = Uuid::now_v7();
+        let a = Uuid::now_v7();
+        let mut alice = Client::join(&rooms, channel, a).await;
+        for (source, external) in [
+            (MediaSource::Camera, false),
+            (MediaSource::Screen, true),
+            (MediaSource::ScreenAudio, true),
+        ] {
+            rooms.send(alice.seat, source, external).expect("may send");
+        }
+        alice.sent();
+        let room = rooms.room(channel).unwrap();
+        // The screen's media arrived; its sound's has not.
+        room.participants
+            .lock()
+            .unwrap()
+            .get_mut(&a)
+            .unwrap()
+            .sending
+            .get_mut(&MediaSource::Screen)
+            .unwrap()
+            .live = true;
+        rooms
+            .connection_failed(&room, a, ConnectionKind::Capture, Failure::NeverConnected)
+            .await;
+        let mut refused: Vec<Option<MediaSource>> = alice
+            .sent()
+            .into_iter()
+            .filter_map(|frame| match frame {
+                ServerMessage::Error {
+                    fatal: false,
+                    refused: Some(refused),
+                    source,
+                    ..
+                } if refused == "send" => Some(source),
+                _ => None,
+            })
+            .collect();
+        refused.sort_by_key(|source| format!("{source:?}"));
+        assert_eq!(
+            refused,
+            vec![Some(MediaSource::Screen), Some(MediaSource::ScreenAudio)]
+        );
+        let sending: Vec<MediaSource> = room.participants.lock().unwrap()[&a]
+            .sending
+            .keys()
+            .copied()
+            .collect();
+        assert_eq!(sending, vec![MediaSource::Camera], "the camera goes on");
     }
 
     #[tokio::test(flavor = "multi_thread")]

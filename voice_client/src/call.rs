@@ -1015,8 +1015,8 @@ impl Call {
     }
 
     /// Ends what is sent on the capture connection, with `refusal` as the share's reason: the
-    /// connection could not be made or was lost, or the server stopped the sources itself. The
-    /// server is told of each source still asked for.
+    /// connection could not be made, negotiated, or kept. The server is told of each source still
+    /// asked for.
     async fn end_capture(&mut self, refusal: Option<Refusal>) {
         let external: Vec<MediaSource> = self
             .state
@@ -2021,8 +2021,9 @@ impl Call {
                 fatal: false,
                 retry_after_seconds,
                 refused,
+                source,
             } => {
-                self.refused(refused.as_deref(), detail, retry_after_seconds)
+                self.refused(refused.as_deref(), source, detail, retry_after_seconds)
                     .await
             }
             frame @ (ServerMessage::FileOffered { .. }
@@ -2046,7 +2047,13 @@ impl Call {
     }
 
     /// A request the server would not honour, named by the type of the frame that asked it.
-    async fn refused(&mut self, request: Option<&str>, detail: String, retry_after: Option<u64>) {
+    async fn refused(
+        &mut self,
+        request: Option<&str>,
+        source: Option<MediaSource>,
+        detail: String,
+        retry_after: Option<u64>,
+    ) {
         let refusal = Refusal {
             detail,
             retry_after_seconds: retry_after,
@@ -2062,23 +2069,17 @@ impl Call {
                 };
                 self.state.state_refused = Some(refusal);
             }
-            // The source last asked for, whose section the server will not offer; or, with none
-            // waiting, the capture connection failing at the server, which answers the `send`
-            // that asked for it and stops what was sent on it (`sources` tells of each).
+            // The source named, which the server would not take or, its capture connection
+            // failed, has stopped; or, with none named, every source waiting (`refused_sources`).
+            // Each stops as the user would stop it, so one the server took after all stops there
+            // too, and the capture connection goes with the last external source.
             Some("send") => {
-                if let Some(at) = self.state.sources.iter().rposition(|s| !s.live) {
-                    let removed = self.state.sources.remove(at);
+                for stopped in refused_sources(&self.state.sources, source) {
+                    self.stop_source(stopped).await;
                     self.state.source_refused = Some(SourceRefusal {
-                        source: removed.source,
-                        refusal,
+                        source: stopped,
+                        refusal: refusal.clone(),
                     });
-                    self.release_capture_if_idle();
-                } else if self
-                    .live
-                    .as_ref()
-                    .is_some_and(|live| live.capture.is_some())
-                {
-                    self.end_capture(Some(refusal)).await;
                 }
             }
             // An offer or acceptance the server would not take, which the page shows as the
@@ -2710,4 +2711,19 @@ fn participant(info: ParticipantInfo) -> Participant {
         speaking: info.speaking,
         sources: info.sources,
     }
+}
+
+/// The sources of `asked` a refused `send` stops, in the order asked: the one it names, waiting
+/// or live, if it is asked for; with none named (a voice server that predates naming it), every
+/// source still waiting, since which was refused cannot be told. `spec/send_refusal_vectors.json`
+/// holds this to the web client's `refusedSources`.
+pub fn refused_sources(asked: &[LocalSource], named: Option<MediaSource>) -> Vec<MediaSource> {
+    asked
+        .iter()
+        .filter(|sent| match named {
+            Some(named) => sent.source == named,
+            None => !sent.live,
+        })
+        .map(|sent| sent.source)
+        .collect()
 }

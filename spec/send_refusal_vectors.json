@@ -1,0 +1,86 @@
+{
+  "description": "Which of a call's sources a refused send stops (an error frame with refused \"send\"; docs/architecture/voice/signalling.md, Sending), as the call engine (voice_client::call::refused_sources) and the web client (refusedSources in client/packages/protocol/src/voice.ts) decide it. asked: what the client sends or has asked to, in the order asked, each live once the server said sending. source: the refusal's source, null when the server named none, and left out as a voice server that predates it leaves it out. stopped: the sources the refusal stops, in the order asked: the one named, waiting or live, if the client asked for it; with none named, every source still waiting, since the client cannot tell which was refused.",
+  "cases": [
+    {
+      "name": "a named source stops alone while another waits",
+      "asked": [
+        { "source": "microphone", "live": true },
+        { "source": "camera", "live": false },
+        { "source": "screen", "live": false }
+      ],
+      "source": "camera",
+      "stopped": ["camera"]
+    },
+    {
+      "name": "the source asked first, named, stops though another was asked since",
+      "asked": [
+        { "source": "camera", "live": false },
+        { "source": "screen", "live": false }
+      ],
+      "source": "camera",
+      "stopped": ["camera"]
+    },
+    {
+      "name": "a share's sound named stops without its picture",
+      "asked": [
+        { "source": "screen", "live": false },
+        { "source": "screenAudio", "live": false }
+      ],
+      "source": "screenAudio",
+      "stopped": ["screenAudio"]
+    },
+    {
+      "name": "a live source named stops, as the capture connection failing names each",
+      "asked": [
+        { "source": "microphone", "live": true },
+        { "source": "screen", "live": true },
+        { "source": "camera", "live": false }
+      ],
+      "source": "screen",
+      "stopped": ["screen"]
+    },
+    {
+      "name": "a named source no longer asked for stops nothing",
+      "asked": [
+        { "source": "microphone", "live": true },
+        { "source": "screen", "live": false }
+      ],
+      "source": "camera",
+      "stopped": []
+    },
+    {
+      "name": "with none named, every source waiting stops",
+      "asked": [
+        { "source": "microphone", "live": true },
+        { "source": "camera", "live": false },
+        { "source": "screen", "live": false }
+      ],
+      "source": null,
+      "stopped": ["camera", "screen"]
+    },
+    {
+      "name": "a voice server that predates source: every source waiting stops, the microphone too",
+      "asked": [
+        { "source": "microphone", "live": false },
+        { "source": "camera", "live": false },
+        { "source": "screen", "live": true }
+      ],
+      "stopped": ["microphone", "camera"]
+    },
+    {
+      "name": "with none named and nothing waiting, nothing stops",
+      "asked": [
+        { "source": "microphone", "live": true },
+        { "source": "screen", "live": true }
+      ],
+      "source": null,
+      "stopped": []
+    },
+    {
+      "name": "nothing asked, nothing stops",
+      "asked": [],
+      "source": "camera",
+      "stopped": []
+    }
+  ]
+}

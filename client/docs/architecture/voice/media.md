@@ -40,9 +40,15 @@ the `VoiceMedia` interface (`voiceMedia.ts`). It is loaded lazily (`lazyBrowserM
   section away in its next offer.
 - Moving to another microphone or camera replaces the sender's track (`replaceTrack`), with no new
   offer.
-- A refused `send` (a non-fatal `error` with `refused: "send"`) names the request, not the source,
-  so whatever is still pending stops: the camera, with `cameraError: "unsent"`; the share; the
-  microphone, with `error` set.
+- A refused `send` (a non-fatal `error` with `refused: "send"`) names the source it refused
+  (`source`), and that source alone stops, whether it still waited or was sent on already (the voice
+  server refuses each source of a capture connection that failed). A voice server that predates
+  `source` names none, and then whatever is still pending stops, since which was refused cannot be
+  told. `refusedSources` decides which, held to the call engine's by
+  `spec/send_refusal_vectors.json`. The camera stops with `cameraError: "unsent"`; the share stops
+  whole, with `shareError: "unsent"`, when its picture is refused, or its sound sent from outside
+  the browser, which shares the picture's capture connection; a browser share's sound alone stops
+  and the share goes on without it; the microphone stops, with `error` set.
 
 ## The microphone
 

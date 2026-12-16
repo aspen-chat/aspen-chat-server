@@ -83,8 +83,9 @@ The server is the only side that offers. Whatever the client wants changed is a 
 - A call connection that fails takes its participant out of the call with `kicked`
   `connectionFailed`, and the client rejoins.
 - A capture connection that fails stops the sources the helper sends, tells the others (`sources`),
-  and tells the client with a non-fatal `error` naming `send` as `refused`, so it stops whatever
-  still waited to be sent on it.
+  and refuses each of them to the client as a refused `send` naming it (see [Sending](#sending)),
+  whether it still waited to be sent or was live, so the client stops those and nothing it sends on
+  the call connection.
 
 ## Connections
 
@@ -121,7 +122,11 @@ The server is the only side that offers. Whatever the client wants changed is a 
 - `stopSending` ends one: its section goes from the next offer, and the others are told when it was
   live.
 - Switching a device changes the track on the same section, with no signalling.
-- A refused `send` is a non-fatal `error` naming `send` as `refused`.
+- A refused `send` is a non-fatal `error` naming `send` as `refused` and the source it asked for as
+  `source`, and the client stops that source alone. A voice server that predates `source` leaves it
+  out, and a client then stops every source still waiting to be sent (not yet `sending`), since it
+  cannot tell which was refused; `spec/send_refusal_vectors.json` holds both clients to this. A
+  `send` the server cannot read (a source it does not know) is refused with `source` `null`.
 - The grants each source needs are in
   [Rechecks and grants](rechecks.md#what-the-voice-server-enforces-on-each-source).
 
@@ -378,7 +383,7 @@ A panic inside one connection's str0m calls is caught instead, and fails that co
 | `kicked {reason}`                                                                                            | The server closed the client's place: `kicked`, `replaced`, `serverStopping`, `accessLost`, `connectionFailed`, or `signedOut` |
 | `grantsChanged {grants}`                                                                                     | What the client may now do; see [Rechecks and grants](rechecks.md#grants-change)                                               |
 | `fileOffered`, `fileWithdrawn`, `transferStarting`, `transferSignal`, `transferEnded`, `transferLinkChanged` | See [File transfers](../file-transfers.md)                                                                                     |
-| `error {detail, fatal, retryAfterSeconds?, refused?}`                                                        | A request not honoured; the socket stays open unless `fatal`                                                                   |
+| `error {detail, fatal, retryAfterSeconds?, refused?, source?}`                                               | A request not honoured, and for a `send` the source it asked for; the socket stays open unless `fatal`                         |
 
 Each frame type's rate limits are in `voice_server/src/limits.toml` (see
 [Frame rate limits](voice-server.md#frame-rate-limits)).
