@@ -43,7 +43,9 @@ use support::drive::{
 };
 use uuid::Uuid;
 use voice_client::sounds::SoundCue;
-use voice_client::state::{CallObserver, CallState, CallStatus, TransferStatus};
+use voice_client::state::{
+    CallObserver, CallState, CallStatus, EndedBy, TransferState, TransferStatus,
+};
 use voice_protocol::signal::{TransferMode, TransferRole};
 
 /// The second account's engine's latest snapshot.
@@ -65,13 +67,18 @@ impl Latest {
 
     /// The status of the transfer of `offer` this side takes part in.
     fn transfer(&self, offer: Uuid) -> Option<TransferStatus> {
+        self.transfer_state(offer).map(|transfer| transfer.status)
+    }
+
+    /// The transfer of `offer` this side takes part in.
+    fn transfer_state(&self, offer: Uuid) -> Option<TransferState> {
         self.read(|state| {
             state
                 .files
                 .transfers
                 .iter()
                 .find(|transfer| transfer.offer == offer)
-                .map(|transfer| transfer.status)
+                .cloned()
         })
     }
 }
@@ -259,9 +266,24 @@ fn main() {
         &tr::files::cancelled_by_self(),
     );
     gone(&mut cx, window, &link);
-    settle_on(&mut cx, window, "the cancel reaching the sender", |_| {
-        other_state.transfer(large) == Some(TransferStatus::Cancelled)
+    // The sender hears of it as the receiver's cancel, not as its connection failing.
+    settle_on(&mut cx, window, "the sender's transfer ending", |_| {
+        other_state
+            .transfer(large)
+            .is_some_and(|status| match status {
+                TransferStatus::Connecting | TransferStatus::Moving => false,
+                TransferStatus::Completed
+                | TransferStatus::Cancelled
+                | TransferStatus::Failed
+                | TransferStatus::Left
+                | TransferStatus::NotPermitted => true,
+            })
     });
+    let ended = other_state.transfer_state(large).unwrap();
+    assert!(
+        ended.status == TransferStatus::Cancelled && ended.ended_by == Some(EndedBy::Peer),
+        "the sender's transfer ended otherwise than cancelled by the receiver: {ended:?}"
+    );
     save(&mut cx, window, &screens, "06-cancelled");
     click_within(&mut cx, window, "files-transfers", &tr::files::dismiss());
     gone(&mut cx, window, &tr::files::cancelled_by_self());

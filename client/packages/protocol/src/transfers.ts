@@ -43,8 +43,10 @@ const PROGRESS_INTERVAL_MS = 200;
 /** What the receiver sends down the channel once every byte is in, ahead of closing it. */
 const DONE = "done";
 /**
- * How long a sender whose channel closed after its last byte waits for the receiver's word
- * before calling the transfer failed.
+ * How long a transfer whose channel closed waits for its verdict before calling itself failed: a
+ * sender with everything sent for the receiver's word, and either side with more to move for the
+ * voice server's `transferEnded`. The other side closes its connection as it cancels or fails, and
+ * that close can arrive, directly or through the relay, before the server's word of why.
  */
 const VERDICT_GRACE_MS = 5000;
 /** How often a live transfer's route is looked at again, since ICE may move it. */
@@ -585,17 +587,11 @@ export class FileTransfers {
       }
     };
     channel.onclose = () => {
-      if (!this.#isLive(live)) {
-        return;
+      // The verdict may still be on its way through the voice server: the receiver's `done` once
+      // everything was sent, or `transferEnded` saying the receiver cancelled or failed.
+      if (this.#isLive(live)) {
+        this.#awaitVerdict(live);
       }
-      if (live.state.bytes < file.size) {
-        this.#fail(live);
-        return;
-      }
-      // Everything was sent: the verdict may still be on its way through the voice server.
-      setTimeout(() => {
-        this.#fail(live);
-      }, VERDICT_GRACE_MS);
     };
   }
 
@@ -666,10 +662,18 @@ export class FileTransfers {
       }
     };
     channel.onclose = () => {
+      // The sender's cancel or failure closes the channel ahead of the server's `transferEnded`.
       if (this.#isLive(live)) {
-        this.#fail(live);
+        this.#awaitVerdict(live);
       }
     };
+  }
+
+  /** Fails `live` unless its verdict arrives within `VERDICT_GRACE_MS` of its channel closing. */
+  #awaitVerdict(live: Live): void {
+    setTimeout(() => {
+      this.#fail(live);
+    }, VERDICT_GRACE_MS);
   }
 
   async #checkRoute(live: Live): Promise<void> {

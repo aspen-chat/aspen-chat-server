@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ClientMessage, ServerMessage } from "./generated/voiceSignal";
 import { type FileSink, FileTransfers, routeOf, type TransferState } from "./transfers";
 
@@ -151,8 +151,12 @@ const SENDER = "00000000-0000-0000-0000-00000000000a";
 const RECEIVER = "00000000-0000-0000-0000-00000000000b";
 const OFFER = "00000000-0000-0000-0000-0000000000f1";
 
-/** Two devices in one call, and a voice server between them that routes the way the real one does. */
-function call(relayMbps: number | null = 50) {
+/**
+ * Two devices in one call, and a voice server between them that routes the way the real one does.
+ * `endedAfterMs` holds back each `transferEnded`, as a server slower than the peer connection's
+ * own close.
+ */
+function call(relayMbps: number | null = 50, endedAfterMs = 0) {
   FakePeerConnection.made = [];
   FakePeerConnection.statsHeld = null;
   FakeChannel.stalled = false;
@@ -235,12 +239,15 @@ function call(relayMbps: number | null = 50) {
           });
           break;
         case "endTransfer": {
-          tell(frame.peer, {
+          const ended: ServerMessage = {
             type: "transferEnded",
             offer: frame.offer,
             peer: user,
             reason: frame.reason,
-          });
+          };
+          setTimeout(() => {
+            tell(frame.peer, ended);
+          }, endedAfterMs);
           const sender = offers.get(frame.offer)?.from ?? user;
           everyone({
             type: "transferLinkChanged",
@@ -371,6 +378,50 @@ describe("FileTransfers", () => {
     await settle();
     expect(transferOf(sender.state)).toMatchObject({ status: "cancelled", endedBy: "peer" });
     expect(FakePeerConnection.made.every((pc) => pc.closed)).toBe(true);
+  });
+
+  it("hears a cancel whose connection closed ahead of the server's word as the cancel", async () => {
+    const { sender, receiver } = call(50, 1_000);
+    sender.offer(new Blob([new Uint8Array(50_000_000)]), "big.bin", true, 60);
+    await settle();
+    FakeChannel.stalled = true;
+    receiver.accept(OFFER, "directPreferred");
+    await settle();
+    receiver.cancel(OFFER, SENDER);
+    await settle();
+    expect(transferOf(sender.state)).toMatchObject({ status: "moving" });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await settle();
+    expect(transferOf(sender.state)).toMatchObject({ status: "cancelled", endedBy: "peer" });
+  });
+
+  it("fails a transfer whose channel closed once no verdict came within the grace", async () => {
+    vi.useFakeTimers();
+    // Runs what is due on the fake clock, a millisecond at a time, for `ms`.
+    const pass = async (ms: number): Promise<void> => {
+      for (let i = 0; i < ms; i++) {
+        await vi.advanceTimersByTimeAsync(1);
+      }
+    };
+    try {
+      const { sender, receiver } = call();
+      sender.offer(new Blob([new Uint8Array(50_000_000)]), "big.bin", true, 60);
+      await pass(50);
+      FakeChannel.stalled = true;
+      receiver.accept(OFFER, "directPreferred");
+      await pass(50);
+      expect(transferOf(sender.state)).toMatchObject({ status: "moving" });
+      // The receiver's connection drops: its channel closes and nobody tells the server.
+      const offerer = FakePeerConnection.made.find((pc) => pc.channel !== null);
+      offerer?.channel?.peer?.close();
+      await pass(50);
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(transferOf(sender.state)).toMatchObject({ status: "moving" });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(transferOf(sender.state)).toMatchObject({ status: "failed", endedBy: "self" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails a transfer that brings more than was offered", async () => {

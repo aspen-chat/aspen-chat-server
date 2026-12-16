@@ -1075,9 +1075,8 @@ async fn progress_moves_at_most_every_interval_and_with_every_other_change() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_channel_closing_early_fails_the_transfer_and_one_closing_after_the_last_byte_waits_for_the_verdict()
- {
-    // Early: nothing sent yet when the channel closes.
+async fn a_closed_channel_waits_for_the_verdict_and_fails_without_it() {
+    // Early: nothing sent yet when the channel closes, and no verdict comes.
     let bytes = pattern(10);
     let (w, server, _, _) = in_call(bytes.clone()).await;
     let offer = Uuid::now_v7();
@@ -1103,12 +1102,50 @@ async fn a_channel_closing_early_fails_the_transfer_and_one_closing_after_the_la
     server.received();
     channel.closed_by_peer();
     settle().await;
-    assert_eq!(transfer_of(&w).status, TransferStatus::Failed);
+    advance(VERDICT_GRACE - Duration::from_millis(1)).await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Moving);
+    advance(Duration::from_millis(1)).await;
+    let failed = transfer_of(&w);
+    assert_eq!(failed.status, TransferStatus::Failed);
+    assert_eq!(failed.failure.as_deref(), Some("the data channel closed"));
     assert!(server.received().contains(&ClientMessage::EndTransfer {
         offer,
         peer: bob,
         reason: TransferEnd::Failed,
     }));
+
+    // Early, and the receiver cancelled: its connection's close outruns the server's word, which
+    // decides when it comes, and the grace's end changes nothing.
+    let (w, server, _, _) = in_call(bytes.clone()).await;
+    let offer = Uuid::now_v7();
+    offer_file(&w, &server, offer, "e.bin", 60).await;
+    server.send(&starting(
+        offer,
+        bob,
+        TransferRole::Sender,
+        TransferMode::RelayOnly,
+        "e.bin",
+        10,
+    ));
+    settle().await;
+    let pc = w.pcs.latest();
+    let channel = pc.data_channel();
+    channel
+        .buffered
+        .store(BUFFER_HIGH_BYTES + 1, std::sync::atomic::Ordering::SeqCst);
+    pc.report(ConnectionState::Connected);
+    channel.open();
+    settle().await;
+    channel.closed_by_peer();
+    settle().await;
+    advance(Duration::from_millis(300)).await;
+    server.send(&ended(offer, bob, TransferEnd::Cancelled));
+    settle().await;
+    let cancelled = transfer_of(&w);
+    assert_eq!(cancelled.status, TransferStatus::Cancelled);
+    assert_eq!(cancelled.ended_by, Some(EndedBy::Peer));
+    advance(VERDICT_GRACE).await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Cancelled);
 
     // After the last byte: the verdict may still be on its way; without it, failed.
     let (w, server, _, _) = in_call(bytes.clone()).await;
@@ -1163,7 +1200,8 @@ async fn a_channel_closing_early_fails_the_transfer_and_one_closing_after_the_la
     advance(VERDICT_GRACE).await;
     assert_eq!(transfer_of(&w).status, TransferStatus::Completed);
 
-    // A receiver's channel closing before the last byte fails it.
+    // A receiver's channel closing before the last byte fails it once the grace passes with no
+    // verdict.
     let (w, server, _, sink) = in_call(Vec::new()).await;
     let offer = Uuid::now_v7();
     let alice = Uuid::now_v7();
@@ -1182,7 +1220,34 @@ async fn a_channel_closing_early_fails_the_transfer_and_one_closing_after_the_la
     channel.deliver(pattern(4));
     channel.closed_by_peer();
     settle().await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Moving);
+    advance(VERDICT_GRACE).await;
     assert_eq!(transfer_of(&w).status, TransferStatus::Failed);
+    assert!(sink.is_discarded());
+
+    // A receiver's channel closing early because the sender cancelled: the server's word decides.
+    let (w, server, _, sink) = in_call(Vec::new()).await;
+    let offer = Uuid::now_v7();
+    let pc = receiving(
+        &w,
+        &server,
+        offer,
+        alice,
+        "f.bin",
+        10,
+        TransferMode::DirectPreferred,
+    )
+    .await;
+    pc.report(ConnectionState::Connected);
+    let channel = channel_arrives(&pc);
+    channel.deliver(pattern(4));
+    channel.closed_by_peer();
+    settle().await;
+    server.send(&ended(offer, alice, TransferEnd::Cancelled));
+    settle().await;
+    let cancelled = transfer_of(&w);
+    assert_eq!(cancelled.status, TransferStatus::Cancelled);
+    assert_eq!(cancelled.ended_by, Some(EndedBy::Peer));
     assert!(sink.is_discarded());
 }
 

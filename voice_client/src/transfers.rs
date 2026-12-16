@@ -65,8 +65,11 @@ pub const BUFFER_LOW_BYTES: u64 = 1024 * 1024;
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// What the receiver sends down the channel once every byte is in, ahead of closing it.
 const DONE: &str = "done";
-/// How long a sender whose channel closed after its last byte waits for the receiver's word
-/// before calling the transfer failed.
+/// How long a transfer whose channel closed waits for its verdict before calling itself failed:
+/// a sender with everything sent for the receiver's word, and either side with more to move for
+/// the voice server's `transferEnded`. The other side closes its connection as it cancels or
+/// fails, and that close can arrive, directly or through the relay, before the server's word of
+/// why.
 pub const VERDICT_GRACE: Duration = Duration::from_secs(5);
 /// How often a live transfer's route is looked at again, since ICE may move it.
 pub const ROUTE_INTERVAL: Duration = Duration::from_secs(3);
@@ -131,8 +134,9 @@ pub(crate) enum TransferEvent {
     Finished,
     /// What the connection's statistics say of its route; `None` while no pair is selected.
     RouteRead(Option<TransferRoute>),
-    /// `VERDICT_GRACE` passed since the sender's channel closed with everything sent.
-    VerdictDue,
+    /// `VERDICT_GRACE` passed since the channel closed with no verdict; the transfer fails with
+    /// this detail.
+    VerdictDue(&'static str),
     /// `ROUTE_INTERVAL` passed since the route was last read.
     RouteDue,
 }
@@ -1044,21 +1048,22 @@ impl Transfers {
             TransferEvent::ChannelState(state) => match state {
                 DataChannelState::Open => self.channel_open(id),
                 DataChannelState::Closed => {
-                    if live.state.role == TransferRole::Sender && live.all_sent {
-                        // Everything was sent: the verdict may still be on its way through the
-                        // voice server.
-                        let internal = self.internal.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(VERDICT_GRACE).await;
-                            let _ = internal.send(Internal::Files(Event::Transfer {
-                                transfer: id,
-                                event: TransferEvent::VerdictDue,
-                            }));
-                        });
+                    // The verdict may still be on its way through the voice server: the
+                    // receiver's `done` once everything was sent, or `transferEnded` saying the
+                    // other side cancelled or failed.
+                    let detail = if live.state.role == TransferRole::Sender && live.all_sent {
+                        "the other side never said the file arrived"
                     } else {
-                        self.fail(link, id, "the data channel closed".to_string())
-                            .await;
-                    }
+                        "the data channel closed"
+                    };
+                    let internal = self.internal.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(VERDICT_GRACE).await;
+                        let _ = internal.send(Internal::Files(Event::Transfer {
+                            transfer: id,
+                            event: TransferEvent::VerdictDue(detail),
+                        }));
+                    });
                 }
                 DataChannelState::Connecting | DataChannelState::Closing => {}
             },
@@ -1133,13 +1138,8 @@ impl Transfers {
                 });
             }
             TransferEvent::RouteDue => self.read_route(id),
-            TransferEvent::VerdictDue => {
-                self.fail(
-                    link,
-                    id,
-                    "the other side never said the file arrived".to_string(),
-                )
-                .await;
+            TransferEvent::VerdictDue(detail) => {
+                self.fail(link, id, detail.to_string()).await;
             }
         }
     }
