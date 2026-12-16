@@ -31,12 +31,25 @@ harfrust = { path = "../harfrust" }
 
 [features]
 bench-support = [
+    "renderer",
     "gpui/bench-support",
     "dep:image",
 ]
-default = []
+# Aspen fork: the renderer is a default feature, so a platform that draws with another renderer
+# (`gpui_platform_apple`, Metal) shapes and falls back with the cosmic-text text system alone,
+# without wgpu. Upstream has no such feature: the crate is always the renderer.
+default = ["renderer"]
 font-kit = ["dep:font-kit"]
+renderer = [
+    "dep:bytemuck",
+    "dep:etagere",
+    "dep:raw-window-handle",
+    "dep:wgpu",
+    "dep:js-sys",
+    "dep:web-sys",
+]
 test-support = [
+    "renderer",
     "gpui/test-support",
     "dep:image",
 ]
@@ -74,12 +87,14 @@ version = "1.0.86"
 
 [dependencies.bytemuck]
 version = "1"
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [dependencies.cosmic-text]
 version = "0.19.0"
 
 [dependencies.etagere]
 version = "0.2"
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [dependencies.font-kit]
 version = "=0.3.0"
@@ -134,6 +149,7 @@ version = "1"
 
 [dependencies.raw-window-handle]
 version = "0.6"
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [dependencies.smallvec]
 version = "1.6"
@@ -202,22 +218,27 @@ features = [
     "webgpu",
 ]
 default-features = false
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies.wgpu]
 version = "31.0.1"
 default-features = true
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.js-sys]
 version = "0.3"
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-sys]
 version = "0.3"
 features = ["HtmlCanvasElement"]
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.wgpu]
 version = "31.0.1"
 features = ["webgl"]
 default-features = false
+optional = true  # Aspen fork: the `renderer` feature's.
 
 [lints.cargo]
 unused_dependencies = "allow"

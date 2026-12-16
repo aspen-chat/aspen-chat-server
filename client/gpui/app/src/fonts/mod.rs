@@ -5,17 +5,17 @@
 //! What they do not draw falls back, where the platform's text system reads lazy faces (Linux and
 //! macOS), to the faces the TypeScript client ships, read as it reads them (`bundled`), and
 //! elsewhere to the system's Noto faces; code to the system's monospace faces first
-//! ([`system_monospace`]). On Linux and FreeBSD the reader may choose a family of their own for
-//! either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the stack
-//! still draws what the chosen family lacks ([`font_for`]).
+//! ([`system_monospace`]). On Linux, FreeBSD, and macOS the reader may choose a family of their
+//! own for either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the
+//! stack still draws what the chosen family lacks ([`font_for`]).
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub mod bundled;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod fontsource;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub mod library;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub mod section;
 
 pub use aspen_client_core::font_library::FontRole;
@@ -357,10 +357,10 @@ pub fn emoji_family() -> &'static str {
 /// as the TypeScript client's `ui-monospace, SFMono-Regular, Menlo, Consolas` do where a browser
 /// knows them. On Linux and FreeBSD, the family fontconfig resolves `monospace` to, as the
 /// desktop's settings choose it; elsewhere the platform's own, which a system without passes over.
-/// On Apple's systems that is SF Mono as the system's monospaced face, the family
-/// `.AppleSystemUIFontMonospaced` (what `NSFont.monospacedSystemFont` gives, and what a browser
-/// draws `ui-monospace` in), since SF Mono is installed under its own name only beside Xcode or
-/// Terminal, and then Menlo.
+/// On Apple's systems that is SF Mono as the system's monospaced face (what
+/// `NSFont.monospacedSystemFont` gives, and what a browser draws `ui-monospace` in), whose file
+/// (`SFNSMono.ttf`) names its family `.SF NS Mono`, since SF Mono is installed under its own name
+/// only beside Xcode or Terminal, and then Menlo.
 pub fn system_monospace() -> &'static [String] {
     static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FAMILIES.get_or_init(|| {
@@ -370,10 +370,7 @@ pub fn system_monospace() -> &'static [String] {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            vec![
-                ".AppleSystemUIFontMonospaced".to_owned(),
-                "Menlo".to_owned(),
-            ]
+            vec![".SF NS Mono".to_owned(), "Menlo".to_owned()]
         }
         #[cfg(target_os = "windows")]
         {

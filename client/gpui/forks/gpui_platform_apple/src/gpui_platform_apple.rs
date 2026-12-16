@@ -13,8 +13,6 @@ pub mod metal_renderer;
 pub mod process_info;
 
 #[cfg(feature = "font-kit")]
-mod open_type;
-#[cfg(feature = "font-kit")]
 mod text_system;
 
 use objc2::MainThreadMarker;
@@ -22,7 +20,8 @@ use objc2::MainThreadMarker;
 pub use dispatcher::{AppleActivity, AppleDispatcher};
 #[cfg(feature = "font-kit")]
 pub use text_system::AppleTextSystem;
-// Aspen fork: what a face is drawn from, for checks that shape it with other software.
+// Aspen fork: what a face is shaped and drawn from, for checks that shape or draw it with other
+// software.
 #[cfg(feature = "font-kit")]
 pub use text_system::FaceSource;
 

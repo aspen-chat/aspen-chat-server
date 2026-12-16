@@ -14,11 +14,16 @@ use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 #[path = "other.rs"]
 mod platform;
 
-#[cfg(target_os = "macos")]
+// Aspen fork: iOS falls back to the faces of Apple's systems, which it shares with macOS, rather
+// than to the Linux faces `unix.rs` names.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[path = "macos.rs"]
 mod platform;
 
-#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "android", target_os = "macos", target_os = "ios"))
+))]
 #[path = "unix.rs"]
 mod platform;
 

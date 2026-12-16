@@ -603,6 +603,8 @@ jobs:
         run: |
           cp Cargo.lock forks/gpui_renderer_wgpu/
           (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight --test colr --test app_faces)
+          # Its text system without the renderer, as `gpui_platform_apple` builds it for macOS and iOS.
+          (cd forks/gpui_renderer_wgpu && cargo clippy --no-default-features --features font-kit -- -D warnings)
           cp Cargo.lock forks/cosmic-text/
           (cd forks/cosmic-text && cargo test)
           cp Cargo.lock forks/harfrust/

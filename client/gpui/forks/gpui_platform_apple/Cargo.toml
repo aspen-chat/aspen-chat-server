@@ -22,26 +22,24 @@ resolver = "2"
 # The client's workspace builds it through `[patch.crates-io]` without making it a member.
 [workspace]
 
-# Aspen fork: built on the forks the client builds it with: gpui's, whose text system it implements
-# (`PlatformTextSystem::add_lazy_fonts`, `GlyphMetrics`), and cosmic-text's, whose rule for the
-# face that draws a grapheme (`face_draws`) it chooses faces by.
+# Aspen fork: built on the forks the client builds it with: gpui's, whose text system it implements,
+# and the cosmic-text text system of `gpui_renderer_wgpu`'s, which shapes for it, with the
+# cosmic-text and harfrust forks it shapes with.
 [patch.crates-io]
 cosmic-text = { path = "../cosmic-text" }
 gpui = { path = "../gpui" }
+gpui_renderer_wgpu = { path = "../gpui_renderer_wgpu" }
 harfrust = { path = "../harfrust" }
 
 [features]
 bench-support = ["gpui/bench-support"]
 default = []
+# Aspen fork: the text system, under the name upstream's platforms enable it by. Text is shaped by
+# the cosmic-text text system (`gpui_renderer_wgpu`, without its renderer) and drawn by Core Text,
+# from faces whose axes ttf-parser reads.
 font-kit = [
-    "dep:font-kit",
     "dep:core-text",
-    "dep:objc2-core-text",
-    "dep:pathfinder_geometry",
-    # Aspen fork: what the text system chooses each grapheme's face with, and reads a face's
-    # collection index with (`face_source`).
-    "dep:cosmic-text",
-    "dep:unicode-segmentation",
+    "dep:gpui_renderer_wgpu",
     "dep:ttf-parser",
 ]
 runtime_shaders = []
@@ -79,14 +77,6 @@ version = "0.24"
 version = "21"
 optional = true
 
-# Aspen fork: the rule a grapheme's face is chosen by (`face_draws`, `Presentation`), which the
-# cosmic-text text system chooses by too, without the rest of cosmic-text's features.
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.cosmic-text]
-version = "0.19.0"
-default-features = false
-features = ["std"]
-optional = true
-
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.dispatch2]
 version = "0.3"
 features = [
@@ -98,12 +88,14 @@ default-features = false
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.etagere]
 version = "0.2"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.font-kit]
+# Aspen fork: the cosmic-text text system, which shapes text and chooses its faces as it does on
+# every other platform, without the wgpu renderer; its `font-kit` feature chooses a family's face
+# by font-kit's matching, as on Linux.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.gpui_renderer_wgpu]
 version = "=0.3.0"
-features = ["source"]
-optional = true
 default-features = false
-package = "zed-font-kit"
+features = ["font-kit"]
+optional = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.futures]
 version = "0.3.34"
@@ -166,17 +158,6 @@ features = [
     "CGDirectDisplay",
     "CGColorSpace",
 ]
-default-features = false
-
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-text]
-version = "0.3.2"
-features = [
-    "std",
-    "CTFont",
-    "CTFontDescriptor",
-    "CTParagraphStyle",
-]
-optional = true
 default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-video]
@@ -279,10 +260,6 @@ default-features = false
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.parking_lot]
 version = "0.12.1"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.pathfinder_geometry]
-version = "0.5"
-optional = true
-
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.smallvec]
 version = "1.6"
 features = [
@@ -293,14 +270,9 @@ features = [
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.thiserror]
 version = "2.0.12"
 
-# Aspen fork: a system face's index in its collection (`face_source`).
+# Aspen fork: the variation axes of the face Core Text draws (`CoreTextFace::new`).
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.ttf-parser]
 version = "0.25"
-optional = true
-
-# Aspen fork: the graphemes a line's faces are chosen for (`layout_line`).
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.unicode-segmentation]
-version = "1.12"
 optional = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.build-dependencies.cbindgen]
@@ -332,16 +304,6 @@ version = "0.2.10"
 [[test]]
 name = "variable_weight"
 path = "tests/variable_weight.rs"
-required-features = ["font-kit"]
-
-[[test]]
-name = "lazy_faces"
-path = "tests/lazy_faces.rs"
-required-features = ["font-kit"]
-
-[[test]]
-name = "layout"
-path = "tests/layout.rs"
 required-features = ["font-kit"]
 
 [[test]]

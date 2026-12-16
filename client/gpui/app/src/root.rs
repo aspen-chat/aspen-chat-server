@@ -166,7 +166,7 @@ impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         crate::fonts::library::apply_stored(&*profile.storage, cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);

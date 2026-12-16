@@ -1,6 +1,6 @@
 //! Drives the app headlessly on this platform's text system against a running deployment and
-//! saves what it draws: on macOS, Core Text with the faces the TypeScript client ships, drawn by
-//! Metal's offscreen renderer, so no window opens.
+//! saves what it draws: on macOS, the faces the TypeScript client ships, shaped by HarfBuzz, their
+//! glyphs drawn by Core Text and Metal's offscreen renderer, so no window opens.
 //! `cargo run -p aspen_gpui --example apple -- http://127.0.0.1:20620 <directory>`.
 //!
 //! Posts cases of `spec/text/corpus.json` in batches, saving the channel after each, then writes

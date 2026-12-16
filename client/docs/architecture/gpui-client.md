@@ -113,13 +113,14 @@ the other's files or both run the same vectors.
   WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
   browser fetches it (see `gpui_renderer_wgpu` and `gpui_platform_apple` in
   `client/gpui/forks/README.md`). A slice draws only what its range holds, a family's last slice is
-  tried first, and neither cosmic-text's own fallback nor Core Text's cascade list ever draws from
-  one, so each script is drawn in the face the TypeScript client draws it in. A grapheme no face of
-  the stack draws is left to the platform's own fallback: on macOS, Apple's faces. Core Text paints
-  the COLRv1 build itself (the `gpui_platform_apple` fork's `tests/colr.rs`, on macOS 27), so macOS
-  reads the same file as Linux, where the TypeScript client gives WebKit the `sbix` build. The emoji
-  picker's cells and a reaction's emoji take `Aspen Noto Color Emoji Unscaled`, the same face at the
-  text's size (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
+  tried first, and cosmic-text's own fallback never draws from one, so each script is drawn in the
+  face the TypeScript client draws it in. A grapheme no face of the stack draws is left to
+  cosmic-text's fallback through the system's faces: on macOS, Apple's, which it reads through
+  fontdb and orders as Apple's systems do (see Text). Core Text paints the COLRv1 build itself (the
+  `gpui_platform_apple` fork's `tests/colr.rs`), so macOS draws the same file as Linux, where the
+  TypeScript client gives WebKit the `sbix` build. The emoji picker's cells and a reaction's emoji
+  take `Aspen Noto Color Emoji Unscaled`, the same face at the text's size
+  (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
 
   The files are looked for, in order: in the directory `ASPEN_FONTS` names; in `fonts/` beside the
   executable, laid out as `client/packages/app/node_modules` holds the Fontsource packages
@@ -136,10 +137,10 @@ the other's files or both run the same vectors.
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
   `monospace` on Linux and FreeBSD (read with `font-kit`, so whatever the desktop configures, Noto
   Sans Mono or DejaVu Sans Mono on most), the system's monospaced face and Menlo on macOS, Consolas
-  on Windows, and Droid Sans Mono on Android. The system's monospaced face is SF Mono, named as the
-  family `.AppleSystemUIFontMonospaced` (what `NSFont.monospacedSystemFont` gives, and what a
-  browser draws `ui-monospace` in), since SF Mono is installed under its own name only beside Xcode
-  or Terminal; Core Text names no file of it, so `face_source` writes one from its tables.
+  on Windows, and Droid Sans Mono on Android. The system's monospaced face is SF Mono (what
+  `NSFont.monospacedSystemFont` gives, and what a browser draws `ui-monospace` in), which is
+  installed under its own name only beside Xcode or Terminal, but always as
+  `/System/Library/Fonts/SFNSMono.ttf`, whose family is named `.SF NS Mono`.
   `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in the text checks, holds
   it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono, Menlo, and Consolas
   before Noto Sans, none of which a Linux browser has, so there it draws what Intel One Mono lacks
@@ -147,9 +148,9 @@ the other's files or both run the same vectors.
   rule hides a browser's, so an Intel One Mono the system has installed, of another release, never
   draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
 
-- **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux and FreeBSD, where
-  GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the font
-  for text and for code on this install, from Aspen's own and the families of the reader's font
+- **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
+  where GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the
+  font for text and for code on this install, from Aspen's own and the families of the reader's font
   library, each listed in itself, and adds and removes the files. The library (`fonts::library`)
   keeps each file whole in the install's data directory, `fonts/files/<id>`, beside
   `fonts/faces.json`, what each face says of itself (`aspen_client_core::font_file`, which
@@ -167,8 +168,9 @@ the other's files or both run the same vectors.
   chosen family). A family removed, or none of whose files the text system can draw, falls back to
   Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next launch.
   `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker answered
-  through the headless platform (`simulate_path_prompt_response`). macOS and Windows have no library
-  yet: CoreText and DirectWrite would need faces registered from memory under an alias.
+  through the headless platform (`simulate_path_prompt_response`). Windows has no library yet: its
+  text system is DirectWrite's, which would need faces registered from memory under an alias, until
+  it shapes as macOS does (see Text).
 
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
@@ -288,35 +290,63 @@ message may hold, in real words, each case naming the checks it takes beyond tho
 
   Each check gathers every failure before failing. What a check finds that is left is in `known.rs`
   with its reason, and the check fails when a listed case starts to pass. Left there: marks a face
-  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew); Khmer, Myanmar, Chakma, and
-  Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole; and punctuation two
-  scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
-  stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
-  Arabic `؟` in Noto Sans Adlam). On Linux the sweep of spaces and format characters knows the
-  control characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a
-  system face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws
-  as boxes outside Duployan; on macOS it knows what Core Text draws (below), each in exactly the
-  contexts it draws it in.
-
-  On macOS the checks run over Core Text (`tests/text/platform.rs` picks `AppleTextSystem`), which
-  numbers each glyph by its own character where HarfBuzz gives a base and its marks, or a syllable,
-  one cluster; the checks number each glyph by the HarfBuzz cluster holding it, and a selection
-  takes HarfBuzz's clusters whole, which changes nothing over cosmic-text. What Core Text shapes
-  otherwise is in `known.rs` for macOS alone: Apple's faces, for what no face Aspen ships has, place
-  marks by their own rules; a variation selector is given no glyph; a cursive attachment's offset is
-  folded into where its glyph is drawn, so a selection starts there, up to a pixel from HarfBuzz's
-  pen; no dotted circle goes under a mark after a space; a few glyphs sit up to a pixel apart; and
-  where a joiner after a space goes to another face, the Arabic letter after it loses its joining,
-  as Core Text shapes each face's run with no context. Core Text gives no glyph to a directional
-  mark or a format character the face lacks, so the checks read it as part of the cluster before it
-  (the order GPUI draws is still UAX #9's); it takes a zero width joiner the face lacks, with the
-  letters on both sides, to a system face that has it (Helvetica, or SF Mono in code), and a zero
-  width non-joiner in Han to Monaco, whose glyph for it encloses nothing; it draws the Mongolian
-  free variation selectors and vowel separator, and the tag digits, as boxes that advance the text
-  (Noto Sans Mongolian's dotted boxes, Last Resort's), where Chromium draws nothing; and it draws
-  the Hangul choseong filler U+115F from Apple SD Gothic Neo, a dotted box of no width over the
-  syllable after it. In code, polytonic Greek's plain letters stay in Menlo after a letter with
+  has no anchor for (Inclusive Sans on q and x); Khmer, Myanmar, Chakma, and Tai Tham conjuncts,
+  which Chromium's caret splits and UAX #29 keeps whole; and punctuation two scripts share, which
+  GPUI draws in the face of the run around it where the TypeScript client's stack draws it in the
+  first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the Arabic `؟` in Noto Sans
+  Adlam). The sweep of spaces and format characters knows the control characters U+000B and U+000C,
+  drawn as Inclusive Sans's `.notdef`, and U+0085, which a system face draws as a dingbat, and
+  Duployan's shorthand format controls, which Noto Sans Duployan draws as boxes outside Duployan.
+  What the system's faces draw differs between systems, so a failure that comes of one is known
+  where that face draws the case (`Where::DrawnBy`), and the sweep's characters with the face that
+  inks them: on Linux, DejaVu Sans draws a Hebrew letter with a mark Noto Sans Hebrew lacks and
+  anchors no mark to it, and D050000L draws U+0085; on macOS, Webdings draws U+0085, Apple SD Gothic
+  Neo draws the Hangul fillers U+115F and U+1160 as dotted boxes of no width (HarfBuzz draws them as
+  their face does), and in code polytonic Greek's plain letters stay in Menlo after a letter with
   breathings that SF Mono lacks, as the face the grapheme before took comes before the chain.
+
+- **One shaping on every platform.** Every platform shapes, clusters, orders, and falls back with
+  the same code: the `gpui_renderer_wgpu` fork's `CosmicTextSystem` (HarfBuzz through harfrust, and
+  the faces `fonts` names, then the system's, read through fontdb, in the order cosmic-text names
+  for each system, Apple's for macOS and iOS). Only drawing a glyph is the platform's. On Linux and
+  the web, swash draws it. On macOS and iOS the `gpui_platform_apple` fork's text system holds a
+  `CosmicTextSystem` and draws each glyph id it chose with Core Text, from a `CTFont` made of the
+  same face's bytes at the same variation instance (every axis set, optical size not set by the
+  size) and size, so the text keeps Apple's antialiasing and font smoothing. The text checks run
+  over that text system on a Mac (`tests/text/platform.rs`), every one as on Linux, with nothing
+  known on macOS that is not a system face's.
+
+  **The seam check** (`tests/text/seam.rs`, macOS) holds that Core Text draws the glyph the shaping
+  chose: every glyph of the corpus, in regular and bold text and in code, is drawn by Core Text and
+  by swash from the same face, glyph id, and size, and the two must agree. Their ink (a quarter
+  covered) is within a pixel at each edge at one and two pixels to the point; at four, their
+  coverage differs by at most 0.4 of their ink, and Core Text's holds from 0.15 less to 0.35 more
+  ink than swash's. Measured over the corpus on macOS 27: the same glyph scores 0.13 at the median
+  and 0.32 at most (Core Text antialiases stems heavier, and swash hints), and Core Text holds 0.11
+  more ink at the median; a glyph beside the next of its face scores 0.67 at the median; regular
+  drawn where bold was shaped holds 0.27 less ink. Breaking the seam on purpose, once each, fails
+  it: drawing the next glyph id fails 2,210 glyphs, drawing from the next face fails 2,358, and
+  leaving the variation instance unset fails 997, every one in a variable face.
+  `the_comparison_tells_another_glyph_face_or_instance_apart` holds the same of a glyph, a face, and
+  a weight. Where the two rasterizers draw a glyph apart on their own it is known: swash's hinting
+  moves Arial's and Songti SC's bold stems, and SF's bold composite glyphs differ. Core Text paints
+  COLRv1 as swash and `colr.rs` do (the furthest emoji of the corpus scores 0.02), so the bundled
+  Noto Color Emoji draws the same on macOS as on Linux.
+
+  **On Windows** (not built yet) the seam is the same: the `CosmicTextSystem` shapes, and
+  DirectWrite draws each glyph id it chose. Each face is given to DirectWrite from the bytes it was
+  shaped from, through an in-memory font file loader
+  (`IDWriteFactory5::CreateInMemoryFontFileLoader`, as GPUI's Windows text system loads fonts it is
+  given) in a font set of its own (`IDWriteFontSetBuilder`), and made a font face at the variation
+  instance shaped (`IDWriteFontResource::CreateFontFace` with every axis's value, as on macOS) and
+  at no simulated bold or oblique. A glyph is a `DWRITE_GLYPH_RUN` of that face, glyph id, and size
+  at GPUI's subpixel offset, and its coverage comes from `IDWriteGlyphRunAnalysis`, made with the
+  system's rendering parameters, ClearType's 3×1 texture where GPUI asks for subpixel rendering and
+  grayscale otherwise, as GPUI's Windows text system draws now. Colour glyphs stay with the
+  `CosmicTextSystem`'s COLRv1 painter (`colr.rs`), since DirectWrite paints COLRv1 only on Windows
+  11 (`DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`), and GPUI's Windows text system paints COLRv0
+  layers alone. The text checks and a seam check like macOS's, against swash, then run on Windows.
+  It takes a fork of `gpui_platform_windows`, which shapes with DirectWrite's text layout now.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
@@ -1999,14 +2029,13 @@ and a window hidden and shown again in place (`Window::set_shown`); `gpui_platfo
 Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
 `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
 colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
-baseline by the font asked for; `gpui_platform_apple`, whose Core Text text system draws a variable
-font at the weight asked for, draws from the TypeScript client's faces as `gpui_renderer_wgpu`'s
-does, shapes runs of one font as one, raises what Core Text raises, and gives GPUI each glyph's pen
-and advance; `cosmic-text`, which shapes a line whole and each grapheme in the face that draws it;
-`harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and
-moves its selection by cluster, whose popovers can be named and leave a menu to be the menu, and
-which tells a context menu a control's own right click and a selection beneath it; `markdown`
-(markdown-rs), which reads `*` and `_` written against each other as micromark does;
+baseline by the font asked for, and whose text system builds without the renderer;
+`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
+chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
+face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
+input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
+the menu, and which tells a context menu a control's own right click and a selection beneath it;
+`markdown` (markdown-rs), which reads `*` and `_` written against each other as micromark does;
 `accesskit_android`, which sends Android no accessibility event while accessibility is off;
 `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
 disabled, which way a sorted heading sorts, which nodes are in a live region, and which are busy;

@@ -49,14 +49,14 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     does (the End key). Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
-    cosmic-text text system below gives them, macOS's and Windows' do not and lay out as upstream
-    does). GPUI takes from the shaper only each cluster's glyphs and width: clusters start on
-    grapheme boundaries, levels come from the bidi algorithm (UAX #9, with ICU4X's classes), a
-    wrapped line is broken in reading order at UAX #14's opportunities, with trailing spaces
-    hanging, and each row is reordered on its own (L1 and L2) and drawn from its first glyph's pen
-    (`LineLayout::pen_at`). Upstream wraps the drawn line from left to right in the order the
-    platform's bidi put it, so a right-to-left paragraph's first row holds its last words, and a
-    right-to-left run cut by a wrap reads backwards.
+    cosmic-text text system below gives them, on every platform but Windows, whose text system does
+    not and lays out as upstream does). GPUI takes from the shaper only each cluster's glyphs and
+    width: clusters start on grapheme boundaries, levels come from the bidi algorithm (UAX #9, with
+    ICU4X's classes), a wrapped line is broken in reading order at UAX #14's opportunities, with
+    trailing spaces hanging, and each row is reordered on its own (L1 and L2) and drawn from its
+    first glyph's pen (`LineLayout::pen_at`). Upstream wraps the drawn line from left to right in
+    the order the platform's bidi put it, so a right-to-left paragraph's first row holds its last
+    words, and a right-to-left run cut by a wrap reads backwards.
   - Carets, hit tests, selections, and arrow-key neighbours answered from the same clusters, by
     grapheme and in either direction: `ShapedLine::x_for_index`, `index_for_x`,
     `closest_index_for_x` (the boundary whose caret is drawn nearest, so a press where the text
@@ -183,11 +183,12 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   `crates/gpui_renderer_wgpu`, version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit
   `531fd5df`). Apache-2.0, `LICENSE-APACHE`.
 - **Imported in:** the commit "GPUI client: import gpui_renderer_wgpu 0.3.0 to fork".
-- **What differs:** its cosmic-text text system, which Linux and the web build draw with, draws a
-  font with a `wght` axis at the weight asked for. Upstream 0.3.0 loads each face once, shapes it at
-  the face's own weight and rasterizes it with no variation coordinates, so every weight of a
-  variable font draws as its default instance: Inclusive Sans's semibold and bold draw at 400, and
-  Intel One Mono, whose default is 300, draws everything light. The fork:
+- **What differs:** its cosmic-text text system, which Linux, Android, and the web build shape and
+  draw with and macOS and iOS shape with (under `gpui_platform_apple` below), draws a font with a
+  `wght` axis at the weight asked for. Upstream 0.3.0 loads each face once, shapes it at the face's
+  own weight and rasterizes it with no variation coordinates, so every weight of a variable font
+  draws as its default instance: Inclusive Sans's semibold and bold draw at 400, and Intel One Mono,
+  whose default is 300, draws everything light. The fork:
   - loads a variable face once per weight drawn (`instance_for_weight`, keyed by weight in
     `LoadedFontKey`), clamped to its axis, and shapes, measures (`advance`, `typographic_bounds`,
     `font_metrics`), and rasterizes it at that weight (`LoadedFont::weight` and `coords`);
@@ -207,8 +208,9 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   For GPUI's cluster layout (under `gpui` above), it hands GPUI each glyph's pen position and
   advance as cosmic-text laid it out (`GlyphMetrics`), and sets its font system to shape each line
   whole (`set_lays_out_unwrapped`, under `cosmic-text` below). `CosmicTextSystem::face_source` gives
-  the bytes, index, family, and weight a `FontId` is drawn from, which the client's text checks
-  shape again with HarfBuzz to compare.
+  the bytes, index, family, weight, and size adjustment a `FontId` is drawn from, which the client's
+  text checks shape again with HarfBuzz to compare and `gpui_platform_apple` hands to Core Text to
+  draw the same face.
 
   It chooses the face of a font's fallback chain that draws a grapheme as cosmic-text's shaping does
   (`pick_covering_slot`, through `cosmic_text::face_draws`): the first face that has all of the
@@ -257,6 +259,12 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   resolves to whichever of them it found first. `add_fonts_as` adds faces under a family of the
   caller's (a reader's own font, under an alias), left out of cosmic-text's own fallback as a lazy
   face's slices are, so they draw only text that names them.
+
+- **Its text system without the renderer:** the renderer (wgpu, its atlas, and the web's canvas
+  bindings) is a default feature, `renderer`, so `gpui_platform_apple`, which draws with Metal,
+  takes the text system alone (`default-features = false, features = ["font-kit"]`) and builds no
+  wgpu. Upstream has no such feature: every build of the crate builds wgpu. CI lints the crate so
+  (`cargo clippy --no-default-features --features font-kit`), as no job builds for macOS or iOS.
 
 - **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
   text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
@@ -342,94 +350,68 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
 - **Imported in:** the commit "GPUI client: import gpui_platform_apple 0.3.0 to fork": the published
   manifest, build script, sources, and licence, without cargo's `Cargo.toml.orig`,
   `.cargo_vcs_info.json`, and `Cargo.lock`.
-- **What differs:** its Core Text text system (`src/text_system.rs`, `src/open_type.rs`):
-  - A variable font added from bytes is drawn at the weight asked of it, backported from upstream:
-    zed-industries/gpui#313 loads each named instance of a font added with `add_fonts` (and each
-    font of a collection) as a font of its own (`fonts_in_data`), and #477 draws one at any other
-    weight on its `wght` axis (`WeightAxis`, `instance_for_weight`, keyed in `variations`), and maps
-    each run Core Text shapes back to the font it was set in by `CFEqual` rather than by PostScript
-    name, which every weight of a variable font shares. Core Text reports a run of the colour emoji
-    face in a copy that is not `CFEqual` to it, so a run is also mapped back to the font it was set
-    in where both have one PostScript name and come from the same file, or both from bytes; without
-    that the emoji were registered again as a face no `face_source` knew. 0.3.0 loads only the
-    default instance, so Inclusive Sans's bold and semibold drew at 400, and Intel One Mono, whose
-    default is 300, drew everything light. Installed fonts keep their named instances, as upstream
-    has them.
-  - It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFaces`), the faces the
-    TypeScript client ships, as the `gpui_renderer_wgpu` fork reads them: a run whose font falls
-    back to a lazy family is cut grapheme by grapheme into the faces that draw it (`faces_of_runs`,
-    `face_for`), chosen as the cosmic-text text system chooses them (its `pick_covering_slot`,
-    through `cosmic_text::face_draws`): the primary face, then the face the grapheme before took,
-    then the chain in order, a colour face for a grapheme that asks for an emoji and another for one
-    that asks for text, leaving one no face of the chain draws so to Core Text's cascade. Before a
-    grapheme is chosen, the members of each lazy family whose ranges hold its characters are read,
-    family by family, the last given first, of the run's slant, until one has the character
-    (`read_lazy_faces`); a face that cannot be read is logged and never asked again. A member draws
-    only what its ranges hold, at the weight its run's font is drawn at, and at its size adjustment
-    (`LazyFont::size_adjust`) in shaping and rasterizing, and the line's ascent and descent are
-    those of the fonts its runs ask for. A narrow no-break space stays in the face the grapheme
-    before it took where that face has it, as the cosmic-text text system's rule has it, so
-    Mongolian's suffixes stay in one face with their words. Core Text's cascade list never names a
-    lazy family. 0.3.0 has no lazy faces (`add_lazy_fonts` answers false), so macOS drew what
-    Aspen's faces lack from the system's faces, which have no Noto.
-  - Runs of one font are shaped as one (`faces_of_runs`), as GPUI splits a run where only its colour
-    changes and a selection must never change shaping. 0.3.0 sets every other run a hair larger to
-    keep a ligature from forming across runs, so selecting part of `ffi` or `>>=` redrew it; the
-    nudge is kept between runs of different fonts and the parts of a run in different faces.
-    Upstream's unit test of it (`test_layout_line_breaks_ligatures_between_runs`) is changed to
-    match, and `test_layout_line_reuses_sized_fonts` given runs of two fonts, both marked.
-  - For GPUI's cluster layout (under `gpui` above), each glyph's pen and advance (`GlyphMetrics`,
-    `pens`), as HarfBuzz gives them. Core Text gives only where each glyph is drawn, and its
-    advances are the distances between those places, so a mark drawn right of its base, which a
-    right-to-left run puts before its base, advances backwards. A glyph its font gives no advance (a
-    mark, a joiner) is set at the pen and moves it nowhere; every other glyph moves the pen to where
-    the next such glyph is drawn, never back, so a cluster Geeza Pro draws over the one before it is
-    placed after it, and the advances come to the line's width. Core Text folds a cursive
-    attachment's offset (Arabic's, Adlam's) into the place a glyph is drawn, so a cluster's pen is
-    where its base is drawn, up to a pixel from HarfBuzz's pen before the offset.
-  - A glyph's y is Core Text's negated: Core Text measures y up and GPUI paints a glyph at the
-    baseline plus its y, down, so 0.3.0 (and upstream's `main`) lowers every mark Core Text raises
-    (Arabic's harakat stacked over a shadda, a second accent over a first) by as much instead.
-  - `AppleTextSystem::face_source` gives the bytes, index, family, and weight a `FontId` is drawn
-    from (`FaceSource`, as the `gpui_renderer_wgpu` fork's), which the client's text checks shape
-    again with HarfBuzz on macOS. A face Core Text names no file of, as the system's monospaced face
-    (SF Mono) is, is given as a font file written from its own tables (`font_from_tables`).
+- **What differs:** its text system (`src/text_system.rs`) shapes with HarfBuzz and draws with Core
+  Text. `AppleTextSystem` keeps its name and its `font-kit` feature, which the unforked
+  `gpui_platform_macos` and `gpui_platform_ios` build it by, and holds the `gpui_renderer_wgpu`
+  fork's `CosmicTextSystem`, built without its renderer (under `gpui_renderer_wgpu` above). Every
+  call of `PlatformTextSystem` goes to that text system, so macOS and iOS register fonts, read lazy
+  faces, choose fallback faces, shape, measure, and lay out lines with the same code as Linux, but
+  `glyph_raster_bounds` and `rasterize_glyph`, which draw the glyph id it chose with Core Text:
+  - The face is made from the bytes the cosmic-text text system shaped (`face_source`), with
+    `CTFontManagerCreateFontDescriptorFromData` over the same memory (`CFData` holding the `Arc`). A
+    face of a collection is first written out as a font file of its own (`face_of_collection`), as
+    Core Text names a collection's faces in an order of its own, which a variable collection's named
+    instances make hard to map back to an index.
+  - Every axis of a variable face is set (`kCTFontVariationAttribute`): `wght` at the weight the
+    text system drew it at, every other axis at its default, as swash draws it; and Core Text's
+    automatic optical size is off (`kCTFontOpticalSizeAttribute` `"none"`), as it otherwise sets
+    `opsz` by the size drawn over the value given, which drew SF's marks wider than shaped.
+  - It is drawn at the size the text system shaped it at, the font size times the face's size
+    adjustment (`LazyFont::size_adjust`). Neither draws a synthetic bold or oblique: the cosmic-text
+    text system draws a face as it is, and so does a Core Text font made from its bytes.
+  - Drawing is upstream's: a grey context with Apple's antialiasing and subpixel positioning, the
+    variant's subpixel offset, font smoothing for dilation on macOS, and a premultiplied colour
+    context for an emoji. A glyph with no ink has empty bounds (upstream gives 2 by 2 pixels).
+  - A face Core Text cannot read is logged and drawn by the cosmic-text text system's swash
+    rasterizer (`Drawn::Shaper`); `AppleTextSystem::draws_with_core_text` says which, for the text
+    checks.
+
+  The cosmic-text text system finds the system's fonts through fontdb (`/System/Library/Fonts`,
+  `/Library/Fonts`, the downloaded assets, `~/Library/Fonts`) and falls back through the faces
+  cosmic-text names for Apple's systems (under `cosmic-text` below).
+
+  Core Text paints COLRv1 (`tests/colr.rs`): fills, the three gradients, and composite modes, each
+  within the bounds Core Text measures by what the glyph paints, so the client's emoji face, Noto
+  Color Emoji as shipped (COLRv1), is drawn by Core Text on Apple's systems as swash and
+  `src/colr.rs` draw it on Linux; the client's seam check (`client/gpui/app/tests/text/seam.rs`)
+  compares the two glyph by glyph. A COLRv0 glyph over an empty base glyph is measured by that empty
+  outline and given no bounds, so GPUI draws nothing of it; no face the client ships is COLRv0.
 
   Its manifest is the published one with a `[workspace]` table, a `[patch.crates-io]` naming the
-  `gpui`, `cosmic-text`, and `harfrust` forks by path for its own tests, the `cosmic-text` (for
-  `face_draws`), `ttf-parser` (a face's index in a collection), and `unicode-segmentation`
-  dependencies of its `font-kit` feature, a `wuff` dev-dependency (the bundled emoji face is WOFF2),
-  and `[[test]]`s added, all marked.
+  `gpui`, `gpui_renderer_wgpu`, `cosmic-text`, and `harfrust` forks by path for its own tests, the
+  `gpui_renderer_wgpu` (the text system) and `ttf-parser` (a face's axes and a collection's faces)
+  dependencies of its `font-kit` feature in place of `font-kit`, a `wuff` dev-dependency (the
+  bundled emoji face is WOFF2), and `[[test]]`s added, all marked.
 
-  Core Text paints COLRv1 (`tests/colr.rs`, on macOS 27): fills, the three gradients, and composite
-  modes, each within the bounds Core Text measures by what the glyph paints, so the client reads its
-  emoji face as COLRv1 on macOS as on Linux. A COLRv0 glyph over an empty base glyph is measured by
-  that empty outline and given no bounds, so GPUI draws nothing of it; no face the client ships is
-  COLRv0.
-
-- **Upstream's own fix:** GPUI's `main` has #313 and #477; it has no lazy faces, shapes runs of one
-  font apart, gives no glyph metrics, and passes Core Text's y through. Drop this fork when the
-  client moves to a GPUI release with the weights, and the `gpui` fork's line layout no longer needs
-  the rest.
+- **Upstream's own fix:** none: upstream shapes with Core Text. Drop this fork if GPUI's Apple
+  platforms come to shape with HarfBuzz and draw by glyph id.
 
 ### Running its tests
 
-Aspen's tests of the changes are `tests/variable_weight.rs`, `tests/lazy_faces.rs`,
-`tests/layout.rs`, and `tests/colr.rs`, which read the client's bundled fonts (the emoji face once
-`pnpm install` in `client/` has written it) and the `gpui_renderer_wgpu` fork's COLR test font. They
-run on a Mac, from the fork's directory, against the versions the client builds; `runtime_shaders`
-compiles the Metal shaders at run time, for a Mac without Xcode's Metal Toolchain:
+Aspen's tests of the changes are `tests/variable_weight.rs` and `tests/colr.rs`, which read the
+client's bundled fonts (the emoji face once `pnpm install` in `client/` has written it) and the
+`gpui_renderer_wgpu` fork's COLR test font, and `src/text_system.rs`'s unit tests, which run with
+upstream's (`--lib`, with `test-support`). They run on a Mac, from the fork's directory, against the
+versions the client builds; `runtime_shaders` compiles the Metal shaders at run time, for a Mac
+without Xcode's Metal Toolchain:
 
 ```sh
 cd client/gpui/forks/gpui_platform_apple
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features font-kit,runtime_shaders --test variable_weight --test lazy_faces --test layout --test colr
+cargo test --features font-kit,runtime_shaders --test variable_weight --test colr
+cargo test --features font-kit,runtime_shaders,test-support --lib
 rm Cargo.lock
 ```
-
-Upstream's unit tests (`src/`) read fonts and test helpers from the GPUI repository and do not
-compile here; run them as the `gpui_renderer_wgpu` fork's are, in a checkout of GPUI at `v0.3.0`
-with the `gpui` and `gpui_platform_apple` forks' sources laid over its crates.
 
 ## `cosmic-text`
 
@@ -446,11 +428,12 @@ with the `gpui` and `gpui_platform_apple` forks' sources laid over its crates.
     lost);
   - each grapheme is drawn from the first face of the fallback order that has every character of it
     but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`), a
-    space shaping draws from the face's own U+0020 (harfrust's `is_drawn_from_space`) counted as had
-    by a face with a space (`face_has`), as a browser draws a thin or narrow no-break space in the
-    first face of its stack, and each run of graphemes in one face is shaped together. Upstream
-    shapes the run in its first face and splices the clusters that face lacks in from another face's
-    shaping of the whole run, which can split a cluster between two faces.
+    space shaping draws from the face's own U+0020 (harfrust's `is_drawn_from_space`), and a tab,
+    which cosmic-text shapes as a space, counted as had by a face with a space (`face_has`), as a
+    browser draws a thin or narrow no-break space in the first face of its stack, and each run of
+    graphemes in one face is shaped together. Upstream shapes the run in its first face and splices
+    the clusters that face lacks in from another face's shaping of the whole run, which can split a
+    cluster between two faces.
 
   A grapheme that asks for an emoji (variation selector 16) is drawn from the first colour face that
   has it, and one that asks for text (variation selector 15) from the first face that is not colour
@@ -471,6 +454,10 @@ with the `gpui` and `gpui_platform_apple` forks' sources laid over its crates.
   common, and any-face fallbacks of `FontFallbackIter`), so it is drawn only where text names its
   family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
   excludes the lazy faces it reads, each of which draws only the characters of its ranges.
+
+  iOS falls back through the faces cosmic-text names for macOS (`src/font/fallback/macos.rs`), the
+  faces of Apple's systems, rather than the Linux faces of `unix.rs`, which upstream selects for
+  every Unix but macOS.
 
   `layout_spans`, laying a line out from its beginning, lays out all of its first span when that
   span runs against the line's direction (`resumes`): upstream takes the first span's first glyph

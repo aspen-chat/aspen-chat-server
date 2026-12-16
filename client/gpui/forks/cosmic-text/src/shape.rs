@@ -494,12 +494,14 @@ pub fn face_draws(grapheme: &str, has: impl Fn(char) -> bool, colour: bool) -> b
 
 /// Aspen fork: whether `has` holds for every character of `grapheme` shaping does not hide, a
 /// space shaping draws from the face's own (`harfrust::is_drawn_from_space`) held where `has`
-/// holds for U+0020, as a browser draws such a space in the first face of its stack.
+/// holds for U+0020, as a browser draws such a space in the first face of its stack. A tab is
+/// shaped as a space (`shape_fallback`), so it too is drawn by a face with a space, rather than by
+/// the first face that maps U+0009 (Geneva, on macOS) and measured by that face's space.
 pub fn face_has(grapheme: &str, has: impl Fn(char) -> bool) -> bool {
     grapheme.chars().all(|character| {
         harfrust::is_default_ignorable(character)
             || has(character)
-            || (harfrust::is_drawn_from_space(character) && has(' '))
+            || ((character == '\t' || harfrust::is_drawn_from_space(character)) && has(' '))
     })
 }
 
