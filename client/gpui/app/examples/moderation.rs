@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click, click_label, hover_newest, linger, reveal_in, save, sign_in, type_into,
+    click, click_label, hover_newest, linger, reveal_in, save, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -408,7 +408,9 @@ fn reporting(
     let row = window_row(cx, window, "general");
     cx.update_window(window, |_, window, cx| click(window, &row, cx))
         .unwrap();
-    shows(cx, window, &tr::message_placeholder("general"));
+    settle(cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
     linger(cx, window, Duration::from_millis(500));
     hover_newest(cx, window, "general");
     press_label(cx, window, &tr::more_message_actions());
@@ -645,7 +647,9 @@ fn adding(
             .is_none()
     );
     // The channel made opens.
-    shows(cx, window, &tr::message_placeholder("news"));
+    settle(cx, window, "news's message box", |window| {
+        shows_box(window, "news")
+    });
 
     press_label(cx, window, &tr::add_new());
     press_label(cx, window, &tr::add_options::category());
@@ -696,7 +700,9 @@ fn adding(
             })
         },
     );
-    shows(cx, window, &tr::message_placeholder("staff-room"));
+    settle(cx, window, "staff-room's message box", |window| {
+        shows_box(window, "staff-room")
+    });
 }
 
 /// A channel's menu: renaming it, muting it, its notifications, who can use it with a member's

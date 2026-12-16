@@ -38,7 +38,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Screen, click, click_label, input, linger, press, save, settle, sign_in, sign_in_at, type_into,
+    BoxOf, Screen, box_value, click, click_box, click_label, input, linger, press, save, settle,
+    shows_box, sign_in, sign_in_at, type_into,
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -63,18 +64,15 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &member_name);
-    let general = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&general).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     let screen = Screen {
-        label: general.clone(),
+        of: BoxOf::Channel("general"),
     };
     let emoji = support::custom_emoji(&owner, &io, community, "aspen", picture());
     let custom = format!("<:{}>", emoji.0);
 
     // A colon and a name's start offer the emoji named so; Enter writes the first's glyph.
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     input(&mut cx, window, ":grinning");
     settle(&mut cx, window, |window| {
         window
@@ -112,7 +110,7 @@ fn main() {
     save(&mut cx, window, &directory, "emoji-keyboard");
     click_label(&mut cx, window, ":aspen:");
     settle(&mut cx, window, |window| {
-        window.find_by_label(&general).value() == Some(":aspen:")
+        box_value(window, "general") == ":aspen:"
     });
     let rocket = data::name_of("🚀", i18n::shown().emoji).expect("the rocket has a name");
     type_into(&mut cx, window, &tr::emoji_search(), "rocket");
@@ -122,7 +120,7 @@ fn main() {
     save(&mut cx, window, &directory, "emoji-keyboard-search");
     click_label(&mut cx, window, rocket);
     settle(&mut cx, window, |window| {
-        window.find_by_label(&general).value() == Some(":aspen:🚀")
+        box_value(window, "general") == ":aspen:🚀"
     });
     assert!(
         keyboard_open(&mut cx, window),
@@ -148,7 +146,7 @@ fn main() {
         window.try_find_by_label(&tr::scheduled::cancel()).is_some()
     });
     assert!(has_button(&mut cx, window, &tr::scheduled::schedule()));
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     input(&mut cx, window, "later on");
     save(&mut cx, window, &directory, "schedule-bar");
     press(&mut cx, window, "enter");
@@ -235,7 +233,7 @@ fn main() {
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::scheduled::cancel()).is_some()
     });
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     input(&mut cx, window, "two days on");
     press(&mut cx, window, "enter");
     screen.wait_empty(&mut cx, window);
@@ -294,7 +292,7 @@ fn main() {
     // Edit takes the soonest back into the box, its text and time, and deletes it there.
     click_nth_button(&mut cx, window, &tr::scheduled::edit(), 0);
     settle(&mut cx, window, |window| {
-        window.find_by_label(&general).value() == Some("later on")
+        box_value(window, "general") == "later on"
     });
     assert!(
         has_button(&mut cx, window, &tr::scheduled::schedule()),
@@ -326,7 +324,7 @@ fn main() {
         window.try_find_by_label(&tr::scheduled::when()).is_some()
     });
     click_button(&mut cx, window, &tr::scheduled::set_time());
-    click_label(&mut cx, window, &general);
+    click_box(&mut cx, window, "general");
     input(&mut cx, window, "never mind");
     press(&mut cx, window, "enter");
     screen.wait_empty(&mut cx, window);

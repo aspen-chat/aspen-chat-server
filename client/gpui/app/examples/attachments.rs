@@ -37,7 +37,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, save, settle};
+use support::drive::{click, click_label, linger, save, settle, shows_box};
 use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
@@ -63,7 +63,9 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = support::drive::sign_in(&mut cx, &io, &origin, &name);
-    shows(&mut cx, window, &tr::message_placeholder("general"));
+    until(&mut cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
 
     // Two pictures, one described, each with the server's copy, which keeps its room as it loads.
     let landscape = upload(

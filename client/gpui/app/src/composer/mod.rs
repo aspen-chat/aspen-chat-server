@@ -782,7 +782,8 @@ impl Render for Composer {
                                 self.text.field(
                                     Textarea::new(&self.field.input)
                                         .min_h(CONTROL)
-                                        .aria_label(placeholder.clone())
+                                        .aria_label(tr::message_label())
+                                        .aria_placeholder(placeholder.clone())
                                         .on_paste(move |item, window, cx| {
                                             paste
                                                 .update(cx, |composer, cx| {

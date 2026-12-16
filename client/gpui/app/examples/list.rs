@@ -34,7 +34,7 @@ use image::ImageFormat;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use support::drive::{linger, press, save, settle, sign_in};
+use support::drive::{click_box, linger, press, save, settle, shows_box, sign_in};
 
 /// How many messages the channel holds: past the store's window of 300, so reading back to the
 /// first drops the newest and reading down again must read them anew.
@@ -55,10 +55,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &name);
-    let composer = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&composer).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     awaited(
         &mut cx,
         window,
@@ -176,11 +173,7 @@ fn main() {
             (lowest.0, view.bottom() - lowest.1.bottom())
         })
         .unwrap();
-    cx.update_window(window, |_, window, cx| {
-        let input = window.find_by_label(&composer);
-        support::drive::click(window, &input, cx);
-    })
-    .unwrap();
+    click_box(&mut cx, window, "general");
     for _ in 0..4 {
         cx.update_window(window, |_, window, cx| window.input("a line", cx))
             .unwrap();

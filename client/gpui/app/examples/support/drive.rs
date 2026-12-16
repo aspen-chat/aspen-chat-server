@@ -262,8 +262,8 @@ pub fn no_close_only_buttons(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 /// its actions show.
 pub fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) {
     cx.update_window(window, |_, window, cx| {
-        let composer = window
-            .find_by_label(&tr::message_placeholder(channel))
+        let composer = message_box(window, channel)
+            .expect("the channel's message box")
             .bounds();
         let over = point(composer.center().x, composer.origin.y - px(40.));
         window.pointer_move(over, None, cx);
@@ -486,32 +486,103 @@ pub fn save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Pa
     println!("saved {}", path.display());
 }
 
-/// The message box of one channel.
-pub struct Screen {
-    pub label: String,
+/// Which message box a driver means. Every box is labelled `tr::message_label()`, as the
+/// TypeScript client's is, and told apart by its placeholder, which only this module writes
+/// (`drivers_find_message_boxes_by_placeholder` refuses one written anywhere else).
+#[derive(Clone, Copy, Debug)]
+pub enum BoxOf<'a> {
+    /// The box of the channel named so.
+    Channel(&'a str),
+    /// The box of the DM titled so.
+    Dm(&'a str),
+    /// A thread's box.
+    Thread,
 }
 
-impl Screen {
+impl BoxOf<'_> {
+    pub fn placeholder(self) -> String {
+        match self {
+            BoxOf::Channel(name) => tr::message_placeholder(name),
+            BoxOf::Dm(title) => tr::dms::placeholder(title),
+            BoxOf::Thread => tr::threads::placeholder(),
+        }
+    }
+}
+
+impl<'a> From<&'a str> for BoxOf<'a> {
+    fn from(channel: &'a str) -> Self {
+        BoxOf::Channel(channel)
+    }
+}
+
+impl<'a> From<&'a String> for BoxOf<'a> {
+    fn from(channel: &'a String) -> Self {
+        BoxOf::Channel(channel)
+    }
+}
+
+/// The message box `of` names (a channel's name, or a [`BoxOf`]), while one shows.
+pub fn message_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> Option<ElementSnapshot> {
+    let placeholder = of.into().placeholder();
+    window
+        .find_all_by_label(&tr::message_label())
+        .into_iter()
+        .find(|field| field.placeholder() == Some(placeholder.as_str()))
+}
+
+/// Whether the message box `of` names shows.
+pub fn shows_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> bool {
+    message_box(window, of).is_some()
+}
+
+/// Clicks the message box `of` names, which must show.
+pub fn click_box<'a>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    of: impl Into<BoxOf<'a>>,
+) {
+    let of = of.into();
+    cx.update_window(window, |_, window, cx| {
+        let field = message_box(window, of).unwrap_or_else(|| panic!("no message box of {of:?}"));
+        click(window, &field, cx);
+    })
+    .unwrap();
+}
+
+/// Focuses the message box `of` names and types `text` into it.
+pub fn type_into_box<'a>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    of: impl Into<BoxOf<'a>>,
+    text: &str,
+) {
+    click_box(cx, window, of);
+    cx.update_window(window, |_, window, cx| window.input(text, cx))
+        .unwrap();
+}
+
+/// What the message box `of` names holds; empty while none shows.
+pub fn box_value<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> String {
+    message_box(window, of)
+        .and_then(|field| field.value().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The message box of one channel.
+pub struct Screen<'a> {
+    pub of: BoxOf<'a>,
+}
+
+impl Screen<'_> {
     pub fn value(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> String {
         settle(cx, window, |_| true);
-        cx.update_window(window, |_, window, _| {
-            window
-                .find_by_label(&self.label)
-                .value()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .unwrap()
+        cx.update_window(window, |_, window, _| box_value(window, self.of))
+            .unwrap()
     }
 
     /// Waits for the box to empty, which it does once the deployment takes the message.
     pub fn wait_empty(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-        settle(cx, window, |window| {
-            window
-                .find_by_label(&self.label)
-                .value()
-                .is_none_or(str::is_empty)
-        });
+        settle(cx, window, |window| box_value(window, self.of).is_empty());
     }
 }
 
@@ -538,10 +609,14 @@ pub fn paste(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
     press(cx, window, "ctrl-v");
 }
 
-/// Empties the box labelled `label`, focusing it first: opening a channel leaves the focus where
-/// it was, as the TypeScript client does.
-pub fn clear(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    click_label(cx, window, label);
+/// Empties the message box `of` names, focusing it first: opening a channel leaves the focus
+/// where it was, as the TypeScript client does.
+pub fn clear_box<'a>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    of: impl Into<BoxOf<'a>>,
+) {
+    click_box(cx, window, of);
     press(cx, window, "ctrl-a");
     press(cx, window, "backspace");
 }

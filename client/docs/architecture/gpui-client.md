@@ -361,9 +361,11 @@ What differs from the TypeScript client:
   list, and the emoji keyboard, which opens below the editor), so it decodes and offers what the box
   does, and is held to `messageChars` with the same note. Enter saves, Escape cancels, and Save is
   disabled while it is empty or too long.
-- **The box**'s chosen suggestion is its active descendant (the gpui fork's
-  `aria_active_descendant_of`). Reply focuses the box, and the draft is kept at once when the window
-  loses focus or the app quits, not only after its pause.
+- **The box** is named Message and tells its placeholder apart (the gpui-component fork's
+  `aria_placeholder`), as the TypeScript client's `aria-label` and `placeholder` do. The suggestion
+  list's chosen row is the box's active descendant (the gpui fork's `aria_active_descendant_of`).
+  Reply focuses the box, and the draft is kept at once when the window loses focus or the app quits,
+  not only after its pause.
 - **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
   and folded into the + menu on a narrow one, as the TypeScript client folds them: attaching a file,
   opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a

@@ -27,6 +27,8 @@ pub struct Textarea {
     role: RoleOverride,
     accessibility_id: Option<SharedString>,
     aria_label: Option<SharedString>,
+    // Aspen fork: see `Input::aria_placeholder`.
+    aria_placeholder: Option<SharedString>,
 
     /// An optional context menu builder to allow a custom context menu.
     ///
@@ -81,6 +83,7 @@ impl Textarea {
             role: RoleOverride::default(),
             accessibility_id: None,
             aria_label: None,
+            aria_placeholder: None,
             context_menu_builder: None,
             paste_handler: None,
             token_renderer: None,
@@ -137,6 +140,12 @@ impl Textarea {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: see [`Input::aria_placeholder`].
+    pub fn aria_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.aria_placeholder = Some(placeholder.into());
         self
     }
 
@@ -206,6 +215,9 @@ impl Textarea {
             .when_some(self.height, |this, height| this.h(height))
             .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .when_some(self.aria_label, |this, label| this.aria_label(label))
+            .when_some(self.aria_placeholder, |this, placeholder| {
+                this.aria_placeholder(placeholder)
+            })
             .when_some(self.context_menu_builder, |this, build| {
                 this.context_menu(move |menu, window, cx| build(menu, window, cx))
             })

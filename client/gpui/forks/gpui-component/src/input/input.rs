@@ -246,6 +246,9 @@ pub struct Input {
     role: RoleOverride,
     accessibility_id: Option<SharedString>,
     aria_label: Option<SharedString>,
+    // Aspen fork: a placeholder given to assistive technology alone, for a field that draws its
+    // own (the message box's, cut short on one line).
+    aria_placeholder: Option<SharedString>,
 
     /// An optional context menu builder to allow a custom context menu on the input.
     ///
@@ -362,6 +365,7 @@ impl Input {
             role: RoleOverride::default(),
             accessibility_id: None,
             aria_label: None,
+            aria_placeholder: None,
             context_menu_builder: None,
             paste_handler: None,
             token_renderer: None,
@@ -417,6 +421,13 @@ impl Input {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: exposes `placeholder` to assistive technology as the input's placeholder,
+    /// whatever the state's own placeholder draws, which is left as it is.
+    pub fn aria_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.aria_placeholder = Some(placeholder.into());
         self
     }
 
@@ -878,7 +889,8 @@ impl RenderOnce for Input {
         state.set_accessibility(
             gpui_base::input::InputAccessibility::new(accessibility_role)
                 .with_label(aria_label)
-                .with_placeholder(placeholder)
+                // Aspen fork: a placeholder given to assistive technology alone comes first.
+                .with_placeholder(self.aria_placeholder.or(placeholder))
                 .with_accessibility_id(self.accessibility_id)
                 .with_expanded(list_expanded)
                 .with_value_exposed(exposes_accessibility_value(content_type)),

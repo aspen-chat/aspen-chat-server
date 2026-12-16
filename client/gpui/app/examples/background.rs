@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click_label, linger, press, reveal_in_settings, save, settle, sign_in, type_into,
+    click_label, linger, message_box, press, reveal_in_settings, save, settle, shows_box, sign_in,
+    type_into_box,
 };
 
 /// What the app asked of the shell.
@@ -431,13 +432,12 @@ fn main() {
     });
 
     // While a message waits for its file, a close that hides asks nothing.
-    let uploads = tr::message_placeholder("uploads");
     click_label(&mut cx, window, "uploads");
-    shows(&mut cx, window, &uploads);
+    settle(&mut cx, window, |window| shows_box(window, "uploads"));
     let large = large_file(&directory, 64 * 1024 * 1024);
     let over = cx
         .update_window(window, |_, window, _| {
-            let composer = window.find_by_label(&uploads).bounds();
+            let composer = message_box(window, "uploads").unwrap().bounds();
             point(composer.center().x, composer.origin.y - px(200.))
         })
         .unwrap();
@@ -456,7 +456,7 @@ fn main() {
     })
     .unwrap();
     shows(&mut cx, window, &tr::remove_attachment("large.bin"));
-    type_into(&mut cx, window, &uploads, "Sent while it uploads");
+    type_into_box(&mut cx, window, "uploads", "Sent while it uploads");
     press(&mut cx, window, "enter");
     // Held for its file, it waits under the conversation.
     shows(&mut cx, window, &tr::pending::label());

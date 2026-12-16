@@ -54,7 +54,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, open_app_link, press, save, sign_in, type_into, within};
+use support::drive::{
+    BoxOf, click, linger, open_app_link, press, save, shows_box, sign_in, type_into, within,
+};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
 
@@ -269,7 +271,7 @@ fn choose(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
             .find_all_by_role(Role::ListBoxOption)
             .iter()
             .any(|row| names(row, name) && row.selected() == Some(true))
-            && shows(window, &tr::message_placeholder("general"))
+            && shows_box(window, "general")
     });
 }
 
@@ -573,10 +575,9 @@ fn dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, a
         click(window, &row, cx);
     })
     .unwrap();
-    let placeholder = tr::dms::placeholder(at.host);
     settle(cx, window, "the far DM open", |window| {
         dm_rows(window, at.host, at.other_domain) == [(false, false), (true, true)]
-            && shows(window, &placeholder)
+            && shows_box(window, BoxOf::Dm(at.host))
     });
     save(cx, window, directory, "dm-open-abroad");
 
@@ -603,7 +604,7 @@ fn dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, a
     press_label(cx, window, &tr::dms::start());
     settle(cx, window, "the home's DM open", |window| {
         dm_rows(window, at.host, at.other_domain) == [(false, true), (true, false)]
-            && shows(window, &placeholder)
+            && shows_box(window, BoxOf::Dm(at.host))
     });
     linger(cx, window, Duration::from_secs(1));
     save(cx, window, directory, "dm-started-at-home");
@@ -689,7 +690,7 @@ fn routes(
                 .find_all_by_role(Role::ListBoxOption)
                 .iter()
                 .any(|row| names(row, far_row) && row.selected() == Some(true))
-                && shows(window, &tr::message_placeholder("general"))
+                && shows_box(window, "general")
         },
     );
     save(cx, window, directory, "route-channel-abroad");
@@ -703,7 +704,7 @@ fn routes(
         dm_rows(window, host, other_domain)
             .iter()
             .any(|(abroad, current)| *abroad && *current)
-            && shows(window, &tr::dms::placeholder(host))
+            && shows_box(window, BoxOf::Dm(host))
     });
     save(cx, window, directory, "route-dm-abroad");
 }

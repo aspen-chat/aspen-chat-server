@@ -29,7 +29,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, no_close_only_buttons, save, sign_in, type_into};
+use support::drive::{
+    BoxOf, click, linger, no_close_only_buttons, save, shows_box, sign_in, type_into, type_into_box,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -139,11 +141,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me.name);
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::message_placeholder("general"))
-            .is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
 
@@ -312,8 +310,8 @@ fn direct_messages(
         directory,
         "picker-chosen",
     );
-    let placeholder = tr::dms::placeholder(&pal.name);
-    settle(cx, window, |window| shows(window, &placeholder));
+    let dm_box = BoxOf::Dm(&pal.name);
+    settle(cx, window, |window| shows_box(window, dm_box));
     let dm = until_held(
         cx,
         window,
@@ -329,7 +327,7 @@ fn direct_messages(
     .unwrap()
     .id;
 
-    type_into(cx, window, &placeholder, "Hello from the DMs");
+    type_into_box(cx, window, dm_box, "Hello from the DMs");
     press(cx, window, "enter");
     until_held(
         cx,
@@ -414,8 +412,8 @@ fn group_messages(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let placeholder = tr::dms::placeholder(title(&group));
-    settle(cx, window, |window| shows(window, &placeholder));
+    let titled = title(&group);
+    settle(cx, window, |window| shows_box(window, BoxOf::Dm(&titled)));
     save(cx, window, directory, "group");
 
     click_label(cx, window, &tr::dms::add_people());
@@ -434,8 +432,9 @@ fn group_messages(
         || block_on(me.client.call(operations::get_channel(&group.id))).expect("reading the group"),
         |held| held.recipients.contains(&fourth.id),
     );
-    let placeholder = tr::dms::placeholder(title(&group));
-    settle(cx, window, |window| shows(window, &placeholder));
+    let titled = title(&group);
+    let dm_box = BoxOf::Dm(&titled);
+    settle(cx, window, |window| shows_box(window, dm_box));
     save(cx, window, directory, "group-added");
 
     click_label(cx, window, &tr::dms::leave());
@@ -458,7 +457,7 @@ fn group_messages(
         |held| !held.recipients.contains(&me.id),
     );
     assert!(dms(me).iter().all(|dm| dm.id != group.id));
-    settle(cx, window, |window| !shows(window, &placeholder));
+    settle(cx, window, |window| !shows_box(window, dm_box));
     save(cx, window, directory, "group-left");
 }
 
@@ -574,9 +573,8 @@ fn reactions(
 
 /// Back to the seeded community's general channel.
 fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    let general = tr::message_placeholder("general");
     let open = cx
-        .update_window(window, |_, window, _| shows(window, &general))
+        .update_window(window, |_, window, _| shows_box(window, "general"))
         .unwrap();
     if open {
         return;
@@ -593,7 +591,7 @@ fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         click(window, &community, cx);
     })
     .unwrap();
-    settle(cx, window, |window| shows(window, &general));
+    settle(cx, window, |window| shows_box(window, "general"));
 }
 
 /// Starting a thread from a message, replying in it, sending a reply to the channel too,
@@ -611,14 +609,13 @@ fn threads(
     click_where(cx, window, &tr::threads::reply_in_thread(), |button| {
         within(button, "message-actions")
     });
-    let placeholder = tr::threads::placeholder();
     settle(cx, window, |window| {
-        shows(window, &placeholder) && shows(window, &tr::threads::close())
+        shows_box(window, BoxOf::Thread) && shows(window, &tr::threads::close())
     });
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "thread-new");
 
-    type_into(cx, window, &placeholder, "The first reply");
+    type_into_box(cx, window, BoxOf::Thread, "The first reply");
     press(cx, window, "enter");
     let read_starter = || {
         block_on(me.client.call(operations::get_message(
@@ -661,7 +658,7 @@ fn threads(
     settle(cx, window, |window| {
         window.find_by_label(&echo).checked() == Some(true)
     });
-    type_into(cx, window, &placeholder, "Echoed to general");
+    type_into_box(cx, window, BoxOf::Thread, "Echoed to general");
     press(cx, window, "enter");
     let reply = until_held(
         cx,
@@ -713,7 +710,7 @@ fn threads(
     settle(cx, window, |window| shows(window, &tr::threads::unfollow()));
 
     click_label(cx, window, &tr::threads::close());
-    settle(cx, window, |window| !shows(window, &placeholder));
+    settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
     save(cx, window, directory, "thread-closed");
 }
 
@@ -738,7 +735,7 @@ fn blocking(
         .collect::<Vec<_>>()
     };
     open_dms(cx, window);
-    let placeholder = tr::dms::placeholder(&pal.name);
+    let dm_box = BoxOf::Dm(&pal.name);
     cx.update_window(window, |_, window, cx| {
         let row = window
             .find_all_by_role(Role::ListBoxOption)
@@ -751,7 +748,7 @@ fn blocking(
         click(window, &row, cx);
     })
     .unwrap();
-    settle(cx, window, |window| shows(window, &placeholder));
+    settle(cx, window, |window| shows_box(window, dm_box));
     click_label(cx, window, &tr::mute::options(&pal.name));
     settle(cx, window, |window| shows(window, &tr::blocking::block()));
     save(cx, window, directory, "dm-menu");
@@ -766,7 +763,7 @@ fn blocking(
         held.contains(&pal.id)
     });
     settle(cx, window, |window| {
-        shows(window, &tr::blocking::unblock()) && !shows(window, &placeholder)
+        shows(window, &tr::blocking::unblock()) && !shows_box(window, dm_box)
     });
     save(cx, window, directory, "blocked");
 
@@ -774,6 +771,6 @@ fn blocking(
     until_held(cx, window, "the block lifted", blocks, |held| {
         !held.contains(&pal.id)
     });
-    settle(cx, window, |window| shows(window, &placeholder));
+    settle(cx, window, |window| shows_box(window, dm_box));
     save(cx, window, directory, "unblocked");
 }

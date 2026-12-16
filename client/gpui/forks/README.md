@@ -625,13 +625,18 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
     pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
     arrow key moved.
+  - `Input::aria_placeholder` and `Textarea::aria_placeholder` give assistive technology a
+    placeholder of their own, for a field that draws its own over itself (the message box's, cut
+    short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
+    the state's placeholder, which it also draws.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text, starts its overlays below an application's title bar, and
-  opens a menu opened from the keyboard on its first item.
+  opens a menu opened from the keyboard on its first item, and lets a field expose a placeholder it
+  does not draw.
 
 ### Running its tests
 
@@ -645,11 +650,12 @@ cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.r
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/input/{input.rs,textarea.rs} <gpui-kit>/crates/component/src/input/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
 cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border:: input::)
 ```
 
 ## `gpui_platform_linux`

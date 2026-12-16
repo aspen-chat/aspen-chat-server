@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
-use support::drive::{click_label, linger, save, sign_in, type_into};
+use support::drive::{click_label, linger, save, shows_box, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -73,11 +73,6 @@ fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
 
 fn shows(window: &Window, label: &str) -> bool {
     !window.find_all_by_label(label).is_empty()
-}
-
-/// Whether the conversation open is the channel named `name`, by its message box.
-fn showing(window: &Window, name: &str) -> bool {
-    shows(window, &tr::message_placeholder(name))
 }
 
 /// Opens the rail's Add a community dialog at joining, and gives it `code`.
@@ -153,7 +148,7 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "invite-screen");
     click_label(&mut cx, window, &tr::join());
-    settle(&mut cx, window, |window| showing(window, "general"));
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     // The deployment drops a stream whose reader joins a community no stream of that server
     // reads, and the client resumes within a second or so.
     linger(&mut cx, window, Duration::from_secs(2));
@@ -174,7 +169,7 @@ fn main() {
     click_label(&mut cx, window, &tr::create());
     // The dialog closes once the community is made and read whole, and it opens.
     settle(&mut cx, window, |window| {
-        !shows(window, &tr::community_name_label()) && showing(window, "general")
+        !shows(window, &tr::community_name_label()) && shows_box(window, "general")
     });
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "community-made");
@@ -214,7 +209,7 @@ fn main() {
     save(&mut cx, window, &directory, "already-member");
     click_label(&mut cx, window, &tr::open_community());
     settle(&mut cx, window, |window| {
-        showing(window, "general") && !shows(window, &tr::open_community())
+        shows_box(window, "general") && !shows(window, &tr::open_community())
     });
     save(&mut cx, window, &directory, "opened-from-invite");
 

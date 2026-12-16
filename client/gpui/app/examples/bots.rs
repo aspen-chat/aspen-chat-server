@@ -39,7 +39,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{Person, SCREENS, operator, press_role, request, settle, shows};
 use support::drive::{
-    click, input, linger, open_app_link, reveal, reveal_in_settings, save, sign_in, within,
+    click, input, linger, message_box, open_app_link, reveal, reveal_in_settings, save, shows_box,
+    sign_in, within,
 };
 
 /// What the bots this driver makes are named after: this, then the owner's name.
@@ -163,17 +164,19 @@ fn clear_leftovers(io: &Io, origin: &str, admin: &Person) {
     }
 }
 
-/// Clicks the newest message's text in the conversation whose message box is labelled
-/// `box_label`, `into` it from its start: its body's column starts 4rem past the channel list's
-/// edge, and its last line ends a little above the box.
+/// Clicks the newest message's text in the channel named `channel`, `into` it from its start:
+/// its body's column starts 4rem past the channel list's edge, and its last line ends a little
+/// above the channel's message box.
 fn click_newest_text(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    box_label: &str,
+    channel: &str,
     into: Pixels,
 ) {
     cx.update_window(window, |_, window, cx| {
-        let composer = window.find_by_label(box_label).bounds();
+        let composer = message_box(window, channel)
+            .expect("the channel's message box")
+            .bounds();
         let edge = window.find("pane-edge").bounds().center().x;
         let at = point(edge + px(64.) + into, composer.origin.y - px(46.));
         // Text takes a press only over what the last frame drew, and listens for its release
@@ -318,8 +321,9 @@ fn main() {
     let window = sign_in(&mut cx, &io, &origin, &owner.name);
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
-    let box_label = tr::message_placeholder(&channel_name);
-    shows(&mut cx, window, &box_label);
+    settle(&mut cx, window, "the channel's message box", |window| {
+        shows_box(window, &channel_name)
+    });
 
     open_bots(&mut cx, window, &directory);
     save(&mut cx, window, &directory, "bots-none");
@@ -485,7 +489,7 @@ fn main() {
         if showing(&mut cx, window, &heading) {
             break;
         }
-        click_newest_text(&mut cx, window, &box_label, px(20.));
+        click_newest_text(&mut cx, window, &channel_name, px(20.));
         linger(&mut cx, window, Duration::from_secs(1));
     }
     shows(&mut cx, window, &heading);
@@ -517,7 +521,9 @@ fn main() {
     )))
     .expect("the bot is a member");
     // The community opens.
-    shows(&mut cx, window, &box_label);
+    settle(&mut cx, window, "the channel's message box", |window| {
+        shows_box(window, &channel_name)
+    });
     save(&mut cx, window, &directory, "bots-added");
 
     // The link as one the app shares where the deployment names no web client opens the add

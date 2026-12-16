@@ -465,16 +465,18 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   does not own the community, with the owner typing from a session of its own, and checks what the
   deployment holds after each send. `--example composer2 -- <origin> <directory>` drives its emoji
   (colon completion, the emoji keyboard, and the picker in a popover) and scheduling, checking the
-  emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
-  drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
-  and is not offered, reporting a message among it, checking what the deployment holds after each.
-  `--example links -- <origin> <directory>` presses links in messages and hands the app
-  `aspen://app` links, and saves where each leads. `--example joining -- <origin> <directory>` joins
-  and makes communities, opens invites, and manages a community's invites, reading their QR codes
-  back from the screen. `--example polls -- <origin> <directory>` drives polls (opening one from the
-  box, voting, write-ins, the voters dialog, closing) and the join and growth notices, on a
-  deployment whose large-community threshold is two members
-  (`aspen-ul settings set --large-community-members 2`).
+  emoji sent and what the deployment holds scheduled. Drivers find a message box through
+  `support::drive::message_box` and its helpers, by the conversation it belongs to, never by its
+  placeholder; `app/tests/drivers.rs` refuses such a lookup.
+  `--example moderation -- <origin> <directory>` drives managing a community (channels, settings,
+  roles, bans) as its owner, and what a member is and is not offered, reporting a message among it,
+  checking what the deployment holds after each. `--example links -- <origin> <directory>` presses
+  links in messages and hands the app `aspen://app` links, and saves where each leads.
+  `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
+  manages a community's invites, reading their QR codes back from the screen.
+  `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
+  write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
+  large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
   `--example personal -- <origin> <directory>` drives the activity feed's tabs and filters, Mark all
   read, and the saved messages, checking what the deployment holds after each.
   `--example settings_search -- <origin> <directory> <operator command…>` drives the settings

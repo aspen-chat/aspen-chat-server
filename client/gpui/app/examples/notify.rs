@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::drive::{click_label, linger, reveal_in_settings, save, settle, sign_in};
+use support::drive::{click_label, linger, reveal_in_settings, save, settle, shows_box, sign_in};
 
 /// A sound measures at least this while it plays; the chime, the quietest, at about 0.05.
 const SOUNDING: f64 = 0.02;
@@ -270,7 +270,7 @@ fn main() {
         cx.set_app_identity("com.aspen_chat.Aspen", "Aspen");
     });
     let window = sign_in(&mut cx, &io, &gate.origin, &me);
-    wait_for(&mut cx, window, &tr::message_placeholder("general"));
+    settle(&mut cx, window, |window| shows_box(window, "general"));
     let elsewhere: AnyWindowHandle = cx
         .open_window(size(px(200.), px(200.)), |_, cx| cx.new(|_| Elsewhere))
         .unwrap()
@@ -307,7 +307,7 @@ fn main() {
         tag: shown.tag.clone(),
         action_id: None,
     });
-    wait_for(&mut cx, window, &tr::message_placeholder("random"));
+    settle(&mut cx, window, |window| shows_box(window, "random"));
     assert!(
         active(&mut cx, window),
         "a clicked notification brings the window to the front"
