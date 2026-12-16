@@ -39,8 +39,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, click, is_message_box, linger, reveal_in, save, settings_scroller, shows_box, sign_in,
-    type_into, within,
+    BoxOf, click, click_community_tab, community_tab, is_message_box, linger, reveal_in, save,
+    settings_scroller, shows_box, sign_in, type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -428,7 +428,7 @@ fn card_from_members(
     directory: &Path,
 ) {
     press_label(cx, window, &tr::community_settings::open());
-    press_label(cx, window, &tr::community_settings::members_tab());
+    click_community_tab(cx, window, &tr::community_settings::members_tab());
     click_where(cx, window, &tr::profile::show(&pal.name), |element| {
         within(element, "member-name")
     });
@@ -437,7 +437,7 @@ fn card_from_members(
     press(cx, window, "escape");
     press(cx, window, "escape");
     settle(cx, window, "the settings closed", |window| {
-        !shows(window, &tr::community_settings::members_tab())
+        community_tab(window, &tr::community_settings::members_tab()).is_none()
     });
 }
 

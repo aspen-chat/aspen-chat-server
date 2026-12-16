@@ -59,12 +59,6 @@ pub enum Clicked {
         target: LinkTarget,
         href: String,
     },
-    /// A tag of someone, whose card it shows as they are known at `place`, as the web client's
-    /// tag is their `ProfilePopover`.
-    Person {
-        user: UserId,
-        place: Place,
-    },
 }
 
 /// A link in a message's text that a right click landed on, which the message's menu offers to
@@ -462,8 +456,9 @@ impl Drawer<'_, '_> {
         let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
         // Where each run lies in `written`, by byte.
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
-        // Where each tag of someone lies in `written`, with whom it tags; only where the text is
-        // of a deployment whose people can be shown.
+        // Where each counted tag of someone lies in `written`, with whom it tags, for a right click
+        // to find; only where the text is of a deployment whose people can be shown. A click opens
+        // their card through the tag's key ([`Self::person_key`]).
         let mut people: Vec<(Range<usize>, UserId)> = Vec::new();
         for (at, run) in text.runs.iter().enumerate() {
             let start = line.text.len();
@@ -493,17 +488,15 @@ impl Drawer<'_, '_> {
             }
             let written = &line.text;
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
-            if let (
-                Piece::Mention {
-                    kind: MentionKind::User,
-                    id,
-                    ..
-                },
-                Some(_),
-            ) = (&run.piece, drawing.sync)
-                && let Ok(user) = uuid::Uuid::parse_str(id)
+            if let Piece::Mention {
+                kind: MentionKind::User,
+                id,
+                ..
+            } = &run.piece
+                && drawing.sync.is_some()
+                && let Some(user) = self.counted_user(id)
             {
-                people.push((start..written.len(), UserId::from(user)));
+                people.push((start..written.len(), user));
             }
             spans.push(start..written.len());
             if hidden {
@@ -610,10 +603,6 @@ impl Drawer<'_, '_> {
         }
         people.retain(|(range, _)| !clicks.iter().any(|(taken, _)| overlaps(taken, range)));
         let tagged: Rc<Cell<Option<UserId>>> = Rc::default();
-        clicks.extend(people.iter().map(|(range, user)| {
-            let (user, place) = (*user, self.place());
-            (range.clone(), Clicked::Person { user, place })
-        }));
         let Written {
             text: written,
             spoken,

@@ -28,7 +28,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{BoxOf, linger, message_box, open_app_link, save, shows_box, sign_in};
+use support::drive::{BoxOf, linger, newest_text, open_app_link, save, shows_box, sign_in};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -153,12 +153,7 @@ fn click_newest_text(
     into: Pixels,
 ) {
     cx.update_window(window, |_, window, cx| {
-        let composer = message_box(window, of)
-            .expect("the conversation's message box")
-            .bounds();
-        // The edge the channel list is sized by lies on its end.
-        let edge = window.find("pane-edge").bounds().center().x;
-        let at = point(edge + px(64.) + into, composer.origin.y - px(46.));
+        let at = newest_text(window, of, into);
         // Text takes a press only over what the last frame drew, and listens for its release
         // only once a frame has drawn it pressed.
         window.pointer_move(at, None, cx);

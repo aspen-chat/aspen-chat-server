@@ -28,7 +28,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, save, sign_in};
+use support::drive::{click, linger, newest_text, save, sign_in};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -171,15 +171,6 @@ impl Person {
 /// which names a message by its author and time.
 fn arrives(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     linger(cx, window, Duration::from_millis(1500));
-}
-
-/// Where the newest message's last line of text is, `into` it, in the conversation whose message
-/// box is labelled `box_label`: its body's column starts 4rem past the channel list's edge, and
-/// its last line ends a little above the box.
-fn newest_text(window: &Window, box_label: &str, into: Pixels) -> Point<Pixels> {
-    let composer = window.find_by_label(box_label).bounds();
-    let edge = window.find("pane-edge").bounds().center().x;
-    point(edge + px(64.) + into, composer.origin.y - px(46.))
 }
 
 /// Presses `button` at `at`, a frame drawn between each step: text takes a press only over what
@@ -335,20 +326,14 @@ fn main() {
     let window = sign_in(&mut cx, &io, &origin, &me.name);
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
-    let general_box = tr::message_placeholder("general");
-    wait_for(&mut cx, window, &general_box);
+    let general_box = "general";
+    settle(&mut cx, window, "general's message box", |window| {
+        support::drive::shows_box(window, general_box)
+    });
 
-    tags(
-        &mut cx,
-        window,
-        &me,
-        &pal,
-        general,
-        &general_box,
-        &directory,
-    );
-    links(&mut cx, window, &pal, general, &general_box, &directory);
-    menus_left_to_others(&mut cx, window, &pal, general, &general_box, &directory);
+    tags(&mut cx, window, &me, &pal, general, general_box, &directory);
+    links(&mut cx, window, &pal, general, general_box, &directory);
+    menus_left_to_others(&mut cx, window, &pal, general, general_box, &directory);
     roles_submenu(&mut cx, window, &pal, community, helpers, &directory);
     channel_menu(&mut cx, window, &me, random, &directory);
     dm_menu(&mut cx, window, &pal, &directory);
@@ -579,7 +564,10 @@ fn menus_left_to_others(
     // The message box keeps its own menu, cut, copy, and paste, never the conversation's.
     let field = cx
         .update_window(window, |_, window, _| {
-            window.find_by_label(general_box).bounds().center()
+            support::drive::message_box(window, general_box)
+                .expect("general's message box")
+                .bounds()
+                .center()
         })
         .unwrap();
     press_at(cx, window, field, MouseButton::Right);

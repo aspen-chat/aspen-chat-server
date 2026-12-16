@@ -33,7 +33,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::admin::Person;
-use support::drive::{click, click_label, linger, press, save, sign_in, sign_in_at, within};
+use support::drive::{
+    click, click_box, click_label, linger, message_box, press, save, shows_box, sign_in,
+    sign_in_at, within,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -258,9 +261,8 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
         .id;
     post(third, thread, "A reply in the blocked person's thread");
 
-    let composer = tr::message_placeholder("general");
     settle(cx, window, "the channel", |window| {
-        shows(window, &composer) && row_of(window, p3).is_some()
+        shows_box(window, "general") && row_of(window, p3).is_some()
     });
     cx.update_window(window, |_, window, _| {
         assert!(
@@ -311,7 +313,7 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     // passes through the controls in the rows above, the names in the join notices among them,
     // which the drive cannot tell from the rows that hold them.) Up passes the closed run of two
     // as one row.
-    click_label(cx, window, &composer);
+    click_box(cx, window, "general");
     let mut presses = 0;
     loop {
         press(cx, window, "shift-tab");
@@ -541,7 +543,6 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
     let chip = tr::you_reacted_with("👍");
     // The list stays where the link into the run left it, so the newest is scrolled to, the
     // wheel turned over the list just above the message box.
-    let composer = tr::message_placeholder("general");
     for _ in 0..40 {
         let shown = cx
             .update_window(window, |_, window, cx| {
@@ -549,8 +550,7 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
                 if in_row(window, tagged, &chip).is_some() {
                     return true;
                 }
-                let above =
-                    window.find_by_label(&composer).bounds().top_center() - point(px(0.), px(80.));
+                let above = general_box(window).top_center() - point(px(0.), px(80.));
                 window.dispatch_event(
                     PlatformInput::Scroll(ScrollEvent {
                         position: above,
@@ -606,12 +606,11 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
 /// back to the list. `newest` is the channel's newest message.
 fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newest: MessageId) {
     let Cast { origin, me, .. } = cast;
-    let composer = tr::message_placeholder("general");
     let shown_apart = tr::role_group("Helpers", 2.);
 
     let medium = sign_in_at(cx, io, origin, &me.name, size(px(900.), px(720.)));
     settle(cx, medium, "the channel on a medium window", |window| {
-        shows(window, &composer) && !shows(window, &shown_apart)
+        shows_box(window, "general") && !shows(window, &shown_apart)
     });
     click_label(cx, medium, &tr::show_members());
     settle(cx, medium, "the member drawer", |window| {
@@ -625,7 +624,7 @@ fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newes
 
     let narrow = sign_in_at(cx, io, origin, &me.name, size(px(600.), px(720.)));
     settle(cx, narrow, "the community's index", |window| {
-        !shows(window, &composer) && shows(window, "general")
+        !shows_box(window, "general") && shows(window, "general")
     });
     shot(cx, narrow, "one-pane-index");
     click_label(cx, narrow, "general");
@@ -635,7 +634,7 @@ fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newes
     shot(cx, narrow, "one-pane-channel");
     click_label(cx, narrow, &tr::back_to_channels());
     settle(cx, narrow, "back at the index", |window| {
-        !shows(window, &composer) && shows(window, "general")
+        !shows_box(window, "general") && shows(window, "general")
     });
 }
 
@@ -736,7 +735,6 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
     assert_eq!(held, Some(code.0.to_string()), "the file's ID was copied");
 
     // The chip's line is scrolled back into view, below the channel's header.
-    let composer = tr::message_placeholder("general");
     for _ in 0..40 {
         let shown = cx
             .update_window(window, |_, window, cx| {
@@ -746,8 +744,7 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
                 {
                     return true;
                 }
-                let above =
-                    window.find_by_label(&composer).bounds().top_center() - point(px(0.), px(80.));
+                let above = general_box(window).top_center() - point(px(0.), px(80.));
                 window.dispatch_event(
                     PlatformInput::Scroll(ScrollEvent {
                         position: above,
@@ -827,4 +824,11 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
     settle(cx, window, "the chip's menu closed", |window| {
         !shows(window, &copy_link)
     });
+}
+
+/// Where general's message box is, which must show.
+fn general_box(window: &Window) -> Bounds<Pixels> {
+    message_box(window, "general")
+        .expect("general's message box")
+        .bounds()
 }

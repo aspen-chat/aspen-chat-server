@@ -35,7 +35,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click, click_label, hover_newest, linger, reveal_in, save, shows_box, sign_in, type_into,
+    click, click_community_tab, click_label, hover_newest, linger, reveal_in, save, shows_box,
+    sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -360,7 +361,7 @@ fn settings_withheld_from_a_member(
             tr::community_settings::delete(),
         ],
     );
-    press_label(cx, window, &tr::community_settings::members_tab());
+    click_community_tab(cx, window, &tr::community_settings::members_tab());
     shows(cx, window, owner_name);
     save(cx, window, directory, "member-settings-members");
     withheld(
@@ -542,7 +543,7 @@ fn members(
     (member, member_name): (UserId, &str),
     directory: &Path,
 ) {
-    press_label(cx, window, &tr::community_settings::members_tab());
+    click_community_tab(cx, window, &tr::community_settings::members_tab());
     press_label(cx, window, &tr::members::roles_of(member_name));
     press_label(cx, window, "Mods");
     until_held(

@@ -567,6 +567,47 @@ pub fn is_message_box(element: &ElementSnapshot) -> bool {
         && element.label() == Some(tr::message_label().as_str())
 }
 
+/// The tab of community settings labelled `label`, while the settings show. The member pane and
+/// its heading are labelled "Members" too, so a tab is looked for among the settings' tabs alone.
+pub fn community_tab(window: &Window, label: &str) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_label(label)
+        .into_iter()
+        .find(|element| within(element, "community-settings-tabs"))
+}
+
+/// Waits for the tab of community settings labelled `label`, then clicks it.
+pub fn click_community_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle_on(cx, window, &format!("the settings tab {label}"), |window| {
+        community_tab(window, label).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let tab = community_tab(window, label).expect("the tab");
+        click(window, &tab, cx);
+    })
+    .unwrap();
+}
+
+/// Where the newest message's last line of text is, `into` it, in the conversation whose message
+/// box `of` names: its body's column starts 4rem past the end of the channel list (whose resize
+/// edge lies on it), and its last line ends a little above the box.
+pub fn newest_text<'a>(
+    window: &mut Window,
+    of: impl Into<BoxOf<'a>>,
+    into: Pixels,
+) -> Point<Pixels> {
+    let composer = message_box(window, of)
+        .expect("the conversation's message box")
+        .bounds();
+    let edge = window
+        .within("sidebar")
+        .find("pane-edge")
+        .bounds()
+        .center()
+        .x;
+    point(edge + px(64.) + into, composer.origin.y - px(46.))
+}
+
 /// Whether the message box `of` names shows.
 pub fn shows_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> bool {
     message_box(window, of).is_some()

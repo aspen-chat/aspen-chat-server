@@ -38,7 +38,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click, click_label, linger, no_close_only_buttons, press, save, settle, sign_in,
+    click, click_community_tab, click_label, linger, no_close_only_buttons, press, save, settle,
+    sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, EndedReason};
@@ -301,7 +302,7 @@ fn main() {
 
     // Community settings' Muted in calls lists the member, and lifts their mute.
     click_label(&mut cx, window, &tr::community_settings::open());
-    click_label(&mut cx, window, &tr::community_settings::members_tab());
+    click_community_tab(&mut cx, window, &tr::community_settings::members_tab());
     shows(&mut cx, window, &tr::members::voice_muted_heading());
     shows(&mut cx, window, &tr::members::lift_voice_mute());
     save(&mut cx, window, &screens, "05-muted-in-calls");

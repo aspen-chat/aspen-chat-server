@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{Person, SCREENS, operator, press_role, request, settle, shows};
 use support::drive::{
-    click, input, linger, message_box, open_app_link, reveal, reveal_in_settings, save, shows_box,
+    click, input, linger, newest_text, open_app_link, reveal, reveal_in_settings, save, shows_box,
     sign_in, within,
 };
 
@@ -174,11 +174,7 @@ fn click_newest_text(
     into: Pixels,
 ) {
     cx.update_window(window, |_, window, cx| {
-        let composer = message_box(window, channel)
-            .expect("the channel's message box")
-            .bounds();
-        let edge = window.find("pane-edge").bounds().center().x;
-        let at = point(edge + px(64.) + into, composer.origin.y - px(46.));
+        let at = newest_text(window, channel, into);
         // Text takes a press only over what the last frame drew, and listens for its release
         // only once a frame has drawn it pressed.
         window.pointer_move(at, None, cx);

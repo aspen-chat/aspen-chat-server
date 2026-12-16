@@ -81,8 +81,7 @@ impl Reach {
     }
 }
 
-/// Opens `user`'s card, as it reads where it was opened (`place`).
-/// Shows `user`'s card as known at `place`, beside `at` (see [`at_click`] and [`at_pointer`]).
+/// Shows `user`'s card as known at `place`, beside `at` (see [`at_click`]).
 pub fn open(
     sync: &Sync,
     user: UserId,
@@ -120,12 +119,6 @@ pub fn at_click(event: &ClickEvent) -> Bounds<Pixels> {
             Bounds::new(event.position(), Size::default())
         }
     }
-}
-
-/// Where a card opened by a press only the pointer can make (a tag in a message's text) shows:
-/// at the pointer.
-pub fn at_pointer(window: &Window) -> Bounds<Pixels> {
-    Bounds::new(window.mouse_position(), Size::default())
 }
 
 /// What `user` is called where the card was opened: their nickname in its community, else
