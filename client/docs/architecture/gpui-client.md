@@ -751,30 +751,36 @@ the deployment says is gone or not theirs leaves its list.
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
 folded into one entry are decided in `aspen_client_core::activity`, which
-`spec/activity_vectors.json` holds to the TypeScript client's answers. The feed is read with
-`Sync::read_activity`, a page at a time, until a page carries no cursor; a message that arrives live
-joins its top when `RecordStore::in_activity` and the filter hold it (the home passes the sync's
-arrivals on). Unread lists the channels and DMs the store holds unread and the followed threads the
-`threads` view gives with `filter[unread]`, each with its five latest unread messages or replies
-read through `load_latest`; Mark read moves one position and Mark all read reports every shown
-position through `Sync::mark_many_read`, as many to a request as the deployment takes, then reads
-the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
-survives the entry moving up. Saved messages are every deployment's the account uses, the newest
-save first (save ids are UUIDv7s, so ids of different deployments compare), each deployment's read a
-page of `SAVED_PAGE` at a time by its own cursor as far as its saves among those shown, drawn and
-read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and going there
-(`Destination::at`) for another deployment, a failed read named by its deployment, each removable
-from its row; saving and pinning are also in every message's actions, the bookmark filled while
-saved, and a saved message carries a quiet filled bookmark named Saved after its header's time, or,
-grouped under another's header, in the room beside its column where a header's picture would be. The
-channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins, newest first,
-through the same rows, with Unpin for those who may pin there; going to one closes the list. The
-list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
-store lacks drops every held list, and the list shown reads its own again as it is drawn. The feed
-is the home's alone; merging the other deployments' in, as the TypeScript client does, would go
-through `aspen_client_core::search::merge`, which `spec/search_vectors.json` holds.
-`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
-mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
+`spec/activity_vectors.json` holds to the TypeScript client's answers. The feed is every
+deployment's the account uses, each read through its own sync (`personal::Abroad`) with
+`Sync::read_activity`, a page at a time by its own cursor, until a page carries no cursor; the
+rail's filters name each deployment, its DMs, and its communities. The other tabs merge the
+deployments' pages newest first through `aspen_client_core::search::merge`, as search does, so
+nothing older than where a deployment with more to give has read to shows until its next page comes,
+and Show more reads the next page of each with one; a failed read is named by its deployment. A
+message that arrives live joins the top of its deployment's part when that store's
+`RecordStore::in_activity` and the filter hold it (the home passes each sync's arrivals on with the
+sync they came through). Unread lists the channels and DMs each store holds unread and the followed
+threads each deployment's `threads` view gives with `filter[unread]`, each with its five latest
+unread messages or replies read through `load_latest`; Mark read moves one position and Mark all
+read reports every shown position through its deployment's `Sync::mark_many_read`, as many to a
+request as that deployment takes, then reads the feed afresh. Another deployment's entries are
+drawn, acted on, and answered through its sync, placed "on {domain}", and go there
+(`Destination::at`). A thread's entry carries its own message box, kept by its deployment and thread
+so what is written survives the entry moving up. Saved messages are every deployment's the account
+uses, the newest save first (save ids are UUIDv7s, so ids of different deployments compare), each
+deployment's read a page of `SAVED_PAGE` at a time by its own cursor as far as its saves among those
+shown, drawn and read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and
+going there (`Destination::at`) for another deployment, a failed read named by its deployment, each
+removable from its row; saving and pinning are also in every message's actions, the bookmark filled
+while saved, and a saved message carries a quiet filled bookmark named Saved after its header's
+time, or, grouped under another's header, in the room beside its column where a header's picture
+would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins,
+newest first, through the same rows, with Unpin for those who may pin there; going to one closes the
+list. The list is the store's, read the first time it shows and kept by `pin` events; a pin of a
+message the store lacks drops every held list, and the list shown reads its own again as it is
+drawn. `--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the
+saved mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
 checking what the deployment holds after each; `--example a11y` audits the pins, the feed, and the
 saved page.
 
@@ -817,7 +823,12 @@ and pressed, `app::navigate::follow` takes it where it leads:
   account uses) is `Destination::At` it, which `Home::go` shows on that deployment, or, while the
   app is not signed in there, opens on that deployment's web client (`navigate::route_page`). A
   message of another deployment names its own routes by its own address, so a link there to it opens
-  on the deployment shown; one to the account's home from there opens in the browser.
+  on the deployment shown. One to the account's home from there opens in the app too: every other
+  deployment's sync is told each name the home goes by (`Sync::home_names`), and `Home::go` takes
+  any of them as the home.
+- **A thread's starter** (`/{domain}/{community}/{channel}/{starter}/thread`, as `selfLinkRoute`
+  reads it; `Destination::StarterThread`) opens the thread started from that message beside its
+  channel, found by its starter in the store.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
 - **The home's dashboard** (`/admin`, `/admin/{tab}`) opens the Administration Dashboard at that
@@ -844,6 +855,22 @@ link cards with nothing to act on, or a line saying it was deleted or is not the
 What a link finds comes with the history it was read in; for a message that arrived by event or was
 edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
 or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
+
+### The web build's page address
+
+The web build reads its own page's address as the TypeScript client's router does
+(`markup::links::page_route`, `PageRoute`): signed out, `Root` holds it until the signed-out screen
+can open it (`SignedOut::open_page`), which opens the create-account form with `/register`'s
+`?invite=` filled in, a sign-in code, the return from an identity provider (`/sign-in/provider`,
+`app::provider_return`), and the documents and attributions; an invite of a community on another
+deployment says it opens once signed in there. Any other route waits for a session and then opens as
+a link of the home would. Signed in, the address follows what is shown (`Home::follow_page_address`,
+through `core::route::page_path`), replaced rather than pushed, while the account is in front, so a
+reload, an address shared, and a flow that leaves the page come back to it; a screen a link opened
+in place of a channel leaves the address at the link's. Another deployment's route opens there on
+its own web client (`navigate::route_page`, which builds the address under that deployment's root).
+The page is served by the deployment at every route, so its script is named from the root
+(`web/index.html`).
 
 ### Links the system hands the app
 
@@ -880,16 +907,20 @@ the app links to a channel, an invite, and no page.
 
 `app/src/joining/` holds what `features/invites` and `features/communities` do in the TypeScript
 client. Someone in no community sees the empty home (`Home.tsx`): why, a button that makes one, and
-the join form. The rail ends in Add a community, a dialog that makes one or joins one
-(`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
-do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
-to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
-and another deployment's invite opens on that deployment's web client. A link names the home by
-either name it goes by (`Sync::home_names`): the address this client reaches it at, or its
-federation domain, which its own invite links name with `?at=` and which may differ from that
-address. The join form, an invite link in a message (`navigate::follow`, through
-`core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all judge
-by it, as `InviteScreen` judges `?at=` by the home's federation domain.
+the join form, with Sign out and Delete account beneath while nothing else is shown, Delete account
+saying the account owns no community (`Home::escape_hatches`). The rail ends in Add a community, a
+dialog that makes one, joins one, or, its third choice, signs in at another server
+(`AddCommunityDialog`; see Other deployments). The join form reads what is pasted as `parseInvite`
+does (`markup::links::pasted_invite`, held to it by `spec/markup/pasted_invites.json`): a code or a
+link of the home opens its invite screen, and another deployment's invite opens on that deployment's
+web client. A registration invite of another deployment (`routeJoinLink`) opens the add-a-server
+form filled in with its domain and code, in place of the join form in the add dialog or in a dialog
+of its own from the empty home, or, where the home takes no part in federation, is refused naming
+that deployment. A link names the home by either name it goes by (`Sync::home_names`): the address
+this client reaches it at, or its federation domain, which its own invite links name with `?at=` and
+which may differ from that address. The join form, an invite link in a message (`navigate::follow`,
+through `core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all
+judge by it, as `InviteScreen` judges `?at=` by the home's federation domain.
 
 The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
 (`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
@@ -928,8 +959,11 @@ as an image. Download saves the code as the same SVG document `qrSvgDocument` wr
 browser). `core::qr`'s tests read codes of every size the app makes back with rqrr, the patch empty
 and the mark left out, and `app::qr`'s read a saved PNG back with the mark drawn.
 
-Dual invites (an invite that also makes an account), a registration invite's code, and scanning a
-code with a phone's camera are not built.
+A holder of the deployment's Manage registration invites makes a dual invite there too
+(`InviteDialog`'s): one that also makes an account on the deployment, with its uses, clamped to the
+deployment's `registrationInviteUses`, lasting as long as the invite chosen
+(`Sync::create_registration_invite`), its link, QR code, and Copy shown once made. A registration
+invite's code typed alone, and scanning a code with a phone's camera, are not built.
 
 `app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
 the rail, an invite expired, revoked, and of a community the reader is in, and a community's
@@ -1137,12 +1171,21 @@ it.
   (RFC 7636) and a one-shot loopback listener's address (`io::loopback`, RFC 8252 §7.3), open the
   deployment's `/auth/passkey` page or the provider with `cx.open_url`, and answer only the return
   naming that ceremony or flow, sending the tab on to the page saying it is done. A driver sets
-  `handoff::BrowserStandIn` to see the page instead. The web build has no loopback, so it offers
-  neither yet.
+  `handoff::BrowserStandIn` to see the page instead. The web build has no loopback: it runs a
+  passkey's ceremony in the page through the browser's WebAuthn (`core::net::run_passkey_in_page`
+  over `io::web`'s `Authenticator`, as `passkeyTransport` does), and an identity provider's flow in
+  the same tab (`start_provider_flow`), keeping the flow in the tab's session storage
+  (`core::net::keep_flow`, `aspen.identityProviderFlow.{id}`, as `keepFlow` does) and leaving the
+  page for the provider; the provider returns to `/sign-in/provider`, where `app::provider_return`
+  takes the flow back once (`take_flow`), puts the address back where the flow began, and claims it:
+  signed in, a second factor asked, an account to make, a link made, or a reauthentication done,
+  told as `ProviderReturn` tells them. Sign-in, reauthentication, and Sign-in and security offer
+  both on the web build as on the others (`app::handoff`).
 - **Sign-in codes** (`app::device_link`, `core::device_link`): a computer shows a code (a QR code
   and the user code beside it, counted down on the deployment's clock, cancelled when its dialog
   closes) and takes a typed one, normalized as the server reads it before anything is sent. A device
-  names itself from its platform alone (`device_name`).
+  names itself from its platform alone (`device_name`). A code that has expired stays faded under
+  the notice saying so, as `DeviceLinkShow` fades it.
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
@@ -1193,9 +1236,8 @@ where this one does it.
   (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
   rings: answering brings it to the front, and its call's bar shows over the account in front,
   following it bringing its account forward.
-- **Not yet**: the feed across deployments, a foreign registration invite in the join form opening
-  the add-a-server form, each window remembering its own account in front and each account its last
-  route, and a call of an account behind drawn full screen.
+- **Not yet**: each window remembering its own account in front and each account its last route, and
+  a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
@@ -1207,8 +1249,9 @@ them on the home's, a call in a DM there ringing the app as it shows the home, a
 chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
 a message, the other's opened there, a new message started on the home chosen over the one shown,
 app links under `/at/{domain}` opening the other's channel and DM, a save made on each joining the
-open saved page and going to the other's, and a search of all servers finding both and going to the
-other's.
+open saved page and going to the other's, a search of all servers finding both and going to the
+other's, and the feed's All tab listing both newest first, taking in a message said there while it
+is open, and going to the other's.
 
 ## The shell around the app
 
