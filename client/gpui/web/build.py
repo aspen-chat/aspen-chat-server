@@ -5,11 +5,14 @@ a deployment serving the page requires.
 
     python3 client/gpui/web/build.py [--release] [--out DIR]
 
+DIR is `web` in cargo's target directory unless given.
+
 wasm-bindgen's command must be the version of the `wasm-bindgen` crate in `client/gpui/Cargo.lock`
 (`cargo install wasm-bindgen-cli --version <it> --locked`), since the two write one format.
 """
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -29,11 +32,25 @@ def locked_version(name: str) -> str:
     return versions.pop()
 
 
+def target_directory() -> Path:
+    """Where cargo builds, as `CARGO_TARGET_DIR` or the configuration may have moved it."""
+    metadata = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps"],
+        cwd=WORKSPACE,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return Path(json.loads(metadata)["target_directory"])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="store_true")
-    parser.add_argument("--out", type=Path, default=WORKSPACE / "target" / "web")
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    target = target_directory()
+    out = args.out or target / "web"
 
     wanted = locked_version("wasm-bindgen")
     found = subprocess.run(
@@ -51,8 +68,8 @@ def main() -> None:
         build.append("--release")
     subprocess.run(build, cwd=WORKSPACE, check=True)
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    module = WORKSPACE / "target" / TARGET / profile / "aspen_web.wasm"
+    out.mkdir(parents=True, exist_ok=True)
+    module = target / TARGET / profile / "aspen_web.wasm"
     subprocess.run(
         [
             "wasm-bindgen",
@@ -60,16 +77,16 @@ def main() -> None:
             "web",
             "--no-typescript",
             "--out-dir",
-            str(args.out),
+            str(out),
             str(module),
         ],
         check=True,
     )
     for page in ("index.html", "start.js"):
-        shutil.copy(WEB / page, args.out / page)
+        shutil.copy(WEB / page, out / page)
     # The picture a deployment's link previews name, which a server serving this page requires.
-    shutil.copy(WORKSPACE.parent / "packages" / "app" / "public" / "open-graph.png", args.out)
-    print(f"built {args.out}")
+    shutil.copy(WORKSPACE.parent / "packages" / "app" / "public" / "open-graph.png", out)
+    print(f"built {out}")
 
 
 if __name__ == "__main__":

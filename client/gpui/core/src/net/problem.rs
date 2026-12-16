@@ -87,6 +87,11 @@ pub enum Error {
         operation: &'static str,
         cause: String,
     },
+    /// The browser the page runs in would not do what was asked of it, saying why: its
+    /// authenticators refused a passkey ceremony for a reason other than the person dismissing it
+    /// (in the browser's words, a WebAuthn `DOMException`'s name and message), or its storage
+    /// would not keep what a provider's flow needs (in the catalogue's).
+    Browser(String),
 }
 
 impl Error {
@@ -105,7 +110,7 @@ impl Error {
             Error::Unreachable { .. } => true,
             Error::Problem(problem) => super::status_passes(problem.status),
             Error::Status(status) => super::status_passes(*status),
-            Error::PuzzleRefused { .. } | Error::Malformed { .. } => false,
+            Error::PuzzleRefused { .. } | Error::Malformed { .. } | Error::Browser(_) => false,
         }
     }
 
@@ -119,7 +124,8 @@ impl Error {
             Error::Status(_)
             | Error::Unreachable { .. }
             | Error::PuzzleRefused { .. }
-            | Error::Malformed { .. } => None,
+            | Error::Malformed { .. }
+            | Error::Browser(_) => None,
         }
     }
 }
@@ -152,6 +158,7 @@ impl fmt::Display for Error {
             Error::Malformed { operation, cause } => {
                 write!(f, "{operation} answered a body not as documented: {cause}")
             }
+            Error::Browser(said) => write!(f, "the browser refused: {said}"),
         }
     }
 }
@@ -165,6 +172,8 @@ impl std::error::Error for Error {}
 pub fn failure_text(error: &Error, server: &str) -> String {
     match error {
         Error::Problem(problem) => problem.detail.clone().unwrap_or(problem.title.clone()),
+        // As the TypeScript client shows an error of the browser's: in its own words.
+        Error::Browser(said) => said.clone(),
         Error::Unreachable { .. }
         | Error::PuzzleRefused { .. }
         | Error::Status(_)

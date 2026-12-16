@@ -395,7 +395,7 @@ struct State {
     /// The home's name among deployments (`federationDomain`), in lower case, as the last
     /// bootstrap read it; `None` before one has, and where the home takes no part in federation.
     federation_domain: Option<String>,
-    /// The other deployments the account uses besides this one and its home, by domain
+    /// The other deployments the account uses besides this one, by domain
     /// (`set_other_deployments`), whose links are the app's own (`known_hosts`).
     other_deployments: Vec<String>,
     /// The channels the deployment was told the caller is typing in, and when it was last told.
@@ -639,15 +639,16 @@ impl Sync {
         self.0.store.borrow()
     }
 
-    /// The other deployments the account uses besides this one and its home, by domain, as the
-    /// account's list of them changes.
+    /// The other deployments the account uses besides this one, by domain, as the account's list
+    /// of them changes: for the home's sync, those it lists; for another deployment's, the rest of
+    /// them and every name the home goes by (`home_names`).
     pub fn set_other_deployments(&self, domains: Vec<String>) {
         self.0.state.borrow_mut().other_deployments = domains;
     }
 
     /// Whose links a message of this deployment opens in the app (`KnownHosts`): this
     /// deployment's, by the address the app reaches it at, and the other deployments' the
-    /// account uses besides its home ([`Sync::set_other_deployments`]).
+    /// account uses ([`Sync::set_other_deployments`]).
     pub fn known_hosts(&self) -> aspen_client_markup::KnownHosts {
         aspen_client_markup::KnownHosts {
             home: crate::route::home_host(self.0.client.base_url())

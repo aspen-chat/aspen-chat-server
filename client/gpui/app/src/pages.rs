@@ -44,3 +44,9 @@ pub fn open(page: Page, window: &mut Window, cx: &mut App) {
     };
     opener(page, window, cx);
 }
+
+/// [`open`], once the window's root is free to show it: for a page a view the root is updating
+/// opens, as the links the root holds are opened.
+pub fn open_soon(page: Page, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| open(page, window, cx));
+}

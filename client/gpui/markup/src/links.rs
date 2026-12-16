@@ -502,6 +502,158 @@ pub fn app_bot_add(text: &str) -> Option<SelfRoute> {
     })
 }
 
+/// A thread opened from its starter message, made or not yet, in a community channel.
+static STARTER_THREAD: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        "^/communities/({UUID})/channels/({UUID})/messages/({UUID})/thread$"
+    ))
+});
+/// The same in a DM.
+static DM_STARTER_THREAD: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!("^/dms/({UUID})/messages/({UUID})/thread$")));
+
+/// A route of the app as the address of a web client's page names it: each route the
+/// TypeScript client's router has (`router.tsx`), which the web build reads from its page's
+/// address as the page opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageRoute {
+    /// A route a link to the app names (`self_link`'s), on the page's own deployment (`domain`
+    /// `None`), or another's under `/at/{domain}` or by an invite's `?at=`.
+    Route(SelfLinkTarget),
+    /// `…/messages/{starter}/thread`: a channel with the thread its message `starter` starts
+    /// open beside it, whether or not the thread has been made.
+    StarterThread {
+        domain: Option<String>,
+        place: Place,
+        starter: String,
+    },
+    Activity,
+    Saved,
+    Privacy,
+    Terms,
+    /// `/register`, with the registration invite `?invite=` gives when it is a code.
+    Register {
+        invite: Option<String>,
+    },
+    /// `/device-link?server={origin}#{id}`: a sign-in code, as [`aspen_link`] reads it.
+    DeviceLink {
+        server: String,
+        id: String,
+    },
+    /// `/sign-in/provider#flow={id}&code={code}`: the browser back from an identity provider,
+    /// with the flow and its return code, or with neither when either is missing
+    /// (`parseProviderFragment`).
+    ProviderReturn(Option<ProviderReturn>),
+}
+
+/// The web client's page the deployment sends the browser back to from an identity provider,
+/// when the flow was started without a `returnTo` of its own.
+pub const PROVIDER_RETURN_PATH: &str = "/sign-in/provider";
+
+/// What the browser brought back to the web client's return page from an identity provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderReturn {
+    pub flow: String,
+    pub code: String,
+}
+
+/// The route the address `href` of a web client's page names (`router.tsx`); `None` for one no
+/// route matches, which the router answers with `NotFound`.
+pub fn page_route(href: &str) -> Option<PageRoute> {
+    let url = Url::parse(href).ok()?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return None;
+    }
+    let path = route_path(&url);
+    match path.as_str() {
+        "/activity" => return Some(PageRoute::Activity),
+        "/saved" => return Some(PageRoute::Saved),
+        "/privacy" => return Some(PageRoute::Privacy),
+        "/terms" => return Some(PageRoute::Terms),
+        "/register" => {
+            let invite = query_value(&url, "invite").filter(|code| CODE.is_match(code));
+            return Some(PageRoute::Register { invite });
+        }
+        "/device-link" => {
+            return match aspen_link(href, &[])? {
+                AspenLink::DeviceLink { server, id } => Some(PageRoute::DeviceLink { server, id }),
+                AspenLink::Invite { .. }
+                | AspenLink::Registration { .. }
+                | AspenLink::Channel { .. }
+                | AspenLink::Dm { .. } => None,
+            };
+        }
+        PROVIDER_RETURN_PATH => {
+            return Some(PageRoute::ProviderReturn(
+                url.fragment().and_then(provider_fragment),
+            ));
+        }
+        _ => {}
+    }
+    if let Some(abroad) = ABROAD.captures(&path) {
+        let domain = decoded_domain(&abroad[1])?;
+        let rest = abroad.get(2).map_or("/", |rest| rest.as_str());
+        return deployment_page_route(Some(domain), rest, &url);
+    }
+    deployment_page_route(None, &path, &url).or_else(|| {
+        home_route(&path, &url).map(|route| {
+            PageRoute::Route(SelfLinkTarget {
+                domain: None,
+                route,
+            })
+        })
+    })
+}
+
+/// A route every deployment has, `path` on the page's deployment or under `/at/{domain}`.
+fn deployment_page_route(domain: Option<String>, path: &str, url: &Url) -> Option<PageRoute> {
+    if let Some(starter) = STARTER_THREAD.captures(path) {
+        return Some(PageRoute::StarterThread {
+            domain,
+            place: Place {
+                community: Some(starter[1].to_owned()),
+                channel: starter[2].to_owned(),
+            },
+            starter: starter[3].to_owned(),
+        });
+    }
+    if let Some(starter) = DM_STARTER_THREAD.captures(path) {
+        return Some(PageRoute::StarterThread {
+            domain,
+            place: Place {
+                community: None,
+                channel: starter[1].to_owned(),
+            },
+            starter: starter[2].to_owned(),
+        });
+    }
+    let route = deployment_route(path)?;
+    // An invite's `?at=` names its deployment on the page's own address, which the invite screen
+    // goes on to.
+    let domain = match (&route, domain) {
+        (SelfRoute::Invite { .. }, None) => {
+            query_value(url, "at").and_then(|at| decoded_domain(&at))
+        }
+        (_, domain) => domain,
+    };
+    Some(PageRoute::Route(SelfLinkTarget { domain, route }))
+}
+
+/// The flow and return code in the return page's fragment (`parseProviderFragment`), read as
+/// `URLSearchParams` reads it; `None` when either is missing or empty.
+fn provider_fragment(fragment: &str) -> Option<ProviderReturn> {
+    let value = |name: &str| {
+        url::form_urlencoded::parse(fragment.as_bytes())
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+            .filter(|value| !value.is_empty())
+    };
+    Some(ProviderReturn {
+        flow: value("flow")?,
+        code: value("code")?,
+    })
+}
+
 /// The invite text pasted into the join form names (`parseInvite`): its code, and its deployment,
 /// `None` for the one in use. A bare code is the deployment in use's; a link is read whole, and
 /// one that names no deployment belongs to the one whose address it is on, which is the one in
@@ -625,5 +777,133 @@ mod tests {
             );
         }
         assert_eq!(community_url("not an address", COMMUNITY), None);
+    }
+
+    #[test]
+    fn a_page_address_names_every_route_of_the_router() {
+        let route = |path: &str| page_route(&format!("https://chat.example{path}"));
+        let home = |route: SelfRoute| {
+            Some(PageRoute::Route(SelfLinkTarget {
+                domain: None,
+                route,
+            }))
+        };
+        let community_place = Place {
+            community: Some(COMMUNITY.to_owned()),
+            channel: CHANNEL.to_owned(),
+        };
+        assert_eq!(route("/"), home(SelfRoute::Deployment));
+        assert_eq!(route("/activity"), Some(PageRoute::Activity));
+        assert_eq!(route("/saved/"), Some(PageRoute::Saved));
+        assert_eq!(route("/privacy"), Some(PageRoute::Privacy));
+        assert_eq!(route("/terms"), Some(PageRoute::Terms));
+        assert_eq!(route("/attributions"), home(SelfRoute::Attributions));
+        assert_eq!(
+            route(&format!(
+                "/communities/{COMMUNITY}/channels/{CHANNEL}/messages/{MESSAGE}"
+            )),
+            home(SelfRoute::Message {
+                place: community_place.clone(),
+                message: MESSAGE.to_owned()
+            })
+        );
+        assert_eq!(
+            route(&format!(
+                "/communities/{COMMUNITY}/channels/{CHANNEL}/messages/{MESSAGE}/thread"
+            )),
+            Some(PageRoute::StarterThread {
+                domain: None,
+                place: community_place.clone(),
+                starter: MESSAGE.to_owned()
+            })
+        );
+        assert_eq!(
+            route(&format!(
+                "/at/other.example%3A8443/dms/{CHANNEL}/messages/{MESSAGE}/thread"
+            )),
+            Some(PageRoute::StarterThread {
+                domain: Some("other.example:8443".to_owned()),
+                place: place(None),
+                starter: MESSAGE.to_owned()
+            })
+        );
+        assert_eq!(
+            route(&format!("/at/other.example/communities/{COMMUNITY}")),
+            Some(PageRoute::Route(SelfLinkTarget {
+                domain: Some("other.example".to_owned()),
+                route: SelfRoute::Community {
+                    community: COMMUNITY.to_owned()
+                }
+            }))
+        );
+        assert_eq!(
+            route("/at/other.example"),
+            Some(PageRoute::Route(SelfLinkTarget {
+                domain: Some("other.example".to_owned()),
+                route: SelfRoute::Deployment
+            }))
+        );
+        assert_eq!(
+            route("/invite/abc?at=Other.Example"),
+            Some(PageRoute::Route(SelfLinkTarget {
+                domain: Some("other.example".to_owned()),
+                route: SelfRoute::Invite {
+                    code: "abc".to_owned()
+                }
+            }))
+        );
+        assert_eq!(
+            route("/register?invite=abc"),
+            Some(PageRoute::Register {
+                invite: Some("abc".to_owned())
+            })
+        );
+        assert_eq!(
+            route("/register?invite=not%20a%20code"),
+            Some(PageRoute::Register { invite: None })
+        );
+        assert_eq!(
+            route("/admin/users"),
+            home(SelfRoute::Admin {
+                tab: Some("users".to_owned())
+            })
+        );
+        // Under `/at/` only the routes every deployment has.
+        assert_eq!(route("/at/other.example/admin"), None);
+        assert_eq!(route("/at/other.example/register?invite=abc"), None);
+        assert_eq!(route("/nowhere"), None);
+        assert_eq!(
+            route(&format!(
+                "/communities/{COMMUNITY}/channels/{CHANNEL}/thread"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn a_page_address_carries_a_sign_in_code_and_a_providers_return() {
+        let id = "a".repeat(43);
+        assert_eq!(
+            page_route(&format!(
+                "https://chat.example/device-link?server=https%3A%2F%2Fchat.example#{id}"
+            )),
+            Some(PageRoute::DeviceLink {
+                server: "https://chat.example".to_owned(),
+                id
+            })
+        );
+        assert_eq!(
+            page_route("https://chat.example/sign-in/provider#flow=f1&code=c%2B1"),
+            Some(PageRoute::ProviderReturn(Some(ProviderReturn {
+                flow: "f1".to_owned(),
+                code: "c+1".to_owned()
+            })))
+        );
+        for missing in ["", "#flow=f1", "#flow=&code=c", "#code=c"] {
+            assert_eq!(
+                page_route(&format!("https://chat.example/sign-in/provider{missing}")),
+                Some(PageRoute::ProviderReturn(None))
+            );
+        }
     }
 }

@@ -13,6 +13,7 @@ pub mod reauth;
 
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
+use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::root::AccountsHandle;
@@ -147,7 +148,7 @@ pub struct SecurityPanel {
     /// The providers the deployment offers, and whether it takes passkeys, as `GET
     /// /auth/methods` says.
     offered: Vec<OfferedIdentityProvider>,
-    passkeys_offered: bool,
+    passkeys: Option<Passkeys>,
     error: Option<String>,
     password: Option<PasswordForm>,
     password_done: Option<PasswordDone>,
@@ -222,7 +223,7 @@ impl SecurityPanel {
             settings: None,
             failed: false,
             offered: Vec::new(),
-            passkeys_offered: false,
+            passkeys: None,
             error: None,
             password: None,
             password_done: None,
@@ -246,7 +247,7 @@ impl SecurityPanel {
             let _ = panel.update(cx, |panel, cx| {
                 if let Ok(methods) = methods {
                     panel.offered = offered_providers(&methods).to_vec();
-                    panel.passkeys_offered = methods.passkeys.is_some();
+                    panel.passkeys = Passkeys::of(&panel.io, &methods);
                 }
                 cx.notify();
             });
@@ -538,6 +539,9 @@ impl SecurityPanel {
     }
 
     fn add_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(passkeys) = self.passkeys else {
+            return;
+        };
         let name = self.passkey_name.read(cx).value().trim().to_owned();
         self.passkey_name
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -547,16 +551,13 @@ impl SecurityPanel {
             move |client| {
                 let (name, open, io) = (name.clone(), open.clone(), io.clone());
                 async move {
-                    let Some(loopback) = crate::handoff::loopback(&io) else {
-                        return Ok(Changed::Nothing);
-                    };
                     let request = PasskeyRequest {
                         purpose: PasskeyPurpose::Register,
                         name: (!name.is_empty()).then_some(name),
                         ticket: None,
                     };
                     Ok(
-                        match client.run_passkey_handoff(request, loopback, open).await? {
+                        match handoff::run_passkey(passkeys, &client, &io, request, open).await? {
                             Some(PasskeyOutcome::PasskeyAdded {
                                 recovery_codes: Some(issued),
                                 ..
@@ -636,19 +637,19 @@ impl SecurityPanel {
         cx: &mut Context<Self>,
     ) {
         self.linking = Some(provider.id);
-        let (id, open, io) = (provider.id, crate::handoff::browser(cx), self.io.clone());
+        let (open, io) = (crate::handoff::browser(cx), self.io.clone());
+        let flow = handoff::ProviderFlow {
+            provider: provider.id,
+            provider_name: provider.name.clone(),
+            purpose: IdentityProviderPurpose::Link,
+        };
+        let here = handoff::here(&io);
         self.change(
             move |client| {
-                let (open, io) = (open.clone(), io.clone());
+                let (open, io, flow, here) = (open.clone(), io.clone(), flow.clone(), here.clone());
                 async move {
-                    let Some(loopback) = crate::handoff::loopback(&io) else {
-                        return Ok(Changed::Nothing);
-                    };
                     Ok(
-                        match client
-                            .run_provider_handoff(id, IdentityProviderPurpose::Link, loopback, open)
-                            .await?
-                        {
+                        match handoff::run_provider(&client, &io, flow, here, open).await? {
                             Some(ProviderOutcome::Linked(identity)) => Changed::Said(
                                 tr::identity_providers::linked(&identity.provider_name),
                             ),
@@ -927,7 +928,7 @@ impl SecurityPanel {
     }
 
     fn passkeys_section(&self, settings: &SecuritySettings, cx: &mut Context<Self>) -> AnyElement {
-        let available = self.passkeys_offered && crate::handoff::loopback(&self.io).is_some();
+        let available = self.passkeys;
         let pending = self.adding_passkey;
         section("security-passkeys", tr::security::passkeys_heading(), cx)
             .child(hint(tr::security::passkeys_hint(), cx))
@@ -945,7 +946,7 @@ impl SecurityPanel {
                     )
                 }
             })
-            .child(if available {
+            .child(if let Some(passkeys) = available {
                 h_flex()
                     .gap_2()
                     .items_end()
@@ -964,7 +965,7 @@ impl SecurityPanel {
                             .primary()
                             .icon(Icon::Key)
                             .label(if pending {
-                                tr::passkey_waiting_browser()
+                                passkeys.waiting()
                             } else {
                                 tr::security::add_passkey()
                             })
@@ -1087,7 +1088,7 @@ impl SecurityPanel {
         if linked.is_empty() && self.offered.is_empty() {
             return None;
         }
-        let can_link = crate::handoff::loopback(&self.io).is_some();
+        let can_link = handoff::runs_providers(&self.io);
         Some(
             section(
                 "security-identities",
@@ -1122,7 +1123,7 @@ impl SecurityPanel {
                             )))
                             .outline()
                             .label(if waiting {
-                                tr::passkey_waiting_browser()
+                                handoff::provider_waiting(&provider.name)
                             } else {
                                 tr::security::link(&provider.name)
                             })
@@ -1272,7 +1273,7 @@ impl SecurityPanel {
                         .danger()
                         .label(tr::security::delete_account())
                         .on_click(move |_, window, cx| {
-                            delete::confirm(&client, &io, accounts.as_ref(), window, cx)
+                            delete::confirm(&client, &io, accounts.as_ref(), false, window, cx)
                         }),
                 ),
         )
@@ -1280,7 +1281,7 @@ impl SecurityPanel {
     }
 }
 
-mod delete;
+pub(crate) mod delete;
 
 impl Render for SecurityPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

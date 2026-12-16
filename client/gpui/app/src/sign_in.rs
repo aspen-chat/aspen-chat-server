@@ -1,5 +1,5 @@
 use crate::failure::failure_text;
-use crate::handoff;
+use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::signed_out::Go;
 use crate::spoken::heading;
@@ -38,8 +38,9 @@ pub struct SignIn {
     pending: Pending,
     /// Whether the deployment sends email, so a forgotten password can be reset.
     resets_by_email: bool,
-    /// Whether the deployment takes passkeys, and this build can hand a ceremony to the browser.
-    passkeys: bool,
+    /// How this build reaches the deployment's passkeys; `None` while unknown, and where it
+    /// cannot or the deployment takes none.
+    passkeys: Option<Passkeys>,
     providers: Vec<OfferedIdentityProvider>,
     task: Option<Task<()>>,
     _reading: [Task<()>; 2],
@@ -50,9 +51,10 @@ pub struct SignIn {
 enum Pending {
     Nothing,
     Password,
-    /// Waiting for the browser a passkey ceremony was handed to.
+    /// Waiting for the passkey ceremony.
     Passkey,
-    /// Waiting for the browser an identity provider was opened in.
+    /// Waiting for the browser an identity provider was opened in, or for this page to leave
+    /// for it.
     Provider(IdentityProviderId),
 }
 
@@ -111,7 +113,8 @@ impl SignIn {
             .collect();
         username.update(cx, |username, cx| username.focus(window, cx));
         let (profile, methods) = (client.clone(), client.clone());
-        let offers_handoff = handoff::loopback(&io).is_some();
+        let runs_providers = handoff::runs_providers(&io);
+        let methods_io = io.clone();
         // Read apart, so the form offers resetting by email without waiting for a device
         // credential, which the ways to sign in may need first.
         let reading = [
@@ -130,8 +133,8 @@ impl SignIn {
                     Err(error) => return log::warn!("reading the ways to sign in failed: {error}"),
                 };
                 let _ = this.update(cx, |this, cx| {
-                    if offers_handoff {
-                        this.passkeys = methods.passkeys.is_some();
+                    this.passkeys = Passkeys::of(&methods_io, &methods);
+                    if runs_providers {
                         this.providers = offered_providers(&methods).to_vec();
                     }
                     cx.notify();
@@ -149,7 +152,7 @@ impl SignIn {
             error: error.map(Into::into),
             pending: Pending::Nothing,
             resets_by_email: false,
-            passkeys: false,
+            passkeys: None,
             providers: Vec::new(),
             task: None,
             _reading: reading,
@@ -189,8 +192,11 @@ impl SignIn {
         }
     }
 
-    /// Signs in with a passkey in the system browser, or finishes a second factor with one.
+    /// Signs in with a passkey, or finishes a second factor with one.
     fn passkey(&mut self, cx: &mut Context<Self>) {
+        let Some(passkeys) = self.passkeys else {
+            return;
+        };
         if self.pending != Pending::Nothing {
             return;
         }
@@ -200,15 +206,12 @@ impl SignIn {
         };
         let (client, io, open) = (self.client.clone(), self.io.clone(), handoff::browser(cx));
         self.run(Pending::Passkey, cx, async move {
-            let Some(loopback) = handoff::loopback(&io) else {
-                return Ok(Ended::Settled);
-            };
             let request = PasskeyRequest {
                 purpose: PasskeyPurpose::SignIn,
                 name: None,
                 ticket,
             };
-            client.run_passkey_handoff(request, loopback, open).await?;
+            handoff::run_passkey(passkeys, &client, &io, request, open).await?;
             Ok(Ended::Settled)
         });
     }
@@ -217,14 +220,23 @@ impl SignIn {
         if self.pending != Pending::Nothing {
             return;
         }
+        let Some(name) = self
+            .providers
+            .iter()
+            .find(|offered| offered.id == provider)
+            .map(|offered| offered.name.clone())
+        else {
+            return;
+        };
         let (client, io, open) = (self.client.clone(), self.io.clone(), handoff::browser(cx));
+        let flow = handoff::ProviderFlow {
+            provider,
+            provider_name: name,
+            purpose: IdentityProviderPurpose::SignIn,
+        };
+        let here = handoff::here(&io);
         self.run(Pending::Provider(provider), cx, async move {
-            let Some(loopback) = handoff::loopback(&io) else {
-                return Ok(Ended::Settled);
-            };
-            let outcome = client
-                .run_provider_handoff(provider, IdentityProviderPurpose::SignIn, loopback, open)
-                .await?;
+            let outcome = handoff::run_provider(&client, &io, flow, here, open).await?;
             Ok(match outcome {
                 Some(ProviderOutcome::SecondFactorRequired { ticket, methods }) => {
                     Ended::SecondFactor { ticket, methods }
@@ -242,6 +254,20 @@ impl SignIn {
                 | None => Ended::Settled,
             })
         });
+    }
+
+    /// Asks for the second factor the sign-in `ticket` stands for, by one of `methods`.
+    pub fn ask_second_factor(&mut self, ticket: String, methods: Vec<SecondFactorMethod>) {
+        let method = if methods.contains(&SecondFactorMethod::Totp) {
+            TypedSecondFactor::Totp
+        } else {
+            TypedSecondFactor::RecoveryCode
+        };
+        self.step = Step::SecondFactor {
+            ticket,
+            methods,
+            method,
+        };
     }
 
     /// Runs a step of signing in, and moves on by how it ended.
@@ -262,16 +288,7 @@ impl SignIn {
                 match ended {
                     Ok(Ended::Settled) => {}
                     Ok(Ended::SecondFactor { ticket, methods }) => {
-                        let method = if methods.contains(&SecondFactorMethod::Totp) {
-                            TypedSecondFactor::Totp
-                        } else {
-                            TypedSecondFactor::RecoveryCode
-                        };
-                        this.step = Step::SecondFactor {
-                            ticket,
-                            methods,
-                            method,
-                        };
+                        this.ask_second_factor(ticket, methods);
                     }
                     Ok(Ended::AccountRequired(go)) => cx.emit(go),
                     // The ticket expired or was used: the password has to be given again.
@@ -361,15 +378,16 @@ impl SignIn {
                 )
             })
             .child(divider(cx))
-            .when(self.passkeys, |step| {
+            .when(self.passkeys.is_some(), |step| {
                 step.child(
                     Button::new("sign-in-passkey")
                         .outline()
                         .icon(Icon::Key)
-                        .label(if self.pending == Pending::Passkey {
-                            tr::passkey_waiting_browser()
-                        } else {
-                            tr::sign_in_with_passkey()
+                        .label(match self.passkeys {
+                            Some(passkeys) if self.pending == Pending::Passkey => {
+                                passkeys.waiting()
+                            }
+                            Some(_) | None => tr::sign_in_with_passkey(),
                         })
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.passkey(cx))),
@@ -382,7 +400,7 @@ impl SignIn {
                     .outline()
                     .icon(Icon::SignIn)
                     .label(if waiting {
-                        tr::passkey_waiting_browser()
+                        handoff::provider_waiting(&provider.name)
                     } else {
                         tr::identity_providers::continue_with(&provider.name)
                     })
@@ -436,8 +454,10 @@ impl SignIn {
             || methods.contains(&SecondFactorMethod::RecoveryCode);
         let can_switch = methods.contains(&SecondFactorMethod::Totp)
             && methods.contains(&SecondFactorMethod::RecoveryCode);
-        let passkey =
-            methods.contains(&SecondFactorMethod::Passkey) && handoff::loopback(&self.io).is_some();
+        let passkey = methods
+            .contains(&SecondFactorMethod::Passkey)
+            .then_some(self.passkeys)
+            .flatten();
         v_flex()
             .gap_4()
             .child(title("two-factor-heading", tr::two_factor::heading()))
@@ -459,13 +479,13 @@ impl SignIn {
                         .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                 )
             })
-            .when(passkey, |step| {
+            .when_some(passkey, |step, passkeys| {
                 step.child(
                     Button::new("verify-passkey")
                         .outline()
                         .icon(Icon::Key)
                         .label(if self.pending == Pending::Passkey {
-                            tr::passkey_waiting_browser()
+                            passkeys.waiting()
                         } else {
                             tr::two_factor::use_passkey()
                         })

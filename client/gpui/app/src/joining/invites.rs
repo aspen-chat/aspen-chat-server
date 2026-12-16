@@ -2,7 +2,9 @@
 //! as the maker chooses, with a code of their own where they hold Manage invites, and the list,
 //! each with its end, its link to copy, its QR code, a new end, and revoking. Without Manage
 //! invites the deployment lists the caller's own alone, and without Create invites nothing new
-//! is offered. Links and codes show once the deployment has said where its web client is.
+//! is offered. Someone who may also make registration invites may make a dual invite here: a
+//! link that makes an account on the deployment and joins this community with it. Links and
+//! codes show once the deployment has said where its web client is.
 
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
@@ -12,12 +14,17 @@ use crate::manage::{failed, hint, labelled};
 use crate::media::Media;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::qr::invite_qr;
+use crate::theme::ActiveTokens as _;
+use aspen_client_api::RegistrationInviteRequest;
 use aspen_client_core::i18n::{self, tr};
-use aspen_client_core::invite_links::{InviteEnd, InviteLifetime, InviteLinks, revocable};
+use aspen_client_core::invite_links::{
+    InviteEnd, InviteLifetime, InviteLinks, registration_path, revocable,
+};
 use aspen_client_core::store::PagedList;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::CommunityId;
+use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -50,6 +57,12 @@ pub struct InviteManager {
     links: Option<InviteLinks>,
     lifetime: InviteLifetime,
     code: Entity<InputState>,
+    /// Whether the invite made is a dual one, for those who may make registration invites.
+    dual: bool,
+    /// How many accounts a dual invite makes.
+    dual_uses: Entity<InputState>,
+    /// The dual invite just made, by its registration code, whose link is what to share.
+    made: Option<String>,
     creating: bool,
     error: Option<String>,
     load_error: Option<String>,
@@ -87,6 +100,7 @@ impl InviteManager {
             InputState::new(window, cx)
                 .validate(move |text, _| limit.is_none_or(|limit| text.chars().count() <= limit))
         });
+        let dual_uses = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let events = cx.subscribe_in(
             &code,
             window,
@@ -122,6 +136,9 @@ impl InviteManager {
             links: None,
             lifetime: InviteLifetime::Week,
             code,
+            dual: false,
+            dual_uses,
+            made: None,
             creating: false,
             error: None,
             load_error: None,
@@ -159,6 +176,9 @@ impl InviteManager {
         if self.creating {
             return;
         }
+        if self.dual && may_dual(&self.sync) {
+            return self.create_dual(window, cx);
+        }
         let chosen = self.code.read(cx).value().trim().to_owned();
         let custom = may(&self.sync, self.community, Permissions::MANAGE_INVITES)
             .then_some(chosen)
@@ -187,6 +207,55 @@ impl InviteManager {
             });
         })
         .detach();
+    }
+
+    /// Makes a dual invite: a registration invite carrying an invite to this community.
+    fn create_dual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // As the TypeScript client's number field reads it: what is not a number is one, and
+        // the count is kept within the deployment's limit.
+        let most = self
+            .sync
+            .client()
+            .known_limits()
+            .map_or(i32::MAX, |limits| {
+                i32::try_from(limits.registration_invite_uses).unwrap_or(i32::MAX)
+            });
+        let uses = self
+            .dual_uses
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i32>()
+            .unwrap_or(1)
+            .clamp(1, most.max(1));
+        let request = RegistrationInviteRequest {
+            community: Some(self.community),
+            expires_in_seconds: self.lifetime.seconds(),
+            max_uses: Some(uses),
+            note: None,
+        };
+        let sync = self.sync.clone();
+        self.creating = true;
+        self.error = None;
+        cx.spawn_in(window, async move |manager, cx| {
+            let made = sync.create_registration_invite(&request).await;
+            let _ = manager.update(cx, |manager, cx| {
+                manager.creating = false;
+                match made {
+                    Ok(invite) => {
+                        manager.made = Some(invite.code);
+                        manager.shown = None;
+                    }
+                    Err(error) => {
+                        manager.error =
+                            Some(failure_text(&error, manager.sync.client().base_url()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn change(&mut self, code: String, lifetime: InviteLifetime, cx: &mut Context<Self>) {
@@ -230,8 +299,14 @@ impl InviteManager {
         let Some(links) = &self.links else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(links.link(&code)));
-        self.copied = Some(code);
+        let link = links.link(&code);
+        self.copy_link(code, link, cx);
+    }
+
+    /// Copies `link`, its button, named `copied`, saying so for a moment.
+    fn copy_link(&mut self, copied: String, link: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        self.copied = Some(copied);
         self._copied = cx.spawn(async move |manager, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             let _ = manager.update(cx, |manager, cx| {
@@ -245,6 +320,8 @@ impl InviteManager {
     fn form(&self, manage_all: bool, cx: &mut Context<Self>) -> Div {
         let manager = cx.entity().downgrade();
         let lifetime = self.lifetime;
+        let may_dual = may_dual(&self.sync);
+        let dual = self.dual && may_dual;
         let expiry = Button::new("invite-expiry")
             .outline()
             .label(lifetime_name(lifetime))
@@ -277,6 +354,15 @@ impl InviteManager {
                     .gap_2()
                     .items_end()
                     .child(labelled(tr::expiry_label().into(), expiry).flex_1())
+                    .when(dual, |row| {
+                        row.child(
+                            labelled(
+                                tr::qr::dual_uses().into(),
+                                Input::new(&self.dual_uses).aria_label(tr::qr::dual_uses()),
+                            )
+                            .w(px(96.)),
+                        )
+                    })
                     .child(
                         Button::new("invite-create")
                             .primary()
@@ -291,7 +377,7 @@ impl InviteManager {
                             ),
                     ),
             )
-            .when(manage_all, |form| {
+            .when(manage_all && !dual, |form| {
                 form.child(
                     labelled(
                         tr::custom_invite_code().into(),
@@ -300,6 +386,85 @@ impl InviteManager {
                     .children(max.map(|max| hint(tr::custom_invite_code_hint(max), cx))),
                 )
             })
+            .when(may_dual, |form| {
+                let manager = cx.entity().downgrade();
+                form.child(crate::settings::choice(
+                    "invite-dual",
+                    tr::qr::dual_label(),
+                    tr::qr::dual_hint(),
+                    self.dual,
+                    false,
+                    move |checked, _, cx| {
+                        let _ = manager.update(cx, |manager, cx| {
+                            manager.dual = checked;
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                ))
+            })
+    }
+
+    /// The dual invite just made: its registration link, which is what to share, its QR code,
+    /// and copying it. Its community invite is listed with the others.
+    fn made(
+        &self,
+        code: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let links = self.links.as_ref()?;
+        let link = links.base.clone() + &registration_path(code);
+        let tokens = cx.tokens();
+        let copied = self.copied.as_deref() == Some(code);
+        let (key, copying) = (code.to_owned(), link.clone());
+        Some(
+            v_flex()
+                .id("invite-dual-made")
+                .role(Role::Group)
+                .aria_label(tr::qr::dual_made())
+                .gap_2()
+                .rounded_md()
+                .border_1()
+                .border_color(tokens.accent.opacity(0.4))
+                .px_3()
+                .py_3()
+                .text_sm()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(tr::qr::dual_made()),
+                )
+                .child(hint(tr::qr::dual_made_hint(), cx))
+                .child(
+                    div()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_xs()
+                        .child(link.clone()),
+                )
+                .children(invite_qr(
+                    "invite-dual-code",
+                    &self.io,
+                    &link,
+                    tr::qr::invite_label(code.to_owned()),
+                    format!("aspen-invite-{code}"),
+                    window,
+                ))
+                .child(
+                    h_flex().child(
+                        Button::new("invite-dual-copy")
+                            .outline()
+                            .label(if copied {
+                                tr::copied()
+                            } else {
+                                tr::copy_link()
+                            })
+                            .on_click(cx.listener(move |manager, _, _, cx| {
+                                manager.copy_link(key.clone(), copying.clone(), cx)
+                            })),
+                    ),
+                ),
+        )
     }
 
     fn row(
@@ -452,6 +617,13 @@ impl InviteManager {
 }
 
 /// Whether the caller holds `permission` in `community`.
+/// Whether the caller may make registration invites, and so dual invites.
+fn may_dual(sync: &Sync) -> bool {
+    sync.store()
+        .deployment_permissions()
+        .any(|held| held == DeploymentPermission::ManageRegistrationInvites)
+}
+
 fn may(sync: &Sync, community: CommunityId, permission: Permissions) -> bool {
     sync.store()
         .access(community)
@@ -525,6 +697,11 @@ impl Render for InviteManager {
                 manager.child(self.form(manage_all, cx))
             })
             .children(failed("invite-create-failed", self.error.clone(), cx))
+            .children(
+                self.made
+                    .clone()
+                    .and_then(|code| self.made(&code, window, cx)),
+            )
             .children(failed("invites-failed", self.load_error.clone(), cx))
             .children(list)
             .children(show_more)

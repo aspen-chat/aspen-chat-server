@@ -36,8 +36,9 @@ pub use device::{
     PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver,
 };
 pub use handoff::{
-    HANDOFF_TIMEOUT, HandoffOutcome, HandoffReturn, Listening, Loopback, OpenBrowser, RETURN_PATH,
-    handoff_page_url, parse_handoff_return, pkce_challenge, pkce_pair, rp_id_fits,
+    Authenticator, FLOW_KEPT_MS, FLOW_KEY, HANDOFF_TIMEOUT, HandoffOutcome, HandoffReturn,
+    Listening, Loopback, OpenBrowser, RETURN_PATH, StartedFlow, TabStorage, handoff_page_url,
+    keep_flow, parse_handoff_return, pkce_challenge, pkce_pair, rp_id_fits, take_flow,
 };
 pub use problem::{Code, Error, Problem, failure_text};
 pub use security::{has_password, linked_identities, me, offered_providers};

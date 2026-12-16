@@ -6,19 +6,23 @@
 
 use super::{Home, landing};
 use crate::bots::add::BotAddScreen;
+use crate::handoff;
 use crate::joining::invite::InviteScreen;
 use crate::navigate::{aspen_link_page, route_page};
+use crate::pages;
 use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
+use aspen_client_api::DocumentKind;
 use aspen_client_api::ProblemCode;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::{
     Destination, app_bot_add_destination, app_link, aspen_link, aspen_link_destination,
+    page_destination, page_path,
 };
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Status;
-use aspen_client_markup::links::AspenLink;
+use aspen_client_markup::links::{AspenLink, PageRoute, SelfLinkTarget, SelfRoute, page_route};
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
 use aspen_wire::permissions::Permission;
@@ -76,10 +80,9 @@ impl Home {
         // deployment shown, whose views' links name its routes (`Sync::home_names`), unless it
         // names another deployment.
         let destination = match destination {
-            // The home by its own name among deployments.
-            Destination::At { domain, to }
-                if self.home_sync.federation_domain().as_ref() == Some(&domain) =>
-            {
+            // The home by any name a link gives it: its name among deployments, or the address
+            // the app reaches it at, as another deployment's messages name it.
+            Destination::At { domain, to } if self.home_sync.home_names().contains(&domain) => {
                 self.show_deployment(None, window, cx);
                 *to
             }
@@ -103,6 +106,7 @@ impl Home {
             }
             Destination::Community(_)
             | Destination::Channel { .. }
+            | Destination::StarterThread { .. }
             | Destination::Invite(_)
             | Destination::Registration(_)
             | Destination::BotAdd { .. } => destination,
@@ -136,7 +140,9 @@ impl Home {
             }
             Destination::Activity => self.show_personal(Page::Activity, window, cx),
             Destination::Saved => self.show_personal(Page::Saved, window, cx),
-            Destination::Community(_) | Destination::Channel { .. } => {
+            Destination::Community(_)
+            | Destination::Channel { .. }
+            | Destination::StarterThread { .. } => {
                 self.going = Some(destination);
                 self.arrive(window, cx);
             }
@@ -176,6 +182,24 @@ impl Home {
             return;
         };
         let live = self.sync.status() == Status::Live;
+        // A thread named by the message it starts is its channel's, with the thread open
+        // beside it, begun or not.
+        let (going, named_starter) = match going {
+            Destination::StarterThread {
+                community,
+                channel,
+                starter,
+            } => (
+                Destination::Channel {
+                    community,
+                    channel,
+                    message: None,
+                    thread: None,
+                },
+                Some(starter),
+            ),
+            other => (other, None),
+        };
         match going {
             Destination::Community(community) => match self.reach(community, live, window, cx) {
                 Reach::Here => {
@@ -231,7 +255,7 @@ impl Home {
                     }
                 }
                 let starter = match thread.map(|thread| self.found(thread, live, window, cx)) {
-                    None | Some(Found::Gone) => None,
+                    None | Some(Found::Gone) => named_starter,
                     Some(Found::Here(thread)) => thread.starter_message,
                     Some(Found::Coming) => return,
                 };
@@ -249,6 +273,7 @@ impl Home {
             | Destination::Dms
             | Destination::Activity
             | Destination::Saved
+            | Destination::StarterThread { .. }
             | Destination::Invite(_)
             | Destination::Registration(_)
             | Destination::BotAdd { .. }
@@ -386,6 +411,117 @@ impl Home {
             Some(page) => cx.open_url(&page),
             None => log::info!("not opening a link this client has no screen for"),
         }
+    }
+
+    /// Opens `route`, read from the address of the web build's page: the screen it names, a
+    /// sign-in code to confirm, a document or the attributions, or the return from an identity
+    /// provider, which lands where the flow started.
+    pub(crate) fn open_page(
+        &mut self,
+        route: &PageRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match route {
+            PageRoute::DeviceLink { server, id } => {
+                let client = self.sync.client().clone();
+                crate::device_link::open_link(
+                    &client,
+                    &self.io,
+                    server.clone(),
+                    id.clone(),
+                    window,
+                    cx,
+                );
+            }
+            PageRoute::ProviderReturn(returned) => {
+                let (client, io) = (self.sync.client().clone(), self.io.clone());
+                let home = cx.weak_entity();
+                crate::provider_return::claim_signed_in(
+                    client,
+                    io.clone(),
+                    returned.clone(),
+                    move |window, cx| {
+                        let landing =
+                            handoff::page_address(&io).and_then(|address| page_route(&address));
+                        if let Some(landing) = landing {
+                            let _ =
+                                home.update(cx, |home, cx| home.open_page(&landing, window, cx));
+                        }
+                    },
+                    window,
+                    cx,
+                );
+            }
+            PageRoute::Privacy => self.open_document(DocumentKind::PrivacyPolicy, window, cx),
+            PageRoute::Terms => self.open_document(DocumentKind::TermsOfUse, window, cx),
+            PageRoute::Route(SelfLinkTarget {
+                route: SelfRoute::Attributions,
+                ..
+            }) => pages::open_soon(pages::Page::Attributions, window, cx),
+            PageRoute::Route(_)
+            | PageRoute::StarterThread { .. }
+            | PageRoute::Activity
+            | PageRoute::Saved
+            | PageRoute::Register { .. } => match page_destination(route) {
+                Some(destination) => self.go(destination, window, cx),
+                None => self.show_missing(Absent::Route, window, cx),
+            },
+        }
+    }
+
+    /// What is shown, as the route that shows it; `None` while a link's destination is on its
+    /// way, and for a screen a link opened in place of a channel, which leave the address at
+    /// the link's.
+    pub(super) fn shown_destination(&self, cx: &App) -> Option<Destination> {
+        if self.invite.is_some() || self.going.is_some() {
+            return None;
+        }
+        let shown = if self.admin.is_some() {
+            Destination::Admin(None)
+        } else if self.personal.is_some() {
+            match self.personal_page {
+                Page::Activity => Destination::Activity,
+                Page::Saved => Destination::Saved,
+            }
+        } else {
+            let community = if self.dms { None } else { self.community };
+            match (self.channel, community) {
+                (Some(channel), community) => Destination::Channel {
+                    community,
+                    channel,
+                    message: None,
+                    thread: self
+                        .thread
+                        .as_ref()
+                        .and_then(|thread| thread.read(cx).thread()),
+                },
+                (None, Some(community)) => Destination::Community(community),
+                (None, None) if self.dms => Destination::Dms,
+                (None, None) => Destination::Home,
+            }
+        };
+        Some(shown.at(self.shown.as_deref()))
+    }
+
+    /// Puts what is shown in the web build's page address, while this account is in front.
+    pub(super) fn follow_page_address(&mut self, cx: &App) {
+        if !self.in_front.get() {
+            return;
+        }
+        let Some(path) = self.shown_destination(cx).as_ref().and_then(page_path) else {
+            return;
+        };
+        if self.page_path.as_ref() != Some(&path) {
+            handoff::replace_page_address(&self.io, &path);
+            self.page_path = Some(path);
+        }
+    }
+
+    /// Shows the home deployment's document `kind`.
+    fn open_document(&mut self, kind: DocumentKind, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.sync.client().clone();
+        pages::open_soon(pages::Page::Document { kind, client }, window, cx);
     }
 
     /// Opens `channel` around `linked`, the message a link to it names, flashing it; an open

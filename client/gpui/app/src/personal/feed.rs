@@ -1,10 +1,12 @@
-//! The activity feed (`ActivityScreen.tsx`): what is said where the reader reads, newest first,
-//! under the tab chosen (`ACTIVITY_TAB`). Unread lists places, a channel or thread to an entry;
-//! the other tabs list the messages of one of the deployment's views, a thread's replies
-//! folded into one entry. What it shows is narrowed in the rail (`ACTIVITY_HIDDEN`), and
-//! showing it marks nothing read: only Mark read and Mark all read do.
+//! The activity feed (`ActivityScreen.tsx`): what is said where the reader reads, on every
+//! deployment they use, newest first, under the tab chosen (`ACTIVITY_TAB`). Unread lists
+//! places, a channel or thread to an entry; the other tabs list the messages of one of each
+//! deployment's views, merged as search merges (`aspen_client_core::search::merge`), a thread's
+//! replies folded into one entry. Another deployment's entries are drawn and acted on through
+//! it, placed "on {domain}", and go there. What it shows is narrowed in the rail
+//! (`ACTIVITY_HIDDEN`), and showing it marks nothing read: only Mark read and Mark all read do.
 
-use super::{Latest, Personal, hidden, tab_name};
+use super::{Latest, Personal, Scope, hidden, tab_name};
 use crate::composer::Composer;
 use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
@@ -20,6 +22,7 @@ use aspen_client_core::activity::{
 use aspen_client_core::i18n::tr;
 use aspen_client_core::notify_rules::ActivityView;
 use aspen_client_core::place::channel_place;
+use aspen_client_core::search::{SourceResults, merge};
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Message;
@@ -35,13 +38,28 @@ use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// What has been read of the feed under one tab and filter, newest first.
+/// What has been read of the feed under one tab and filter: each deployment's part.
 #[derive(Default)]
 pub(super) struct FeedState {
-    /// What the feed was read for: the tab, what is hidden, the communities, and how many times
-    /// it was read afresh. A page read for anything else is dropped when it comes.
+    /// What the feed was read for: the tab, what is hidden, each deployment and its
+    /// communities, and how many times it was read afresh. A page read for anything else is
+    /// dropped when it comes.
     query: Option<String>,
     tab: Option<ActivityTab>,
+    /// Each deployment's part, in the order of [`Personal::scopes`].
+    parts: Vec<PartRead>,
+    reloads: u64,
+    /// How many of the Unread tab's entries are shown.
+    unread_shown: usize,
+    marking: bool,
+}
+
+/// What has been read of one deployment's feed, newest first.
+#[derive(Default)]
+struct PartRead {
+    /// `None` for the home.
+    domain: Option<String>,
+    /// What it is read for; `None` when the rail leaves the whole deployment out.
     filter: Option<ReadFilter>,
     messages: Vec<MessageId>,
     next: Option<String>,
@@ -52,10 +70,6 @@ pub(super) struct FeedState {
     /// Whether the first page has come.
     loaded: bool,
     reading: Option<Task<()>>,
-    reloads: u64,
-    /// How many of the Unread tab's entries are shown.
-    unread_shown: usize,
-    marking: bool,
 }
 
 impl FeedState {
@@ -67,21 +81,60 @@ impl FeedState {
             .unwrap_or(ActivityView::Threads)
     }
 
-    /// Puts `message` at the top if the view holds it by the deployment's rule and the filter
-    /// shows it; whether it did.
-    pub(super) fn arrived(&mut self, message: &Message, sync: &Sync) -> bool {
-        if !self.loaded || self.filter.is_none() || self.messages.contains(&message.id) {
+    /// Whether every deployment's first page has come; until then the feed stands in skeleton.
+    fn loaded(&self) -> bool {
+        self.parts.iter().all(|part| part.loaded)
+    }
+
+    fn reading(&self) -> bool {
+        self.parts.iter().any(|part| part.reading.is_some())
+    }
+
+    /// Whether any deployment has older pages to give.
+    fn more_to_read(&self) -> bool {
+        self.parts.iter().any(|part| !part.exhausted)
+    }
+
+    /// Whether the rail leaves out every deployment.
+    fn everything_hidden(&self) -> bool {
+        !self.parts.is_empty() && self.parts.iter().all(|part| part.filter.is_none())
+    }
+
+    fn part(&mut self, domain: Option<&str>) -> Option<&mut PartRead> {
+        self.parts
+            .iter_mut()
+            .find(|part| part.domain.as_deref() == domain)
+    }
+
+    /// Puts `message`, which arrived on the deployment named `domain` (`None` for the home)
+    /// through `sync`, at the top of that deployment's part if its view holds it by the
+    /// deployment's rule and the filter shows it; whether it did.
+    pub(super) fn arrived(
+        &mut self,
+        message: &Message,
+        domain: Option<&str>,
+        sync: &Sync,
+        hidden: &HashSet<String>,
+    ) -> bool {
+        if !self.loaded() {
+            return false;
+        }
+        let view = self.view();
+        let Some(part) = self.part(domain) else {
+            return false;
+        };
+        if part.filter.is_none() || part.messages.contains(&message.id) {
             return false;
         }
         let store = sync.store();
-        if !store.in_activity(message, self.view()) {
+        if !store.in_activity(message, view) {
             return false;
         }
         let community = place_community(&store, message.channel_id);
-        if !shows(&hidden(sync), None, community) {
+        if !shows(hidden, domain, community) {
             return false;
         }
-        self.messages.insert(0, message.id);
+        part.messages.insert(0, message.id);
         true
     }
 }
@@ -96,8 +149,13 @@ fn place_community(store: &RecordStore, channel: ChannelId) -> Option<CommunityI
     }
 }
 
-/// An entry of the feed, as drawn.
-enum Entry {
+/// An entry of the feed, as drawn, on the deployment named `domain` (`None` for the home).
+struct Entry {
+    domain: Option<String>,
+    item: Item,
+}
+
+enum Item {
     /// A message said outside any thread.
     Message(MessageId),
     /// A channel or DM with something unread, standing where its newest unread message does.
@@ -112,86 +170,143 @@ enum Entry {
     },
 }
 
+/// The domain a merged list's key names: the home's key is empty, as `merge` keys it.
+fn domain_of(key: &str) -> Option<String> {
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
 impl Personal {
-    /// Reads the feed afresh when the tab, the filter, or the communities changed since it was
-    /// read.
+    /// Reads the feed afresh when the tab, the filter, the deployments, or their communities
+    /// changed since it was read.
     pub(super) fn follow_feed(&mut self, cx: &mut Context<Self>) {
         let tab = self.sync.preferences().device(&ACTIVITY_TAB);
         let hidden = hidden(&self.sync);
-        let communities: Vec<CommunityId> = self
-            .sync
-            .store()
-            .communities()
-            .iter()
-            .map(|community| community.id)
-            .collect();
         let view = tab.view().unwrap_or(ActivityView::Threads);
-        let filter = read_filter(&hidden, None, &communities, Some(view));
-        let mut hidden: Vec<String> = hidden.into_iter().collect();
-        hidden.sort();
+        let deployments: Vec<(Option<String>, Vec<CommunityId>)> = self
+            .scopes()
+            .into_iter()
+            .map(|scope| {
+                let communities = scope
+                    .sync
+                    .store()
+                    .communities()
+                    .iter()
+                    .map(|community| community.id)
+                    .collect();
+                (scope.domain.map(str::to_owned), communities)
+            })
+            .collect();
+        let mut hidden_list: Vec<&String> = hidden.iter().collect();
+        hidden_list.sort();
         let query = format!(
             "{tab:?}|{}|{}|{}",
-            hidden.join(","),
-            communities
+            hidden_list
                 .iter()
-                .map(|community| community.0.to_string())
+                .map(|key| key.as_str())
                 .collect::<Vec<_>>()
                 .join(","),
+            deployments
+                .iter()
+                .map(|(domain, communities)| format!(
+                    "{}:{}",
+                    domain.as_deref().unwrap_or(""),
+                    communities
+                        .iter()
+                        .map(|community| community.0.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ))
+                .collect::<Vec<_>>()
+                .join(";"),
             self.feed.reloads
         );
         if self.feed.query.as_deref() == Some(query.as_str()) {
             return;
         }
         // What was done to the bodies of the feed read before is not kept.
-        self.bodies
-            .update(cx, |bodies, _| bodies.retain(&HashSet::new()));
+        for bodies in
+            std::iter::once(&self.bodies).chain(self.abroad.values().map(|abroad| &abroad.bodies))
+        {
+            bodies.update(cx, |bodies, _| bodies.retain(&HashSet::new()));
+        }
+        let domains: Vec<Option<String>> = deployments
+            .iter()
+            .map(|(domain, _)| domain.clone())
+            .collect();
         self.feed = FeedState {
             query: Some(query),
             tab: Some(tab),
-            filter,
+            parts: deployments
+                .into_iter()
+                .map(|(domain, communities)| PartRead {
+                    filter: read_filter(&hidden, domain.as_deref(), &communities, Some(view)),
+                    domain,
+                    ..PartRead::default()
+                })
+                .collect(),
             reloads: self.feed.reloads,
             unread_shown: UNREAD_PAGE,
-            ..FeedState::default()
+            marking: false,
         };
-        self.read_feed_page(None, cx);
+        for domain in domains {
+            self.read_feed_page(domain, None, cx);
+        }
     }
 
-    fn read_feed_page(&mut self, cursor: Option<String>, cx: &mut Context<Self>) {
-        let Some(filter) = self.feed.filter.clone() else {
-            self.feed.loaded = true;
-            self.feed.exhausted = true;
+    /// Reads the page of the deployment named `domain` that `cursor` asks for, the first
+    /// without one. A page that cannot be read leaves what was read as it is, with the problem,
+    /// and ends that deployment's part.
+    fn read_feed_page(
+        &mut self,
+        domain: Option<String>,
+        cursor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sync) = self
+            .scope(domain.as_deref())
+            .map(|scope| scope.sync.clone())
+        else {
             return;
         };
-        let (sync, view, query) = (self.sync.clone(), self.feed.view(), self.feed.query.clone());
+        let (view, query) = (self.feed.view(), self.feed.query.clone());
         let unread = self.feed.tab == Some(ActivityTab::Unread);
-        self.feed.reading = Some(cx.spawn(async move |personal, cx| {
+        let Some(part) = self.feed.part(domain.as_deref()) else {
+            return;
+        };
+        let Some(filter) = part.filter.clone() else {
+            part.loaded = true;
+            part.exhausted = true;
+            return;
+        };
+        part.reading = Some(cx.spawn(async move |personal, cx| {
             let read = sync
                 .read_activity(Some(view), &filter, unread, cursor)
                 .await;
             let _ = personal.update(cx, |personal, cx| {
-                let feed = &mut personal.feed;
-                if feed.query != query {
+                if personal.feed.query != query {
                     return;
                 }
-                feed.reading = None;
-                feed.loaded = true;
+                let Some(part) = personal.feed.part(domain.as_deref()) else {
+                    return;
+                };
+                part.reading = None;
+                part.loaded = true;
                 match read {
                     Ok(page) => {
                         // What arrived while the page was read stays at the top.
                         for message in page.messages {
-                            if !feed.messages.contains(&message.id) {
-                                feed.messages.push(message.id);
+                            if !part.messages.contains(&message.id) {
+                                part.messages.push(message.id);
                             }
                         }
-                        feed.exhausted = page.next_cursor.is_none();
-                        feed.next = page.next_cursor;
-                        feed.problem = None;
+                        part.exhausted = page.next_cursor.is_none();
+                        part.next = page.next_cursor;
+                        part.problem = None;
                     }
                     Err(error) => {
-                        feed.exhausted = true;
-                        feed.next = None;
-                        feed.problem =
-                            Some(failure_text(&error, personal.sync.client().base_url()));
+                        part.exhausted = true;
+                        part.next = None;
+                        part.problem = Some(failure_text(&error, sync.client().base_url()));
                     }
                 }
                 cx.notify();
@@ -199,13 +314,21 @@ impl Personal {
         }));
     }
 
+    /// Reads the next page of every deployment that has one.
     fn feed_more(&mut self, cx: &mut Context<Self>) {
-        if self.feed.reading.is_none()
-            && let Some(next) = self.feed.next.clone()
-        {
-            self.read_feed_page(Some(next), cx);
-            cx.notify();
+        if self.feed.reading() {
+            return;
         }
+        let next: Vec<(Option<String>, String)> = self
+            .feed
+            .parts
+            .iter()
+            .filter_map(|part| Some((part.domain.clone(), part.next.clone()?)))
+            .collect();
+        for (domain, cursor) in next {
+            self.read_feed_page(domain, Some(cursor), cx);
+        }
+        cx.notify();
     }
 
     fn choose_tab(&mut self, tab: ActivityTab, cx: &mut Context<Self>) {
@@ -214,66 +337,113 @@ impl Personal {
         cx.notify();
     }
 
-    /// The feed's entries under its tab, newest first.
+    /// The feed's entries under its tab, newest first, across every deployment.
     fn entries(&self, cx: &App) -> Vec<Entry> {
-        let store = self.sync.store();
-        let held: Vec<&Message> = self
+        let joined: Vec<(&PartRead, Scope<'_>)> = self
             .feed
-            .messages
+            .parts
             .iter()
-            .filter_map(|&id| self.on_demand.held(&store, id, cx).ok().flatten())
+            .filter_map(|part| Some((part, self.scope(part.domain.as_deref())?)))
+            .collect();
+        let stores: Vec<_> = joined.iter().map(|(_, scope)| scope.sync.store()).collect();
+        let keys: Vec<&str> = joined
+            .iter()
+            .map(|(part, _)| part.domain.as_deref().unwrap_or(""))
+            .collect();
+        let store_of = |key: &str| {
+            keys.iter()
+                .position(|known| *known == key)
+                .map(|at| &*stores[at])
+        };
+        let held: Vec<Vec<&Message>> = joined
+            .iter()
+            .zip(&stores)
+            .map(|((part, scope), store)| {
+                part.messages
+                    .iter()
+                    .filter_map(|&id| scope.on_demand.held(store, id, cx).ok().flatten())
+                    .collect()
+            })
             .collect();
         if self.feed.tab == Some(ActivityTab::Unread) {
             let hidden = hidden(&self.sync);
-            let channels: Vec<UnreadPlace> = store
-                .unread_channels()
-                .into_iter()
-                .filter(|unread| shows(&hidden, None, unread.community))
-                .map(|unread| UnreadPlace {
-                    key: String::new(),
-                    channel: unread.channel,
-                    newest: unread.last_message,
+            let channels: Vec<UnreadPlace> = keys
+                .iter()
+                .zip(&stores)
+                .flat_map(|(key, store)| {
+                    let domain = domain_of(key);
+                    store
+                        .unread_channels()
+                        .into_iter()
+                        .filter(|unread| shows(&hidden, domain.as_deref(), unread.community))
+                        .map(|unread| UnreadPlace {
+                            key: (*key).to_owned(),
+                            channel: unread.channel,
+                            newest: unread.last_message,
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect();
-            let threads = [ThreadReplies {
-                key: "",
-                replies: &held,
-                exhausted: self.feed.exhausted,
-            }];
+            let threads: Vec<ThreadReplies<&Message>> = joined
+                .iter()
+                .zip(&keys)
+                .zip(&held)
+                .map(|(((part, _), key), held)| ThreadReplies {
+                    key,
+                    replies: held,
+                    exhausted: part.exhausted,
+                })
+                .collect();
             return unread_entries(&channels, &threads)
                 .into_iter()
                 // A thread read since its replies were is unread no longer.
                 .filter(|entry| {
                     !entry.thread
-                        || store
-                            .thread_read(entry.channel)
+                        || store_of(&entry.key)
+                            .and_then(|store| store.thread_read(entry.channel))
                             .is_none_or(|read| entry.newest > read)
                 })
-                .map(|entry| match entry.thread {
-                    true => Entry::Thread {
-                        thread: entry.channel,
-                        newest: entry.newest,
-                    },
-                    false => Entry::Channel {
-                        channel: entry.channel,
-                        newest: entry.newest,
+                .map(|entry| Entry {
+                    domain: domain_of(&entry.key),
+                    item: match entry.thread {
+                        true => Item::Thread {
+                            thread: entry.channel,
+                            newest: entry.newest,
+                        },
+                        false => Item::Channel {
+                            channel: entry.channel,
+                            newest: entry.newest,
+                        },
                     },
                 })
                 .collect();
         }
-        let keyed: Vec<(&str, &&Message)> = held.iter().map(|message| ("", message)).collect();
-        fold_threads(&keyed, |_, channel| {
-            store
-                .channel(channel)
+        let sources: Vec<SourceResults<&Message>> = joined
+            .iter()
+            .zip(&keys)
+            .zip(&held)
+            .map(|(((part, _), key), held)| SourceResults {
+                key,
+                messages: held,
+                exhausted: part.exhausted,
+                read_to: None,
+            })
+            .collect();
+        fold_threads(&merge(&sources), |key, channel| {
+            store_of(key)
+                .and_then(|store| store.channel(channel))
                 .is_some_and(|held| held.parent_channel.is_some())
         })
         .into_iter()
-        .map(|(_, message, thread)| match thread {
-            true => Entry::Thread {
-                thread: message.channel_id,
-                newest: message.id,
+        .map(|(key, message, thread)| Entry {
+            domain: domain_of(key),
+            item: match thread {
+                true => Item::Thread {
+                    thread: message.channel_id,
+                    newest: message.id,
+                },
+                false => Item::Message(message.id),
             },
-            false => Entry::Message(message.id),
         })
         .collect()
     }
@@ -303,19 +473,32 @@ impl Personal {
                     personal.choose_tab(*tab, cx);
                 }
             }));
-        let problem = self.feed.problem.clone().map(|problem| {
-            div()
-                .id("activity-failed")
-                .role(Role::Alert)
-                .px_2()
-                .text_sm()
-                .text_color(tokens.danger)
-                .child(tr::activity::failed_on(
-                    tr::activity::this_server(),
-                    problem,
-                ))
-        });
-        let panel = if !self.feed.loaded {
+        let problems: Vec<Stateful<Div>> = self
+            .feed
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let problem = part.problem.clone()?;
+                Some(
+                    div()
+                        .id(SharedString::from(format!(
+                            "activity-failed-{}",
+                            part.domain.as_deref().unwrap_or("home")
+                        )))
+                        .role(Role::Alert)
+                        .px_2()
+                        .text_sm()
+                        .text_color(tokens.danger)
+                        .child(tr::activity::failed_on(
+                            part.domain
+                                .clone()
+                                .unwrap_or_else(tr::activity::this_server),
+                            problem,
+                        )),
+                )
+            })
+            .collect();
+        let panel = if !self.feed.loaded() {
             feed_skeleton().into_any_element()
         } else {
             let mut entries = self.entries(cx);
@@ -324,18 +507,26 @@ impl Personal {
             if unread_tab {
                 entries.truncate(self.feed.unread_shown);
             }
-            for entry in &entries {
-                if let Entry::Thread { thread, .. } = entry {
-                    self.composer_for(*thread, window, cx);
-                }
+            let threads: Vec<(Option<String>, Sync, ChannelId)> = entries
+                .iter()
+                .filter_map(|entry| match entry.item {
+                    Item::Thread { thread, .. } => {
+                        let sync = self.scope(entry.domain.as_deref())?.sync.clone();
+                        Some((entry.domain.clone(), sync, thread))
+                    }
+                    Item::Message(_) | Item::Channel { .. } => None,
+                })
+                .collect();
+            for (domain, sync, thread) in threads {
+                self.composer_for(domain, sync, thread, window, cx);
             }
             let drawn: Vec<AnyElement> = entries
                 .iter()
                 .filter_map(|entry| self.entry(entry, column, cx))
                 .collect();
-            let older = !self.feed.exhausted || (unread_tab && total > self.feed.unread_shown);
+            let older = self.feed.more_to_read() || (unread_tab && total > self.feed.unread_shown);
             let list = if drawn.is_empty() {
-                let none = match (self.feed.filter.is_none(), tab) {
+                let none = match (self.feed.everything_hidden(), tab) {
                     (true, _) => tr::activity::none_shown(),
                     (false, ActivityTab::Unread) => tr::activity::none_unread(),
                     (false, ActivityTab::Mentions) => tr::activity::none_mentions(),
@@ -392,7 +583,7 @@ impl Personal {
                             .ghost()
                             .small()
                             .label(tr::activity::more())
-                            .loading(self.feed.reading.is_some())
+                            .loading(self.feed.reading())
                             .on_click(cx.listener(move |personal, _, _, cx| {
                                 if unread_tab {
                                     personal.feed.unread_shown += UNREAD_PAGE;
@@ -424,53 +615,71 @@ impl Personal {
                     .role(Role::TabPanel)
                     .aria_label(tab_name(tab))
                     .gap_3()
-                    .children(problem)
+                    .children(problems)
                     .child(panel),
             )
             .into_any_element()
     }
 
-    /// The message box of `thread`'s entry, made the first time it shows.
-    fn composer_for(&mut self, thread: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composers.contains_key(&thread) {
+    /// The message box of `thread`'s entry, on the deployment named `domain` and written
+    /// through its `sync`, made the first time it shows.
+    fn composer_for(
+        &mut self,
+        domain: Option<String>,
+        sync: Sync,
+        thread: ChannelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (domain, thread);
+        if self.composers.contains_key(&key) {
             return;
         }
-        let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
+        let (io, drafts) = (self.io.clone(), self.drafts.clone());
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(sync, io, drafts, thread, window, cx);
             composer.set_placeholder(tr::activity::reply_placeholder());
             composer
         });
-        self.composers.insert(thread, composer);
+        self.composers.insert(key, composer);
     }
 
     fn entry(&self, entry: &Entry, column: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        match *entry {
-            Entry::Message(id) => self.feed_item(id, column, cx),
-            Entry::Channel { channel, newest } => self.channel_item(channel, newest, column, cx),
-            Entry::Thread { thread, newest } => self.thread_item(thread, newest, column, cx),
+        let scope = self.scope(entry.domain.as_deref())?;
+        match entry.item {
+            Item::Message(id) => self.feed_item(scope, id, column, cx),
+            Item::Channel { channel, newest } => {
+                self.channel_item(scope, channel, newest, column, cx)
+            }
+            Item::Thread { thread, newest } => self.thread_item(scope, thread, newest, column, cx),
         }
     }
 
     /// One message said outside any thread: where, whether it is unread, a way to it, and,
     /// while it is unread, Mark read.
-    fn feed_item(&self, id: MessageId, column: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let store = self.sync.store();
-        let message = self.on_demand.held(&store, id, cx).ok()??;
+    fn feed_item(
+        &self,
+        scope: Scope<'_>,
+        id: MessageId,
+        column: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let store = scope.sync.store();
+        let message = scope.on_demand.held(&store, id, cx).ok()??;
         let channel = message.channel_id;
         let unread = store
             .read_state(channel)
             .is_none_or(|state| id > state.last_read);
-        let place = channel_place(&store, channel, None);
+        let place = channel_place(&store, channel, scope.domain);
         let actions = unread
-            .then(|| mark_read_action(&self.sync, channel, id))
+            .then(|| mark_read_action(scope.sync, channel, id))
             .into_iter()
             .collect();
         let listed = Listed {
             id,
             message: Some(message),
             community: place.community,
-            go: Some(place.destination_of(message)),
+            go: Some(place.destination_of(message).at(scope.domain)),
             place: Some(place.line),
             on_go: None,
             actions,
@@ -479,8 +688,8 @@ impl Personal {
         };
         Some(listed::row(
             listed,
-            &self.bodies,
-            &self.sync,
+            scope.bodies,
+            scope.sync,
             &self.io,
             &self.navigate,
             cx,
@@ -489,26 +698,32 @@ impl Personal {
 
     /// The messages of an entry's window: its latest page, read here when the store's window
     /// does not reach it. `None` while it is read; `Err` when that read failed.
-    fn latest_window(&self, channel: ChannelId, cx: &App) -> Result<Option<Vec<MessageId>>, ()> {
-        if let Some(window) = self.sync.store().messages(channel)
+    fn latest_window(
+        &self,
+        scope: Scope<'_>,
+        channel: ChannelId,
+        cx: &App,
+    ) -> Result<Option<Vec<MessageId>>, ()> {
+        if let Some(window) = scope.sync.store().messages(channel)
             && window.at_latest
         {
             return Ok(Some(window.ids.clone()));
         }
+        let key = (scope.domain.map(str::to_owned), channel);
         let mut latest = self.latest.borrow_mut();
-        match latest.get(&channel) {
+        match latest.get(&key) {
             Some(Latest::Failed) => return Err(()),
             Some(Latest::Reading) => return Ok(None),
             None => {}
         }
-        latest.insert(channel, Latest::Reading);
-        let (load, this) = (self.sync.load_latest(channel), self.this.clone());
+        latest.insert(key.clone(), Latest::Reading);
+        let (load, this) = (scope.sync.load_latest(channel), self.this.clone());
         cx.spawn(async move |cx| {
             let read = load.await;
             let _ = this.update(cx, |personal, cx| {
                 match read {
-                    Ok(()) => personal.latest.borrow_mut().remove(&channel),
-                    Err(_) => personal.latest.borrow_mut().insert(channel, Latest::Failed),
+                    Ok(()) => personal.latest.borrow_mut().remove(&key),
+                    Err(_) => personal.latest.borrow_mut().insert(key, Latest::Failed),
                 };
                 cx.notify();
             });
@@ -522,14 +737,15 @@ impl Personal {
     /// oldest first. If the window cannot be read, `newest` alone is shown.
     fn channel_item(
         &self,
+        scope: Scope<'_>,
         channel: ChannelId,
         newest: MessageId,
         column: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let window = self.latest_window(channel, cx);
-        let store = self.sync.store();
-        let place = channel_place(&store, channel, None);
+        let window = self.latest_window(scope, channel, cx);
+        let store = scope.sync.store();
+        let place = channel_place(&store, channel, scope.domain);
         let last_read = store.read_state(channel).map(|state| state.last_read);
         let (shown, count) = match &window {
             Ok(Some(ids)) => {
@@ -554,8 +770,11 @@ impl Personal {
             Ok(None) => (None, None),
             Err(()) => (Some(vec![newest]), None),
         };
-        let destination = place.place.map(|_| place.destination(channel, None));
+        let destination = place
+            .place
+            .map(|_| place.destination(channel, None).at(scope.domain));
         let head = self.entry_head(
+            scope,
             &format!("channel-{}", channel.0),
             true,
             place.line.clone(),
@@ -571,6 +790,7 @@ impl Personal {
         let messages = match shown {
             None => entry_skeleton(tr::activity::loading_unread(), cx),
             Some(ids) => self.entry_messages(
+                scope,
                 &format!("channel-{}-messages", channel.0),
                 tr::activity::latest_unread(),
                 &ids,
@@ -599,15 +819,16 @@ impl Personal {
     /// with no replies, leaves the feed.
     fn thread_item(
         &self,
+        scope: Scope<'_>,
         thread: ChannelId,
         newest: MessageId,
         column: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.sync.store().channel_removed(thread) {
+        if scope.sync.store().channel_removed(thread) {
             return None;
         }
-        let replies = match self.latest_window(thread, cx) {
+        let replies = match self.latest_window(scope, thread, cx) {
             Ok(Some(ids)) => {
                 let at = ids.len().saturating_sub(ENTRY_MESSAGES_SHOWN);
                 Some(ids[at..].to_vec())
@@ -618,16 +839,17 @@ impl Personal {
         if replies.as_ref().is_some_and(Vec::is_empty) {
             return None;
         }
-        let store = self.sync.store();
-        let place = channel_place(&store, thread, None);
+        let store = scope.sync.store();
+        let place = channel_place(&store, thread, scope.domain);
         let unread = store.thread_read(thread).is_none_or(|read| newest > read);
         let destination = place
             .thread
             .zip(place.place)
-            .map(|_| place.destination(thread, None));
+            .map(|_| place.destination(thread, None).at(scope.domain));
         let community = place.community;
         drop(store);
         let head = self.entry_head(
+            scope,
             &format!("thread-{}", thread.0),
             unread,
             place.line.clone(),
@@ -641,6 +863,7 @@ impl Personal {
         let messages = match replies {
             None => entry_skeleton(tr::activity::loading_replies(), cx),
             Some(ids) => self.entry_messages(
+                scope,
                 &format!("thread-{}-replies", thread.0),
                 tr::activity::latest_replies(),
                 &ids,
@@ -661,7 +884,7 @@ impl Personal {
                 .child(messages)
                 .children(
                     self.composers
-                        .get(&thread)
+                        .get(&(scope.domain.map(str::to_owned), thread))
                         .map(|composer| div().px_2().child(composer.clone())),
                 )
                 .into_any_element(),
@@ -669,8 +892,10 @@ impl Personal {
     }
 
     /// An entry's messages, under a line along their start edge; one gone since leaves it.
+    #[allow(clippy::too_many_arguments)]
     fn entry_messages(
         &self,
+        scope: Scope<'_>,
         id: &str,
         label: String,
         ids: &[MessageId],
@@ -683,13 +908,13 @@ impl Personal {
             .iter()
             .filter_map(|&id| {
                 let message = {
-                    let store = self.sync.store();
-                    match self.on_demand.held(&store, id, cx) {
+                    let store = scope.sync.store();
+                    match scope.on_demand.held(&store, id, cx) {
                         Err(()) => return None,
                         Ok(message) => message.is_some(),
                     }
                 };
-                let store = self.sync.store();
+                let store = scope.sync.store();
                 let listed = Listed {
                     id,
                     message: message.then(|| store.message(id)).flatten(),
@@ -703,8 +928,8 @@ impl Personal {
                 };
                 let row = listed::row(
                     listed,
-                    &self.bodies,
-                    &self.sync,
+                    scope.bodies,
+                    scope.sync,
                     &self.io,
                     &self.navigate,
                     cx,
@@ -730,6 +955,7 @@ impl Personal {
     #[allow(clippy::too_many_arguments)]
     fn entry_head(
         &self,
+        scope: Scope<'_>,
         id: &str,
         unread: bool,
         place: String,
@@ -741,10 +967,10 @@ impl Personal {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tokens = cx.tokens();
-        let mark_read = unread.then(|| mark_read_action(&self.sync, channel, newest));
+        let mark_read = unread.then(|| mark_read_action(scope.sync, channel, newest));
         let menu_mark = mark_read.clone();
         let (navigate, menu_destination) = (self.navigate.clone(), destination.clone());
-        let sync = self.sync.clone();
+        let sync = scope.sync.clone();
         let label = place.clone();
         div()
             .id(SharedString::from(format!("{id}-head")))
@@ -827,30 +1053,45 @@ impl Personal {
             .into_any_element()
     }
 
-    /// Marks every entry shown and every thread read so far read, then reads the feed afresh,
-    /// since more threads may wait behind those read.
+    /// Marks every entry shown and every thread read so far read, each through its own
+    /// deployment, then reads the feed afresh, since more threads may wait behind those read.
     fn mark_all_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.feed.marking {
             return;
         }
-        let positions: Vec<ReadPosition> = self
-            .entries(cx)
+        let entries = self.entries(cx);
+        let marks: Vec<(Sync, Vec<ReadPosition>)> = self
+            .scopes()
             .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::Channel { channel, newest } => Some((channel, newest)),
-                Entry::Thread { thread, newest } => Some((thread, newest)),
-                Entry::Message(_) => None,
+            .map(|scope| {
+                let positions = entries
+                    .iter()
+                    .filter(|entry| entry.domain.as_deref() == scope.domain)
+                    .filter_map(|entry| match entry.item {
+                        Item::Channel { channel, newest } => Some((channel, newest)),
+                        Item::Thread { thread, newest } => Some((thread, newest)),
+                        Item::Message(_) => None,
+                    })
+                    .map(|(channel, last_read)| ReadPosition { channel, last_read })
+                    .collect();
+                (scope.sync.clone(), positions)
             })
-            .map(|(channel, last_read)| ReadPosition { channel, last_read })
+            .filter(|(_, positions): &(Sync, Vec<ReadPosition>)| !positions.is_empty())
             .collect();
         self.feed.marking = true;
         cx.notify();
-        let sync = self.sync.clone();
         cx.spawn_in(window, async move |personal, cx| {
-            let marked = sync.mark_many_read(positions).await;
+            let marked =
+                futures::future::join_all(marks.into_iter().map(|(sync, positions)| async move {
+                    let marked = sync.mark_many_read(positions).await;
+                    (sync, marked)
+                }))
+                .await;
             let _ = personal.update_in(cx, |personal, window, cx| {
-                if let Err(error) = marked {
-                    say_failure(&personal.sync, &error, window, cx);
+                for (sync, marked) in marked {
+                    if let Err(error) = marked {
+                        say_failure(&sync, &error, window, cx);
+                    }
                 }
                 personal.feed.marking = false;
                 personal.feed.reloads += 1;
@@ -861,75 +1102,16 @@ impl Personal {
         .detach();
     }
 
-    /// What the feed shows, chosen in the rail (`ActivityFilters.tsx`): the deployment, and
-    /// within it the reader's DMs and each of their communities. What is left out is
+    /// What the feed shows, chosen in the rail (`ActivityFilters.tsx`): each deployment, and
+    /// within it the reader's DMs and each of their communities there. What is left out is
     /// remembered on this device.
     pub(super) fn filters(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
         let open = self.filters_open;
-        let hidden = hidden(&self.sync);
-        let communities: Vec<(CommunityId, String)> = self
-            .sync
-            .store()
-            .communities()
-            .iter()
-            .map(|community| (community.id, community.name.clone()))
-            .collect();
-        let deployment = FeedPart::Deployment { domain: None };
-        let shown = !hidden.contains(&hidden_key(deployment));
-        let choice = |id: String, part: FeedPart, label: String, disabled: bool| {
-            let key = hidden_key(part);
-            let checked = !hidden.contains(&key);
-            let sync = self.sync.clone();
-            Checkbox::new(SharedString::from(id))
-                .label(label)
-                .checked(checked)
-                .disabled(disabled)
-                .small()
-                .on_click(move |checked, _, _| {
-                    let mut hidden: HashSet<String> = sync
-                        .preferences()
-                        .device(&ACTIVITY_HIDDEN)
-                        .into_iter()
-                        .collect();
-                    if *checked {
-                        hidden.remove(&key);
-                    } else {
-                        hidden.insert(key.clone());
-                    }
-                    let mut hidden: Vec<String> = hidden.into_iter().collect();
-                    hidden.sort();
-                    sync.set_device_preference(&ACTIVITY_HIDDEN, &hidden);
-                })
-                .w_full()
-                .min_w_0()
-                .text_color(tokens.ink)
-        };
-        let deployment_choice = choice(
-            "show-deployment".into(),
-            deployment,
-            tr::activity::this_server(),
-            false,
-        );
-        let dms_choice = choice(
-            "show-dms".into(),
-            FeedPart::Dms { domain: None },
-            tr::activity::dms(),
-            !shown,
-        );
-        let community_choices: Vec<_> = communities
+        let groups: Vec<AnyElement> = self
+            .scopes()
             .into_iter()
-            .map(|(community, name)| {
-                choice(
-                    format!("show-community-{}", community.0),
-                    FeedPart::Community {
-                        domain: None,
-                        community,
-                    },
-                    name,
-                    !shown,
-                )
-            })
+            .map(|scope| self.deployment_filters(scope, cx))
             .collect();
         v_flex()
             .pt_2()
@@ -987,22 +1169,102 @@ impl Personal {
                 filters.child(
                     v_flex()
                         .id("activity-filters")
-                        .role(Role::Group)
-                        .aria_label(tr::activity::this_server())
-                        .gap_1()
-                        .py_1()
+                        .gap_2()
                         .min_w_0()
-                        .child(deployment_choice)
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .ps(px(20.), cx)
-                                .min_w_0()
-                                .child(dms_choice)
-                                .children(community_choices),
-                        ),
+                        .children(groups),
                 )
             })
+            .into_any_element()
+    }
+
+    /// One deployment's filters: the deployment, and within it the reader's DMs and each of
+    /// their communities there, which are disabled while the deployment is left out.
+    fn deployment_filters(&self, scope: Scope<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = cx.tokens();
+        let hidden = hidden(&self.sync);
+        let domain = scope.domain;
+        let communities: Vec<(CommunityId, String)> = scope
+            .sync
+            .store()
+            .communities()
+            .iter()
+            .map(|community| (community.id, community.name.clone()))
+            .collect();
+        let deployment = FeedPart::Deployment { domain };
+        let shown = !hidden.contains(&hidden_key(deployment));
+        // The home's ids are bare; another deployment's name it.
+        let id = |base: String| match domain {
+            None => base,
+            Some(domain) => format!("{base}-{domain}"),
+        };
+        let choice = |id: String, part: FeedPart, label: String, disabled: bool| {
+            let key = hidden_key(part);
+            let checked = !hidden.contains(&key);
+            let sync = self.sync.clone();
+            Checkbox::new(SharedString::from(id))
+                .label(label)
+                .checked(checked)
+                .disabled(disabled)
+                .small()
+                .on_click(move |checked, _, _| {
+                    let mut hidden: HashSet<String> = sync
+                        .preferences()
+                        .device(&ACTIVITY_HIDDEN)
+                        .into_iter()
+                        .collect();
+                    if *checked {
+                        hidden.remove(&key);
+                    } else {
+                        hidden.insert(key.clone());
+                    }
+                    let mut hidden: Vec<String> = hidden.into_iter().collect();
+                    hidden.sort();
+                    sync.set_device_preference(&ACTIVITY_HIDDEN, &hidden);
+                })
+                .w_full()
+                .min_w_0()
+                .text_color(tokens.ink)
+        };
+        let name = domain.map_or_else(tr::activity::this_server, str::to_owned);
+        let deployment_choice = choice(
+            id("show-deployment".into()),
+            deployment,
+            name.clone(),
+            false,
+        );
+        let dms_choice = choice(
+            id("show-dms".into()),
+            FeedPart::Dms { domain },
+            tr::activity::dms(),
+            !shown,
+        );
+        let community_choices: Vec<_> = communities
+            .into_iter()
+            .map(|(community, name)| {
+                choice(
+                    id(format!("show-community-{}", community.0)),
+                    FeedPart::Community { domain, community },
+                    name,
+                    !shown,
+                )
+            })
+            .collect();
+        v_flex()
+            .id(SharedString::from(id("activity-filters-deployment".into())))
+            .role(Role::Group)
+            .aria_label(name)
+            .gap_1()
+            .py_1()
+            .min_w_0()
+            .child(deployment_choice)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .ps(px(20.), cx)
+                    .min_w_0()
+                    .child(dms_choice)
+                    .children(community_choices),
+            )
             .into_any_element()
     }
 

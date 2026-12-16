@@ -26,6 +26,7 @@ mod user_bar;
 use crate::admin::Dashboard;
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
+use crate::icons::Icon;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
@@ -60,7 +61,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use going::Absent;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -241,6 +242,9 @@ pub struct Home {
     /// What is told of the messages and notices that arrive, and of each deployment's
     /// connection (`telling`).
     telling: telling::Telling,
+    /// The path last put in the web build's page address, which follows what is shown so that
+    /// a reload, a shared address, and a flow that leaves the page come back to it.
+    page_path: Option<String>,
 }
 
 impl Home {
@@ -353,6 +357,7 @@ impl Home {
             sync: sync.clone(),
             home_sync: sync,
             shown: None,
+            page_path: None,
             deployments,
             _deployments: deployments_changed,
             accounts,
@@ -447,9 +452,9 @@ impl Home {
                     from,
                 } => {
                     if notifies {
-                        told.push(telling::Told::Message(message.clone(), from));
+                        told.push(telling::Told::Message(message.clone(), from.clone()));
                     }
-                    arrivals.push(message);
+                    arrivals.push((message, from));
                 }
                 Note::PluginNotice(notice, from) => told.push(telling::Told::Notice(notice, from)),
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
@@ -463,16 +468,21 @@ impl Home {
         }
         if deployments {
             self.follow_deployments(window, cx);
+        }
+        // The home's name among deployments, which other deployments' links name it by and
+        // blocks are shared under, is read with its bootstrap.
+        if deployments || status {
             self.share_deployments();
         }
-        // The home's name among deployments is read with its bootstrap.
         if deployments || status || self.blocks_changed(&topics) {
             self.share_blocks();
         }
         if let Some(personal) = &self.personal {
             personal.update(cx, |personal, cx| {
-                for message in &arrivals {
-                    personal.arrived(message, cx);
+                for (message, from) in &arrivals {
+                    if let Some(from) = from.upgrade() {
+                        personal.arrived(message, &from, cx);
+                    }
                 }
                 personal.changed(&topics, cx);
             });
@@ -1014,7 +1024,18 @@ impl Home {
             return join.clone();
         }
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
-        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, window, cx));
+        // Another deployment's registration invite opens the add-a-server form in a dialog of
+        // its own, where the home takes part in federation.
+        let home = cx.weak_entity();
+        let other_server: crate::servers::OtherServer = Rc::new(move |prefill, window, cx| {
+            let servers = home.update(cx, |home, cx| home.servers(cx)).ok().flatten();
+            let taken = servers.is_some();
+            if let Some(servers) = servers {
+                crate::servers::open_other_server(servers, Some(prefill), window, cx);
+            }
+            taken
+        });
+        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, other_server, window, cx));
         self.join = Some(join.clone());
         join
     }
@@ -1071,8 +1092,56 @@ impl Render for DragGhost {
     }
 }
 
+impl Home {
+    /// Signing out and deleting the account, beneath the empty home, for someone signed in to
+    /// the wrong account or with nothing to join, who need not find Settings for either.
+    fn escape_hatches(&self) -> AnyElement {
+        let accounts = self.accounts.clone();
+        let (client, io, held) = (
+            self.home_sync.client().clone(),
+            self.io.clone(),
+            self.accounts.clone(),
+        );
+        h_flex()
+            .mt_6()
+            .gap_2()
+            .flex_wrap()
+            .justify_center()
+            .child(
+                Button::new("empty-sign-out")
+                    .outline()
+                    .danger()
+                    .icon(Icon::SignOut)
+                    .label(tr::sign_out())
+                    .on_click(move |_, window, cx| {
+                        accounts.sign_out(accounts.account(), window, cx)
+                    }),
+            )
+            .child(
+                Button::new("empty-delete-account")
+                    .outline()
+                    .danger()
+                    .label(tr::security::delete_account())
+                    .on_click(move |_, window, cx| {
+                        crate::security::delete::confirm(
+                            &client,
+                            &io,
+                            Some(&held),
+                            true,
+                            window,
+                            cx,
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if cfg!(target_family = "wasm") {
+            self.follow_page_address(cx);
+        }
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
         let personal = self.personal.clone();
@@ -1135,7 +1204,8 @@ impl Render for Home {
             (None, None, None) if self.dms => self.dms_index(cx),
             (None, None, None) if self.belongs_nowhere() => {
                 let join = self.join_form(window, cx);
-                empty_home(&self.sync, &self.navigate, &join, cx)
+                let hatches = self.shown.is_none().then(|| self.escape_hatches());
+                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
             }
             (None, None, None) => match (&self.plugin, self.voice_channel()) {
                 (Some((plugin, _)), _) => plugin.clone().into_any_element(),

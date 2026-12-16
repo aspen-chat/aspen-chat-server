@@ -6,6 +6,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::handoff::{self, Passkeys, ProviderFlow};
 use crate::manage::{failed, hint, labelled};
 use aspen_client_api::{
     IdentityProviderPurpose, ProblemCode, ReauthenticationMethod, SecuritySettings,
@@ -40,12 +41,23 @@ where
     }
     // What the person can confirm with is read as they are asked, so a factor added or removed
     // on another device is offered as it now stands.
-    let settings = client.security_settings().await?;
+    let (settings, methods) =
+        futures::future::join(client.security_settings(), client.auth_methods()).await;
+    let (settings, passkeys) = (settings?, Passkeys::of(io, &methods?));
     let (answer, answered) = oneshot::channel();
     let (client_for_dialog, io) = (client.clone(), io.clone());
     let _ = cx.update(|window, cx| {
-        let dialog =
-            cx.new(|cx| ReauthDialog::new(client_for_dialog, io, settings, answer, window, cx));
+        let dialog = cx.new(|cx| {
+            ReauthDialog::new(
+                client_for_dialog,
+                io,
+                settings,
+                passkeys,
+                answer,
+                window,
+                cx,
+            )
+        });
         dialogs::open(window, cx, Enter::InFields, move |modal, _, _| {
             modal
                 .w(px(420.))
@@ -74,6 +86,8 @@ pub struct ReauthDialog {
     client: Client,
     io: Io,
     settings: SecuritySettings,
+    /// How a passkey is reached on this build; `None` where it cannot be.
+    passkeys: Option<Passkeys>,
     typed: Typed,
     input: Entity<InputState>,
     pending: bool,
@@ -88,6 +102,7 @@ impl ReauthDialog {
         client: Client,
         io: Io,
         settings: SecuritySettings,
+        passkeys: Option<Passkeys>,
         answer: oneshot::Sender<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -124,6 +139,7 @@ impl ReauthDialog {
             client,
             io,
             settings,
+            passkeys,
             typed,
             input,
             pending: false,
@@ -154,23 +170,18 @@ impl ReauthDialog {
     }
 
     fn passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (client, open, io) = (
-            self.client.clone(),
-            crate::handoff::browser(cx),
-            self.io.clone(),
-        );
+        let Some(passkeys) = self.passkeys else {
+            return;
+        };
+        let (client, open, io) = (self.client.clone(), handoff::browser(cx), self.io.clone());
         self.attempt(
             async move {
-                let Some(loopback) = crate::handoff::loopback(&io) else {
-                    return Ok(false);
-                };
                 let request = PasskeyRequest {
                     purpose: aspen_client_api::PasskeyPurpose::Reauthenticate,
                     name: None,
                     ticket: None,
                 };
-                Ok(client
-                    .run_passkey_handoff(request, loopback, open)
+                Ok(handoff::run_passkey(passkeys, &client, &io, request, open)
                     .await?
                     .is_some())
             },
@@ -179,30 +190,25 @@ impl ReauthDialog {
         );
     }
 
+    /// Confirms through a linked provider. On the web the tab goes to the provider and the
+    /// change is made again on returning, as the return page tells.
     fn provider(
         &mut self,
         provider: aspen_wire::IdentityProviderId,
+        provider_name: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (client, open, io) = (
-            self.client.clone(),
-            crate::handoff::browser(cx),
-            self.io.clone(),
-        );
+        let (client, open, io) = (self.client.clone(), handoff::browser(cx), self.io.clone());
+        let flow = ProviderFlow {
+            provider,
+            provider_name,
+            purpose: IdentityProviderPurpose::Reauthenticate,
+        };
+        let here = handoff::here(&io);
         self.attempt(
             async move {
-                let Some(loopback) = crate::handoff::loopback(&io) else {
-                    return Ok(false);
-                };
-                let outcome = client
-                    .run_provider_handoff(
-                        provider,
-                        IdentityProviderPurpose::Reauthenticate,
-                        loopback,
-                        open,
-                    )
-                    .await?;
+                let outcome = handoff::run_provider(&client, &io, flow, here, open).await?;
                 Ok(matches!(outcome, Some(ProviderOutcome::Reauthenticated)))
             },
             window,
@@ -263,11 +269,10 @@ impl Render for ReauthDialog {
         let settings = &self.settings;
         let two_factor = settings.two_factor_enabled;
         let passwordless = !has_password(settings);
-        // Both hand off to the system's browser and wait for its return at a loopback address,
-        // which the web build has none of, so it offers neither.
-        let handoff = crate::handoff::loopback(&self.io).is_some();
-        let passkey = (two_factor || passwordless) && !settings.passkeys.is_empty() && handoff;
-        let providers = if handoff {
+        let passkey = self
+            .passkeys
+            .filter(|_| (two_factor || passwordless) && !settings.passkeys.is_empty());
+        let providers = if handoff::runs_providers(&self.io) {
             linked_identities(settings)
         } else {
             &[]
@@ -314,24 +319,24 @@ impl Render for ReauthDialog {
             }))
             .children(failed("reauth-error", self.error.clone(), cx))
             .children(providers.iter().map(|identity| {
-                let provider = identity.provider;
+                let (provider, name) = (identity.provider, identity.provider_name.clone());
                 Button::new(SharedString::from(format!("reauth-provider-{provider}")))
                     .outline()
                     .label(tr::security::reauth_provider(&identity.provider_name))
                     .disabled(pending)
                     .on_click(cx.listener(move |dialog, _, window, cx| {
-                        dialog.provider(provider, window, cx)
+                        dialog.provider(provider, name.clone(), window, cx)
                     }))
             }))
             .child(
                 h_flex()
                     .gap_2()
                     .justify_end()
-                    .children(passkey.then(|| {
+                    .children(passkey.map(|passkeys| {
                         Button::new("reauth-passkey")
                             .outline()
                             .label(if pending {
-                                tr::passkey_waiting_browser()
+                                passkeys.waiting()
                             } else {
                                 tr::two_factor::use_passkey()
                             })

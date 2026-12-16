@@ -10,17 +10,18 @@ use crate::device_link::{Left, Taking, caution};
 use crate::new_account::{ProviderAccount, Register};
 use crate::pages::{self, Page};
 use crate::password_reset::PasswordReset;
+use crate::provider_return::Returning;
 use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use crate::server_form::{ServerForm, ServerFormEvent};
 use crate::sign_in::SignIn;
 use crate::spoken::said;
 use crate::welcome::{ChangeServer, Welcome, aspen_icon, icon_size};
-use aspen_client_api::{AccountOffer, DocumentKind};
+use aspen_client_api::{AccountOffer, DocumentKind, SecondFactorMethod};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{self, Client, PendingAccount, host_of};
 use aspen_client_core::route::{app_link, aspen_link, home_host};
 use aspen_client_core::signed_out::StartingServer;
-use aspen_client_markup::links::AspenLink;
+use aspen_client_markup::links::{AspenLink, PageRoute, SelfLinkTarget, SelfRoute};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -41,6 +42,11 @@ pub enum Go {
     },
     Register,
     ResetPassword,
+    /// The second factor an identity provider's sign-in owes, as after a password.
+    SecondFactor {
+        ticket: String,
+        methods: Vec<SecondFactorMethod>,
+    },
     /// The account an identity provider's first sign-in offers to make.
     ProviderAccount {
         offer: AccountOffer,
@@ -85,6 +91,8 @@ enum Form {
     Register(Entity<Register>),
     ResetPassword(Entity<PasswordReset>),
     ProviderAccount(Entity<ProviderAccount>),
+    /// Claiming the flow an identity provider sent the web build's page back from.
+    Returning(Entity<Returning>),
     /// A sign-in code opened as a link, which replaces the forms until its person leaves it.
     DeviceLink(Entity<Taking>),
     /// A sign-in code naming another deployment: moving there waits for the person to agree,
@@ -220,6 +228,14 @@ impl SignedOut {
             Go::SignIn { notice, error } => {
                 self.sign_in_form(&client, notice.clone(), error.clone(), window, cx)
             }
+            Go::SecondFactor { ticket, methods } => {
+                let (form, subscription) = self.sign_in_form(&client, None, None, window, cx);
+                if let Form::SignIn(sign_in) = &form {
+                    let (ticket, methods) = (ticket.clone(), methods.clone());
+                    sign_in.update(cx, |sign_in, _| sign_in.ask_second_factor(ticket, methods));
+                }
+                (form, subscription)
+            }
             Go::Register => {
                 let form = cx.new(|cx| Register::new(client, None, window, cx));
                 let subscription = self.follow(&form, window, cx);
@@ -249,7 +265,8 @@ impl SignedOut {
 
     /// Opens `url`, a link the system handed the app, where it opens while no one is signed in:
     /// a sign-in code, and a registration link for the deployment chosen, whose create-account
-    /// form it fills in. `false` for a link that waits for a session.
+    /// form it fills in. `false` for a link that waits for a session, a registration link among
+    /// them.
     pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let homes: Vec<String> = self
             .server
@@ -262,39 +279,143 @@ impl SignedOut {
             return false;
         };
         match link {
-            AspenLink::DeviceLink { server, id } => {
-                match &self.view {
-                    View::Insecure(_) => return false,
-                    View::Choosing { form, .. } => {
-                        form.update(cx, |form, cx| form.offer(server.clone(), window, cx));
-                        self.held_link = Some((server, id));
-                    }
-                    View::Server { client, .. }
-                        if client.base_url() != server && !self.saved.server_is_fixed() =>
-                    {
-                        self.show_form(Form::Switch { server, id }, None);
-                    }
-                    View::Server { .. } => self.take_link(server, id, window, cx),
-                }
-                cx.notify();
-                true
-            }
+            AspenLink::DeviceLink { server, id } => self.open_device_link(server, id, window, cx),
+            // Held still once its form shows: signed in, the app opens the community invite a
+            // dual invite carries, as an account made from it lands there (`RegisterLanding`).
             AspenLink::Registration { code, domain } => {
-                if domain.is_some_and(|domain| !homes.contains(&domain)) {
-                    return false;
+                if domain.is_none_or(|domain| homes.contains(&domain)) {
+                    self.open_register(Some(code), window, cx);
                 }
-                let View::Server { client, .. } = &self.view else {
-                    return false;
-                };
-                let client = client.clone();
-                let form = cx.new(|cx| Register::new(client, Some(code), window, cx));
-                let subscription = self.follow(&form, window, cx);
-                self.show_form(Form::Register(form), Some(subscription));
-                cx.notify();
-                true
+                false
+            }
+            AspenLink::Invite {
+                domain: Some(domain),
+                ..
+            } if !homes.contains(&domain) => {
+                self.tell_invite_on(&domain, window, cx);
+                false
             }
             AspenLink::Invite { .. } | AspenLink::Channel { .. } | AspenLink::Dm { .. } => false,
         }
+    }
+
+    /// Says on the sign-in form that an invite held for after signing in is to a community on
+    /// `domain`, which an account anywhere can join (`inviteOnDomain`).
+    fn tell_invite_on(&mut self, domain: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(
+            &Go::SignIn {
+                notice: Some(tr::invite_on_domain(domain)),
+                error: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Opens `route`, read from the address of the web build's page, where it opens while no
+    /// one is signed in (`RootLayout`'s `SignedOut`): the create-account form, a sign-in code,
+    /// the return from an identity provider, and the documents and attributions. An invite to
+    /// a community on another deployment says it opens once signed in. `false` for a route that
+    /// waits for a session.
+    pub fn open_page(
+        &mut self,
+        route: &PageRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match route {
+            PageRoute::Register { invite } => self.open_register(invite.clone(), window, cx),
+            PageRoute::DeviceLink { server, id } => {
+                self.open_device_link(server.clone(), id.clone(), window, cx)
+            }
+            PageRoute::ProviderReturn(returned) => {
+                let View::Server { client, .. } = &self.view else {
+                    return false;
+                };
+                let (client, io, returned) =
+                    (client.clone(), self.saved.io.clone(), returned.clone());
+                let form = cx.new(|cx| Returning::new(client, io, returned, cx));
+                let subscription = self.follow(&form, window, cx);
+                self.show_form(Form::Returning(form), Some(subscription));
+                cx.notify();
+                true
+            }
+            PageRoute::Privacy => self.open_document(DocumentKind::PrivacyPolicy, window, cx),
+            PageRoute::Terms => self.open_document(DocumentKind::TermsOfUse, window, cx),
+            PageRoute::Route(SelfLinkTarget {
+                route: SelfRoute::Attributions,
+                ..
+            }) => {
+                pages::open_soon(Page::Attributions, window, cx);
+                true
+            }
+            PageRoute::Route(SelfLinkTarget {
+                domain: Some(domain),
+                route: SelfRoute::Invite { .. },
+            }) => {
+                self.tell_invite_on(domain, window, cx);
+                false
+            }
+            PageRoute::Route(_)
+            | PageRoute::StarterThread { .. }
+            | PageRoute::Activity
+            | PageRoute::Saved => false,
+        }
+    }
+
+    /// Shows the deployment chosen's document `kind`.
+    fn open_document(&mut self, kind: DocumentKind, window: &mut Window, cx: &mut App) -> bool {
+        let View::Server { client, .. } = &self.view else {
+            return false;
+        };
+        let client = client.clone();
+        pages::open_soon(Page::Document { kind, client }, window, cx);
+        true
+    }
+
+    /// Opens the sign-in code `id` of `server`, once a deployment is chosen.
+    fn open_device_link(
+        &mut self,
+        server: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match &self.view {
+            View::Insecure(_) => return false,
+            View::Choosing { form, .. } => {
+                form.update(cx, |form, cx| form.offer(server.clone(), window, cx));
+                self.held_link = Some((server, id));
+            }
+            View::Server { client, .. }
+                if client.base_url() != server && !self.saved.server_is_fixed() =>
+            {
+                self.show_form(Form::Switch { server, id }, None);
+            }
+            View::Server { .. } => self.take_link(server, id, window, cx),
+        }
+        cx.notify();
+        true
+    }
+
+    /// Shows the create-account form of the deployment chosen, filled with the registration
+    /// invite `code`.
+    fn open_register(
+        &mut self,
+        code: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let View::Server { client, .. } = &self.view else {
+            return false;
+        };
+        let client = client.clone();
+        let form = cx.new(|cx| Register::new(client, code, window, cx));
+        let subscription = self.follow(&form, window, cx);
+        self.show_form(Form::Register(form), Some(subscription));
+        cx.notify();
+        true
     }
 
     /// Shows the sign-in code `id` of `server` in place of the forms.
@@ -481,6 +602,7 @@ impl Render for SignedOut {
                         Form::Register(form) => form.clone().into_any_element(),
                         Form::ResetPassword(form) => form.clone().into_any_element(),
                         Form::ProviderAccount(form) => form.clone().into_any_element(),
+                        Form::Returning(form) => form.clone().into_any_element(),
                         Form::DeviceLink(taking) => v_flex()
                             .w_full()
                             .max_w(rems(24.))

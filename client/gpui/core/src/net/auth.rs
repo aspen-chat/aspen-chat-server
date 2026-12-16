@@ -5,7 +5,7 @@
 //! it gets ([`Client::adopt`]).
 
 use super::handoff::{
-    HandoffOutcome, Loopback, OpenBrowser, handoff_page_url, pkce_pair, rp_id_fits,
+    Authenticator, HandoffOutcome, Loopback, OpenBrowser, handoff_page_url, pkce_pair, rp_id_fits,
 };
 use super::{Client, Error, Session, securely_reached};
 use aspen_client_api::{
@@ -452,12 +452,17 @@ impl Client {
         self.passkey_outcome(claimed).map(Some)
     }
 
-    /// Starts a ceremony to run in this page, where the page is served under the relying party
-    /// ([`rp_id_fits`]): its id and the `publicKey` options to hand the browser's WebAuthn.
-    pub async fn start_passkey_in_page(
+    /// Runs a passkey ceremony in this page, against the browser's own authenticators, where the
+    /// page is served under the deployment's relying party (the TypeScript client's `inPage`
+    /// transport): starts it, asks the browser for the credential, and completes it with what the
+    /// browser gave. A `sign_in` ceremony stores its session. `Ok(None)` when the person
+    /// dismissed the browser's prompt or let it lapse; [`Error::Browser`] for any other
+    /// refusal of the browser's.
+    pub async fn run_passkey_in_page(
         &self,
         request: PasskeyRequest,
-    ) -> Result<(String, serde_json::Value), Error> {
+        authenticator: &dyn Authenticator,
+    ) -> Result<Option<PasskeyOutcome>, Error> {
         let PasskeyRequest {
             purpose,
             name,
@@ -479,22 +484,48 @@ impl Client {
             .get("publicKey")
             .cloned()
             .unwrap_or(serde_json::Value::Null);
-        Ok((started.id, public_key))
-    }
-
-    /// Completes a ceremony this page ran with the credential the browser gave, as JSON.
-    pub async fn complete_passkey_in_page(
-        &self,
-        ceremony: &str,
-        credential: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<PasskeyOutcome, Error> {
+        let Some(credential) = authenticator
+            .run(started.purpose, public_key)
+            .await
+            .map_err(Error::Browser)?
+        else {
+            return Ok(None);
+        };
         let completed = self
             .call(operations::complete_passkey_ceremony(
-                &ceremony.to_owned(),
+                &started.id,
                 &aspen_client_api::PasskeyCredentialRequest { credential },
             ))
             .await?;
-        self.passkey_outcome(completed)
+        self.passkey_outcome(completed).map(Some)
+    }
+
+    /// Starts an identity provider's flow whose browser comes back to the deployment's own web
+    /// client (`/sign-in/provider`), as the web build's tab does: the flow, with the provider's
+    /// sign-in to send the tab to, and the PKCE verifier to claim it with
+    /// (`startIdentityProviderFlow`). The provider's sign-in is refused unless it is reached
+    /// securely.
+    pub async fn start_provider_flow(
+        &self,
+        provider: IdentityProviderId,
+        purpose: IdentityProviderPurpose,
+    ) -> Result<(aspen_client_api::IdentityProviderFlow, String), Error> {
+        let (verifier, challenge) = pkce_pair();
+        let flow = self
+            .call(operations::start_flow(
+                &Default::default(),
+                &IdentityProviderFlowRequest {
+                    code_challenge: challenge,
+                    provider,
+                    purpose,
+                    return_to: None,
+                },
+            ))
+            .await?;
+        if !self.reaches_securely(&flow.authorize_url) {
+            return Err(self.refused_page(&flow.authorize_url));
+        }
+        Ok((flow, verifier))
     }
 
     fn passkey_outcome(&self, outcome: PasskeyCeremonyOutcome) -> Result<PasskeyOutcome, Error> {

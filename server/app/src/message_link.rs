@@ -203,6 +203,44 @@ mod tests {
         parse(content, MessageId::new()).0
     }
 
+    /// The links both clients make to share a message, a channel, or a community
+    /// (`spec/markup/share_links.json`), each read as a link to its message or to none, and the
+    /// others past the routes' edges of `spec/message_link_vectors.json`.
+    #[test]
+    fn reads_the_message_links_the_clients_make_and_no_others() {
+        let file = |text: &str| -> serde_json::Value { serde_json::from_str(text).unwrap() };
+        let shared = file(include_str!("../../../spec/markup/share_links.json"));
+        let edges = file(include_str!("../../../spec/message_link_vectors.json"));
+        let cases = shared["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|case| (&case["name"], &case["url"], &case["message"]))
+            .chain(
+                edges["vectors"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|case| (&case["why"], &case["url"], &case["message"])),
+            );
+        let (mut messages, mut others) = (0, 0);
+        for (name, url, message) in cases {
+            let url = Url::parse(url.as_str().unwrap()).unwrap();
+            let expected = message
+                .as_str()
+                .map(|id| MessageId(uuid::Uuid::parse_str(id).unwrap()));
+            assert_eq!(message_of(&url), expected, "{name}: {url}");
+            match expected {
+                Some(_) => messages += 1,
+                None => others += 1,
+            }
+        }
+        assert!(
+            messages >= 4 && others >= 4,
+            "{messages} messages, {others} others"
+        );
+    }
+
     #[test]
     fn reads_message_links_by_every_route_the_clients_give_them() {
         let (a, b, c) = (MessageId::new(), MessageId::new(), MessageId::new());

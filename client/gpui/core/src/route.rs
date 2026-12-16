@@ -13,7 +13,7 @@ use crate::invite_links::APP_LINK_BASE;
 use crate::net::normalize_server_url;
 use crate::store::{RecordStore, Topic};
 use aspen_client_api::LinkedState;
-use aspen_client_markup::links::{AspenLink, Place, SelfLinkTarget, SelfRoute};
+use aspen_client_markup::links::{AspenLink, PageRoute, Place, SelfLinkTarget, SelfRoute};
 use aspen_wire::permissions::Permission;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use uuid::Uuid;
@@ -32,6 +32,13 @@ pub enum Destination {
         channel: ChannelId,
         message: Option<MessageId>,
         thread: Option<ChannelId>,
+    },
+    /// `…/messages/{starter}/thread`: a channel or DM at its newest messages, with the thread its
+    /// message `starter` starts open beside it, made or not yet.
+    StarterThread {
+        community: Option<CommunityId>,
+        channel: ChannelId,
+        starter: MessageId,
     },
     /// `/dms`: the caller's DMs.
     Dms,
@@ -85,6 +92,114 @@ impl Destination {
 pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
     let domain = target.domain.as_deref();
     Some(route_destination(&target.route, domain.is_some())?.at(domain))
+}
+
+/// The screen of the signed-in app that `route`, read from the address of the web build's page
+/// (`page_route`), opens. `None` for a route that opens no such screen but a page or step of its
+/// own (the deployment's documents, a sign-in code, an identity provider's return), for the
+/// attributions, and for one naming no record by its id.
+pub fn page_destination(route: &PageRoute) -> Option<Destination> {
+    match route {
+        PageRoute::Route(target) => destination(target),
+        PageRoute::StarterThread {
+            domain,
+            place,
+            starter,
+        } => {
+            let community = match &place.community {
+                Some(community) => Some(id(community)?),
+                None => None,
+            };
+            Some(
+                Destination::StarterThread {
+                    community,
+                    channel: id(&place.channel)?,
+                    starter: id(starter)?,
+                }
+                .at(domain.as_deref()),
+            )
+        }
+        PageRoute::Activity => Some(Destination::Activity),
+        PageRoute::Saved => Some(Destination::Saved),
+        // Signed in, `/register` without a code is the home screen, as `RegisterLanding` goes.
+        PageRoute::Register { invite } => Some(match invite {
+            Some(code) => Destination::Registration(code.clone()),
+            None => Destination::Home,
+        }),
+        PageRoute::Privacy
+        | PageRoute::Terms
+        | PageRoute::DeviceLink { .. }
+        | PageRoute::ProviderReturn(_) => None,
+    }
+}
+
+/// The path, with its query, of the web client's page showing `to` (`router.tsx`'s routes), for
+/// the web build to come back to; `None` for a screen it cannot name by a path alone (adding a
+/// bot, whose permissions the screen holds) and for a route under another's `/at/` that names
+/// one in turn.
+pub fn page_path(to: &Destination) -> Option<String> {
+    let encoded = |text: &str| -> String {
+        percent_encoding::utf8_percent_encode(text, crate::safe_url::URI_COMPONENT).collect()
+    };
+    let place = |community: &Option<CommunityId>, channel: &ChannelId| match community {
+        Some(community) => format!("/communities/{}/channels/{}", community.0, channel.0),
+        None => format!("/dms/{}", channel.0),
+    };
+    Some(match to {
+        Destination::Home => "/".to_owned(),
+        Destination::Community(community) => format!("/communities/{}", community.0),
+        Destination::Channel {
+            community,
+            channel,
+            message,
+            thread,
+        } => {
+            let place = place(community, channel);
+            match (message, thread) {
+                (Some(message), _) => format!("{place}/messages/{}", message.0),
+                (None, Some(thread)) => format!("{place}/threads/{}", thread.0),
+                (None, None) => place,
+            }
+        }
+        Destination::StarterThread {
+            community,
+            channel,
+            starter,
+        } => format!(
+            "{}/messages/{}/thread",
+            place(community, channel),
+            starter.0
+        ),
+        Destination::Dms => "/dms".to_owned(),
+        Destination::Activity => "/activity".to_owned(),
+        Destination::Saved => "/saved".to_owned(),
+        Destination::Invite(code) => format!("/invite/{}", encoded(code)),
+        Destination::Registration(code) => format!("/register?invite={}", encoded(code)),
+        Destination::Admin(tab) => match tab {
+            Some(tab) => format!("/admin/{}", tab.segment()),
+            None => "/admin".to_owned(),
+        },
+        Destination::BotAdd { .. } => return None,
+        // Only the routes every deployment has are under `/at/`.
+        Destination::At { domain, to } => match **to {
+            Destination::Home
+            | Destination::Community(_)
+            | Destination::Channel { .. }
+            | Destination::StarterThread { .. }
+            | Destination::Dms
+            | Destination::Invite(_) => format!(
+                "/at/{}{}",
+                encoded(domain),
+                page_path(to)?.trim_end_matches('/')
+            ),
+            Destination::Activity
+            | Destination::Saved
+            | Destination::Registration(_)
+            | Destination::BotAdd { .. }
+            | Destination::Admin(_)
+            | Destination::At { .. } => return None,
+        },
+    })
 }
 
 /// The screen `route` opens; `abroad` where it is another deployment's.
@@ -905,6 +1020,75 @@ mod tests {
             open(
                 "aspen://app/device-link?server=chat.example#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
             ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_page_opens_the_screen_its_address_names_and_comes_back_to_it() {
+        let opens = |path: &str| {
+            aspen_client_markup::links::page_route(&format!("https://chat.example{path}"))
+                .and_then(|route| page_destination(&route))
+        };
+        let starter = Destination::StarterThread {
+            community: Some(uuid(COMMUNITY)),
+            channel: uuid(CHANNEL),
+            starter: uuid(MESSAGE),
+        };
+        let starter_path =
+            format!("/communities/{COMMUNITY}/channels/{CHANNEL}/messages/{MESSAGE}/thread");
+        assert_eq!(opens(&starter_path), Some(starter.clone()));
+        let abroad = format!("/at/other.example%3A8443/dms/{DM}/messages/{MESSAGE}/thread");
+        let dm_starter = Destination::StarterThread {
+            community: None,
+            channel: uuid(DM),
+            starter: uuid(MESSAGE),
+        }
+        .at(Some("other.example:8443"));
+        assert_eq!(opens(&abroad), Some(dm_starter.clone()));
+        assert_eq!(opens("/activity"), Some(Destination::Activity));
+        assert_eq!(opens("/saved"), Some(Destination::Saved));
+        assert_eq!(
+            opens("/register?invite=abc"),
+            Some(Destination::Registration("abc".to_owned()))
+        );
+        assert_eq!(opens("/register"), Some(Destination::Home));
+        assert_eq!(opens("/privacy"), None);
+        assert_eq!(opens("/attributions"), None);
+        assert_eq!(opens("/sign-in/provider#flow=f&code=c"), None);
+
+        // Every screen a path names is opened again by that path.
+        for to in [
+            Destination::Home,
+            Destination::Community(uuid(COMMUNITY)),
+            Destination::Channel {
+                community: Some(uuid(COMMUNITY)),
+                channel: uuid(CHANNEL),
+                message: Some(uuid(MESSAGE)),
+                thread: None,
+            },
+            Destination::Channel {
+                community: None,
+                channel: uuid(DM),
+                message: None,
+                thread: Some(uuid(CHANNEL)),
+            },
+            starter,
+            dm_starter,
+            Destination::Dms,
+            Destination::Activity,
+            Destination::Saved,
+            Destination::Invite("abc".to_owned()),
+            Destination::Registration("abc".to_owned()),
+            Destination::Admin(None),
+            Destination::Home.at(Some("other.example")),
+            Destination::Invite("abc".to_owned()).at(Some("other.example")),
+        ] {
+            let path = page_path(&to).unwrap_or_else(|| panic!("{to:?} has no path"));
+            assert_eq!(opens(&path), Some(to), "{path}");
+        }
+        assert_eq!(
+            page_path(&Destination::Saved.at(Some("other.example"))),
             None
         );
     }

@@ -52,12 +52,19 @@ jni = { version = "0.22.4", default-features = false }
 ndk-context = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+aspen_client_api = { path = "../api" }
+base64 = "0.22"
 js-sys = "0.3"
+serde_json = "1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "BinaryType",
     "Blob",
+    "CredentialCreationOptions",
+    "CredentialRequestOptions",
+    "CredentialsContainer",
+    "History",
     "BlobPropertyBag",
     "Document",
     "Element",

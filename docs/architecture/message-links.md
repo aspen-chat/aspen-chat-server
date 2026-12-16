@@ -24,6 +24,10 @@ Rules:
 - A link under `/at/{domain}` is to another deployment's message by its own route, and is left
   alone.
 - Link previews leave message links out, so the server never fetches its own web client.
+- The links the clients make to share a message are `spec/markup/share_links.json`'s, which both
+  clients' tests make and `message_link`'s test reads; `spec/message_link_vectors.json` holds the
+  links past the routes' edges (a trailing slash, a query, an id in capitals, a thread's route, a
+  malformed id, a route under `/at/`) and what the server reads at each.
 
 ## Recording links
 
