@@ -41,7 +41,161 @@ enum Reason {
     /// a sentence's punctuation in its own script's design; the TypeScript client would agree if
     /// `fallbackFonts.ts` left those characters out of the faces of other scripts.
     KeepsTheRunsFace,
+    /// No face Aspen ships has these characters, so on macOS Core Text draws them from Apple's
+    /// faces (Helvetica, Lucida Grande, Bradley Hand, Menlo, Zapf Dingbats, Apple Symbols, STIX
+    /// Two Math), placing their marks by its own rules (Helvetica's and Lucida Grande's are AAT
+    /// fonts) up to 2 pixels from where HarfBuzz places them, with no GDEF classes to tell a mark
+    /// by, and giving a variation selector after a symbol no glyph. Where the stack ends, the
+    /// TypeScript client also draws from whatever its platform has.
+    #[cfg(target_os = "macos")]
+    CoreTextDrawsTheSystemsFaces,
+    /// Core Text gives a variation selector, an ideographic variation selector, or a joiner it
+    /// does not draw no glyph at all, where HarfBuzz gives it a blank one of no width; nothing
+    /// drawn differs.
+    #[cfg(target_os = "macos")]
+    CoreTextDropsIgnorables,
+    /// Core Text folds a cursive attachment's offset (Arabic's, Syriac's) into where a glyph is
+    /// drawn and gives no pen apart from it, so a cluster's selection starts where its base is
+    /// drawn, up to a pixel from HarfBuzz's pen before the offset.
+    #[cfg(target_os = "macos")]
+    CoreTextFoldsCursiveOffsets,
+    /// A defect: Core Text shapes each run of one face apart, with none of the text beside it as
+    /// context, so where a joiner after a space is drawn in another face (Core Text takes the
+    /// space and the joiner to Apple Color Emoji, as the space is outside the Arabic slice's
+    /// ranges and the joiner outside Inclusive Sans's), the Arabic letter after it takes its
+    /// isolated or initial form, not its final or medial one.
+    #[cfg(target_os = "macos")]
+    CoreTextCutsJoiningAtAFace,
+    /// Core Text puts no dotted circle under a mark that follows a space, where HarfBuzz does, so
+    /// the mark (U+1CDA, from macOS's Noto Sans Kannada) is drawn after the space with nothing
+    /// under it.
+    #[cfg(target_os = "macos")]
+    CoreTextDrawsNoDottedCircle,
+    /// Core Text sets a few glyphs of faces Aspen ships up to a pixel from where HarfBuzz sets
+    /// them, for reasons not yet found: it kerns Inclusive Sans's digits and the punctuation among
+    /// them in a right-to-left paragraph closer, gives a Devanagari half form before a joiner more
+    /// advance, and places a Hebrew letter with three points 0.02 pixels away, at the tolerance.
+    #[cfg(target_os = "macos")]
+    CoreTextSpacesApart,
 }
+
+/// What Core Text shapes otherwise than HarfBuzz, on macOS, where GPUI shapes with it.
+#[cfg(target_os = "macos")]
+const CORE_TEXT: &[(Check, &str, Reason)] = &[
+    (
+        Check::Shaping,
+        "cyrillic-titlo",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Shaping,
+        "emoji-presentation",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Shaping,
+        "ipa-tone-marks",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Shaping,
+        "latin-stacked-marks",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Shaping,
+        "marks-from-fallback",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Shaping,
+        "marks-in-mixed-faces",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Marks,
+        "marks-from-fallback",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Selection,
+        "cyrillic-titlo",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (
+        Check::Selection,
+        "marks-from-fallback",
+        Reason::CoreTextDrawsTheSystemsFaces,
+    ),
+    (Check::Shaping, "cjk-ivs", Reason::CoreTextDropsIgnorables),
+    (
+        Check::Shaping,
+        "variation-selectors",
+        Reason::CoreTextDropsIgnorables,
+    ),
+    (
+        Check::Selection,
+        "arabic-harakat",
+        Reason::CoreTextFoldsCursiveOffsets,
+    ),
+    (
+        Check::Selection,
+        "arabic-joining",
+        Reason::CoreTextFoldsCursiveOffsets,
+    ),
+    (
+        Check::Selection,
+        "bidi-mirroring",
+        Reason::CoreTextFoldsCursiveOffsets,
+    ),
+    (
+        Check::Selection,
+        "syriac",
+        Reason::CoreTextFoldsCursiveOffsets,
+    ),
+    (
+        Check::Shaping,
+        "arabic-zwj",
+        Reason::CoreTextCutsJoiningAtAFace,
+    ),
+    (
+        Check::Selection,
+        "arabic-zwj",
+        Reason::CoreTextCutsJoiningAtAFace,
+    ),
+    (
+        Check::Shaping,
+        "vedic-accents",
+        Reason::CoreTextDrawsNoDottedCircle,
+    ),
+    (
+        Check::Marks,
+        "vedic-accents",
+        Reason::CoreTextDrawsNoDottedCircle,
+    ),
+    (
+        Check::Selection,
+        "vedic-accents",
+        Reason::CoreTextDrawsNoDottedCircle,
+    ),
+    (Check::Shaping, "bidi-numbers", Reason::CoreTextSpacesApart),
+    (
+        Check::Shaping,
+        "devanagari-zwj-zwnj",
+        Reason::CoreTextSpacesApart,
+    ),
+    (Check::Shaping, "hebrew-niqqud", Reason::CoreTextSpacesApart),
+    (
+        Check::Selection,
+        "bidi-numbers",
+        Reason::CoreTextSpacesApart,
+    ),
+    (
+        Check::Selection,
+        "devanagari-zwj-zwnj",
+        Reason::CoreTextSpacesApart,
+    ),
+];
 
 /// The cases `check` is known to fail on.
 pub fn failing(check: Check) -> BTreeSet<&'static str> {
@@ -62,6 +216,8 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
         (Check::Caret, "myanmar", Reason::ChromiumSplitsConjuncts),
         (Check::Caret, "tai-tham", Reason::ChromiumSplitsConjuncts),
     ];
+    #[cfg(target_os = "macos")]
+    let known = &[known, CORE_TEXT].concat();
     known
         .iter()
         .filter(|(of, ..)| *of == check)

@@ -724,11 +724,10 @@ fn marks_sit_on_their_bases() {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
-        let mut starts: BTreeSet<usize> = BTreeSet::new();
+        let starts = harfbuzz_starts(text, &line, &stack);
         for (range, font, rtl) in items(text, &line, &bidi) {
             let face = stack.face(font);
             for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
-                starts.insert(glyph.cluster);
                 if glyph.advance == 0. {
                     nonspacing.insert((glyph.cluster, glyph.id));
                 }
@@ -1191,14 +1190,29 @@ const SELECTION_TOLERANCE: f32 = 0.5;
 const RASTER_ROUNDING: f32 = 2.;
 
 /// The starts of the clusters a selection takes whole: HarfBuzz's clusters joined where one
-/// starts within a grapheme, since a selection's ends are grapheme boundaries.
-fn selection_clusters(text: &str, line: &Line) -> Vec<usize> {
+/// starts within a grapheme, since a selection's ends are grapheme boundaries. GPUI's clusters
+/// over Core Text are finer than HarfBuzz's ([`holding_cluster`]), so only a start of both is one.
+fn selection_clusters(text: &str, line: &Line, stack: &Stack) -> Vec<usize> {
     let graphemes: BTreeSet<usize> = reference::grapheme_starts(text).into_iter().collect();
+    let harfbuzz = harfbuzz_starts(text, line, stack);
     line.cluster_starts
         .iter()
         .copied()
-        .filter(|start| graphemes.contains(start))
+        .filter(|start| graphemes.contains(start) && harfbuzz.contains(start))
         .collect()
+}
+
+/// Where each of HarfBuzz's clusters starts, shaping each of the line's items as GPUI drew it.
+fn harfbuzz_starts(text: &str, line: &Line, stack: &Stack) -> BTreeSet<usize> {
+    let bidi = reference::Bidi::new(text);
+    let mut starts = BTreeSet::new();
+    for (range, font, rtl) in items(text, line, &bidi) {
+        let face = stack.face(font);
+        for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
+            starts.insert(glyph.cluster);
+        }
+    }
+    starts
 }
 
 /// The ranges each case is selected over: each of `clusters` alone, each word, and the whole
@@ -1245,7 +1259,7 @@ fn selections_cover_what_they_select() {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let advances = advances(text, &line, &bidi, &stack);
-        let clusters = selection_clusters(text, &line);
+        let clusters = selection_clusters(text, &line, &stack);
         let cluster_of = |index: usize| clusters[clusters.partition_point(|&s| s <= index) - 1];
         let widths: Vec<f32> = if case.features.contains(&Feature::Wrap) {
             WRAP_WIDTHS.into_iter().chain([f32::MAX]).collect()
@@ -1411,7 +1425,7 @@ fn selection_never_changes_shaping() {
         let text = case.text.as_str();
         let plain = glyphs(&stack.shaped(text));
         let line = stack.line(text);
-        let clusters = selection_clusters(text, &line);
+        let clusters = selection_clusters(text, &line, &stack);
         for selection in selections(text, &clusters) {
             let mut runs = Vec::new();
             for (range, selected) in [
