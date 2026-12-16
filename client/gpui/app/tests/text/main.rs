@@ -381,7 +381,12 @@ fn compare(
             .map(|g| (g.cluster, g.id, g.x, g.y))
             .collect(),
     );
-    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)).collect());
+    let actual = sorted(
+        actual
+            .iter()
+            .map(|g| (holding_cluster(&starts, g.index), g.id, g.x, g.y))
+            .collect(),
+    );
     let ids =
         |glyphs: &[Placed]| -> Vec<(usize, u32)> { glyphs.iter().map(|g| (g.0, g.1)).collect() };
     if ids(&expected) != ids(&actual) {
@@ -398,6 +403,15 @@ fn compare(
         }
     }
     None
+}
+
+/// The start of the cluster of HarfBuzz's, among `starts`, that holds the text at `index`. Core
+/// Text numbers each glyph by its own character, where HarfBuzz (and cosmic-text, which GPUI shapes
+/// with elsewhere) gives a base and its marks, or a syllable, one cluster; the checks hold where a
+/// glyph belongs in the text, which is that cluster either way. A cluster wider than HarfBuzz's (a
+/// ligature over two of its clusters) is still numbered by where it starts, and still differs.
+fn holding_cluster(starts: &BTreeSet<usize>, index: usize) -> usize {
+    starts.range(..=index).next_back().copied().unwrap_or(index)
 }
 
 /// How far a cluster may sit from where the order of its neighbours puts it, in pixels: well under
@@ -710,9 +724,11 @@ fn marks_sit_on_their_bases() {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
+        let mut starts: BTreeSet<usize> = BTreeSet::new();
         for (range, font, rtl) in items(text, &line, &bidi) {
             let face = stack.face(font);
             for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
+                starts.insert(glyph.cluster);
                 if glyph.advance == 0. {
                     nonspacing.insert((glyph.cluster, glyph.id));
                 }
@@ -736,10 +752,11 @@ fn marks_sit_on_their_bases() {
             let beside = BESIDE_THEIR_BASE
                 .iter()
                 .any(|&mark| face.glyph_index(mark) == Some(id));
-            let (bases, marks, has_base) = clusters.entry(glyph.index).or_default();
+            let cluster = holding_cluster(&starts, glyph.index);
+            let (bases, marks, has_base) = clusters.entry(cluster).or_default();
             if face.tables().gdef.and_then(|gdef| gdef.glyph_class(id))
                 == Some(ttf_parser::gdef::GlyphClass::Mark)
-                && nonspacing.contains(&(glyph.index, glyph.id))
+                && nonspacing.contains(&(cluster, glyph.id))
             {
                 if let Some((left, right)) = ink.filter(|_| !beside) {
                     marks.push((glyph.id, left, right, source.family.clone()));
