@@ -1,10 +1,11 @@
 //! Drives links in messages headlessly against a running deployment: a link to a message, a
-//! channel, a DM, a thread, and a community opening where it leads, flashing the message it
-//! names, and what is said where it leads somewhere the reader may not go; and links the system
-//! hands the app (`aspen://app/…`), to a channel, to an invite, and to no page. Saves a PNG of
-//! each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460 <directory>`.
-//! Registers accounts who share a community, so the deployment must allow registration without
-//! an invite. A development build only, since the address is plain HTTP at this machine.
+//! channel, a DM, a thread, a community, and the dashboard opening where it leads, flashing the
+//! message it names, and what is said where it leads somewhere the reader may not go; and links
+//! the system hands the app (`aspen://app/…`), to a channel, to an invite, and to no page. Saves a
+//! PNG of each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460
+//! <directory>`. Registers accounts who share a community, so the deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -15,6 +16,7 @@ mod support;
 
 use aspen_client_api::operations;
 use aspen_client_api::operations::{CreateMessageAnswer, ListChannelMessagesQuery};
+use aspen_client_core::admin::{AdminTab, tab_label};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
@@ -466,6 +468,29 @@ fn links_in_messages(
     });
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "linked-gone-and-unreadable");
+
+    // A link to the dashboard opens it here, which tells someone it does not offer it to so,
+    // rather than leaving for the browser.
+    pal.post(dm, &format!("{base}/admin/roles"));
+    linger(cx, window, Duration::from_millis(500));
+    follow_newest_link(cx, window, &in_dm, |window| {
+        !shows(window, &in_dm) && shows(window, &tr::admin::not_allowed())
+    });
+    let tabs = cx
+        .update_window(window, |_, window, _| {
+            shows(window, &tab_label(AdminTab::Roles))
+        })
+        .unwrap();
+    assert!(
+        !tabs,
+        "the dashboard offers no tabs to someone it is not for"
+    );
+    assert_eq!(
+        cx.opened_url(),
+        None,
+        "a link to the home's dashboard opens nothing in the browser"
+    );
+    save(cx, window, directory, "link-to-dashboard");
 }
 
 /// Clicks the element of `role` whose label starts with `start`, once one shows.

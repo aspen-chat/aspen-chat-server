@@ -97,6 +97,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
+  - `HeadlessAppContext::opened_url` answers the page the app last opened in the system browser,
+    as the test platform records it, so a driver sees where a link led. 0.3.0 keeps the record on
+    a platform the headless context does not hand out.
   - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
     `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
     and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray

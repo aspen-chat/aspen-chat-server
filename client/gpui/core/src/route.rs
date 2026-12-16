@@ -1,10 +1,11 @@
 //! Where a link to the app leads in this client: the screen of each route the TypeScript
 //! client's router has (`router.tsx`), as `selfLinkRoute` (`selfLinks.ts`) opens a link to a
-//! deployment the reader uses, and an invite that names the home (`InviteMessageLink`). What
-//! this client has no screen for leaves the app for the system's browser, at the deployment's
-//! web client, which serves every route. And what such a link is called where a message shows
+//! deployment the reader uses, and an invite that names the home (`InviteMessageLink`). A link
+//! to another deployment leaves the app for the system's browser, at that deployment's web
+//! client, which serves every route. And what such a link is called where a message shows
 //! it (`SelfLink.tsx`): the names of what its ids stand for.
 
+use crate::admin::{AdminTab, tab_label};
 use crate::dms::dm_title_of;
 use crate::i18n::tr;
 use crate::identity::shown_name;
@@ -50,13 +51,14 @@ pub enum Destination {
         bot: UserId,
         permissions: Vec<Permission>,
     },
+    /// `/admin` or `/admin/{tab}`: the Administration Dashboard at the tab named, or, for one
+    /// it does not name or the caller may not open, at the first they may (`tab_shown`).
+    Admin(Option<AdminTab>),
 }
 
-/// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
-/// `None` for a route it has no screen for (the dashboard), for the attributions,
-/// a page the app shows in place of its screen (`aspen_gpui::pages`), and for another deployment
-/// than the home, which this client does not sign in to: those but the home's attributions open
-/// in the system's browser.
+/// Where `target`, a link to the home, opens in this client's screens; `None` for the
+/// attributions, a page the app shows in place of its screen (`aspen_gpui::pages`), and for
+/// another deployment than the home, whose links open in the system's browser.
 pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
     if target.domain.is_some() {
         return None;
@@ -74,7 +76,10 @@ pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
             bot: id(bot)?,
             permissions: crate::bots::suggested_permissions(permissions.as_deref()),
         }),
-        SelfRoute::Admin { .. } | SelfRoute::Attributions => None,
+        SelfRoute::Admin { tab } => Some(Destination::Admin(
+            tab.as_deref().and_then(AdminTab::of_segment),
+        )),
+        SelfRoute::Attributions => None,
     }
 }
 
@@ -145,8 +150,9 @@ pub fn app_bot_add_destination(text: &str) -> Option<Destination> {
 }
 
 /// Where `link` opens in this client: the home's invite, registration, channel, and DM
-/// screens. `None` for a link to another deployment, which this client does not sign in to,
-/// and for a sign-in code, which it has no screen to approve. `home_hosts` are the home's
+/// screens. `None` for a link to another deployment, which opens in the system's browser, and
+/// for a sign-in code, which is no screen of the home but a sign-in to approve
+/// (`aspen_gpui::device_link::open_link`). `home_hosts` are the home's
 /// addresses, as [`aspen_link`] was given them, since an invite's `?at=` may name the home.
 pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option<Destination> {
     let home = |domain: &Option<String>| {
@@ -323,7 +329,13 @@ fn unnamed(route: &SelfRoute) -> Vec<String> {
         SelfRoute::Registration { code } => {
             vec![tr::self_links::registration_invite(), code.clone()]
         }
-        SelfRoute::Admin { .. } => vec![tr::admin::title()],
+        SelfRoute::Admin { tab } => {
+            let tab = tab.as_deref().and_then(AdminTab::of_segment);
+            [tr::admin::title()]
+                .into_iter()
+                .chain(tab.map(tab_label))
+                .collect()
+        }
         SelfRoute::BotAdd { .. } => vec![tr::self_links::bot(), tr::self_links::add_bot()],
         SelfRoute::Attributions => vec![tr::about::attributions()],
     }
@@ -505,6 +517,15 @@ mod tests {
             ["Gardeners"]
         );
         assert_eq!(named(&place), ["Gardeners", "general"]);
+        // A tab of the dashboard is named after the dashboard; one it does not have is not.
+        assert_eq!(
+            named("https://chat.example/admin/reports"),
+            [tr::admin::title(), tr::reports::title()]
+        );
+        assert_eq!(
+            named("https://chat.example/admin/nonsense"),
+            [tr::admin::title()]
+        );
         assert_eq!(
             named(&format!("{place}/messages/{MESSAGE}")),
             [
@@ -611,11 +632,23 @@ mod tests {
                 permissions: vec![Permission::SendMessages],
             })
         );
+        assert_eq!(
+            opened("https://chat.example/admin"),
+            Some(Destination::Admin(None))
+        );
+        assert_eq!(
+            opened("https://chat.example/admin/reportCategories"),
+            Some(Destination::Admin(Some(AdminTab::ReportCategories)))
+        );
+        // A tab the dashboard does not have opens it at the first the caller may open.
+        assert_eq!(
+            opened("https://chat.example/admin/nonsense"),
+            Some(Destination::Admin(None))
+        );
     }
 
     #[test]
     fn what_this_client_cannot_show_opens_elsewhere() {
-        assert_eq!(opened("https://chat.example/admin/reports"), None);
         assert_eq!(opened("https://chat.example/attributions"), None);
         assert_eq!(
             opened(&format!("https://other.example/communities/{COMMUNITY}")),

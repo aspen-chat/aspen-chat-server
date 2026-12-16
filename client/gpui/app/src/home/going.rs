@@ -71,7 +71,8 @@ impl Home {
             | Destination::Channel { .. }
             | Destination::Invite(_)
             | Destination::Registration(_)
-            | Destination::BotAdd { .. } => {}
+            | Destination::BotAdd { .. }
+            | Destination::Admin(_) => {}
         }
         self.going = None;
         self.reading = None;
@@ -80,7 +81,10 @@ impl Home {
         if !matches!(destination, Destination::Activity | Destination::Saved) {
             self.personal = None;
         }
-        self.close_admin();
+        // The dashboard a link opens keeps what it shows, moving to the tab the link names.
+        if !matches!(destination, Destination::Admin(_)) {
+            self.close_admin();
+        }
         match destination {
             Destination::Home => {
                 self.dms = false;
@@ -107,6 +111,7 @@ impl Home {
             Destination::BotAdd { bot, permissions } => {
                 self.open_bot_add(bot, permissions, window, cx)
             }
+            Destination::Admin(tab) => self.open_admin(tab, window, cx),
         }
         cx.notify();
     }
@@ -208,7 +213,8 @@ impl Home {
             | Destination::Saved
             | Destination::Invite(_)
             | Destination::Registration(_)
-            | Destination::BotAdd { .. } => self.going = None,
+            | Destination::BotAdd { .. }
+            | Destination::Admin(_) => self.going = None,
         }
         cx.notify();
     }
