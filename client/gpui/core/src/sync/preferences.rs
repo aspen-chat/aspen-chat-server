@@ -15,12 +15,17 @@ use std::cell::Ref;
 impl Sync {
     /// The preferences held. Never hold it across a call into the sync, which may write.
     pub fn preferences(&self) -> Ref<'_, PreferenceStore> {
-        self.0.preferences.borrow()
+        self.0.preferences.store.borrow()
     }
 
     /// Keeps `value` on this install.
     pub fn set_device_preference<T: Serialize>(&self, preference: &DevicePreference<T>, value: &T) {
-        let changed = self.0.preferences.borrow().set_device(preference, value);
+        let changed = self
+            .0
+            .preferences
+            .store
+            .borrow()
+            .set_device(preference, value);
         self.tell_preferences(changed.into_iter().collect());
     }
 
@@ -44,6 +49,7 @@ impl Sync {
         let changed = self
             .0
             .preferences
+            .store
             .borrow_mut()
             .replace_account(read.values, read.updated_at);
         self.tell_preferences(changed);
@@ -55,14 +61,15 @@ impl Sync {
         if self.0.preferences_home.is_some() {
             return;
         }
-        let changed = self.0.preferences.borrow_mut().clear_account();
+        let changed = self.0.preferences.store.borrow_mut().clear_account();
         self.tell_preferences(changed);
     }
 
     /// Reads the account's preferences again when another device wrote them after those held
     /// were written. The values stay out of the event stream, which everyone receives.
     pub(super) fn preferences_written(&self, written: DateTime<Utc>) {
-        if self.0.preferences_home.is_some() || !self.0.preferences.borrow().stale_at(written) {
+        if self.0.preferences_home.is_some() || !self.0.preferences.store.borrow().stale_at(written)
+        {
             return;
         }
         let generation = self.0.state.borrow().generation;
@@ -78,18 +85,26 @@ impl Sync {
         });
     }
 
+    /// Tells every sync sharing the preferences that `keys` changed, wherever the change was
+    /// made: the home's sync, or one of a deployment it signed in to.
     fn tell_preferences(&self, keys: Vec<String>) {
         if keys.is_empty() {
             return;
         }
-        if keys.iter().any(|key| *key == TYPING_NOTICES.key) {
-            let on = self.preferences().account(&TYPING_NOTICES);
-            self.set_typing_notices(on);
-        }
         let topics: Vec<Topic> = keys.into_iter().map(Topic::Preference).collect();
+        for reader in self.0.preferences.readers() {
+            reader.preferences_changed(&topics);
+        }
+    }
+
+    fn preferences_changed(&self, topics: &[Topic]) {
+        let typing = Topic::Preference(TYPING_NOTICES.key.to_string());
+        if topics.contains(&typing) && !self.preferences().account(&TYPING_NOTICES) {
+            self.stop_all_typing();
+        }
         let listener = self.0.listener.borrow().clone();
         if let Some(listener) = listener {
-            listener.changed(&topics);
+            listener.changed(topics);
         }
     }
 }
