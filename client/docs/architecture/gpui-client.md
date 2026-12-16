@@ -115,7 +115,9 @@ the other's files or both run the same vectors.
   `client/gpui/forks/README.md`). A slice draws only what its range holds, a family's last slice is
   tried first, and neither cosmic-text's own fallback nor Core Text's cascade list ever draws from
   one, so each script is drawn in the face the TypeScript client draws it in. A grapheme no face of
-  the stack draws is left to the platform's own fallback: on macOS, Apple's faces. The emoji
+  the stack draws is left to the platform's own fallback: on macOS, Apple's faces. Core Text paints
+  the COLRv1 build itself (the `gpui_platform_apple` fork's `tests/colr.rs`, on macOS 27), so macOS
+  reads the same file as Linux, where the TypeScript client gives WebKit the `sbix` build. The emoji
   picker's cells and a reaction's emoji take `Aspen Noto Color Emoji Unscaled`, the same face at the
   text's size (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
 
@@ -239,6 +241,17 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
   stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
   Arabic `؟` in Noto Sans Adlam).
+
+  On macOS the checks run over Core Text (`tests/text/platform.rs` picks `AppleTextSystem`), which
+  numbers each glyph by its own character where HarfBuzz gives a base and its marks, or a syllable,
+  one cluster; the checks number each glyph by the HarfBuzz cluster holding it, and a selection
+  takes HarfBuzz's clusters whole, which changes nothing over cosmic-text. What Core Text shapes
+  otherwise is in `known.rs` for macOS alone: Apple's faces, for what no face Aspen ships has, place
+  marks by their own rules; a variation selector is given no glyph; a cursive attachment's offset is
+  folded into where its glyph is drawn, so a selection starts there, up to a pixel from HarfBuzz's
+  pen; no dotted circle goes under a mark after a space; a few glyphs sit up to a pixel apart; and
+  where a joiner after a space goes to another face, the Arabic letter after it loses its joining,
+  as Core Text shapes each face's run with no context.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
@@ -1691,20 +1704,19 @@ text system draws a variable font at the weight asked for, paints COLRv1 colour 
 face by the whole grapheme and its presentation, and places a line's baseline by the font asked for;
 `gpui_platform_apple`, whose Core Text text system draws a variable font at the weight asked for,
 draws from the TypeScript client's faces as `gpui_renderer_wgpu`'s does, shapes runs of one font as
-one, and gives GPUI each glyph's pen and advance;
-`cosmic-text`, which shapes a line whole and each grapheme in the face that draws it; `harfrust`,
-which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its
-selection by cluster, and whose popovers can be named and leave a menu to be the menu; `markdown`
-(markdown-rs), which reads `*` and `_` written against each other as micromark does;
-`accesskit_android`, which sends Android no accessibility event while accessibility is off;
-`accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
-disabled, which way a sorted heading sorts, and which nodes are in a live region; and
-`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, and whose overlays start below the title bar the app draws. The twelfth,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+one, raises what Core Text raises, and gives GPUI each glyph's pen and advance; `cosmic-text`, which
+shapes a line whole and each grapheme in the face that draws it; `harfrust`, which forms Bengali's
+ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its selection by cluster, and
+whose popovers can be named and leave a menu to be the menu; `markdown` (markdown-rs), which reads
+`*` and `_` written against each other as micromark does; `accesskit_android`, which sends Android
+no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI
+which landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts,
+and which nodes are in a live region; and `gpui-component`, whose Close buttons are named in the
+app's language, whose icon-only buttons' tooltips are their names, and whose overlays start below
+the title bar the app draws. The twelfth, `gpui_platform_android`, is GPUI's Android platform, which
+`aspen-android` names by path (see Android). Each changes as little as it can, marks each change
+`Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Android
 

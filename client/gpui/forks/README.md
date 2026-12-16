@@ -323,11 +323,11 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     face in a copy that is not `CFEqual` to it, so a run is also mapped back to the font it was set
     in where both have one PostScript name and come from the same file, or both from bytes; without
     that the emoji were registered again as a face no `face_source` knew. 0.3.0 loads only the
-    default instance, so
-    Inclusive Sans's bold and semibold drew at 400, and Intel One Mono, whose default is 300, drew
-    everything light. Installed fonts keep their named instances, as upstream has them.
-  - It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFaces`), the faces
-    the TypeScript client ships, as the `gpui_renderer_wgpu` fork reads them: a run whose font falls
+    default instance, so Inclusive Sans's bold and semibold drew at 400, and Intel One Mono, whose
+    default is 300, drew everything light. Installed fonts keep their named instances, as upstream
+    has them.
+  - It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFaces`), the faces the
+    TypeScript client ships, as the `gpui_renderer_wgpu` fork reads them: a run whose font falls
     back to a lazy family is cut grapheme by grapheme into the faces that draw it (`faces_of_runs`,
     `face_for`), chosen as the cosmic-text text system chooses them (its `pick_covering_slot`,
     through `cosmic_text::face_draws`): the primary face, then the face the grapheme before took,
@@ -376,17 +376,17 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
   COLRv0.
 
 - **Upstream's own fix:** GPUI's `main` has #313 and #477; it has no lazy faces, shapes runs of one
-  font apart, gives no glyph metrics, and passes Core Text's y through. Drop this fork when the client moves to a GPUI release with
-  the weights, and the `gpui` fork's line layout no longer needs the rest.
+  font apart, gives no glyph metrics, and passes Core Text's y through. Drop this fork when the
+  client moves to a GPUI release with the weights, and the `gpui` fork's line layout no longer needs
+  the rest.
 
 ### Running its tests
 
 Aspen's tests of the changes are `tests/variable_weight.rs`, `tests/lazy_faces.rs`,
 `tests/layout.rs`, and `tests/colr.rs`, which read the client's bundled fonts (the emoji face once
 `pnpm install` in `client/` has written it) and the `gpui_renderer_wgpu` fork's COLR test font. They
-run on a Mac, from the fork's
-directory, against the versions the client builds; `runtime_shaders` compiles the Metal shaders at
-run time, for a Mac without Xcode's Metal Toolchain:
+run on a Mac, from the fork's directory, against the versions the client builds; `runtime_shaders`
+compiles the Metal shaders at run time, for a Mac without Xcode's Metal Toolchain:
 
 ```sh
 cd client/gpui/forks/gpui_platform_apple
