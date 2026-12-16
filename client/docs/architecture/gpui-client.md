@@ -378,7 +378,7 @@ to the same sorting, the same video players, and the same text files.
 
 `app::media` reads pictures through `io`'s network without credentials, decodes them off the UI
 thread with the `image` crate (formats GPUI's own images take; animation up to a bound, then the
-first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 256 MiB, the
+first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 64 MiB, the
 least recently drawn given up first and its textures with it. A picture that fails is asked for
 again after 30 seconds. Rows waiting on a picture are laid out again when it arrives
 (`media::Waits`), so a picture of unknown size takes its own room once it is here; the list holds

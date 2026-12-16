@@ -36,12 +36,15 @@ const MAX_PICTURE_BYTES: usize = 64 << 20;
 /// what every adapter the renderer runs on offers, while still more than a window shows.
 const MAX_SIDE: u32 = 4096;
 
-/// The most an animation's frames may take, decoded; past it only its first frame is kept.
-const MAX_ANIMATION_BYTES: usize = 96 << 20;
+/// The most an animation's frames may take, decoded; past it only its first frame is kept. Half
+/// of [`KEPT_BYTES`], so two of the largest on screen at once fit together rather than each
+/// letting the other go as it is drawn.
+const MAX_ANIMATION_BYTES: usize = KEPT_BYTES / 2;
 
 /// The most every kept picture may take together, decoded, before the least recently drawn are
-/// let go (and given back from the GPU's atlas).
-const KEPT_BYTES: usize = 256 << 20;
+/// let go (and given back from the GPU's atlas). A picture scrolled back to past it is fetched
+/// again, since nothing is kept on disk.
+const KEPT_BYTES: usize = 64 << 20;
 
 /// The most pictures, failures included, that are remembered at once.
 const KEPT_PICTURES: usize = 1024;
