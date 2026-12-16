@@ -8,7 +8,7 @@
 
 use aspen_client_core::net::Storage;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeConfigColors, ThemeMode};
-use gpui_kit::{App, Global, Rgba, SharedString, WindowAppearance};
+use gpui_kit::{Anchor, App, Global, Rgba, SharedString, WindowAppearance};
 use std::rc::Rc;
 
 /// Whether a palette is drawn light or dark: the two halves of each `light-dark()` pair.
@@ -200,7 +200,11 @@ pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
     };
     let config = Rc::new(kit_theme(look.tokens(), look.scheme, choices.palette));
     cx.set_global(look);
-    Theme::update(cx, |theme| theme.apply_config(&config));
+    Theme::update(cx, |theme| {
+        theme.apply_config(&config);
+        // Toasts drop in at the top of what shows them, in its middle (`Toasts.tsx`).
+        theme.notification.placement = Anchor::TopCenter;
+    });
 }
 
 fn hex(color: Rgba) -> Option<SharedString> {

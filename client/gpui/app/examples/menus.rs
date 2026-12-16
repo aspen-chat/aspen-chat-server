@@ -455,6 +455,22 @@ fn links(
     save(cx, window, directory, "link-menu");
     press_label(cx, window, &tr::context_menu::copy_link_address());
     until_copied(cx, window, |copied| copied == address);
+    // The toast saying so drops in over the top of the channel's messages, in their middle.
+    settle(cx, window, "the copied address's toast", |window| {
+        !window.find_all_by_role(Role::Alert).is_empty()
+    });
+    save(cx, window, directory, "copied-toast");
+    cx.update_window(window, |_, window, _| {
+        let messages = window.find("messages").bounds();
+        let toast = window.find_all_by_role(Role::Alert)[0].bounds();
+        assert!(
+            messages.contains(&toast.origin)
+                && toast.top() - messages.top() <= px(24.)
+                && (toast.center().x - messages.center().x).abs() <= px(2.),
+            "the toast {toast:?} is not at the top of the messages {messages:?}"
+        );
+    })
+    .unwrap();
 
     // Elsewhere in the message, no link item is offered.
     let beside = cx

@@ -642,6 +642,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     keeps the focus as any dialog does, so a person's card opens by their name or at the point their
     menu opened, as the web client's popover does. 1.0.0 places every dialog in the window's middle
     over a dim.
+  - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
+    it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
+    channel's messages; while none is drawn they show in the window's layer. 1.0.0 shows them only
+    at the window's edges.
   - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
     copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
     chooses the item.
@@ -652,7 +656,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text, starts its overlays below an application's title bar, opens a
   menu opened from the keyboard on its first item, places and chooses context menus, keeps menus
-  open, keeps a selection through a menu, and shows a dialog beside what opened it, as above.
+  open, keeps a selection through a menu, shows a dialog beside what opened it, and shows its
+  notifications within a region the app draws, as above.
 
 ### Running its tests
 

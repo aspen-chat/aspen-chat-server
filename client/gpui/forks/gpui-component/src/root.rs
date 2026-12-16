@@ -90,6 +90,11 @@ pub(crate) struct WindowState {
     /// dismissed until the pointer moves outside them.
     tooltip_pressed_trigger: Option<Bounds<Pixels>>,
     pub(crate) native_menu_overlay: Entity<FallbackMenuOverlay>,
+    /// Aspen fork: whether a [`crate::notification::ToastRegion`] was drawn in
+    /// this frame, so the notifications show there and not in the window's
+    /// own layer. Set as the region renders, during the application content's
+    /// layout, and read and cleared by the layers, which render after it.
+    pub(crate) toast_region: std::cell::Cell<bool>,
     touch_selection_overlay: Entity<WindowTouchSelectionOverlay>,
     sheet_size: Option<DefiniteLength>,
     pending_focus_restore: Option<WeakFocusHandle>,
@@ -180,6 +185,7 @@ impl WindowState {
             tooltip_trigger_lifetime: std::rc::Weak::new(),
             tooltip_pressed_trigger: None,
             native_menu_overlay: cx.new(|_| FallbackMenuOverlay::new()),
+            toast_region: std::cell::Cell::new(false),
             touch_selection_overlay: cx.new(|cx| WindowTouchSelectionOverlay::new(window, cx)),
             sheet_size: None,
             pending_focus_restore: None,
@@ -282,6 +288,10 @@ impl WindowState {
         window: &Window,
         cx: &App,
     ) -> Option<impl IntoElement + use<>> {
+        // Aspen fork: a toast region drawn in this frame shows them instead.
+        if root.read(cx).toast_region.replace(false) {
+            return None;
+        }
         let active_sheet_placement = root.read(cx).active_sheet.clone().map(|d| {
             crate::sheet::physical_placement(d.placement, gpui_base::LayoutDirection::global(cx))
         });

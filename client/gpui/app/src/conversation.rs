@@ -2451,7 +2451,12 @@ impl Render for Conversation {
                     })
                     .child(messages)
                     .child(Scrollbar::vertical(&self.list))
-                    .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
+                    .when(self.offers_jump(), |list| list.child(self.jump_pill(cx)))
+                    // Toasts drop in over the top of a channel's messages (`Toasts` in
+                    // `ChannelScreen`); a thread beside it leaves them to the channel.
+                    .when(self.head.is_none(), |list| {
+                        list.child(gpui_kit::component::notification::ToastRegion::new())
+                    }),
             )
             // With no message to draw them under, unsent messages are drawn under the list.
             .when(self.ids.is_empty(), |conversation| {

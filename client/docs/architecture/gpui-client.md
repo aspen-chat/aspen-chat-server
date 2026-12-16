@@ -1629,6 +1629,11 @@ client's axe audit holds by construction where it can:
   whose arrival the store stamped within the last ten seconds (`RecordStore::arrived_within`), as
   its author's name and its text as a notification words it, leaving out the reader's own and
   blocked people's.
+- **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
+  `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
+  fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at
+  the top of the window. A thread beside the channel leaves them to the channel. Each is an alert,
+  so a screen reader says it.
 
 `app/examples/a11y.rs` reads the tree as a screen reader on Linux does: it hands its headless
 window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of
@@ -1658,13 +1663,15 @@ text system draws a variable font at the weight asked for, paints COLRv1 colour 
 face by the whole grapheme and its presentation, and places a line's baseline by the font asked for;
 `cosmic-text`, which shapes a line whole and each grapheme in the face that draws it; `harfrust`,
 which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its
-selection by cluster, and whose popovers can be named and leave a menu to be the menu; `markdown`
-(markdown-rs), which reads `*` and `_` written against each other as micromark does;
-`accesskit_android`, which sends Android no accessibility event while accessibility is off;
-`accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
-disabled, which way a sorted heading sorts, and which nodes are in a live region; and
-`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, and whose overlays start below the title bar the app draws. The eleventh,
+selection by cluster, whose popovers can be named and leave a menu to be the menu, and which tells a
+context menu a control's own right click and a selection beneath it; `markdown` (markdown-rs), which
+reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
+Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
+AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
+sorts, and which nodes are in a live region; and `gpui-component`, whose Close buttons are named in
+the app's language, whose icon-only buttons' tooltips are their names, whose overlays start below
+the title bar the app draws, whose context menus open where and as a browser's do, whose dialogs can
+show beside what opened them, and whose toasts show in a region the app draws. The eleventh,
 `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
 Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
 its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
