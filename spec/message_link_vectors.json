@@ -1,0 +1,60 @@
+{
+  "description": "Links the server reads as links to messages, or not, when it finds the messages a message links to (`message_link::message_of`): `message` is the id it reads, `null` for none. The links the clients make to share a message are `spec/markup/share_links.json`'s, which the server's test reads too; these are the rest, past the routes' edges.",
+  "vectors": [
+    {
+      "why": "Another deployment's link is read too: the server shows what its own database holds at it",
+      "url": "https://elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"
+    },
+    {
+      "why": "A trailing slash",
+      "url": "https://chat.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432/",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"
+    },
+    {
+      "why": "A query and a fragment",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432?from=share#top",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"
+    },
+    {
+      "why": "An id written in capitals is the same id",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01A0DBF0-E813-7371-9E7C-86AE12110432",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"
+    },
+    {
+      "why": "A thread's route names a channel, not a message",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/threads/01a0dbf0-f00d-7a2b-8c3d-4e5f60718293",
+      "message": null
+    },
+    {
+      "why": "A thread named by its starter opens the thread, not the message",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432/thread",
+      "message": null
+    },
+    {
+      "why": "A channel's route",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "message": null
+    },
+    {
+      "why": "An id that is not one",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/not-a-message",
+      "message": null
+    },
+    {
+      "why": "An id cut short",
+      "url": "https://chat.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae1211043",
+      "message": null
+    },
+    {
+      "why": "A route under another deployment's /at/ is that deployment's message, which this server does not hold",
+      "url": "https://chat.example/at/elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "message": null
+    },
+    {
+      "why": "A path that is no route of the clients",
+      "url": "https://chat.example/messages/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "message": null
+    }
+  ]
+}
