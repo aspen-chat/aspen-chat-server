@@ -23,9 +23,11 @@ pub enum Check {
     ChosenFaces,
     /// `Faces` in code.
     CodeFaces,
-    /// `Selection` in a family the reader chose.
+    /// `Selection` in a family the reader chose, which only Linux and FreeBSD register.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     ChosenSelection,
     /// `SelectionShaping` in a family the reader chose.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     ChosenSelectionShaping,
 }
 
