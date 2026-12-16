@@ -17,11 +17,13 @@ use std::rc::Rc;
 
 /// Asks whether to delete the account, and deletes it when the person agrees and verifies.
 /// `accounts` is the window's, holding it; `None` in a gate before its home opens, when it has
-/// signed in nowhere else yet.
+/// signed in nowhere else yet. `owns_none` says the account is in no community, so the
+/// confirmation tells of no communities' ownership.
 pub fn confirm(
     client: &Client,
     io: &Io,
     accounts: Option<&AccountsHandle>,
+    owns_none: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -46,7 +48,12 @@ pub fn confirm(
     });
     let confirm = Confirm::running(
         client.base_url(),
-        tr::security::delete_account_explanation().into(),
+        if owns_none {
+            tr::security::delete_account_explanation_owning_none()
+        } else {
+            tr::security::delete_account_explanation()
+        }
+        .into(),
         tr::security::delete_account_action().into(),
         None,
         run,

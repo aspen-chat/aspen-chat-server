@@ -369,11 +369,12 @@ pub fn open_add_community(
 }
 
 /// What the home shows when the caller belongs to no community (`Home.tsx`): why there is
-/// nothing, a way to make one, and the join form.
+/// nothing, a way to make one, the join form, and beneath them `foot`.
 pub fn empty_home(
     sync: &Sync,
     navigate: &Navigate,
     join: &Entity<JoinForm>,
+    foot: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
@@ -420,7 +421,8 @@ pub fn empty_home(
                 .text_color(tokens.ink_faint)
                 .child(tr::or_join()),
         )
-        .child(div().w_full().max_w(px(384.)).child(join.clone()));
+        .child(div().w_full().max_w(px(384.)).child(join.clone()))
+        .children(foot);
     div()
         .id("no-communities")
         .role(Role::ScrollView)

@@ -56,7 +56,6 @@ pub fn avatar(
 ) -> AnyElement {
     let asked = size;
     let (size, _) = size.measures();
-    let tokens = cx.tokens();
     let held = icon.map(|icon| {
         let store = sync.store();
         (
@@ -72,16 +71,33 @@ pub fn avatar(
             }
             Some(Seen::Reading)
         }
-        Some((Some(record), _)) => {
-            Some(match media_url(&record.download_url, LOOPBACK_PLAIN_TEXT) {
-                Some(address) => Media::global(cx).picture(&address, Fit::square(size), cx),
-                None => {
-                    log::warn!("an icon at {} cannot be shown", record.download_url);
-                    Seen::Failed
-                }
-            })
-        }
+        Some((Some(record), _)) => Some(picture_at(&record.download_url, size, cx)),
     };
+    drawn(name, picture, asked, cx)
+}
+
+/// A round picture of `name` from the icon downloaded at `download_url`, an icon held outside
+/// the store (the account a sign-in code names), or its initials while it has none.
+pub fn avatar_at(name: &str, download_url: Option<&str>, size: AvatarSize, cx: &App) -> AnyElement {
+    let picture = download_url.map(|url| picture_at(url, size.measures().0, cx));
+    drawn(name, picture, size, cx)
+}
+
+/// The picture at `download_url`, read at `size` square.
+fn picture_at(download_url: &str, size: Pixels, cx: &App) -> Seen {
+    match media_url(download_url, LOOPBACK_PLAIN_TEXT) {
+        Some(address) => Media::global(cx).picture(&address, Fit::square(size), cx),
+        None => {
+            log::warn!("an icon at {download_url} cannot be shown");
+            Seen::Failed
+        }
+    }
+}
+
+/// `picture` drawn round at `asked`, its skeleton while it is read, or `name`'s initials.
+fn drawn(name: &str, picture: Option<Seen>, asked: AvatarSize, cx: &App) -> AnyElement {
+    let (size, _) = asked.measures();
+    let tokens = cx.tokens();
     match picture {
         Some(Seen::Reading) => Skeleton::new()
             .size(size)

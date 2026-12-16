@@ -1273,7 +1273,7 @@ impl SecurityPanel {
                         .danger()
                         .label(tr::security::delete_account())
                         .on_click(move |_, window, cx| {
-                            delete::confirm(&client, &io, accounts.as_ref(), window, cx)
+                            delete::confirm(&client, &io, accounts.as_ref(), false, window, cx)
                         }),
                 ),
         )
@@ -1281,7 +1281,7 @@ impl SecurityPanel {
     }
 }
 
-mod delete;
+pub(crate) mod delete;
 
 impl Render for SecurityPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

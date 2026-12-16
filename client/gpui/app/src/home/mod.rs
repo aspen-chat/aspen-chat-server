@@ -26,6 +26,7 @@ mod user_bar;
 use crate::admin::Dashboard;
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
+use crate::icons::Icon;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
@@ -60,7 +61,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use going::Absent;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1075,6 +1076,51 @@ impl Render for DragGhost {
     }
 }
 
+impl Home {
+    /// Signing out and deleting the account, beneath the empty home, for someone signed in to
+    /// the wrong account or with nothing to join, who need not find Settings for either.
+    fn escape_hatches(&self) -> AnyElement {
+        let accounts = self.accounts.clone();
+        let (client, io, held) = (
+            self.home_sync.client().clone(),
+            self.io.clone(),
+            self.accounts.clone(),
+        );
+        h_flex()
+            .mt_6()
+            .gap_2()
+            .flex_wrap()
+            .justify_center()
+            .child(
+                Button::new("empty-sign-out")
+                    .outline()
+                    .danger()
+                    .icon(Icon::SignOut)
+                    .label(tr::sign_out())
+                    .on_click(move |_, window, cx| {
+                        accounts.sign_out(accounts.account(), window, cx)
+                    }),
+            )
+            .child(
+                Button::new("empty-delete-account")
+                    .outline()
+                    .danger()
+                    .label(tr::security::delete_account())
+                    .on_click(move |_, window, cx| {
+                        crate::security::delete::confirm(
+                            &client,
+                            &io,
+                            Some(&held),
+                            true,
+                            window,
+                            cx,
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if cfg!(target_family = "wasm") {
@@ -1142,7 +1188,8 @@ impl Render for Home {
             (None, None, None) if self.dms => self.dms_index(cx),
             (None, None, None) if self.belongs_nowhere() => {
                 let join = self.join_form(window, cx);
-                empty_home(&self.sync, &self.navigate, &join, cx)
+                let hatches = self.shown.is_none().then(|| self.escape_hatches());
+                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
             }
             (None, None, None) => match (&self.plugin, self.voice_channel()) {
                 (Some((plugin, _)), _) => plugin.clone().into_any_element(),

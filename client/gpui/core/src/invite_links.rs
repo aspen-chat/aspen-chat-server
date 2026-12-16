@@ -80,6 +80,17 @@ impl InviteLifetime {
         InviteLifetime::Week,
     ];
 
+    /// How long an invite given this lifetime lasts, in seconds; `None` for never.
+    pub fn seconds(self) -> Option<i32> {
+        const HOUR: i32 = 60 * 60;
+        match self {
+            InviteLifetime::Never => None,
+            InviteLifetime::Hour => Some(HOUR),
+            InviteLifetime::Day => Some(24 * HOUR),
+            InviteLifetime::Week => Some(7 * 24 * HOUR),
+        }
+    }
+
     /// When an invite given this lifetime at `now_ms` (the deployment's clock, which judges it)
     /// ends; `None` for never.
     pub fn ends(self, now_ms: i64) -> Option<DateTime<Utc>> {

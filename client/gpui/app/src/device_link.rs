@@ -155,7 +155,8 @@ enum Shown {
     Approved {
         device_name: String,
     },
-    Expired,
+    /// Past its time, with the code it showed, which is drawn covered.
+    Expired(Option<Rc<QrDrawing>>),
     Failed(String),
 }
 
@@ -204,7 +205,21 @@ impl CodeShown {
             | Shown::Scanned { link, .. }
             | Shown::ConfirmAccount { link, .. }
             | Shown::Accepted { link, .. } => Some(link.id.clone()),
-            Shown::Starting | Shown::Approved { .. } | Shown::Expired | Shown::Failed(_) => None,
+            Shown::Starting | Shown::Approved { .. } | Shown::Expired(_) | Shown::Failed(_) => None,
+        }
+    }
+
+    /// The code drawn while it shows.
+    fn drawing(&self) -> Option<Rc<QrDrawing>> {
+        match &self.shown {
+            Shown::Showing { drawing, .. } => drawing.clone(),
+            Shown::Starting
+            | Shown::Scanned { .. }
+            | Shown::ConfirmAccount { .. }
+            | Shown::Accepted { .. }
+            | Shown::Approved { .. }
+            | Shown::Expired(_)
+            | Shown::Failed(_) => None,
         }
     }
 
@@ -251,11 +266,11 @@ impl CodeShown {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let ticking = shown.update(cx, |shown, cx| {
-                    let Shown::Showing { link, .. } = &shown.shown else {
+                    let Shown::Showing { link, drawing, .. } = &shown.shown else {
                         return false;
                     };
                     if link.expires_at.timestamp_millis() <= shown.client.server_now_ms() {
-                        shown.shown = Shown::Expired;
+                        shown.shown = Shown::Expired(drawing.clone());
                     }
                     cx.notify();
                     true
@@ -318,7 +333,7 @@ impl CodeShown {
                 account: Some(account.user_id),
             }),
             Shown::ConfirmAccount { .. } => Some(Asking::Nothing),
-            Shown::Starting | Shown::Approved { .. } | Shown::Expired | Shown::Failed(_) => None,
+            Shown::Starting | Shown::Approved { .. } | Shown::Expired(_) | Shown::Failed(_) => None,
         }
     }
 
@@ -381,7 +396,7 @@ impl CodeShown {
             }
             Answer::Claimed(Err(error)) | Answer::Progress(Err(error)) => {
                 self.shown = if error.is(ProblemCode::DeviceLinkExpired) {
-                    Shown::Expired
+                    Shown::Expired(self.drawing())
                 } else {
                     Shown::Failed(failure_text(&error, self.client.base_url()))
                 };
@@ -398,7 +413,7 @@ impl CodeShown {
             })
             .detach();
         }
-        self.shown = Shown::Expired;
+        self.shown = Shown::Expired(self.drawing());
         self.polling = None;
         cx.notify();
     }
@@ -519,7 +534,7 @@ pub(crate) fn caution(id: &'static str, text: String, cx: &App) -> impl IntoElem
         .test_support()
 }
 
-/// The account a device would be signed in to, as its picture's initials and its names.
+/// The account a device would be signed in to, as its picture and its names.
 fn account_card(account: &DeviceLinkAccount, cx: &App) -> Div {
     let tokens = cx.tokens();
     let name = account
@@ -534,19 +549,12 @@ fn account_card(account: &DeviceLinkAccount, cx: &App) -> Div {
         .border_color(tokens.line)
         .px_3()
         .py_2()
-        .child(
-            div()
-                .size(px(44.))
-                .flex_none()
-                .rounded_full()
-                .bg(tokens.accent_soft)
-                .text_color(tokens.accent_strong)
-                .flex()
-                .items_center()
-                .justify_center()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(aspen_client_core::initials::initials(&name)),
-        )
+        .child(crate::avatar::avatar_at(
+            &name,
+            account.icon.as_ref().map(|icon| icon.download_url.as_str()),
+            crate::avatar::AvatarSize::Lg,
+            cx,
+        ))
         .child(
             v_flex()
                 .min_w_0()
@@ -669,7 +677,7 @@ impl Render for CodeShown {
                 .child(alert("device-link-error", error.clone(), cx))
                 .child(self.new_code_button(cx))
                 .into_any_element(),
-            Shown::Starting | Shown::Showing { .. } | Shown::Scanned { .. } | Shown::Expired => {
+            Shown::Starting | Shown::Showing { .. } | Shown::Scanned { .. } | Shown::Expired(_) => {
                 let code: AnyElement = match &self.shown {
                     Shown::Scanned { device_name, .. } => crate::spoken::said(
                         "device-link-scanned",
@@ -690,12 +698,23 @@ impl Render for CodeShown {
                         window,
                     )
                     .into_any_element(),
-                    Shown::Expired => div()
+                    Shown::Expired(drawing) => div()
                         .id("device-link-expired")
                         .relative()
                         .size(px(CODE_SIZE))
                         .rounded_md()
                         .bg(tokens.surface_sunken)
+                        // The spent code stays where it was, faded under what says it is spent,
+                        // so nothing scans it.
+                        .children(drawing.clone().map(|drawing| {
+                            div().opacity(0.12).child(crate::qr::qr_code(
+                                "device-link-spent-code",
+                                drawing,
+                                tr::device_link::code_label().into(),
+                                px(CODE_SIZE),
+                                window,
+                            ))
+                        }))
                         .child(
                             v_flex()
                                 .absolute()

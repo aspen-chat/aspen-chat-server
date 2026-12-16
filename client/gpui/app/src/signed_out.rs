@@ -265,7 +265,8 @@ impl SignedOut {
 
     /// Opens `url`, a link the system handed the app, where it opens while no one is signed in:
     /// a sign-in code, and a registration link for the deployment chosen, whose create-account
-    /// form it fills in. `false` for a link that waits for a session.
+    /// form it fills in. `false` for a link that waits for a session, a registration link among
+    /// them.
     pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let homes: Vec<String> = self
             .server
@@ -279,14 +280,37 @@ impl SignedOut {
         };
         match link {
             AspenLink::DeviceLink { server, id } => self.open_device_link(server, id, window, cx),
+            // Held still once its form shows: signed in, the app opens the community invite a
+            // dual invite carries, as an account made from it lands there (`RegisterLanding`).
             AspenLink::Registration { code, domain } => {
-                if domain.is_some_and(|domain| !homes.contains(&domain)) {
-                    return false;
+                if domain.is_none_or(|domain| homes.contains(&domain)) {
+                    self.open_register(Some(code), window, cx);
                 }
-                self.open_register(Some(code), window, cx)
+                false
+            }
+            AspenLink::Invite {
+                domain: Some(domain),
+                ..
+            } if !homes.contains(&domain) => {
+                self.tell_invite_on(&domain, window, cx);
+                false
             }
             AspenLink::Invite { .. } | AspenLink::Channel { .. } | AspenLink::Dm { .. } => false,
         }
+    }
+
+    /// Says on the sign-in form that an invite held for after signing in is to a community on
+    /// `domain`, which an account anywhere can join (`inviteOnDomain`).
+    fn tell_invite_on(&mut self, domain: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(
+            &Go::SignIn {
+                notice: Some(tr::invite_on_domain(domain)),
+                error: None,
+            },
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     /// Opens `route`, read from the address of the web build's page, where it opens while no
@@ -330,16 +354,7 @@ impl SignedOut {
                 domain: Some(domain),
                 route: SelfRoute::Invite { .. },
             }) => {
-                let notice = tr::invite_on_domain(domain);
-                self.go(
-                    &Go::SignIn {
-                        notice: Some(notice),
-                        error: None,
-                    },
-                    window,
-                    cx,
-                );
-                cx.notify();
+                self.tell_invite_on(domain, window, cx);
                 false
             }
             PageRoute::Route(_)
