@@ -2,32 +2,29 @@
 //! asks first, saying what it does; an unblock does not. Either way the store follows the
 //! deployment's answer and the event it publishes to the caller's other devices.
 
+use crate::confirm::Confirm;
 use crate::failure::say_failure;
+use crate::manage::Send;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
 use aspen_wire::UserId;
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::ButtonVariant;
+use futures::FutureExt as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// Asks whether to block `user`, called `name`, and blocks them when the caller agrees.
 pub fn confirm_block(sync: &Sync, user: UserId, name: &str, window: &mut Window, cx: &mut App) {
-    let title = tr::blocking::block_title(name);
-    let sync = sync.clone();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let sync = sync.clone();
-        dialog
-            .confirm()
-            .title(title.clone())
-            .description(tr::blocking::block_explained())
-            .ok_text(tr::blocking::block())
-            .ok_variant(ButtonVariant::Danger)
-            .cancel_text(tr::cancel())
-            .on_ok(move |_, window, cx| {
-                set_blocked(&sync, user, true, window, cx);
-                true
-            })
+    let work: Send<()> = Rc::new(move |sync: Sync, ()| {
+        async move { sync.set_blocked(user, true).await }.boxed_local()
     });
+    let confirm = Confirm::new(
+        sync,
+        tr::blocking::block_explained().into(),
+        tr::blocking::block().into(),
+        None,
+        work,
+    );
+    crate::confirm::open(tr::blocking::block_title(name).into(), confirm, window, cx);
 }
 
 /// Blocks or unblocks `user`, saying so when the deployment refuses.

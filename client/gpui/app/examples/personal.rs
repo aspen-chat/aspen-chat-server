@@ -30,7 +30,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{Screen, click, linger, press, save, sign_in, type_into};
+use support::drive::{
+    Screen, click, linger, no_close_only_buttons, press, save, sign_in, type_into,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -557,8 +559,9 @@ fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, 
     save(cx, window, directory, "person-mention");
 }
 
-/// A dialog that saves asks before closing on what was typed and not saved: Escape asks, Cancel
-/// keeps the dialog and what was typed, and Discard closes both. Nothing typed closes at once.
+/// A dialog that saves asks before closing on what was typed and not saved: Escape asks, with
+/// no button that only closes the question; closing the question by Escape keeps the dialog and
+/// what was typed, and Discard closes both. Nothing typed closes at once.
 fn unsaved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     let open_editor = |cx: &mut HeadlessAppContext| {
         click_where(cx, window, &tr::profile::edit(), |_| true);
@@ -578,7 +581,8 @@ fn unsaved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Pat
         shows(window, &tr::unsaved::discard())
     });
     save(cx, window, directory, "unsaved-asks");
-    click_where(cx, window, &tr::cancel(), |_| true);
+    no_close_only_buttons(cx, window);
+    press(cx, window, "escape");
     settle(cx, window, "the editor kept", |window| {
         !shows(window, &tr::unsaved::discard())
     });

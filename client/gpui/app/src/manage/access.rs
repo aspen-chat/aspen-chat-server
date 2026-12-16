@@ -246,7 +246,7 @@ pub struct AccessView {
 /// (`AccessDialog.tsx`'s two `useUnsavedChanges`).
 impl crate::unsaved::Unsaved for AccessView {
     fn unsaved(&self, _: &App) -> bool {
-        !selects(self.preset, &self.chosen, &self.followed) || self.draft.is_some()
+        !selects(self.preset, &self.chosen, &self.followed) || self.advanced_changed()
     }
 }
 
@@ -257,6 +257,19 @@ impl ChoosesPreset for AccessView {
 }
 
 impl AccessView {
+    /// Whether Advanced's settings differ from the role's override as saved, so a choice put
+    /// back, or one a change made elsewhere has caught up with, reads as saved.
+    fn advanced_changed(&self) -> bool {
+        let (Some(draft), Some(role)) = (&self.draft, self.role) else {
+            return false;
+        };
+        let held = held_overrides(&self.sync.store(), self.target);
+        let saved = held.iter().find(|o| o.role == role);
+        draft
+            .iter()
+            .any(|(permission, setting)| *setting != Setting::of(saved, *permission))
+    }
+
     pub fn new(
         sync: Sync,
         target: AccessTarget,
@@ -559,7 +572,7 @@ impl AccessView {
                         Button::new("access-save")
                             .primary()
                             .label(tr::access::save_override())
-                            .disabled(self.draft.is_none() || self.saving)
+                            .disabled(!self.advanced_changed() || self.saving)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.save_override(false, window, cx)
                             })),

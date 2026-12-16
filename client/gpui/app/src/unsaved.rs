@@ -9,10 +9,10 @@
 //! still differs from the record until the deployment's event reaches it. A Cancel button inside
 //! a form would close it by dispatching `Cancel`, as Escape does, so that it asks too.
 
+use crate::confirm::{Confirm, Done};
 use crate::dialogs::{self, Enter};
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::dialog::{Dialog, DialogId};
 use gpui_kit::*;
 use std::cell::Cell;
@@ -57,21 +57,15 @@ pub fn open<F: Unsaved>(
 }
 
 /// Asks whether to discard what the dialog `id` holds unsaved, and closes it if the reader says
-/// so.
+/// so. Dismissing the question keeps the dialog as it was.
 fn ask(id: DialogId, window: &mut Window, cx: &mut App) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        alert
-            .confirm()
-            .title(tr::unsaved::heading())
-            .description(tr::unsaved::explanation())
-            .ok_text(tr::unsaved::discard())
-            .ok_variant(ButtonVariant::Danger)
-            .cancel_text(tr::cancel())
-            .on_ok(move |_, window, cx| {
-                // Once this question has begun to close, so the dialog it asked about is the
-                // top one again and gives the focus back to what opened it.
-                window.defer(cx, move |window, cx| window.close_dialog_by_id(id, cx));
-                true
-            })
-    });
+    // Once this question has closed, so the dialog it asked about is the top one again and gives
+    // the focus back to what opened it.
+    let discard: Done = Rc::new(move |window, cx| window.close_dialog_by_id(id, cx));
+    let question = Confirm::local(
+        tr::unsaved::explanation().into(),
+        tr::unsaved::discard().into(),
+        discard,
+    );
+    crate::confirm::open(tr::unsaved::heading().into(), question, window, cx);
 }

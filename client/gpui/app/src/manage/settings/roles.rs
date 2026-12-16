@@ -79,9 +79,12 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// Whether the role shown has changes not yet saved.
+    /// Whether the role shown has changes not yet saved: the draft differs from the role as it
+    /// is now saved, so one that a change made elsewhere has caught up with reads clean.
     pub fn unsaved(&self, _: &App) -> bool {
-        self.draft.is_some()
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| self.role().is_some_and(|role| *draft != Draft::of(&role)))
     }
 
     pub fn new(
@@ -542,7 +545,7 @@ impl Roles {
                         .child(div().pl_6().child(hint(help, cx)))
                 }))
         });
-        let dirty = self.draft.is_some();
+        let dirty = self.unsaved(cx);
         let actions = editable.then(|| {
             h_flex()
                 .gap_2()

@@ -5,8 +5,9 @@
 //! (`Calls::acknowledge_end`), and the engine then forgets the reason.
 
 use super::live::Calls;
+use crate::dialogs::{self, Enter};
+use crate::manage::hint as hint_text;
 use aspen_client_core::i18n::tr;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use voice_client::state::EndedReason;
 
@@ -28,12 +29,16 @@ pub fn show(calls: &Entity<Calls>, window: &mut Window, cx: &mut App) {
         ),
     };
     let calls = calls.clone();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
+    // Closed as every modal is, by its X, Escape, or a press beside it, each through
+    // `on_cancel`; it has no button of its own.
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
         let calls = calls.clone();
         dialog
             .title(heading.clone())
-            .description(hint.clone())
-            .ok_text(tr::close())
-            .on_close(move |_, _, cx| calls.read(cx).acknowledge_end())
+            .child(hint_text(hint.clone(), cx))
+            .on_cancel(move |_, _, cx| {
+                calls.read(cx).acknowledge_end();
+                true
+            })
     });
 }

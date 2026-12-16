@@ -17,6 +17,7 @@ mod bots;
 pub mod calls;
 pub mod chart;
 mod composer;
+mod confirm;
 mod conversation;
 mod copy_id;
 mod custom_emoji;

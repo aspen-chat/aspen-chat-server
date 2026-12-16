@@ -36,11 +36,12 @@ use aspen_wire::channel::ChannelType;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, RoleId, UserId};
+use futures::FutureExt as _;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// What a person's menu is named: Actions for them, as they are called at `place`.
 pub fn label(sync: &Sync, user: UserId, place: Place) -> String {
@@ -543,26 +544,15 @@ fn confirm_remove(
         .map(|held| held.name.clone())
         .unwrap_or_default();
     let explained = tr::members::remove_confirm(name, &community_name);
-    let sync = sync.clone();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let sync = sync.clone();
-        dialog
-            .confirm()
-            .title(title.clone())
-            .description(explained.clone())
-            .ok_text(tr::members::remove())
-            .ok_variant(ButtonVariant::Danger)
-            .cancel_text(tr::cancel())
-            .on_ok(move |_, window, cx| {
-                let sync = sync.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        if let Err(error) = sync.remove_member(community, user).await {
-                            let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
-                        }
-                    })
-                    .detach();
-                true
-            })
+    let work: crate::manage::Send<()> = Rc::new(move |sync: Sync, ()| {
+        async move { sync.remove_member(community, user).await }.boxed_local()
     });
+    let confirm = crate::confirm::Confirm::new(
+        sync,
+        explained.into(),
+        tr::members::remove().into(),
+        None,
+        work,
+    );
+    crate::confirm::open(title.into(), confirm, window, cx);
 }

@@ -487,9 +487,21 @@ fn roles(
 ) {
     press_label(cx, window, &tr::community_settings::roles_tab());
     press_label(cx, window, "Mods");
-    press_label(cx, window, &tr::roles::color_label());
     let manage_messages =
         aspen_client_core::community_settings::permission_name(Permission::ManageMessages);
+    // A permission turned on has something to save; turned off again, nothing.
+    press_in_panel(cx, window, &manage_messages);
+    settle(cx, window, "Save offered for a change", |window| {
+        role_save_disabled(window) == Some(false)
+    });
+    press_in_panel(cx, window, &manage_messages);
+    settle(
+        cx,
+        window,
+        "Save withheld with the change undone",
+        |window| role_save_disabled(window) == Some(true),
+    );
+    press_in_panel(cx, window, &tr::roles::color_label());
     press_in_panel(cx, window, &manage_messages);
     linger(cx, window, Duration::from_millis(200));
     save(cx, window, directory, "settings-role");
@@ -507,6 +519,15 @@ fn roles(
             })
         },
     );
+}
+
+/// Whether the role's Save is withheld; `None` while it is not drawn.
+fn role_save_disabled(window: &Window) -> Option<bool> {
+    window
+        .find_all_by_label(&tr::roles::save())
+        .into_iter()
+        .find(|element| element.role() == Some(Role::Button))
+        .map(|button| button.disabled() == Some(true))
 }
 
 /// Community settings' members: the member given Mods, then banned for a day with a reason, and

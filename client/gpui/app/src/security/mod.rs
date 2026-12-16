@@ -11,7 +11,7 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
-use crate::dialogs::{self, Enter};
+use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
@@ -67,19 +67,26 @@ pub fn open(
     });
     let scroll = ScrollHandle::new();
     let tracked = scroll.clone();
-    dialogs::open(window, cx, Enter::InFields, move |dialog, window, _| {
-        let room = (window.viewport_size().height - px(200.)).max(px(240.));
-        dialog.w(px(520.)).title(tr::security::title()).child(
-            div()
-                .id("security-scroll")
-                .role(Role::ScrollView)
-                .max_h(room)
-                .overflow_y_scroll()
-                .track_scroll(&tracked)
-                .child(panel.clone())
-                .test_support(),
-        )
-    });
+    let guarded = panel.clone();
+    crate::unsaved::open(
+        &guarded,
+        Enter::InFields,
+        window,
+        cx,
+        move |dialog, window, _| {
+            let room = (window.viewport_size().height - px(200.)).max(px(240.));
+            dialog.w(px(520.)).title(tr::security::title()).child(
+                div()
+                    .id("security-scroll")
+                    .role(Role::ScrollView)
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .track_scroll(&tracked)
+                    .child(panel.clone())
+                    .test_support(),
+            )
+        },
+    );
     if let Some(setting) = setting {
         Reveal::go(setting, scroll, window, cx);
     }
@@ -154,6 +161,26 @@ pub struct SecurityPanel {
     end_error: Option<String>,
     reading: Option<Task<()>>,
     _changes: Option<(ChangeSubscription, Task<()>)>,
+}
+
+impl crate::unsaved::Unsaved for SecurityPanel {
+    /// What closing would lose: a password typed into the open form, or a passkey's name changed
+    /// from the one it has, as `SecurityPanel.tsx` registers them.
+    fn unsaved(&self, cx: &App) -> bool {
+        let typed = self.password.as_ref().is_some_and(|form| {
+            [&form.current, &form.new, &form.confirm]
+                .iter()
+                .any(|field| !field.read(cx).value().is_empty())
+        });
+        let renamed = self.renaming.as_ref().is_some_and(|(id, input)| {
+            let held = self
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.passkeys.iter().find(|passkey| passkey.id == *id));
+            held.is_some_and(|passkey| input.read(cx).value() != passkey.name.as_str())
+        });
+        typed || renamed
+    }
 }
 
 impl SecurityPanel {

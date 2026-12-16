@@ -8,7 +8,7 @@
 //! call here and whose row is marked, and unblocks them. From the member's menu they server-mute
 //! the member, whose engine must hear it, see the mute in community settings' Muted in calls and
 //! lift it there, and remove the member from the call. Then the owner server-mutes the app's
-//! user, which the call bar must say, and removes them, which must open the alert saying so;
+//! user, which the call bar must say, and removes them, which must open the notice saying so;
 //! closing it lets the end go. Last the app's user joins muted from the channel's menu and
 //! leaves from it. The app's call speaks a tone (`CallAudio`), so the machine's microphone,
 //! cameras, and screen are never opened. The deployment must allow registration without an
@@ -37,7 +37,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::drive::{click, click_label, linger, press, save, settle, sign_in};
+use support::drive::{
+    click, click_label, linger, no_close_only_buttons, press, save, settle, sign_in,
+};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, EndedReason};
 
@@ -335,15 +337,17 @@ fn main() {
     shows(&mut cx, window, &tr::voice::microphone_options());
     save(&mut cx, window, &screens, "06-server-muted");
 
-    // Removed by the owner, the app's user is told why; closing the alert lets the end go.
+    // Removed by the owner, the app's user is told why; closing the notice by its X lets the end
+    // go.
     block_on(owner.call(operations::kick_voice_participant(&channel, &app_id)))
         .expect("removing the app's user");
     shows(&mut cx, window, &tr::voice::kicked_heading());
     gone(&mut cx, window, &tr::voice::call_bar_label());
     save(&mut cx, window, &screens, "07-removed");
+    no_close_only_buttons(&mut cx, window);
     click_label(&mut cx, window, &tr::close());
     gone(&mut cx, window, &tr::voice::kicked_heading());
-    // Once closed, the end is acknowledged, and the alert does not open again.
+    // Once closed, the end is acknowledged, and the notice does not open again.
     linger(&mut cx, window, Duration::from_millis(500));
     gone(&mut cx, window, &tr::voice::kicked_heading());
 
