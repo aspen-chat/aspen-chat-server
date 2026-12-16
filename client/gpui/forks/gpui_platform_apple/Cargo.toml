@@ -323,6 +323,10 @@ features = [
 ]
 default-features = false
 
+# Aspen fork: decompresses the client's bundled emoji face for `tests/colr.rs`.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies.wuff]
+version = "0.2.10"
+
 # Aspen fork: its tests of the fork's changes, which read the client's bundled fonts and the
 # `gpui_renderer_wgpu` fork's COLR test font.
 [[test]]

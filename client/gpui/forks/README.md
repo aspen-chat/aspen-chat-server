@@ -319,7 +319,11 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     font of a collection) as a font of its own (`fonts_in_data`), and #477 draws one at any other
     weight on its `wght` axis (`WeightAxis`, `instance_for_weight`, keyed in `variations`), and maps
     each run Core Text shapes back to the font it was set in by `CFEqual` rather than by PostScript
-    name, which every weight of a variable font shares. 0.3.0 loads only the default instance, so
+    name, which every weight of a variable font shares. Core Text reports a run of the colour emoji
+    face in a copy that is not `CFEqual` to it, so a run is also mapped back to the font it was set
+    in where both have one PostScript name and come from the same file, or both from bytes; without
+    that the emoji were registered again as a face no `face_source` knew. 0.3.0 loads only the
+    default instance, so
     Inclusive Sans's bold and semibold drew at 400, and Intel One Mono, whose default is 300, drew
     everything light. Installed fonts keep their named instances, as upstream has them.
   - It reads the lazy faces the `gpui` fork's `add_lazy_fonts` gives it (`LazyFaces`), the faces
@@ -349,6 +353,9 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     of Arabic over the one before it with a negative advance; a glyph's pen is the furthest the
     line's pen has come, so the overlapping cluster is placed after the one before and drawn back
     over it by its glyphs' offsets, and the advances come to the line's width.
+  - A glyph's y is Core Text's negated: Core Text measures y up and GPUI paints a glyph at the
+    baseline plus its y, down, so 0.3.0 (and upstream's `main`) lowers every mark Core Text raises
+    (Arabic's harakat stacked over a shadda, a second accent over a first) by as much instead.
   - `AppleTextSystem::face_source` gives the bytes, index, family, and weight a `FontId` is drawn
     from (`FaceSource`, as the `gpui_renderer_wgpu` fork's), which the client's text checks shape
     again with HarfBuzz on macOS.
@@ -356,23 +363,32 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
   Its manifest is the published one with a `[workspace]` table, a `[patch.crates-io]` naming the
   `gpui`, `cosmic-text`, and `harfrust` forks by path for its own tests, the `cosmic-text` (for
   `face_draws`), `ttf-parser` (a face's index in a collection), and `unicode-segmentation`
-  dependencies of its `font-kit` feature, and `[[test]]`s added, all marked.
+  dependencies of its `font-kit` feature, a `wuff` dev-dependency (the bundled emoji face is WOFF2),
+  and `[[test]]`s added, all marked.
+
+  Core Text paints COLRv1 (`tests/colr.rs`, on macOS 27): fills, the three gradients, and composite
+  modes, each within the bounds Core Text measures by what the glyph paints, so the client reads its
+  emoji face as COLRv1 on macOS as on Linux. A COLRv0 glyph over an empty base glyph is measured by
+  that empty outline and given no bounds, so GPUI draws nothing of it; no face the client ships is
+  COLRv0.
 
 - **Upstream's own fix:** GPUI's `main` has #313 and #477; it has no lazy faces, shapes runs of one
-  font apart, and gives no glyph metrics. Drop this fork when the client moves to a GPUI release with
+  font apart, gives no glyph metrics, and passes Core Text's y through. Drop this fork when the client moves to a GPUI release with
   the weights, and the `gpui` fork's line layout no longer needs the rest.
 
 ### Running its tests
 
-Aspen's tests of the changes are `tests/variable_weight.rs`, `tests/lazy_faces.rs`, and
-`tests/layout.rs`, which read the client's bundled fonts. They run on a Mac, from the fork's
+Aspen's tests of the changes are `tests/variable_weight.rs`, `tests/lazy_faces.rs`,
+`tests/layout.rs`, and `tests/colr.rs`, which read the client's bundled fonts (the emoji face once
+`pnpm install` in `client/` has written it) and the `gpui_renderer_wgpu` fork's COLR test font. They
+run on a Mac, from the fork's
 directory, against the versions the client builds; `runtime_shaders` compiles the Metal shaders at
 run time, for a Mac without Xcode's Metal Toolchain:
 
 ```sh
 cd client/gpui/forks/gpui_platform_apple
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features font-kit,runtime_shaders --test variable_weight --test lazy_faces --test layout
+cargo test --features font-kit,runtime_shaders --test variable_weight --test lazy_faces --test layout --test colr
 rm Cargo.lock
 ```
 

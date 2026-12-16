@@ -1303,10 +1303,17 @@ impl AppleTextSystemState {
                 continue;
             };
             let source = requested_fonts.partition_point(|(end, _)| *end <= first);
-            let font_id = if requested_fonts
-                .get(source)
-                .is_some_and(|(_, requested)| *requested == font)
-            {
+            // Aspen fork: Core Text may report a run in a copy of the font it was set in that is
+            // not `CFEqual` to it (the colour emoji face's), which is that font still where it
+            // has its PostScript name and comes from the same place: a face added from bytes has
+            // no file, so an installed face of the same name (the system's Noto Sans Kannada
+            // beside the client's) is never taken for it.
+            let font_id = if requested_fonts.get(source).is_some_and(|(_, requested)| {
+                *requested == font
+                    || (requested.postscript_name() == font.postscript_name()
+                        && requested.url().and_then(|url| url.to_path())
+                            == font.url().and_then(|url| url.to_path()))
+            }) {
                 font_runs[source].font_id
             } else {
                 self.id_for_native_font(font)
@@ -1345,7 +1352,9 @@ impl AppleTextSystemState {
                 ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
-                    position: point(position.x as f32, position.y as f32).map(px),
+                    // Aspen fork: Core Text's y points up and GPUI's down (a glyph is painted at
+                    // the baseline plus its y), so a mark Core Text raises is raised here too.
+                    position: point(position.x as f32, -position.y as f32).map(px),
                     index: ix_converter.utf8_ix,
                     is_emoji,
                 });

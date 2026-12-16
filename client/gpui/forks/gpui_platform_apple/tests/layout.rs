@@ -117,3 +117,23 @@ fn cutting_a_run_of_one_font_changes_nothing() {
         }
     }
 }
+
+/// A mark stacked on another is raised above it, and a raised glyph's y is negative: GPUI paints a
+/// glyph at the baseline plus its y, downward, where Core Text measures y upward.
+#[test]
+fn a_stacked_mark_is_raised() {
+    let (system, id) = text_system();
+    for text in ["a\u{301}\u{301}", "x\u{302}\u{302}\u{302}"] {
+        let line = lay_out(&system, text, &[(id, text.len())]);
+        let ys: Vec<f32> = line
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| f32::from(glyph.position.y)))
+            .collect();
+        assert!(
+            ys[0] == 0. && ys.windows(2).skip(1).all(|pair| pair[1] < pair[0]),
+            "{text:?}: each mark after the first is raised above the one before, the glyphs' y \
+             are {ys:?}"
+        );
+    }
+}
