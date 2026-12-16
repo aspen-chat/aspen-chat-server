@@ -268,15 +268,20 @@ impl<S: DeploymentSync> Deployments<S> {
         }
     }
 
-    /// Signs out of every other deployment on this device, as signing out at home does.
-    pub async fn sign_out_all(&self) {
+    /// Signs out of every other deployment on this device, as signing out at home does. Each
+    /// is let go of at once, so a [`Deployments::stop`] before the answered future is polled
+    /// (the home's screen dropped as its session ends) cannot keep their sessions; the future
+    /// asks each deployment to end its session, and forgets it.
+    pub fn sign_out_all(&self) -> impl Future<Output = ()> + 'static {
         self.0.generation.set(self.0.generation.get() + 1);
         let domains: Vec<String> = self.0.entries.borrow().keys().cloned().collect();
         let clients: Vec<Client> = domains
             .iter()
             .filter_map(|domain| self.close(domain))
             .collect();
-        futures::future::join_all(clients.iter().map(Client::logout)).await;
+        async move {
+            futures::future::join_all(clients.iter().map(Client::logout)).await;
+        }
     }
 
     /// Disconnects from every other deployment, keeping their sessions for next time.

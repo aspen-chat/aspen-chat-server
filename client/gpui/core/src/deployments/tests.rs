@@ -370,6 +370,24 @@ fn leaving_signs_out_there_and_asks_the_home_to_forget_it() {
 }
 
 #[test]
+fn signing_out_everywhere_lets_go_at_once_and_outlasts_a_stop() {
+    let mut h = harness(&["b.example", "c.example"], welcoming);
+    h.start();
+    let signing_out = h.deployments.sign_out_all();
+    // The home's screen is dropped as its session ends, before the sign-out is polled.
+    h.deployments.stop();
+    assert!(h.deployments.list().is_empty());
+    h.pool.run_until(signing_out);
+    for domain in ["b.example", "c.example"] {
+        assert_eq!(
+            h.sent_to(domain).last().map(String::as_str),
+            Some("/api/v1/auth/logout"),
+            "{domain}"
+        );
+    }
+}
+
+#[test]
 fn listeners_hear_each_change() {
     let mut h = harness(&["b.example"], welcoming);
     let heard = Rc::new(Cell::new(0));

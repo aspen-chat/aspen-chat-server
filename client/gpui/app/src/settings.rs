@@ -422,7 +422,8 @@ impl Settings {
                 crate::settings_search::Reveal::go(pick.setting, self.scroll.clone(), window, cx)
             }
             Some(SettingDialog::Security) => {
-                crate::security::open(&self.sync, &self.io, Some(pick.setting), window, cx)
+                let (sync, io, accounts) = (&self.sync, &self.io, &self.accounts);
+                crate::security::open(sync, io, accounts, Some(pick.setting), window, cx)
             }
             Some(SettingDialog::Email) => {
                 crate::email::open(&self.sync, &self.io, Some(pick.setting), window, cx)
@@ -433,7 +434,8 @@ impl Settings {
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = self.sync.store().me().cloned();
         let (sync, io) = (self.sync.clone(), self.io.clone());
-        let (security_sync, security_io) = (self.sync.clone(), self.io.clone());
+        let (security_sync, security_io, accounts) =
+            (self.sync.clone(), self.io.clone(), self.accounts.clone());
         let (email_sync, email_io) = (self.sync.clone(), self.io.clone());
         let email = self.email_offered();
         section("settings-account", tr::settings::account(), cx)
@@ -474,7 +476,8 @@ impl Settings {
                         .icon(Icon::ShieldCheck)
                         .label(tr::security::open())
                         .on_click(move |_, window, cx| {
-                            crate::security::open(&security_sync, &security_io, None, window, cx)
+                            let (sync, io) = (&security_sync, &security_io);
+                            crate::security::open(sync, io, &accounts, None, window, cx)
                         }),
                 ),
                 cx,

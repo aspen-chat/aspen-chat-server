@@ -15,6 +15,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
+use crate::root::AccountsHandle;
 use crate::settings_search::{Reveal, Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
@@ -44,14 +45,22 @@ use std::rc::Rc;
 /// How wide the authenticator's QR code is shown, at most (`QrCode`'s default).
 const TOTP_CODE_SIZE: f32 = 160.;
 
-/// Opens Sign-in and security over what is open, for the account `sync` signs in, and goes to
-/// `setting`, one of its sections the settings search picked, once it is drawn.
-pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window, cx: &mut App) {
+/// Opens Sign-in and security over what is open, for the account `sync` signs in, which
+/// `accounts` holds, and goes to `setting`, one of its sections the settings search picked, once
+/// it is drawn.
+pub fn open(
+    sync: &Sync,
+    io: &Io,
+    accounts: &AccountsHandle,
+    setting: Option<Setting>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let panel = cx.new(|cx| {
         SecurityPanel::new(
             sync.client().clone(),
             io.clone(),
-            Some(sync.clone()),
+            Some((sync.clone(), accounts.clone())),
             window,
             cx,
         )
@@ -124,6 +133,8 @@ pub struct SecurityPanel {
     client: Client,
     io: Io,
     sync: Option<Sync>,
+    /// The window's accounts, which sign this one out everywhere once it is deleted.
+    accounts: Option<AccountsHandle>,
     settings: Option<SecuritySettings>,
     failed: bool,
     /// The providers the deployment offers, and whether it takes passkeys, as `GET
@@ -146,13 +157,16 @@ pub struct SecurityPanel {
 }
 
 impl SecurityPanel {
+    /// `home` is the signed-in account's sync and the window's accounts holding it; `None` in
+    /// a gate the deployment holds the account at before its home opens.
     pub fn new(
         client: Client,
         io: Io,
-        sync: Option<Sync>,
+        home: Option<(Sync, AccountsHandle)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (sync, accounts) = home.unzip();
         let changes = sync.as_ref().map(|sync| {
             let (told, mut heard) = mpsc::unbounded();
             let subscription = sync.on_change(Rc::new(move |topics: &[Topic]| {
@@ -177,6 +191,7 @@ impl SecurityPanel {
             client,
             io,
             sync,
+            accounts,
             settings: None,
             failed: false,
             offered: Vec::new(),
@@ -1207,7 +1222,7 @@ impl SecurityPanel {
     }
 
     fn delete_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (client, io) = (self.client.clone(), self.io.clone());
+        let (client, io, accounts) = (self.client.clone(), self.io.clone(), self.accounts.clone());
         section(
             "security-delete-account",
             tr::security::delete_account_heading(),
@@ -1229,7 +1244,9 @@ impl SecurityPanel {
                         .outline()
                         .danger()
                         .label(tr::security::delete_account())
-                        .on_click(move |_, window, cx| delete::confirm(&client, &io, window, cx)),
+                        .on_click(move |_, window, cx| {
+                            delete::confirm(&client, &io, accounts.as_ref(), window, cx)
+                        }),
                 ),
         )
         .into_any_element()
