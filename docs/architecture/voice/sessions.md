@@ -21,6 +21,16 @@ until the last one leaves.
 | `voiceParticipant` | `create`, `update`, `delete` |
 | `voiceSpeaking`    | custom event                 |
 
+A participant's `update` carries their mute, deafen, hold, and sharing state together, from a
+`participantState` report or a snapshot (`record_state`), or their `speaking` alone, from a speaking
+change, which `voiceSpeaking` follows ([Voice reports](voice-reports.md#speaking-changes)).
+
+Every field of `voiceParticipant` that clients hold changes only through these events, published to
+the call's channel inside the transaction that writes it, with the value as written, so a client
+open throughout holds what a read returns. A participant's record is read and announced to the
+call's channel alone: who can see the channel sees who is in its call, and losing the channel stops
+its events as it stops every other of the channel's.
+
 A voice server reports a session only once it holds the room.
 
 Community reads sideload calls with `include=voice`, as the DM list does.

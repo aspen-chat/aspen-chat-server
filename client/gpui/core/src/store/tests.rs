@@ -1041,42 +1041,180 @@ fn a_poll_closed_by_request_replaces_the_one_held_and_drops_votes_on_answers_gon
     assert!(store.poll(other).is_none());
 }
 
+/// A participant of the call on channel 1 (session 1), user `n`, with `fields` laid over them.
+fn call_participant(n: usize, fields: Value) -> Value {
+    let mut laid = json!({"session": voice_session_id(1), "user": user_id(n)});
+    merge(&mut laid, fields);
+    laid
+}
+
+/// Whether each participant of the call on channel 1 speaks, and when they last began, in the
+/// order they joined.
+fn spoken(store: &RecordStore) -> Vec<(UserId, bool, Option<i64>)> {
+    store
+        .channel_voice(cid(1))
+        .participants
+        .iter()
+        .map(|participant| {
+            (
+                participant.user,
+                participant.speaking,
+                participant.last_spoke_at,
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn a_read_of_a_call_keeps_who_speaks_in_it() {
+fn a_read_of_a_call_says_who_speaks_and_keeps_when_they_began() {
     let (mut store, clock) = store();
-    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    let call = json!({"id": voice_session_id(1)});
     store.apply_event(voice_created("voiceSession", call.clone()));
-    let participant = |n: usize| {
-        let mut laid = call.clone();
-        merge(&mut laid, json!({"user": user_id(n)}));
-        laid
-    };
-    store.apply_event(voice_created("voiceParticipant", participant(2)));
-    store.apply_event(voice_created("voiceParticipant", participant(3)));
+    for n in [2, 3, 4] {
+        store.apply_event(voice_created(
+            "voiceParticipant",
+            call_participant(n, json!({})),
+        ));
+    }
     clock.set(5_000);
     store.apply_event(ServerEvent::VoiceSpeaking {
         channel: cid(1),
         user: uid(2),
         speaking: true,
     });
+    clock.set(6_000);
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(3),
+        speaking: true,
+    });
+    clock.set(7_000);
     store.ingest(
         Included {
-            voice_sessions: Some(vec![record("voiceSession", call.clone())]),
+            voice_sessions: Some(vec![record("voiceSession", call)]),
             voice_participants: Some(vec![
-                record("voiceParticipant", participant(2)),
-                record("voiceParticipant", participant(3)),
+                record(
+                    "voiceParticipant",
+                    call_participant(2, json!({"speaking": true})),
+                ),
+                record(
+                    "voiceParticipant",
+                    call_participant(3, json!({"speaking": false})),
+                ),
+                record(
+                    "voiceParticipant",
+                    call_participant(4, json!({"speaking": true})),
+                ),
             ]),
             ..Included::default()
         },
         None,
     );
-    let voice = store.channel_voice(cid(1));
-    let spoken: Vec<(bool, Option<i64>)> = voice
-        .participants
-        .iter()
-        .map(|participant| (participant.speaking, participant.last_spoke_at))
-        .collect();
-    assert_eq!(spoken, vec![(true, Some(5_000)), (false, None)]);
+    assert_eq!(
+        spoken(&store),
+        [
+            (uid(2), true, Some(5_000)),
+            (uid(3), false, Some(6_000)),
+            (uid(4), true, Some(7_000)),
+        ]
+    );
+}
+
+#[test]
+fn a_participant_created_speaking_began_when_the_store_heard() {
+    let (mut store, clock) = store();
+    store.apply_event(voice_created(
+        "voiceSession",
+        json!({"id": voice_session_id(1)}),
+    ));
+    clock.set(3_000);
+    store.apply_event(voice_created(
+        "voiceParticipant",
+        call_participant(2, json!({"speaking": true})),
+    ));
+    assert_eq!(spoken(&store), [(uid(2), true, Some(3_000))]);
+}
+
+#[test]
+fn an_update_says_whether_they_speak_and_leaves_it_when_silent_on_it() {
+    let (mut store, clock) = store();
+    store.apply_event(voice_created(
+        "voiceSession",
+        json!({"id": voice_session_id(1)}),
+    ));
+    store.apply_event(voice_created(
+        "voiceParticipant",
+        call_participant(2, json!({})),
+    ));
+    let update = |fields: Value| {
+        let mut event = call_participant(2, fields);
+        merge(
+            &mut event,
+            json!({"serverEvent": "voiceParticipant", "type": "update"}),
+        );
+        parse::<ServerEvent>(event)
+    };
+    clock.set(3_000);
+    store.apply_event(update(json!({"speaking": true})));
+    assert_eq!(spoken(&store), [(uid(2), true, Some(3_000))]);
+    // The `voiceSpeaking` that follows the update says the same, and changes nothing.
+    clock.set(3_500);
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(2),
+        speaking: true,
+    });
+    assert_eq!(spoken(&store), [(uid(2), true, Some(3_000))]);
+    clock.set(4_000);
+    store.apply_event(update(json!({"muted": true})));
+    assert_eq!(spoken(&store), [(uid(2), true, Some(3_000))]);
+    store.apply_event(update(json!({"speaking": false})));
+    assert_eq!(spoken(&store), [(uid(2), false, Some(3_000))]);
+}
+
+#[test]
+fn a_read_sent_before_a_speaking_change_does_not_undo_it() {
+    // From a deployment that carries `speaking` in the record, and from one that predates it,
+    // which tells of it by `voiceSpeaking` alone.
+    let changes = [
+        {
+            let mut event = call_participant(2, json!({"speaking": true}));
+            merge(
+                &mut event,
+                json!({"serverEvent": "voiceParticipant", "type": "update"}),
+            );
+            parse::<ServerEvent>(event)
+        },
+        ServerEvent::VoiceSpeaking {
+            channel: cid(1),
+            user: uid(2),
+            speaking: true,
+        },
+    ];
+    for change in changes {
+        let (mut store, clock) = store();
+        let call = json!({"id": voice_session_id(1)});
+        store.apply_event(voice_created("voiceSession", call.clone()));
+        store.apply_event(voice_created(
+            "voiceParticipant",
+            call_participant(2, json!({})),
+        ));
+        let sent = 1_000;
+        clock.set(2_000);
+        store.apply_event(change);
+        store.ingest(
+            Included {
+                voice_sessions: Some(vec![record("voiceSession", call)]),
+                voice_participants: Some(vec![record(
+                    "voiceParticipant",
+                    call_participant(2, json!({"speaking": false})),
+                )]),
+                ..Included::default()
+            },
+            Some(sent),
+        );
+        assert_eq!(spoken(&store), [(uid(2), true, Some(2_000))]);
+    }
 }
 
 #[test]

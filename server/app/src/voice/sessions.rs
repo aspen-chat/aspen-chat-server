@@ -369,7 +369,8 @@ async fn recheck_seats(
     Ok(())
 }
 
-/// One participant as the record has them.
+/// One participant, in the call of `channel` on `server`.
+#[derive(Clone, Copy)]
 struct Seat {
     session: VoiceSessionId,
     server: VoiceServerId,
@@ -506,17 +507,21 @@ pub(super) async fn apply_report(
         return Ok(());
     }
     if let VoiceReport::Speaking {
+        session,
         channel,
         user,
         speaking,
-        ..
     } = report
     {
-        return pass_on_speaking(
+        return apply_speaking(
             state,
             conn.as_mut(),
-            ChannelId::from(channel),
-            UserId::from(user),
+            Seat {
+                session: VoiceSessionId::from(session),
+                user: UserId::from(user),
+                server: from,
+                channel: ChannelId::from(channel),
+            },
             speaking,
         )
         .await;
@@ -619,7 +624,7 @@ pub(super) async fn apply_report(
                             .await?;
                         }
                     }
-                    // Applied above, outside any transaction.
+                    // Applied above, in a transaction of its own.
                     VoiceReport::Speaking { .. } => {}
                     VoiceReport::ParticipantState {
                         session,
@@ -788,27 +793,213 @@ pub(super) async fn apply_report(
     Ok(())
 }
 
-/// Tells the channel that `user` started or stopped speaking in its call. It writes nothing, so it
-/// needs no transaction, and the lookup of its session (`reported_by`, from
-/// `voice_session_homes` when it was found lately) is all it reads.
-async fn pass_on_speaking(
+/// How long a speaking change that found no one recorded is kept for the join it may have come
+/// before (`take_early_speaking`), and after which the reaper deletes it
+/// (`clear_early_speaking`). A `participantJoined` is applied within moments of a speaking change
+/// that came before it unless its lane is held up; one held up longer than this records them
+/// silent until their next change.
+const EARLY_SPEAKING_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Records that someone started or stopped speaking in a call, on their participant
+/// (`voice_participant.speaking`), and tells the channel: an `update` of the participant, then
+/// `voiceSpeaking`. A change that finds no one recorded in a call on `seat.server` in
+/// `seat.channel` is kept in `voice_speaking_early` for their join to take
+/// (`take_early_speaking`): a speaking change travels its own lane, so it may be applied
+/// before the `sessionStarted` or `participantJoined` it followed in the other.
+async fn apply_speaking(
     state: &impl Publishing,
     conn: &mut AsyncPgConnection,
-    channel: ChannelId,
-    user: UserId,
+    seat: Seat,
     speaking: bool,
 ) -> crate::Result<()> {
-    publish_event(
+    conn.transaction(|conn| {
+        async move {
+            // Most changes find the participant at once. One that does not looks again under
+            // the seat's lock, which a join holds while it takes an early change and records
+            // the participant, so the change either finds the join committed or is kept for it.
+            let mut was = set_speaking(conn, seat, speaking).await?;
+            if was.is_none() {
+                lock_seat(conn, seat.session, seat.user).await?;
+                was = set_speaking(conn, seat, speaking).await?;
+            }
+            match was {
+                Some(was) if was == speaking => Ok(()),
+                Some(_) => announce_speaking(state, conn, seat, speaking).await,
+                None => keep_early_speaking(conn, seat, speaking).await,
+            }
+        }
+        .scope_boxed()
+    })
+    .await
+}
+
+/// Sets the participant's `speaking`, answering what it was, or `None` when they are not
+/// recorded in a call on `seat.server` in `seat.channel`.
+async fn set_speaking(
+    conn: &mut AsyncPgConnection,
+    seat: Seat,
+    speaking: bool,
+) -> crate::Result<Option<bool>> {
+    #[derive(diesel::QueryableByName)]
+    struct Was {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        was: bool,
+    }
+    Ok(diesel::sql_query(
+        r#"
+        UPDATE voice_participant p SET speaking = $5
+        FROM voice_session s
+        WHERE p.session = $1 AND p."user" = $2
+          AND s.id = p.session AND s.voice_server = $3 AND s.channel = $4
+        RETURNING old.speaking AS was
+        "#,
+    )
+    .bind::<diesel::sql_types::Uuid, _>(seat.session)
+    .bind::<diesel::sql_types::Uuid, _>(seat.user)
+    .bind::<diesel::sql_types::Uuid, _>(seat.server)
+    .bind::<diesel::sql_types::Uuid, _>(seat.channel)
+    .bind::<diesel::sql_types::Bool, _>(speaking)
+    .get_result::<Was>(conn)
+    .await
+    .optional_not_found()?
+    .map(|row| row.was))
+}
+
+/// Publishes a participant's change of `speaking`: their record's `update`, which holders of the
+/// record apply, then `voiceSpeaking`, from which clients keep when each began speaking.
+async fn announce_speaking(
+    state: &impl Publishing,
+    conn: &mut AsyncPgConnection,
+    seat: Seat,
+    speaking: bool,
+) -> crate::Result<()> {
+    let scope = EventScope::Channel(seat.channel);
+    crate::events::publish_events(
         state,
         conn,
-        EventScope::Channel(channel),
-        &ServerEvent::VoiceSpeaking {
-            channel,
-            user,
-            speaking,
-        },
+        vec![
+            (
+                scope.clone(),
+                ServerEvent::VoiceParticipant(VoiceParticipantEvent::Update {
+                    session: seat.session,
+                    user: seat.user,
+                    muted: None,
+                    deafened: None,
+                    sharing_screen: None,
+                    held: None,
+                    speaking: Some(speaking),
+                }),
+            ),
+            (
+                scope,
+                ServerEvent::VoiceSpeaking {
+                    channel: seat.channel,
+                    user: seat.user,
+                    speaking,
+                },
+            ),
+        ],
     )
     .await
+}
+
+/// Keeps a speaking change that found no one recorded, the last of a seat's replacing any
+/// before it, for their join to take.
+async fn keep_early_speaking(
+    conn: &mut AsyncPgConnection,
+    seat: Seat,
+    speaking: bool,
+) -> crate::Result<()> {
+    use aspen_schema::voice_speaking_early as early;
+    diesel::insert_into(early::table)
+        .values((
+            early::session.eq(seat.session),
+            early::user.eq(seat.user),
+            early::voice_server.eq(seat.server),
+            early::channel.eq(seat.channel),
+            early::speaking.eq(speaking),
+        ))
+        .on_conflict((early::session, early::user))
+        .do_update()
+        .set((
+            early::voice_server.eq(seat.server),
+            early::channel.eq(seat.channel),
+            early::speaking.eq(speaking),
+            early::reported_at.eq(diesel::dsl::now),
+        ))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Takes the speaking change kept for `user` joining `session`, answering whether it says they
+/// are speaking: only one from the call's own voice server and channel, and no older than
+/// [`EARLY_SPEAKING_KEPT`], counts. Holds the seat's lock until the transaction ends, so a
+/// speaking change applied meanwhile waits for the participant this records.
+async fn take_early_speaking(
+    conn: &mut AsyncPgConnection,
+    session: &VoiceSession,
+    user: UserId,
+) -> crate::Result<bool> {
+    #[derive(diesel::QueryableByName)]
+    struct Taken {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        speaking: bool,
+    }
+    lock_seat(conn, session.id, user).await?;
+    Ok(diesel::sql_query(
+        r#"
+        DELETE FROM voice_speaking_early
+        WHERE session = $1 AND "user" = $2
+        RETURNING speaking AND voice_server = $3 AND channel = $4
+              AND reported_at >= now() - make_interval(secs => $5) AS speaking
+        "#,
+    )
+    .bind::<diesel::sql_types::Uuid, _>(session.id)
+    .bind::<diesel::sql_types::Uuid, _>(user)
+    .bind::<diesel::sql_types::Uuid, _>(session.voice_server)
+    .bind::<diesel::sql_types::Uuid, _>(session.channel)
+    .bind::<diesel::sql_types::Double, _>(EARLY_SPEAKING_KEPT.as_secs_f64())
+    .get_result::<Taken>(conn)
+    .await
+    .optional_not_found()?
+    .is_some_and(|taken| taken.speaking))
+}
+
+/// Serialises, until the transaction ends, the recording of someone's participant in a call
+/// with the keeping of a speaking change that found none.
+async fn lock_seat(
+    conn: &mut AsyncPgConnection,
+    session: VoiceSessionId,
+    user: UserId,
+) -> crate::Result<()> {
+    diesel::sql_query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind::<diesel::sql_types::Text, _>(format!("voice-seat/{}/{}", session.0, user.0))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Deletes up to `limit` of the speaking changes kept longer than [`EARLY_SPEAKING_KEPT`],
+/// whose joins never came or came without them, answering how many.
+pub(super) async fn clear_early_speaking(
+    conn: &mut AsyncPgConnection,
+    limit: i64,
+) -> crate::Result<usize> {
+    Ok(diesel::sql_query(
+        r#"
+        DELETE FROM voice_speaking_early
+        WHERE (session, "user") IN (
+            SELECT session, "user" FROM voice_speaking_early
+            WHERE reported_at < now() - make_interval(secs => $1)
+            LIMIT $2
+        )
+        "#,
+    )
+    .bind::<diesel::sql_types::Double, _>(EARLY_SPEAKING_KEPT.as_secs_f64())
+    .bind::<diesel::sql_types::BigInt, _>(limit)
+    .execute(conn)
+    .await?)
 }
 
 /// What a report's handling leaves for after its transaction commits.
@@ -876,9 +1067,8 @@ async fn end_if_signed_out(
 
 /// Whether `report`, which came from voice server `from`, is about what that server holds: a
 /// report naming a server must name `from`; one about a recorded session must be about one on
-/// `from`, in the channel it names, a speaking change needing the session recorded; and one
-/// about a file must be about a channel whose call, if one is recorded, is on `from`, an offer
-/// needing one there. So a voice server, limited by its NATS user to its own subjects, cannot
+/// `from`, in the channel it names; and one about a file must be about a channel whose call, if
+/// one is recorded, is on `from`, an offer needing one there. So a voice server, limited by its NATS user to its own subjects, cannot
 /// report on another's calls or channels.
 async fn reported_by(
     homes: &SessionHomes,
@@ -915,7 +1105,8 @@ async fn reported_by(
         // Speaking changes come many times a second in a lively call; where a session is never
         // changes, so its home is remembered a few seconds rather than read for each. One not
         // found is looked for again next time: its `sessionStarted` travels another lane, and
-        // may be applied a moment after the speaking it came before.
+        // may be applied a moment after the speaking it came before, which is kept with the
+        // server and channel it came from (`apply_speaking`) and counts only for a call there.
         Some(session) if matches!(report, VoiceReport::Speaking { .. }) => {
             let session = VoiceSessionId::from(session);
             let home = homes
@@ -925,7 +1116,7 @@ async fn reported_by(
                         .map(|recorded| (recorded.voice_server, recorded.channel)))
                 })
                 .await?;
-            Ok(home == Some((from, channel)))
+            Ok(home.is_none_or(|home| home == (from, channel)))
         }
         // A session not recorded (ended, or never recorded) is ignored by the report's own
         // handling.
@@ -1092,9 +1283,10 @@ async fn record_session(
     }
 }
 
-/// Records someone joining `session` in the state `joined` gives, unless they are recorded in
-/// it already, answering whether this recorded them. The first to join starts the call, which in
-/// a DM rings everyone else.
+/// Records someone joining `session` in the state `joined` gives, speaking if a speaking change
+/// kept for them says so (`take_early_speaking`), unless they are recorded in it already,
+/// answering whether this recorded them. The first to join starts the call, which in a DM rings
+/// everyone else.
 async fn record_participant(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
@@ -1117,14 +1309,36 @@ async fn record_participant(
         );
         return Ok(false);
     }
+    let Some(row) = insert_participant(state, conn, session, joined).await? else {
+        return Ok(false);
+    };
+    note_company(conn, session).await?;
+    end_ring(state, conn, session, row.user).await?;
+    if session.started_by.is_none() {
+        start_call(state, conn, session, row.user).await?;
+        session.started_by = Some(row.user);
+    }
+    Ok(true)
+}
+
+/// Inserts someone's participant in `session` and publishes it, unless they are recorded in it
+/// already, answering the row inserted.
+async fn insert_participant(
+    state: &impl Publishing,
+    conn: &mut AsyncPgConnection,
+    session: &VoiceSession,
+    joined: &ParticipantSnapshot,
+) -> crate::Result<Option<VoiceParticipant>> {
+    let user = UserId::from(joined.user);
     let row = VoiceParticipant {
         session: session.id,
-        user: UserId::from(joined.user),
+        user,
         joined_at: Utc::now(),
         muted: joined.muted,
         deafened: joined.deafened,
         sharing_screen: joined.sharing_screen,
         held: joined.held,
+        speaking: take_early_speaking(conn, session, user).await?,
     };
     let inserted = diesel::insert_into(voice_participant::table)
         .values(&row)
@@ -1132,7 +1346,7 @@ async fn record_participant(
         .execute(conn)
         .await?;
     if inserted == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     publish_event(
         state,
@@ -1144,13 +1358,7 @@ async fn record_participant(
         ))),
     )
     .await?;
-    note_company(conn, session).await?;
-    end_ring(state, conn, session, row.user).await?;
-    if session.started_by.is_none() {
-        start_call(state, conn, session, row.user).await?;
-        session.started_by = Some(row.user);
-    }
-    Ok(true)
+    Ok(Some(row))
 }
 
 /// Records a participant's mute, deafen, hold, and sharing state as `now` gives it.
@@ -1187,6 +1395,7 @@ async fn record_state(
                 deafened: Some(now.deafened),
                 sharing_screen: Some(now.sharing_screen),
                 held: Some(now.held),
+                speaking: None,
             }),
         )
         .await?;
@@ -1688,78 +1897,199 @@ mod tests {
         assert_eq!(published, ["voiceSessionEnded ", "voiceSession delete"]);
     }
 
-    /// A speaking change about a call whose `sessionStarted` is still on its way, in another
-    /// lane, finds no call; once the call is recorded, the next is passed on, since the miss
-    /// was not kept. Runs against the database `DATABASE_URL` names, inside a transaction that
-    /// is never committed; without one it checks nothing.
+    /// What `published` held of each event: its kind (`serverEvent`, and `type` where the event
+    /// is a record's), and its `user` and `speaking`.
+    fn speaking_events(published: &[serde_json::Value]) -> Vec<(String, String, bool)> {
+        published
+            .iter()
+            .map(|event| {
+                let kind = event["serverEvent"].as_str().unwrap_or_default();
+                let kind = match event["type"].as_str() {
+                    Some(ty) => format!("{kind} {ty}"),
+                    None => kind.to_owned(),
+                };
+                let user = event["user"].as_str().unwrap_or_default().to_owned();
+                (kind, user, event["speaking"].as_bool().unwrap())
+            })
+            .collect()
+    }
+
+    /// A speaking change about a call whose `sessionStarted` and `participantJoined` are still
+    /// on their way, in another lane, is kept, and the join takes it; the next change is recorded
+    /// and announced. A speaking change kept from another server, or kept too long, does not
+    /// count; and once the call is recorded, another server's word about it is refused, the
+    /// miss before not having been remembered. Runs against the database `DATABASE_URL` names,
+    /// inside a transaction that is never committed; without one it checks nothing.
     #[tokio::test]
-    async fn speaking_is_passed_on_once_a_call_missed_before_is_recorded() {
+    async fn speaking_before_the_join_is_recorded_with_it() {
         use diesel_async::SimpleAsyncConnection;
         let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();
         conn.begin_test_transaction().await.unwrap();
-        let (community, channel, server, session, user) = (
-            uuid::Uuid::now_v7(),
+        let (community, channel, server, session) = (
             uuid::Uuid::now_v7(),
             uuid::Uuid::now_v7(),
             uuid::Uuid::now_v7(),
             uuid::Uuid::now_v7(),
         );
-        conn.batch_execute(&format!(
+        let (early, foreign, stale) = (
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+        );
+        let mut setup = format!(
             "INSERT INTO community (id, name) VALUES ('{community}', 'c');
              INSERT INTO channel (id, community, name, ty, sort_index)
                  VALUES ('{channel}', '{community}', 'v', 'voice', 0);
              INSERT INTO voice_server (id, name, url, capacity, created_at)
                  VALUES ('{server}', '{server}', 'https://voice.example.org', 5, now());"
-        ))
-        .await
-        .unwrap();
+        );
+        for user in [early, foreign, stale] {
+            setup.push_str(&format!(
+                r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                     VALUES ('{user}', '{user}', '', now(), now());"#
+            ));
+        }
+        conn.batch_execute(&setup).await.unwrap();
         let state = TestBus::new().await;
         let homes = SessionHomes::default();
-        let speaking = |speaking| VoiceReport::Speaking {
+        let from = VoiceServerId::from(server);
+        let report = |user, speaking| VoiceReport::Speaking {
             session,
             channel,
             user,
             speaking,
         };
-        let from = VoiceServerId::from(server);
+        let seat = |user| Seat {
+            session: VoiceSessionId::from(session),
+            user: UserId::from(user),
+            server: from,
+            channel: ChannelId::from(channel),
+        };
+
         assert!(
-            !reported_by(&homes, &mut conn, &speaking(true), from)
+            reported_by(&homes, &mut conn, &report(early, true), from)
                 .await
                 .unwrap()
         );
+        apply_speaking(&state, &mut conn, seat(early), true)
+            .await
+            .unwrap();
+        assert_eq!(state.published().await, Vec::<serde_json::Value>::new());
+
         conn.batch_execute(&format!(
             "INSERT INTO voice_session (id, channel, voice_server, created_at, had_company)
-                 VALUES ('{session}', '{channel}', '{server}', now(), false);"
+                 VALUES ('{session}', '{channel}', '{server}', now(), false);
+             INSERT INTO voice_speaking_early (session, \"user\", voice_server, channel, speaking)
+                 VALUES ('{session}', '{foreign}', '{}', '{channel}', true);
+             INSERT INTO voice_speaking_early
+                     (session, \"user\", voice_server, channel, speaking, reported_at)
+                 VALUES ('{session}', '{stale}', '{server}', '{channel}', true,
+                         now() - interval '61 seconds');",
+            uuid::Uuid::now_v7()
         ))
         .await
         .unwrap();
+        let recorded = find_session(&mut conn, VoiceSessionId::from(session))
+            .await
+            .unwrap()
+            .unwrap();
+        for user in [early, foreign, stale] {
+            let joined = ParticipantSnapshot {
+                user,
+                muted: false,
+                deafened: false,
+                held: false,
+                sharing_screen: false,
+                sign_in: None,
+            };
+            let row = insert_participant(&state, &mut conn, &recorded, &joined)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.speaking, user == early);
+        }
+        let kept: i64 = aspen_schema::voice_speaking_early::table
+            .filter(aspen_schema::voice_speaking_early::session.eq(VoiceSessionId::from(session)))
+            .count()
+            .get_result(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(kept, 0, "a join takes what was kept for it, counted or not");
+
         assert!(
-            reported_by(&homes, &mut conn, &speaking(false), from)
+            reported_by(&homes, &mut conn, &report(early, false), from)
                 .await
                 .unwrap()
         );
-        pass_on_speaking(
-            &state,
-            &mut conn,
-            ChannelId::from(channel),
-            UserId::from(user),
-            false,
-        )
-        .await
-        .unwrap();
-        let published = state.published().await;
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0]["serverEvent"], "voiceSpeaking");
-        assert_eq!(published[0]["user"], user.to_string());
-        assert_eq!(published[0]["speaking"], false);
+        apply_speaking(&state, &mut conn, seat(early), false)
+            .await
+            .unwrap();
+        // Delivered again, it changes nothing more.
+        apply_speaking(&state, &mut conn, seat(early), false)
+            .await
+            .unwrap();
+        let (early, foreign, stale) = (early.to_string(), foreign.to_string(), stale.to_string());
+        assert_eq!(
+            speaking_events(&state.published().await),
+            [
+                ("voiceParticipant create".to_owned(), early.clone(), true),
+                ("voiceParticipant create".to_owned(), foreign, false),
+                ("voiceParticipant create".to_owned(), stale, false),
+                ("voiceParticipant update".to_owned(), early.clone(), false),
+                ("voiceSpeaking".to_owned(), early, false),
+            ]
+        );
         // Another server's word about the call is not believed, now that it is known.
         assert!(
-            !reported_by(&homes, &mut conn, &speaking(true), VoiceServerId::new())
-                .await
-                .unwrap()
+            !reported_by(
+                &homes,
+                &mut conn,
+                &report(uuid::Uuid::now_v7(), true),
+                VoiceServerId::new()
+            )
+            .await
+            .unwrap()
         );
+    }
+
+    /// The reaper deletes speaking changes kept past `EARLY_SPEAKING_KEPT`, and no others. Runs
+    /// against the database `DATABASE_URL` names, inside a transaction that is never committed;
+    /// without one it checks nothing.
+    #[tokio::test]
+    async fn speaking_changes_kept_too_long_are_cleared() {
+        use aspen_schema::voice_speaking_early as early;
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let (session, server, channel) = (
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+        );
+        let (fresh, old) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+        conn.batch_execute(&format!(
+            r#"INSERT INTO voice_speaking_early
+                   (session, "user", voice_server, channel, speaking, reported_at)
+               VALUES ('{session}', '{fresh}', '{server}', '{channel}', true,
+                       now() - interval '59 seconds'),
+                      ('{session}', '{old}', '{server}', '{channel}', true,
+                       now() - interval '61 seconds');"#
+        ))
+        .await
+        .unwrap();
+        assert!(clear_early_speaking(&mut conn, 1_000).await.unwrap() >= 1);
+        let left: Vec<UserId> = early::table
+            .select(early::user)
+            .filter(early::session.eq(VoiceSessionId::from(session)))
+            .load(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(left, [UserId::from(fresh)]);
     }
 }

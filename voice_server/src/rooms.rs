@@ -1448,7 +1448,7 @@ impl Rooms {
         let Ok(room) = self.room(channel) else {
             return;
         };
-        let (media, empty) = {
+        let (media, speaking, empty) = {
             let mut participants = room.participants.lock().expect("room lock");
             if !participants
                 .get(&user)
@@ -1470,7 +1470,7 @@ impl Rooms {
             if empty {
                 room.closed.store(true, Ordering::Relaxed);
             }
-            (participant.media, empty)
+            (participant.media, participant.speaking, empty)
         };
         room.by_media.lock().expect("media lock").remove(&media);
         self.media(&room, Command::Leave { participant: media });
@@ -1481,6 +1481,19 @@ impl Rooms {
             channel,
             user,
         });
+        // The API server may apply a speaking change after the leave it followed, the two
+        // travelling different lanes, and keeps one that finds no one recorded for the join it
+        // may have come before. So one who leaves mid-word is reported silent, which is what
+        // their record holds should they rejoin this call. The call's own people need no
+        // `speaking`: they drop the one who left.
+        if speaking {
+            self.reporter.report(VoiceReport::Speaking {
+                session: room.session,
+                channel,
+                user,
+                speaking: false,
+            });
+        }
         info!(
             channel = channel.to_string(),
             user = user.to_string(),
@@ -2013,6 +2026,52 @@ mod tests {
             .await;
         assert!(room.participants.lock().unwrap()[&a].speaking);
         assert!(!room.participants.lock().unwrap()[&b].speaking);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_mid_word_is_reported_as_falling_silent() {
+        let (rooms, mut reports) = rooms().await;
+        let channel = Uuid::now_v7();
+        let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let alice = Client::join(&rooms, channel, a).await;
+        let bob = Client::join(&rooms, channel, b).await;
+        let _carol = Client::join(&rooms, channel, c).await;
+        let room = rooms.room(channel).unwrap();
+        let media = room.participants.lock().unwrap()[&a].media;
+        rooms
+            .media_event(
+                &room,
+                Event::Speaking {
+                    participant: media,
+                    speaking: true,
+                },
+            )
+            .await;
+        made(&mut reports);
+
+        let speaking = |reports: &[VoiceReport]| -> Vec<(Uuid, bool)> {
+            reports
+                .iter()
+                .filter_map(|report| match report {
+                    VoiceReport::Speaking { user, speaking, .. } => Some((*user, *speaking)),
+                    _ => None,
+                })
+                .collect()
+        };
+        rooms
+            .leave(channel, a, Some(alice.seat.connection), None)
+            .await;
+        let left = made(&mut reports);
+        assert!(
+            left.iter()
+                .any(|r| matches!(r, VoiceReport::ParticipantLeft { user, .. } if *user == a))
+        );
+        assert_eq!(speaking(&left), [(a, false)]);
+        // One who leaves in silence leaves no speaking change behind.
+        rooms
+            .leave(channel, b, Some(bob.seat.connection), None)
+            .await;
+        assert_eq!(speaking(&made(&mut reports)), []);
     }
 
     #[tokio::test(flavor = "multi_thread")]

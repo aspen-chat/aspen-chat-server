@@ -927,7 +927,8 @@ enum MessageEnumSource {
         #[message_gen(server_authoritative)]
         created_at: chrono::DateTime<Utc>,
     },
-    /// Someone in a call. `muted`, `deafened`, and `held` follow the voice server's reports.
+    /// Someone in a call. `muted`, `deafened`, `held`, and `speaking` follow the voice server's
+    /// reports.
     #[message_gen(no_commands)]
     VoiceParticipant {
         /// The call.
@@ -956,6 +957,11 @@ enum MessageEnumSource {
         /// choices and stand beside it.
         #[message_gen(server_authoritative = "mutable", default)]
         held: bool,
+        /// Whether they are speaking now, as their voice server hears them. Its changes come
+        /// as `update` events, each followed by a `voiceSpeaking` event saying the same. Absent
+        /// from a deployment that predates it, which tells of speaking by `voiceSpeaking` alone.
+        #[message_gen(server_authoritative = "mutable", default)]
+        speaking: bool,
     },
     /// Someone a DM's call is ringing: everyone in the DM who was not in the call when it
     /// started, until they join it or decline it, or `until` passes, which every client
@@ -991,8 +997,9 @@ enum MessageEnumSource {
         /// Why it ended.
         reason: VoiceSessionEndReason,
     },
-    /// Someone in a call started or stopped speaking. Not stored; the client keeps the last
-    /// time each participant spoke from these.
+    /// Someone in a call started or stopped speaking: their `voiceParticipant` record's
+    /// `speaking`, whose `update` comes just before it. The client keeps the last time each
+    /// participant began speaking from these.
     #[message_gen(custom_event)]
     VoiceSpeaking {
         /// The channel or DM the call is in.

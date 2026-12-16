@@ -147,8 +147,28 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   and channel never change, so a lively call reads the database once per call every ten seconds
   rather than once per change. ([Voice reports](voice-reports.md#speaking-changes))
 - **A session not found is looked for again at the next speaking change.** Its start travels another
-  lane and may be applied after the change; kept, the miss would have every speaking change of a new
-  call dropped for ten seconds, and media tells a steady talker's start once.
+  lane and may be applied after the change; kept, the miss would let another server's speaking
+  changes about the call past `reported_by` for ten seconds once it was recorded.
+- **Speaking is stored on the participant.** A client that joins late, reconnects past the stream's
+  minute, or reads a call it does not watch, sees who speaks now rather than no one until each next
+  speaks. It costs a transaction, a row write, and two events with one acknowledgement per change,
+  where passing `voiceSpeaking` on cost one event; speaking changes come at most every 300 ms per
+  participant, and a lively call has a few speaking at once.
+  ([Voice reports](voice-reports.md#speaking-changes))
+- **A speaking change that finds no one is kept for the join, not dropped.** Its lane can run ahead
+  of the join's, and media reports a steady talker's start once, so a dropped change would show
+  someone silent for as long as they kept talking. Kept in a table, not Valkey, so the keeping
+  commits with the check that found no one, under the lock a join takes. The alternatives were
+  worse: carrying speaking in the join and in snapshots would have a report of the channel's lane
+  overwrite a newer one of the speaking lane; sending speaking changes on the channel's lane would
+  put the busiest reports behind joins and leaves, which their own lanes keep apart.
+  ([Voice reports](voice-reports.md#a-change-before-the-join-it-follows))
+- **The seat lock is taken only on a miss.** A change that finds the participant needs no lock, the
+  row lock of its `UPDATE` ordering it against every other writer of the row; only a change that
+  finds no one must be ordered against the join that may be inserting them.
+- **Snapshots do not carry speaking.** A snapshot travels the channel's lane and would overwrite a
+  newer speaking change; a speaking change lost to an outage is corrected by the next one, which
+  comes within a word.
 - **A load report from an unregistered id updates nothing.** It is noted for the dashboard instead.
 - **`load` records when the stream took the report.** A report that waited in the stream does not
   make a dead server look alive.

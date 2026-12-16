@@ -332,6 +332,10 @@ A panic inside one connection's str0m calls is caught instead, and fails that co
   user is still in the call.
 - The replacement's join is reported, and then its state (`participantState`): the API server keeps
   the record of someone already in the call as it is, and that record describes the socket replaced.
+- A participant who leaves while speaking is reported as falling silent too (a `speaking` report
+  only; the call's people drop them anyway), since the API servers may apply a speaking change after
+  the leave it followed, and keep it for a rejoin
+  ([Voice reports](voice-reports.md#a-change-before-the-join-it-follows)).
 - A socket leaving takes out only the participant it made. The replaced socket closing never takes
   out its successor.
 - Every frame from a socket acts through the participant it made or resumed (`Seat`: the channel,

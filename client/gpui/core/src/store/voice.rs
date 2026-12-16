@@ -32,6 +32,19 @@ pub struct VoiceParticipantState {
     pub last_spoke_at: Option<i64>,
 }
 
+impl VoiceParticipantState {
+    /// Sets whether they speak, noting `now` as when they last began if this starts them;
+    /// answers whether it changed.
+    fn set_speaking(&mut self, speaking: bool, now: i64) -> bool {
+        let changed = self.speaking != speaking;
+        if changed && speaking {
+            self.last_spoke_at = Some(now);
+        }
+        self.speaking = speaking;
+        changed
+    }
+}
+
 /// A channel's call, or none.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChannelVoice<'a> {
@@ -128,7 +141,9 @@ impl RecordStore {
                 deafened,
                 sharing_screen,
                 held,
+                speaking,
             } => {
+                let now = (self.now)();
                 if let Some(current) = self
                     .voice_participants
                     .get_mut(&session)
@@ -138,6 +153,9 @@ impl RecordStore {
                     current.deafened = deafened.unwrap_or(current.deafened);
                     current.sharing_screen = sharing_screen.unwrap_or(current.sharing_screen);
                     current.held = held.unwrap_or(current.held);
+                    if let Some(speaking) = speaking {
+                        current.set_speaking(speaking, now);
+                    }
                     let channel = current.channel;
                     self.touch(Topic::Voice(channel));
                 }
@@ -154,7 +172,9 @@ impl RecordStore {
         }
     }
 
-    /// Someone in the call on `channel` began or stopped speaking.
+    /// Someone in the call on `channel` began or stopped speaking. A deployment that carries
+    /// `speaking` in the participant record sends its `update` just before, which leaves this
+    /// nothing to change; one that predates it tells of speaking by this alone.
     pub(super) fn voice_speaking(&mut self, channel: ChannelId, user: UserId, speaking: bool) {
         let now = (self.now)();
         let Some(session) = self
@@ -165,16 +185,13 @@ impl RecordStore {
         else {
             return;
         };
+        self.touch_record(Touched::Voice(session));
         if let Some(current) = self
             .voice_participants
             .get_mut(&session)
             .and_then(|participants| participants.get_mut(&user))
-            && current.speaking != speaking
+            && current.set_speaking(speaking, now)
         {
-            current.speaking = speaking;
-            if speaking {
-                current.last_spoke_at = Some(now);
-            }
             self.touch(Topic::Voice(channel));
         }
     }
@@ -233,8 +250,8 @@ impl RecordStore {
         }
     }
 
-    /// Holds someone in a call as the stream or a read told of them, keeping whether they speak,
-    /// which only the stream tells.
+    /// Holds someone in a call as the stream or a read told of them, keeping when they last
+    /// began speaking from the participant held before, if any.
     pub(super) fn put_voice_participant(&mut self, participant: VoiceParticipant) {
         let VoiceParticipant {
             session,
@@ -245,26 +262,28 @@ impl RecordStore {
             deafened,
             sharing_screen,
             held,
+            speaking,
         } = participant;
+        let now = (self.now)();
         let participants = self.voice_participants.entry(session).or_default();
-        let (speaking, last_spoke_at) = participants.get(&user).map_or((false, None), |current| {
-            (current.speaking, current.last_spoke_at)
-        });
-        participants.insert(
+        let mut state = VoiceParticipantState {
             user,
-            VoiceParticipantState {
-                user,
-                session,
-                channel,
-                joined_at,
-                muted,
-                sharing_screen,
-                deafened,
-                held,
-                speaking,
-                last_spoke_at,
-            },
-        );
+            session,
+            channel,
+            joined_at,
+            muted,
+            sharing_screen,
+            deafened,
+            held,
+            speaking: false,
+            last_spoke_at: None,
+        };
+        if let Some(current) = participants.get(&user) {
+            state.speaking = current.speaking;
+            state.last_spoke_at = current.last_spoke_at;
+        }
+        state.set_speaking(speaking, now);
+        participants.insert(user, state);
         self.touch(Topic::Voice(channel));
     }
 
@@ -306,9 +325,9 @@ impl RecordStore {
                 .into_iter()
                 .filter(|participant| self.fresh(Touched::Voice(participant.session), since))
                 .collect();
-            // Whether someone speaks comes only from the stream, so a read keeps it, and when
-            // they last began, for each participant it still brings.
-            let before: HashMap<VoiceSessionId, Participants> = read
+            // When someone last began speaking is the store's own, so a read keeps it for each
+            // participant it still brings, laid back before the read's participant goes over it.
+            let mut before: HashMap<VoiceSessionId, Participants> = read
                 .iter()
                 .filter_map(|(id, _)| {
                     self.voice_participants
@@ -318,16 +337,16 @@ impl RecordStore {
                 .collect();
             for participant in participants {
                 let (session, user) = (participant.session, participant.user);
-                self.put_voice_participant(participant);
-                if let Some(held) = before.get(&session).and_then(|held| held.get(&user))
-                    && let Some(read) = self
-                        .voice_participants
-                        .get_mut(&session)
-                        .and_then(|participants| participants.get_mut(&user))
+                if let Some(held) = before
+                    .get_mut(&session)
+                    .and_then(|held| held.shift_remove(&user))
                 {
-                    read.speaking = held.speaking;
-                    read.last_spoke_at = held.last_spoke_at;
+                    self.voice_participants
+                        .entry(session)
+                        .or_default()
+                        .insert(user, held);
                 }
+                self.put_voice_participant(participant);
             }
             for (_, channel) in &read {
                 self.touch(Topic::Voice(*channel));

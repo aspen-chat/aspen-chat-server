@@ -8,7 +8,7 @@ described under [Claiming and classes](claiming.md#classes).
 | Kind                                                | Class                                                              | Recurs                                                         | What it does                                                                                                                                                                       |
 | --------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`closePoll`](#closepoll)                           | interactive                                                        |                                                                | Closes one poll at its deadline.                                                                                                                                                   |
-| [`reapVoice`](#reapvoice)                           | normal                                                             | every fifteen seconds                                          | Ends silent and lonely calls, clears spent rings.                                                                                                                                  |
+| [`reapVoice`](#reapvoice)                           | normal                                                             | every fifteen seconds                                          | Ends silent and lonely calls, clears spent rings and speaking changes no join took.                                                                                                |
 | [`pruneFailedJobs`](#prunefailedjobs)               | maintenance                                                        | daily                                                          | Deletes old given-up jobs and previews no server made.                                                                                                                             |
 | [`sweepSignIns`](#sweepsignins)                     | maintenance                                                        | hourly                                                         | Deletes expired sessions and sign-ins.                                                                                                                                             |
 | [`sweepUploads`](#sweepuploads)                     | maintenance                                                        | hourly                                                         | Deletes stale staging objects, unsent attachments, and unconfirmed reservations.                                                                                                   |
@@ -61,7 +61,9 @@ Every fifteen seconds (see [Voice](../voice/index.md)):
 - ends the calls of voice servers silent for `session_silence_seconds`,
 - ends calls alone for `idle_session_seconds`,
 - fifty of each a step, each call in a transaction of its own,
-- and clears spent rings.
+- clears spent rings,
+- and deletes a thousand a step of the speaking changes kept a minute for a join that never took
+  them ([Voice reports](../voice/voice-reports.md#speaking-changes)).
 
 ### `recheckAllCalls`
 
