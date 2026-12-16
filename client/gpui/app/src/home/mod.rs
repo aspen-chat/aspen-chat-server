@@ -827,7 +827,7 @@ impl Home {
                     self.io.clone(),
                     self.navigate.clone(),
                 );
-                let admin = cx.new(|cx| Dashboard::new(sync, io, navigate, tab, cx));
+                let admin = cx.new(|cx| Dashboard::new(sync, io, navigate, tab, window, cx));
                 let redraw = cx.observe(&admin, |_, _, cx| cx.notify());
                 self.admin = Some((admin, redraw));
             }
@@ -1078,8 +1078,9 @@ impl Render for Home {
         let admin = self.admin.as_ref().map(|(admin, _)| admin.clone());
         let (sidebar_header, channel_list, header, main, width, edge) = match admin {
             Some(admin) => {
-                let (rail, content) =
-                    admin.update(cx, |admin, cx| (admin.rail(cx), admin.content(window, cx)));
+                let (rail, content) = admin.update(cx, |admin, cx| {
+                    (admin.rail(window, cx), admin.content(window, cx))
+                });
                 let edge = self.admin_pane.edge(
                     tr::admin::tabs(),
                     &self.home_sync,

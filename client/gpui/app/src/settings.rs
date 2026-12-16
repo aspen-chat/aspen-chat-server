@@ -18,7 +18,7 @@ use crate::manage::hint;
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::root::AccountsHandle;
-use crate::settings_search::{Pick, Setting, SettingDialog, anchor};
+use crate::settings_search::{Pick, Setting, SettingDialog, Surface, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_api::EmailPolicy;
@@ -78,6 +78,7 @@ pub fn open(
             audio,
             search,
             scroll: ScrollHandle::new(),
+            surface: Surface::default(),
             email_policy: None,
             _searching: searching,
         }
@@ -135,6 +136,7 @@ pub struct Settings {
     search: Entity<InputState>,
     /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
     scroll: ScrollHandle,
+    surface: Surface,
     /// What the deployment does with email, read as Settings opens; `None` until it answers.
     email_policy: Option<EmailPolicy>,
     _searching: Subscription,
@@ -407,20 +409,24 @@ impl Settings {
         accounts.sign_out(accounts.account(), window, cx);
     }
 
-    /// Takes the reader to what the search picked: empties the field, which brings the sections
-    /// back, and reveals the setting among them, or in the dialog it lives in, opened over them.
     /// Whether the account section offers Email (`email::offered`).
     fn email_offered(&self) -> bool {
         crate::email::offered(self.email_policy.as_ref(), self.sync.store().me())
     }
 
+    /// Takes the reader to what the search picked: empties the field, which brings the sections
+    /// back, and reveals the setting among them, or in the dialog it lives in, opened over them.
     fn go(&mut self, pick: Pick<()>, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         match pick.dialog {
-            None => {
-                crate::settings_search::Reveal::go(pick.setting, self.scroll.clone(), window, cx)
-            }
+            None => crate::settings_search::Reveal::go(
+                pick.setting,
+                self.scroll.clone(),
+                &self.surface,
+                window,
+                cx,
+            ),
             Some(SettingDialog::Security) => {
                 crate::security::open(&self.sync, &self.io, Some(pick.setting), window, cx)
             }

@@ -9,6 +9,7 @@ use super::parts::{Cell, Width, choice_checkbox, choice_row, field, read_failed,
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{Send, failed, open_confirm_then};
+use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{ContactOutcome, FederatedDeployment, FederationOverview, Gate};
 use aspen_client_core::deployment_admin::{
@@ -1310,9 +1311,13 @@ impl Render for Federation {
                                 .border_1()
                                 .border_color(tokens.line)
                                 .child(self.identity(&overview, &domain, cx))
-                                .child(self.gates_form(cx)),
+                                .child(anchor(
+                                    Setting::AdminFederationGates,
+                                    self.gates_form(cx),
+                                    cx,
+                                )),
                         )
-                        .child(self.add_form(cx));
+                        .child(anchor(Setting::AdminFederationAdd, self.add_form(cx), cx));
                 }
             },
         }

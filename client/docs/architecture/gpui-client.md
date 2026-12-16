@@ -1005,38 +1005,55 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
   of their own, drawn a row at a time as the list scrolls and searched by name or handle without
   regard to case or accents (`core::profile::finds`).
-- **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings and
-  community settings. It matches as `matchSetting` does (`core::settings_search`, held to it by
+- **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
+  community settings, and the Administration Dashboard, whose field is at the top of its rail. It
+  matches as `matchSetting` does (`core::settings_search`, held to it by
   `spec/settings_search_vectors.json`): the query and every entry's label, hint, place, and tags are
   folded by the shown language's lowercasing (Turkish's dotted and dotless i among them),
   compatibility decomposition, and the removal of combining marks, so accents, full-width forms, and
   Japanese voicing marks are passed over; every word of the query must be found, and entries whose
   label holds them come first. While something is typed, what it finds is listed in place of the
-  surface's content, each with where it lives; one the reader may not use is marked Access Denied (a
-  permission they lack) or Not Available (this build, account, or deployment does not offer it) and
-  cannot be picked. Picking one empties the field, opens its tab and the dialog it lives in (Sign-in
-  and security or Email, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a
-  tab read from the server), scrolls its middle to its scroller's middle and outlines it in the
-  accent colour for a second, after which the outline fades as the TypeScript client's does, or goes
-  at once where motion is reduced. Focus stays where it was, where that client's moves into the
-  setting.
+  surface's content (the dashboard's, in place of its list of tabs), each with where it lives; one
+  the reader may not use is marked Access Denied (a permission they lack, or a dashboard tab their
+  deployment permissions do not open) or Not Available (this build, account, or deployment does not
+  offer it) and cannot be picked. Picking one empties the field, opens its tab and the dialog it
+  lives in (Sign-in and security or Email, `SettingDialog`, each opened through `unsaved::open`, so
+  closing either on something half typed asks first), and, once its anchor is drawn (within ten
+  seconds, for a tab read from the server), glides its middle to its scroller's middle over `GLIDE`,
+  eased in and out, or puts it there at once where motion is reduced. While the outline is held it
+  keeps the setting there (`Landing`), since a tab whose parts are each read from the server may
+  draw one above it afterwards, until the reader presses a key, clicks, or scrolls, which also stops
+  the glide, so nothing they reach for moves under them. It focuses the first control inside the
+  anchor, or the anchor itself when it holds none, and outlines it in the accent colour for a
+  second, after which the outline fades as the TypeScript client's does, or goes at once where
+  motion is reduced. A newer pick replaces the jump; each surface holds a `Surface`, and once it
+  closes its jump is given up and its outline taken away. The fade has a fixed length, since this
+  client has no animation speed for it to follow.
 
-  Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
-  entries named by the TypeScript client's ids, with the context that decides who may use each
-  (`UserContext`, `CommunityContext`, which community settings' Overview also draws its sections
-  by). To add a setting: a variant of `Setting` with its id, an entry naming it in its surface's
-  index, and its control wrapped in `anchor(Setting::…, control, cx)` where it is drawn. A new
-  surface (the dashboard's) adds an index and a context of its own beside these, a search field
-  (`settings_search::field`) and its results (`settings_search::results`) where the surface draws
-  its content, and calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
+  Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`,
+  `ADMIN_SETTINGS`) of entries named by the TypeScript client's ids, with the context that decides
+  who may use each (`UserContext`, `CommunityContext`, which community settings' Overview also draws
+  its sections by, and `AdminContext`, read from `core::admin::allowed_tabs` as the dashboard's tabs
+  are). To add a setting: a variant of `Setting` with its id, an entry naming it in its surface's
+  index, and its control wrapped in `anchor(Setting::…, control, cx)` where it is drawn; the
+  dashboard's tab links are anchors too, so picking a tab outlines its link in the rail. A new
+  surface adds an index and a context of its own beside these, a search field
+  (`settings_search::field`) and its results (`settings_search::results`), holds a `Surface`, and
+  calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
   `every_setting_is_indexed_and_anchored_once` fails on a variant in no index or in two, and on one
   anchored nowhere or twice, and `scripts/check_lockstep.py settings-search-ids` on a variant whose
   id no index of the TypeScript client's has. An entry in a dialog names it (`dialog`), and the
-  dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller.
-  `--example personal` searches both surfaces, for nothing, for what the owner may not use, and for
+  dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller and the
+  dialog's `Surface`. `--example settings_search` (given the deployment's operator command, to grant
+  the dashboard) searches the dashboard for nothing, for a tab the reader may not open, for a policy
+  and a tab, checking each is brought to the middle (or its scroller's end), focused, and outlined,
+  that the glide moves through the frames between, and that closing the dashboard mid-jump gives it
+  up; searches in the accented and mirrored pseudo-locales; and jumps in Settings and into Sign-in
+  and security, whose half-typed password asks before the dialog closes. `--example personal`
+  searches Settings and community settings, for nothing, for what the owner may not use, and for
   what lies below the fold, which it checks is scrolled into view; `--example integration` picks a
   section of Sign-in and security and a part of Email and checks each dialog opens scrolled to it;
-  `--example a11y` audits the results.
+  `--example a11y` audits the results of Settings' search and the dashboard's.
 
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's

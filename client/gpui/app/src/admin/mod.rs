@@ -33,6 +33,8 @@ mod voice_servers;
 use crate::home::marks::mention_badge;
 use crate::icons::Icon;
 use crate::navigate::Navigate;
+use crate::settings_search::index::{ADMIN_SETTINGS, AdminContext};
+use crate::settings_search::{Pick, Reveal, Setting, Surface, anchor};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::admin::{AdminTab, allowed_tabs, offers_dashboard, tab_shown};
@@ -42,6 +44,7 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::deployment::DeploymentPermission;
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon as KitIcon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -69,6 +72,28 @@ pub fn tab_label(tab: AdminTab) -> String {
         AdminTab::Moderation => tr::admin::moderation_log(),
         AdminTab::Transfers => tr::admin::file_transfers(),
         AdminTab::Jobs => tr::admin::jobs(),
+    }
+}
+
+/// What the settings search goes to for a whole tab: its link in the rail.
+fn tab_setting(tab: AdminTab) -> Setting {
+    match tab {
+        AdminTab::Overview => Setting::AdminTabOverview,
+        AdminTab::Fleet => Setting::AdminTabFleet,
+        AdminTab::Invites => Setting::AdminTabInvites,
+        AdminTab::Roles => Setting::AdminTabRoles,
+        AdminTab::Reports => Setting::AdminTabReports,
+        AdminTab::ReportCategories => Setting::AdminTabReportCategories,
+        AdminTab::Users => Setting::AdminTabUsers,
+        AdminTab::Communities => Setting::AdminTabCommunities,
+        AdminTab::Settings => Setting::AdminTabSettings,
+        AdminTab::Newsletter => Setting::AdminTabNewsletter,
+        AdminTab::Federation => Setting::AdminTabFederation,
+        AdminTab::IdentityProviders => Setting::AdminTabIdentityProviders,
+        AdminTab::Plugins => Setting::AdminTabPlugins,
+        AdminTab::Moderation => Setting::AdminTabModeration,
+        AdminTab::Transfers => Setting::AdminTabTransfers,
+        AdminTab::Jobs => Setting::AdminTabJobs,
     }
 }
 
@@ -117,6 +142,16 @@ pub struct Dashboard {
     reports: Option<WeakEntity<reports::Reports>>,
     /// The plugins tab while it shows, which reads again as the catalogue changes.
     plugins: Option<WeakEntity<plugins::Plugins>>,
+    /// The settings search's field (`settings_search`), at the top of the rail.
+    search: Entity<InputState>,
+    /// What the field was last told to show while empty, in the language then shown.
+    placeholder: String,
+    /// The rail's scroller and the open tab's, which a setting the search picked is scrolled to
+    /// the middle of: a tab's link in the first, anything on a tab in the second.
+    rail_scroll: ScrollHandle,
+    content_scroll: ScrollHandle,
+    surface: Surface,
+    _searching: Subscription,
 }
 
 impl Dashboard {
@@ -125,13 +160,18 @@ impl Dashboard {
         io: Io,
         navigate: Navigate,
         asked: Option<AdminTab>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         sync.ensure_open_reports();
+        Reveal::install(cx);
         let focus = AdminTab::ALL
             .iter()
             .map(|tab| (*tab, cx.focus_handle().tab_stop(true)))
             .collect();
+        let placeholder = tr::setting_search::placeholder();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
+        let searching = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         Dashboard {
             sync,
             io,
@@ -141,7 +181,29 @@ impl Dashboard {
             focus,
             reports: None,
             plugins: None,
+            search,
+            placeholder,
+            rail_scroll: ScrollHandle::new(),
+            content_scroll: ScrollHandle::new(),
+            surface: Surface::default(),
+            _searching: searching,
         }
+    }
+
+    /// Takes the reader to what the search picked: empties the field, which brings the tabs back,
+    /// opens its tab, and reveals the setting there, or the tab's link in the rail when the pick
+    /// is the tab itself.
+    fn go(&mut self, pick: Pick<AdminTab>, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        let scroll = match pick.tab {
+            Some(tab) if tab_setting(tab) == pick.setting => self.rail_scroll.clone(),
+            Some(_) | None => self.content_scroll.clone(),
+        };
+        if let Some(tab) = pick.tab {
+            self.choose(tab, cx);
+        }
+        Reveal::go(pick.setting, scroll, &self.surface, window, cx);
     }
 
     /// Opens `tab`, or the first the caller may open when they may not.
@@ -253,7 +315,16 @@ impl Dashboard {
 
     /// The rail of tabs, drawn where the channel list stands: the dashboard's title over a link
     /// to each tab the caller may open, the one open marked.
-    pub fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The dashboard stays open while the language changes, so its field says what it is for
+        // in the language shown now.
+        let placeholder = tr::setting_search::placeholder();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.search.update(cx, |search, cx| {
+                search.set_placeholder(placeholder, window, cx)
+            });
+        }
         let tokens = cx.tokens();
         let held = held(&self.sync);
         let allowed = allowed_tabs(&held);
@@ -270,7 +341,7 @@ impl Dashboard {
                 let waiting = (tab == AdminTab::Reports && reports > 0)
                     .then(|| tr::admin::reports_waiting(reports));
                 let order: Vec<AdminTab> = allowed.clone();
-                div()
+                let link = div()
                     .id(SharedString::from(format!("admin-tab-{}", tab.segment())))
                     .test_support()
                     .track_focus(&focus)
@@ -331,10 +402,34 @@ impl Dashboard {
                     .child(div().flex_1().min_w_0().child(label))
                     .when(tab == AdminTab::Reports, |link| {
                         link.children(mention_badge(reports, cx))
-                    })
-                    .into_any_element()
+                    });
+                anchor(tab_setting(tab), link, cx)
             })
             .collect();
+        let query = self.search.read(cx).value().to_string();
+        let shown = if query.trim().is_empty() {
+            v_flex()
+                .id("admin-tabs")
+                .test_support()
+                .role(Role::Navigation)
+                .aria_label(tr::admin::tabs())
+                .gap_1()
+                .children(links)
+                .into_any_element()
+        } else {
+            let found =
+                crate::settings_search::find(ADMIN_SETTINGS, &query, &AdminContext::of(held));
+            let view = cx.entity().downgrade();
+            crate::settings_search::results(
+                found,
+                move |pick, window, cx| {
+                    let _ = view.update(cx, |dashboard: &mut Dashboard, cx| {
+                        dashboard.go(pick, window, cx)
+                    });
+                },
+                cx,
+            )
+        };
         let title = tr::admin::title();
         v_flex()
             .id("admin-rail")
@@ -350,16 +445,18 @@ impl Dashboard {
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
-                v_flex()
-                    .id("admin-tabs")
-                    .test_support()
-                    .role(Role::Navigation)
-                    .aria_label(tr::admin::tabs())
+                div()
+                    .px_1()
+                    .child(crate::settings_search::field(&self.search)),
+            )
+            .child(
+                div()
+                    .id("admin-rail-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap_1()
-                    .children(links),
+                    .track_scroll(&self.rail_scroll)
+                    .child(shown),
             )
             .into_any_element()
     }
@@ -383,6 +480,7 @@ impl Dashboard {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.content_scroll)
             .child(
                 v_flex()
                     .w_full()
