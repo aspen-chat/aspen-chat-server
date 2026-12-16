@@ -781,6 +781,7 @@ async fn the_servers_refusal_of_an_offer_or_acceptance_is_the_files_failure() {
         fatal: false,
         retry_after_seconds: None,
         refused: Some("offerFile".to_string()),
+        source: None,
     });
     settle().await;
     let failure = w.state().files.failure.expect("a failure");
@@ -807,6 +808,7 @@ async fn the_servers_refusal_of_an_offer_or_acceptance_is_the_files_failure() {
         fatal: false,
         retry_after_seconds: None,
         refused: Some("acceptFile".to_string()),
+        source: None,
     });
     settle().await;
     let failure = w.state().files.failure.expect("a failure");

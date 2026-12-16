@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
 use uuid::Uuid;
-use voice_protocol::signal::{ClientMessage, ServerMessage};
+use voice_protocol::signal::{ClientMessage, MediaSource, ServerMessage};
 use voice_protocol::token::{JoinClaims, TokenError, key_of, verify, verify_shared};
 use yawc::close::CloseCode;
 use yawc::frame::{Frame, OpCode};
@@ -231,6 +231,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
             fatal: true,
             retry_after_seconds: None,
             refused: None,
+            source: None,
         });
         close(outbox, writer).await;
         return;
@@ -240,6 +241,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
         fatal: true,
         retry_after_seconds,
         refused: None,
+        source: None,
     };
     let seat = match first {
         First::Identify(token) => {
@@ -351,6 +353,8 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
                             fatal: false,
                             retry_after_seconds: None,
                             refused: kind,
+                            // A `send` this server could not read names no source it knows.
+                            source: None,
                         }
                     }
                     Err(wait) => {
@@ -363,6 +367,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
                             fatal: false,
                             retry_after_seconds: Some(wait.as_secs().max(1)),
                             refused: kind,
+                            source: None,
                         }
                     }
                 };
@@ -376,6 +381,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
             break;
         }
         let kind = frame.kind();
+        let refusing = Refusing::of(&frame);
         crate::metrics::frame(kind);
         // Muting, deafening, and holding always go through; only lifting them is limited.
         let quietens = matches!(frame, ClientMessage::SetState { muted, deafened, held }
@@ -387,15 +393,13 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
         };
         if let Err(wait) = limited {
             crate::metrics::frame_refused(kind);
-            outbox.send(&ServerMessage::Error {
-                detail: format!(
+            outbox.send(&refusing.error(
+                format!(
                     "too many {kind} frames; try again in {}s",
                     wait.as_secs().max(1)
                 ),
-                fatal: false,
-                retry_after_seconds: Some(wait.as_secs().max(1)),
-                refused: Some(kind.to_string()),
-            });
+                Some(wait.as_secs().max(1)),
+            ));
             continue;
         }
         let result = match frame {
@@ -456,12 +460,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
             ClientMessage::Leave => Ok(()),
         };
         if let Err(e) = result {
-            outbox.send(&ServerMessage::Error {
-                detail: e.to_string(),
-                fatal: false,
-                retry_after_seconds: None,
-                refused: Some(kind.to_string()),
-            });
+            outbox.send(&refusing.error(e.to_string(), None));
         }
     }
     info!(user = user.to_string(), left, "socket closed");
@@ -486,6 +485,33 @@ async fn check_token(state: &AppState, token: &str, at: i64) -> Result<JoinClaim
             Some(secret) => verify_shared(token, secret.as_bytes(), state.server, at),
             None => Err(TokenError::Malformed),
         },
+    }
+}
+
+/// What a refusal of one client frame names: its type, and for a `send` the source it asked
+/// for, so the client stops that source alone.
+struct Refusing {
+    kind: &'static str,
+    source: Option<MediaSource>,
+}
+
+impl Refusing {
+    fn of(frame: &ClientMessage) -> Self {
+        Self {
+            kind: frame.kind(),
+            source: frame.asks_to_send(),
+        }
+    }
+
+    /// The non-fatal `error` refusing the frame; `retry_after_seconds` when it came too fast.
+    fn error(&self, detail: String, retry_after_seconds: Option<u64>) -> ServerMessage {
+        ServerMessage::Error {
+            detail,
+            fatal: false,
+            retry_after_seconds,
+            refused: Some(self.kind.to_string()),
+            source: self.source,
+        }
     }
 }
 
@@ -588,6 +614,33 @@ mod tests {
             assert_eq!(read_frame(text), None, "{text}");
         }
         assert!(!ClientMessage::KINDS.contains(&UNKNOWN_FRAME));
+    }
+
+    /// A refused `send` names the source it asked for, so a client with several waiting stops
+    /// that one alone; a refusal of anything else names none.
+    #[test]
+    fn a_refused_send_names_its_source() {
+        let send = ClientMessage::Send {
+            source: MediaSource::Camera,
+            external: false,
+        };
+        assert_eq!(
+            Refusing::of(&send).error("too many send frames".to_string(), Some(3)),
+            ServerMessage::Error {
+                detail: "too many send frames".to_string(),
+                fatal: false,
+                retry_after_seconds: Some(3),
+                refused: Some("send".to_string()),
+                source: Some(MediaSource::Camera),
+            }
+        );
+        let stop = ClientMessage::StopSending {
+            source: MediaSource::Camera,
+        };
+        assert!(matches!(
+            Refusing::of(&stop).error("no".to_string(), None),
+            ServerMessage::Error { refused: Some(refused), source: None, .. } if refused == "stopSending"
+        ));
     }
 
     #[test]

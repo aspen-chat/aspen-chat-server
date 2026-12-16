@@ -474,6 +474,29 @@ impl ClientMessage {
     pub fn kind(&self) -> &'static str {
         self.into()
     }
+
+    /// The source this frame asks to send, which a refusal of it names
+    /// (`ServerMessage::Error::source`); `None` for every frame but `send`.
+    pub fn asks_to_send(&self) -> Option<MediaSource> {
+        match self {
+            ClientMessage::Send { source, .. } => Some(*source),
+            ClientMessage::Identify { .. }
+            | ClientMessage::Resume { .. }
+            | ClientMessage::Answer { .. }
+            | ClientMessage::StopSending { .. }
+            | ClientMessage::Watch { .. }
+            | ClientMessage::Silence { .. }
+            | ClientMessage::SetReceiving { .. }
+            | ClientMessage::RestartIce { .. }
+            | ClientMessage::SetState { .. }
+            | ClientMessage::OfferFile { .. }
+            | ClientMessage::WithdrawFile { .. }
+            | ClientMessage::AcceptFile { .. }
+            | ClientMessage::TransferSignal { .. }
+            | ClientMessage::EndTransfer { .. }
+            | ClientMessage::Leave => None,
+        }
+    }
 }
 
 /// Frames a voice server sends.
@@ -663,6 +686,13 @@ pub enum ServerMessage {
         /// by it which of its requests was refused (a `setState` unmuting, for instance, so it
         /// goes on showing itself muted). `null` when it answers none.
         refused: Option<String>,
+        /// The source a refused `send` asked for, which the client stops alone, whether it still
+        /// waits to be sent or is sent already (the capture connection failing refuses each
+        /// source sent on it). `null` for a refusal of any other request, and of a `send` the
+        /// server could not read. Absent from a voice server that predates it: a client then
+        /// takes a refused `send` to stop every source still waiting to be sent.
+        #[serde(default)]
+        source: Option<MediaSource>,
     },
 }
 
@@ -753,5 +783,61 @@ mod client_message_kinds {
         let mut kinds: Vec<String> = ClientMessage::KINDS.iter().map(|k| k.to_string()).collect();
         kinds.sort();
         assert_eq!(wire, kinds);
+    }
+}
+
+#[cfg(test)]
+mod refusals {
+    use super::{ClientMessage, MediaSource, ServerMessage, VoiceSignalProtocol};
+
+    /// An `error` from a voice server that predates `source` reads as naming none, so nothing a
+    /// client reads may require it, and the schema does not.
+    #[test]
+    fn a_refusal_without_its_source_reads_as_naming_none() {
+        let older = r#"{"type":"error","detail":"no","fatal":false,"retryAfterSeconds":null,"refused":"send"}"#;
+        let ServerMessage::Error {
+            refused, source, ..
+        } = serde_json::from_str(older).unwrap()
+        else {
+            panic!("an error");
+        };
+        assert_eq!((refused.as_deref(), source), (Some("send"), None));
+        let document: serde_json::Value =
+            serde_json::from_str(&VoiceSignalProtocol::schema_document().unwrap()).unwrap();
+        let error = document["$defs"]["ServerMessage"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|variant| variant["properties"]["type"]["const"] == "error")
+            .expect("the error frame");
+        assert!(error["properties"]["source"].is_object());
+        assert!(
+            !error["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|name| name == "source")
+        );
+        assert!(
+            error["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|name| name == "refused"),
+            "a field every server writes is required"
+        );
+    }
+
+    #[test]
+    fn only_send_asks_to_send() {
+        let send = ClientMessage::Send {
+            source: MediaSource::Camera,
+            external: false,
+        };
+        assert_eq!(send.asks_to_send(), Some(MediaSource::Camera));
+        let stop = ClientMessage::StopSending {
+            source: MediaSource::Camera,
+        };
+        assert_eq!(stop.asks_to_send(), None);
     }
 }

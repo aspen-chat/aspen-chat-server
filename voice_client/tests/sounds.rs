@@ -272,6 +272,7 @@ async fn an_end_the_call_bar_explains_is_a_disconnection() {
         fatal: true,
         retry_after_seconds: None,
         refused: None,
+        source: None,
     });
     settle().await;
     assert_eq!(w.state().status, CallStatus::Failed);
@@ -344,6 +345,7 @@ async fn a_resume_the_server_refuses_is_a_disconnection_and_its_rejoin_a_reconne
         fatal: true,
         retry_after_seconds: None,
         refused: None,
+        source: None,
     });
     settle().await;
     assert_eq!(w.state().status, CallStatus::Rejoining);
@@ -361,6 +363,7 @@ async fn a_resume_the_server_refuses_is_a_disconnection_and_its_rejoin_a_reconne
         fatal: true,
         retry_after_seconds: None,
         refused: None,
+        source: None,
     });
     settle().await;
     assert_eq!(w.state().status, CallStatus::Rejoining);

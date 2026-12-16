@@ -59,9 +59,10 @@ platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android l
   first offer and closed with the last external source stopped, as the server lets its own go; a
   loss of it asks for ICE restarts of its own (`restartIce {connection: capture}`) and ends the
   share, never the call, after the recovery limit; a connection that cannot be made, an offer that
-  cannot be applied, or the server stopping the share (`error` answering `send`, then `sources`
-  naming what this client still sends) ends the share with the reason in `source_refused`, as the
-  screen's.
+  cannot be applied, or the server stopping the share (an `error` refusing each of its sources as a
+  `send`, by name, then `sources` naming what this client still sends) ends the share with the
+  reason in `source_refused`: the screen's, or, refused by the server, that of the last of its
+  sources refused, so a page reads `screen` and `screenAudio` alike as the share's.
 - **Nothing is kept per mid between offers.** Every offer is read whole (`Live::sections` and the
   transceiver of each mid are rebuilt from it, and each received track read again through
   `receiver_track`), since the server may reuse a section for other content: a section moved into

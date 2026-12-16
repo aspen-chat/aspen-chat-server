@@ -97,11 +97,12 @@ shares are:
 
 The share ends when the user stops it (`stop`), when the helper dies or the program it shows exits
 (`onEnded`), and when the voice server stops receiving it: a capture connection that fails stops its
-sources there and answers the `send` that asked for them with an `error` naming it
-(`refused: "send"`). The call stops a share whose sources the server never sent on, as it does any
-refused `send`, and one already sent on when it sees its own `screen` gone from `sources`. A helper
-that cannot reach the voice server over UDP, the only way it tries, so ends its share within the
-server's connect timeout.
+sources there and refuses each to the client by name (`refused: "send"`, with its `source`), and the
+call stops the share on its picture's refusal, as it does any refused `send` (see
+[media](../voice/media.md#sending)). From a voice server that names no source it stops a share whose
+sources the server never sent on, and one already sent on when it sees its own `screen` gone from
+`sources`. A helper that cannot reach the voice server over UDP, the only way it tries, so ends its
+share within the server's connect timeout.
 
 Where the helper supplies only the sound (Linux), the renderer uses
 `VoiceCall.startScreenShare({ audio })` instead (see [application audio](application-audio.md)).

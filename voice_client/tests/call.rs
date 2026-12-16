@@ -42,6 +42,18 @@ fn error(detail: &str, fatal: bool, retry: Option<u64>, refused: Option<&str>) -
         fatal,
         retry_after_seconds: retry,
         refused: refused.map(str::to_string),
+        source: None,
+    }
+}
+
+/// A refused `send` naming the source it asked for, as a voice server that names it sends.
+fn send_refused(source: MediaSource, detail: &str, retry: Option<u64>) -> ServerMessage {
+    ServerMessage::Error {
+        detail: detail.to_string(),
+        fatal: false,
+        retry_after_seconds: retry,
+        refused: Some("send".to_string()),
+        source: Some(source),
     }
 }
 
@@ -1047,30 +1059,115 @@ async fn a_screen_is_sent_as_picture_and_sound_and_a_source_without_its_grant_is
     assert_eq!(w.state().source_refused, None);
 }
 
+/// Asks for a camera and then a screen, the microphone already live, so two sources wait.
+async fn two_waiting(w: &World, a: &FakeServer) {
+    a.offer(2, vec![slot("0", 0), sending("1", MediaSource::Microphone)]);
+    a.send(&ServerMessage::Sending {
+        source: MediaSource::Microphone,
+    });
+    settle().await;
+    for (source, track) in [
+        (MediaSource::Camera, "camera-1"),
+        (MediaSource::Screen, "screen-1"),
+    ] {
+        w.send(Command::StartSource {
+            source,
+            track: TrackId(track.to_string()),
+            external: false,
+        });
+    }
+    settle().await;
+    a.received();
+}
+
+fn sent_sources(state: &CallState) -> Vec<MediaSource> {
+    state.sources.iter().map(|s| s.source).collect()
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_source_the_server_refuses_is_dropped() {
+async fn a_refused_send_naming_its_source_stops_that_one_alone() {
     let w = World::new(0.5);
     let (_, a) = w.connected(A).await;
-    a.offer(2, vec![slot("0", 0), sending("1", MediaSource::Microphone)]);
+    two_waiting(&w, &a).await;
+    // The camera, asked for first, is the one refused; the screen asked for since still waits.
+    a.send(&send_refused(
+        MediaSource::Camera,
+        "too many send frames",
+        Some(3),
+    ));
     settle().await;
+    let state = w.state();
+    assert_eq!(
+        sent_sources(&state),
+        vec![MediaSource::Microphone, MediaSource::Screen]
+    );
+    let refused = state.source_refused.expect("refused");
+    assert_eq!(refused.source, MediaSource::Camera);
+    assert_eq!(refused.refusal.retry_after_seconds, Some(3));
+    assert_eq!(
+        a.received(),
+        vec![ClientMessage::StopSending {
+            source: MediaSource::Camera
+        }]
+    );
+    // A source named that is no longer asked for stops nothing.
+    a.send(&send_refused(MediaSource::Camera, "again", None));
+    settle().await;
+    assert_eq!(
+        sent_sources(&w.state()),
+        vec![MediaSource::Microphone, MediaSource::Screen]
+    );
+    assert!(a.received().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_send_naming_no_source_stops_every_source_waiting() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    two_waiting(&w, &a).await;
+    // A voice server that predates `source` cannot say which it refused.
+    a.send(&error("too many send frames", false, Some(3), Some("send")));
+    settle().await;
+    let state = w.state();
+    assert_eq!(
+        sent_sources(&state),
+        vec![MediaSource::Microphone],
+        "the live microphone is kept"
+    );
+    let refused = state.source_refused.expect("refused");
+    assert_eq!(refused.refusal.retry_after_seconds, Some(3));
+    assert_eq!(
+        a.received(),
+        vec![
+            ClientMessage::StopSending {
+                source: MediaSource::Camera
+            },
+            ClientMessage::StopSending {
+                source: MediaSource::Screen
+            },
+        ],
+        "a source the server took after all is stopped there too"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_microphone_waiting_stops_with_the_rest_when_none_is_named() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
     w.send(Command::StartSource {
         source: MediaSource::Camera,
         track: TrackId("camera-1".to_string()),
         external: false,
     });
     settle().await;
-    a.send(&error("too many send frames", false, Some(3), Some("send")));
+    a.received();
+    a.send(&error("too many send frames", false, None, Some("send")));
     settle().await;
-    let state = w.state();
+    assert!(w.state().sources.is_empty());
     assert_eq!(
-        state.sources.len(),
-        1,
-        "the microphone, asked for first, is kept"
+        w.state().source_refused.map(|r| r.source),
+        Some(MediaSource::Camera)
     );
-    assert_eq!(state.sources[0].source, MediaSource::Microphone);
-    let refused = state.source_refused.expect("refused");
-    assert_eq!(refused.source, MediaSource::Camera);
-    assert_eq!(refused.refusal.retry_after_seconds, Some(3));
 }
 
 #[tokio::test(start_paused = true)]
@@ -2780,14 +2877,15 @@ async fn the_server_stopping_the_share_is_followed_and_leaving_closes_the_captur
     }
     settle().await;
     a.received();
-    // The capture connection failed at the server: it answers the `send` that asked for it, and
-    // tells everyone, this client included, what this client still sends.
-    a.send(&error(
-        "the game capture's connection to the voice server failed",
-        false,
-        None,
-        Some("send"),
-    ));
+    // The capture connection failed at the server: it refuses each source sent on it by name,
+    // and tells everyone, this client included, what this client still sends.
+    for source in [MediaSource::Screen, MediaSource::ScreenAudio] {
+        a.send(&send_refused(
+            source,
+            "the game capture's connection to the voice server failed",
+            None,
+        ));
+    }
     a.send(&ServerMessage::Sources {
         user: w.user,
         sources: vec![SourceInfo {
@@ -2797,10 +2895,11 @@ async fn the_server_stopping_the_share_is_followed_and_leaving_closes_the_captur
     });
     settle().await;
     assert!(capture_pc.is_closed());
-    assert!(w.state().sources.iter().all(|s| !s.external));
+    assert_eq!(sent_sources(&w.state()), vec![MediaSource::Microphone]);
     assert_eq!(
         w.state().source_refused.clone().map(|r| r.source),
-        Some(MediaSource::Screen)
+        Some(MediaSource::ScreenAudio),
+        "the share's, by the last of its sources refused"
     );
     assert_eq!(w.state().status, CallStatus::Connected);
     // Started again, the share goes on a new capture connection; leaving closes it.

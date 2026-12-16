@@ -82,11 +82,12 @@ class FakeSocket {
   /**
    * Per host: answers everything (`ready`), refuses the token or the resume secret (`refuse`),
    * never answers `identify` (`silent`), turns `identify` away for coming too fast
-   * (`throttledIdentify`), or refuses every `send` for coming too fast (`throttledSend`).
+   * (`throttledIdentify`), refuses every `send` for coming too fast (`throttledSend`), or
+   * offers each `send` a section whose media never arrives (`quietSend`).
    */
   static behaviour = new Map<
     string,
-    "ready" | "refuse" | "silent" | "throttledIdentify" | "throttledSend"
+    "ready" | "refuse" | "silent" | "throttledIdentify" | "throttledSend" | "quietSend"
   >();
   /** Hosts whose sockets fail to open, as a server gone or a network away does. */
   static unreachable = new Set<string>();
@@ -242,7 +243,9 @@ class FakeSocket {
         } else {
           this.sending.push(section);
           this.offer();
-          this.frame({ type: "sending", source: frame.source });
+          if (mode !== "quietSend") {
+            this.frame({ type: "sending", source: frame.source });
+          }
         }
         break;
       }
@@ -1085,6 +1088,110 @@ describe("VoiceCall", () => {
     await settle();
     expect(call.state).toMatchObject({ localCamera: null, cameraError: "unsent" });
     expect(cameraTracks[0]?.track.stopped).toBe(true);
+  });
+
+  it("stops only the source a refused send names, waiting or live", async () => {
+    FakeSocket.behaviour = new Map();
+    const { call } = makeCall({ candidates: ["near"], latency: { near: 1 } });
+    await call.join(channel);
+    await settle();
+    const socket = FakeSocket.instances[0];
+    FakeSocket.behaviour.set("near", "quietSend");
+    await call.startCamera();
+    const share = fakeSender(false);
+    await call.startExternalScreenShare(share.sender as never);
+    await settle();
+    // The camera, asked for first, is the one refused; the share asked for since still waits.
+    socket?.frame({
+      type: "error",
+      detail: "too many send frames; try again in 5s",
+      fatal: false,
+      retryAfterSeconds: 5,
+      refused: "send",
+      source: "camera",
+    });
+    await settle();
+    expect(call.state).toMatchObject({
+      localCamera: null,
+      cameraError: "unsent",
+      sharingScreen: true,
+      shareError: null,
+    });
+    expect(share.stopped()).toBe(0);
+    // Its capture connection failing at the server refuses the share's picture by name, though
+    // it was sent on already.
+    socket?.frame({ type: "sending", source: "screen" });
+    socket?.frame({ type: "sources", user: me, sources: [{ source: "screen", paused: false }] });
+    await settle();
+    socket?.frame({
+      type: "error",
+      detail: "the game capture's connection to the voice server failed",
+      fatal: false,
+      refused: "send",
+      source: "screen",
+    });
+    await settle();
+    expect(call.state).toMatchObject({ sharingScreen: false, shareError: "unsent" });
+    expect(share.stopped()).toBe(1);
+  });
+
+  it("lets a browser share go on without its sound when only the sound is refused", async () => {
+    FakeSocket.behaviour = new Map();
+    const { call } = makeCall({ candidates: ["near"], latency: { near: 1 } });
+    await call.join(channel);
+    await settle();
+    const socket = FakeSocket.instances[0];
+    FakeSocket.behaviour.set("near", "quietSend");
+    await call.startScreenShare();
+    await settle();
+    socket?.frame({
+      type: "error",
+      detail: "too many send frames; try again in 5s",
+      fatal: false,
+      retryAfterSeconds: 5,
+      refused: "send",
+      source: "screenAudio",
+    });
+    await settle();
+    expect(call.state).toMatchObject({ sharingScreen: true, shareError: null });
+    expect(socket?.sent.filter((f) => f.type === "stopSending").map((f) => f.source)).toEqual([
+      "screenAudio",
+    ]);
+  });
+
+  it("stops every source waiting on a refused send that names none", async () => {
+    FakeSocket.behaviour = new Map();
+    const { call } = makeCall({ candidates: ["near"], latency: { near: 1 } });
+    await call.join(channel);
+    await settle();
+    const socket = FakeSocket.instances[0];
+    FakeSocket.behaviour.set("near", "quietSend");
+    await call.startCamera();
+    const share = fakeSender(false);
+    await call.startExternalScreenShare(share.sender as never);
+    await settle();
+    // A voice server that predates `source` cannot say which it refused.
+    socket?.frame({
+      type: "error",
+      detail: "too many send frames; try again in 5s",
+      fatal: false,
+      retryAfterSeconds: 5,
+      refused: "send",
+    });
+    await settle();
+    expect(call.state).toMatchObject({
+      localCamera: null,
+      cameraError: "unsent",
+      sharingScreen: false,
+      shareError: "unsent",
+      error: null,
+    });
+    expect(share.stopped()).toBe(1);
+    // The microphone, sent on already, goes on.
+    expect(socket?.sent.filter((f) => f.type === "stopSending").map((f) => f.source)).toEqual([
+      "camera",
+      "screen",
+    ]);
   });
 
   it("offers no camera where the channel does not allow one", async () => {

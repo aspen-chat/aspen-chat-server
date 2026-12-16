@@ -447,6 +447,22 @@ interface Answered {
   readonly sdp: string;
 }
 
+/**
+ * The sources of `asked` (each `live` once the server said `sending`) a refused `send` stops, in
+ * `asked`'s order: the one it names, waiting or live, if it is asked for; with none named (a voice
+ * server that predates naming it), every source still waiting, since which was refused cannot be
+ * told. `spec/send_refusal_vectors.json` holds this to the call engine's
+ * `refused_sources`.
+ */
+export function refusedSources(
+  asked: readonly { readonly source: MediaSource; readonly live: boolean }[],
+  named: MediaSource | null,
+): MediaSource[] {
+  return asked
+    .filter((sent) => (named === null ? !sent.live : sent.source === named))
+    .map((sent) => sent.source);
+}
+
 /** The two video sources a participant shows others. */
 function isVideo(source: MediaSource): source is "screen" | "camera" {
   return source === "screen" || source === "camera";
@@ -2181,7 +2197,7 @@ export class VoiceCall implements Call {
           this.#asked = this.#shown();
           this.#set({ stateRefused: { retryAfterSeconds: frame.retryAfterSeconds ?? null } });
         } else if (frame.refused === "send") {
-          this.#sendRefused();
+          this.#sendRefused(frame.source ?? null);
         }
         break;
       case "ready":
@@ -2224,23 +2240,36 @@ export class VoiceCall implements Call {
   }
 
   /**
-   * The voice server refused to receive a source asked for; its `error` names the request, not
-   * the source, so whatever is still waiting to be sent on stops: the camera, saying so in
-   * `cameraError`, or the share.
+   * The voice server refused to receive a source asked for (`named`), or, naming none, whatever
+   * still waits to be sent (`refusedSources`). The camera stops, saying so in `cameraError`; the
+   * share stops whole, saying so in `shareError`, when its picture was refused or its sound sent
+   * from outside the browser, whose capture connection it shares; a browser share's sound alone
+   * stops and the share goes on; the microphone stops, with `error` set.
    */
-  #sendRefused(): void {
-    const pending = [...this.#pending];
-    this.#pending.clear();
-    if (pending.includes("camera")) {
+  #sendRefused(named: MediaSource | null): void {
+    const own = this.#lastReady === null ? undefined : this.#sources.get(this.#lastReady.user);
+    const asked = [...new Set([...this.#sent.keys(), ...this.#pending, ...(own ?? [])])].map(
+      (source) => ({ source, live: !this.#pending.has(source) }),
+    );
+    const stopped = refusedSources(asked, named);
+    for (const source of stopped) {
+      this.#pending.delete(source);
+    }
+    if (stopped.includes("camera")) {
       this.stopCamera();
       this.#set({ cameraError: "unsent" });
     }
-    if (pending.includes("screen") || pending.includes("screenAudio")) {
+    if (
+      stopped.includes("screen") ||
+      (stopped.includes("screenAudio") && !this.#sent.has("screenAudio"))
+    ) {
       this.stopScreenShare();
       this.#set({ shareError: "unsent" });
+    } else if (stopped.includes("screenAudio")) {
+      this.#stopSending("screenAudio");
     }
-    if (pending.includes("microphone")) {
-      this.#sent.delete("microphone");
+    if (stopped.includes("microphone")) {
+      this.#stopSending("microphone");
       this.#set({
         error: new MicrophoneError("the voice server did not take the microphone").message,
       });
