@@ -135,14 +135,17 @@ the other's files or both run the same vectors.
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
   `monospace` on Linux and FreeBSD (read with `font-kit`, so whatever the desktop configures, Noto
-  Sans Mono or DejaVu Sans Mono on most), SF Mono and Menlo on macOS, Consolas on Windows, and Droid
-  Sans Mono on Android. `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in
-  the text checks, holds it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono,
-  Menlo, and Consolas before Noto Sans, none of which a Linux browser has, so there it draws what
-  Intel One Mono lacks in Noto Sans. A family the app adds hides the system's faces of the same
-  name, as an `@font-face` rule hides a browser's, so an Intel One Mono the system has installed, of
-  another release, never draws in place of the bundled one (see `gpui_renderer_wgpu` in
-  `client/gpui/forks/README.md`).
+  Sans Mono or DejaVu Sans Mono on most), the system's monospaced face and Menlo on macOS, Consolas
+  on Windows, and Droid Sans Mono on Android. The system's monospaced face is SF Mono, named as the
+  family `.AppleSystemUIFontMonospaced` (what `NSFont.monospacedSystemFont` gives, and what a
+  browser draws `ui-monospace` in), since SF Mono is installed under its own name only beside Xcode
+  or Terminal; Core Text names no file of it, so `face_source` writes one from its tables.
+  `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in the text checks, holds
+  it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono, Menlo, and Consolas
+  before Noto Sans, none of which a Linux browser has, so there it draws what Intel One Mono lacks
+  in Noto Sans. A family the app adds hides the system's faces of the same name, as an `@font-face`
+  rule hides a browser's, so an Intel One Mono the system has installed, of another release, never
+  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux and FreeBSD, where
   GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the font

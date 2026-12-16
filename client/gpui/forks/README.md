@@ -390,7 +390,8 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     (Arabic's harakat stacked over a shadda, a second accent over a first) by as much instead.
   - `AppleTextSystem::face_source` gives the bytes, index, family, and weight a `FontId` is drawn
     from (`FaceSource`, as the `gpui_renderer_wgpu` fork's), which the client's text checks shape
-    again with HarfBuzz on macOS.
+    again with HarfBuzz on macOS. A face Core Text names no file of, as the system's monospaced face
+    (SF Mono) is, is given as a font file written from its own tables (`font_from_tables`).
 
   Its manifest is the published one with a `[workspace]` table, a `[patch.crates-io]` naming the
   `gpui`, `cosmic-text`, and `harfrust` forks by path for its own tests, the `cosmic-text` (for
