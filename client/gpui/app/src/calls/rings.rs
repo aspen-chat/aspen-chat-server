@@ -3,12 +3,13 @@
 //! which ends it with no event, so every reader judges it by the deployment's clock
 //! (`Client::server_now_ms`): a device whose own clock is wrong rings as long as the rest.
 //!
-//! What is rung shows three ways: the first ring of the user still in force opens the incoming
-//! call dialog, with the ringtone unless the DM is muted, and nothing rings the user in do not
-//! disturb; the people a call rings who have not joined are tiles on its screen; and while the
-//! user is connected to a call that rings someone else, the dial tone plays under it.
-//! [`Rings::follow`] decides all three again whenever the store changes and when the next ring
-//! runs out.
+//! What is rung shows three ways: the first ring of the user still in force, on any deployment
+//! the account uses (the home's first), opens the incoming call dialog, read through that
+//! deployment's sync, with the ringtone unless the DM is muted, and nothing rings the user in do
+//! not disturb, by the home's answer; the people a call rings who have not joined are tiles on
+//! its screen; and while the user is connected to a call that rings someone else, the dial tone
+//! plays under it. [`Rings::follow`] decides all three again whenever a store changes and when
+//! the next ring runs out.
 
 use crate::home::Home;
 use aspen_client_core::sync::Sync;
@@ -57,13 +58,46 @@ fn next_end(sync: &Sync, channels: &[ChannelId]) -> Option<i64> {
         .min()
 }
 
+/// One deployment whose rings show.
+pub struct RingSource {
+    /// Its domain; `None` for the home.
+    pub domain: Option<String>,
+    pub sync: Sync,
+    /// The channels whose rings show beside the user's own there: the DM open and the call
+    /// joined.
+    pub channels: Vec<ChannelId>,
+    /// Its calls, once made, whose call joined plays the dial tone while it rings someone.
+    #[cfg(calls)]
+    pub calls: Option<Entity<super::live::Calls>>,
+}
+
+/// What [`Rings::follow`] decides by.
+pub struct Ringing<'a> {
+    /// Every deployment the account is signed in to, the home's first.
+    pub sources: &'a [RingSource],
+    /// Whether nothing rings the user: the home's do not disturb.
+    #[cfg(calls)]
+    pub quiet: bool,
+    /// The home's calls, which the ringtone and the dial tone play through.
+    #[cfg(calls)]
+    pub sounds: Entity<super::live::Calls>,
+    #[cfg(calls)]
+    pub answered: incoming::Answered,
+    /// The account's name, which the dialog says while several accounts are held.
+    #[cfg(calls)]
+    pub account: Option<String>,
+}
+
+/// The ring whose end the window wakes at: the deployment's domain, and the end by its clock.
+type Waking = (Option<String>, i64);
+
 /// The rings the window shows, followed as they change and as they run out.
 #[derive(Default)]
 pub struct Rings {
     /// Wakes the window when the next ring runs out.
     wake: Option<Task<()>>,
-    /// When `wake` wakes, by the deployment's clock.
-    waking_at: Option<i64>,
+    /// The ring `wake` wakes at the end of.
+    waking_at: Option<Waking>,
     #[cfg(calls)]
     incoming: incoming::Incoming,
 }
@@ -71,34 +105,48 @@ pub struct Rings {
 impl Rings {
     /// Decides again what rings show: the incoming call, its ringtone, and the dial tone, and
     /// follows them again (`Home::follow_rings`) when the next ring among the user's own and
-    /// those of `channels` (the DM open and the call joined) runs out, so its tile and its
-    /// sounds go with it.
-    pub fn follow(
-        &mut self,
-        sync: &Sync,
-        #[cfg(calls)] calls: &Entity<super::live::Calls>,
-        #[cfg(calls)] answered: incoming::Answered,
-        channels: &[ChannelId],
-        window: &mut Window,
-        cx: &mut Context<Home>,
-    ) {
+    /// those of each source's channels runs out, so its tile and its sounds go with it.
+    pub fn follow(&mut self, ringing: Ringing, window: &mut Window, cx: &mut Context<Home>) {
+        let Ringing { sources, .. } = ringing;
         #[cfg(calls)]
         {
-            self.incoming.follow(sync, answered, window, cx);
-            let dial_tone = calls.read(cx).channel().is_some_and(|channel| {
-                calls.read(cx).state().status == voice_client::state::CallStatus::Connected
-                    && rings_another(sync, channel)
+            let Ringing {
+                quiet,
+                sounds,
+                answered,
+                account,
+                ..
+            } = ringing;
+            self.incoming
+                .follow(sources, quiet, answered, account, window, cx);
+            let dial_tone = sources.iter().any(|source| {
+                source.calls.as_ref().is_some_and(|calls| {
+                    let calls = calls.read(cx);
+                    calls.channel().is_some_and(|channel| {
+                        calls.state().status == voice_client::state::CallStatus::Connected
+                            && rings_another(&source.sync, channel)
+                    })
+                })
             });
-            let ringtone = self.incoming.ringing(sync);
-            calls.update(cx, |calls, cx| calls.loop_rings(ringtone, dial_tone, cx));
+            let ringtone = self.incoming.ringing(sources, quiet);
+            sounds.update(cx, |calls, cx| calls.loop_rings(ringtone, dial_tone, cx));
         }
-        let next = next_end(sync, channels);
-        if next == self.waking_at {
+        // The soonest end, each judged by its own deployment's clock.
+        let next = sources
+            .iter()
+            .filter_map(|source| {
+                let until = next_end(&source.sync, &source.channels)?;
+                let wait = until.saturating_sub(source.sync.client().server_now_ms());
+                Some((wait, (source.domain.clone(), until)))
+            })
+            .min_by_key(|(wait, _)| *wait);
+        let waking = next.as_ref().map(|(_, waking)| waking.clone());
+        if waking == self.waking_at {
             return;
         }
-        self.waking_at = next;
-        self.wake = next.map(|until| {
-            let wait = until.saturating_sub(sync.client().server_now_ms()).max(0) as u64;
+        self.waking_at = waking;
+        self.wake = next.map(|(wait, _)| {
+            let wait = wait.max(0) as u64;
             cx.spawn_in(window, async move |home, cx| {
                 // A little past the end, so the ring reads as over when the window looks.
                 cx.background_executor()
@@ -143,7 +191,7 @@ pub mod incoming {
     //! A ring answered here shows no more, though the store holds it until the server's event
     //! of the decline or the join.
 
-    use super::in_force;
+    use super::{RingSource, in_force};
     use crate::avatar::{AvatarSize, avatar};
     use crate::dialogs::{self, Enter};
     use crate::icons::Icon;
@@ -158,92 +206,118 @@ pub mod incoming {
     use gpui_kit::component::dialog::DialogId;
     use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
     use gpui_kit::*;
-    use std::cell::Cell;
+    use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// Told of each answer once the dialog has closed: the DM accepted, to open and join its
-    /// call, or `None` for a decline; either way the rings are followed again, so the ringtone
-    /// stops at once.
-    pub type Answered = Rc<dyn Fn(Option<ChannelId>, &mut Window, &mut App)>;
+    /// Told of each answer once the dialog has closed: the DM accepted, by its deployment's
+    /// domain (`None` for the home) and its id, to open and join its call, or `None` for a
+    /// decline; either way the rings are followed again, so the ringtone stops at once.
+    pub type Answered = Rc<dyn Fn(Option<(Option<String>, ChannelId)>, &mut Window, &mut App)>;
+
+    /// A ring by the domain of its deployment (`None` for the home) and its session there.
+    type RingKey = (Option<String>, VoiceSessionId);
 
     #[derive(Default)]
     pub(super) struct Incoming {
         /// The ring the dialog shows, and the dialog.
-        pub(super) shown: Option<(VoiceSessionId, DialogId)>,
+        pub(super) shown: Option<(RingKey, DialogId)>,
         /// The ring last answered here, shared with the dialog's buttons.
-        answered: Rc<Cell<Option<VoiceSessionId>>>,
+        answered: Rc<RefCell<Option<RingKey>>>,
     }
 
     impl Incoming {
-        /// The ring that rings the user now: the first still in force not answered here, none in
-        /// do not disturb.
-        fn current(&self, sync: &Sync) -> Option<VoiceRing> {
-            let store = sync.store();
-            if store.do_not_disturb() {
+        /// The ring that rings the user now, with the source it rings on: the first still in
+        /// force by its deployment's clock and not answered here, the home's first; none while
+        /// `quiet`.
+        fn current<'a>(
+            &self,
+            sources: &'a [RingSource],
+            quiet: bool,
+        ) -> Option<(&'a RingSource, VoiceRing)> {
+            if quiet {
                 return None;
             }
-            let now = sync.client().server_now_ms();
-            let answered = self.answered.get();
-            store
-                .my_rings()
-                .into_iter()
-                .find(|ring| in_force(ring, now) && Some(ring.session) != answered)
-                .cloned()
+            let answered = self.answered.borrow();
+            sources.iter().find_map(|source| {
+                let now = source.sync.client().server_now_ms();
+                let store = source.sync.store();
+                store
+                    .my_rings()
+                    .into_iter()
+                    .find(|ring| {
+                        in_force(ring, now)
+                            && answered.as_ref() != Some(&(source.domain.clone(), ring.session))
+                    })
+                    .map(|ring| (source, ring.clone()))
+            })
         }
 
         /// Whether the ringtone plays: a ring shows, from a DM the user has not muted.
-        pub(super) fn ringing(&self, sync: &Sync) -> bool {
-            self.current(sync)
-                .is_some_and(|ring| sync.store().mute(ring.channel).is_none())
+        pub(super) fn ringing(&self, sources: &[RingSource], quiet: bool) -> bool {
+            self.current(sources, quiet)
+                .is_some_and(|(source, ring)| source.sync.store().mute(ring.channel).is_none())
         }
 
         /// Opens the dialog for the ring that rings the user now, closing the one for a ring
         /// that no longer does.
         pub(super) fn follow(
             &mut self,
-            sync: &Sync,
+            sources: &[RingSource],
+            quiet: bool,
             answered: Answered,
+            account: Option<String>,
             window: &mut Window,
             cx: &mut App,
         ) {
-            let current = self.current(sync);
-            let session = current.as_ref().map(|ring| ring.session);
-            if self.shown.map(|(shown, _)| shown) == session {
+            let current = self.current(sources, quiet);
+            let key = current
+                .as_ref()
+                .map(|(source, ring)| (source.domain.clone(), ring.session));
+            if self.shown.as_ref().map(|(shown, _)| shown) == key.as_ref() {
                 return;
             }
             if let Some((_, dialog)) = self.shown.take() {
                 window.close_dialog_by_id(dialog, cx);
             }
-            if let Some(ring) = current {
+            if let (Some((source, ring)), Some(key)) = (current, key) {
                 let dialog = open(
-                    sync,
-                    ring.clone(),
+                    &source.sync,
+                    key.clone(),
+                    ring,
                     self.answered.clone(),
                     answered,
+                    account,
                     window,
                     cx,
                 );
-                self.shown = Some((ring.session, dialog));
+                self.shown = Some((key, dialog));
             }
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the ring, where it rings, how its answer is told, and the window"
+    )]
     fn open(
         sync: &Sync,
+        key: RingKey,
         ring: VoiceRing,
-        answered: Rc<Cell<Option<VoiceSessionId>>>,
+        answered: Rc<RefCell<Option<RingKey>>>,
         told: Answered,
+        account: Option<String>,
         window: &mut Window,
         cx: &mut App,
     ) -> DialogId {
         let sync = sync.clone();
         let channel = ring.channel;
+        let domain = key.0.clone();
         // Marks the ring answered, sends a decline, and tells of the answer; the dialog has
         // closed already.
         let answer = {
             let sync = sync.clone();
             Rc::new(move |accepted: bool, window: &mut Window, cx: &mut App| {
-                answered.set(Some(ring.session));
+                *answered.borrow_mut() = Some(key.clone());
                 if !accepted {
                     let sync = sync.clone();
                     cx.foreground_executor()
@@ -254,7 +328,7 @@ pub mod incoming {
                         })
                         .detach();
                 }
-                told(accepted.then_some(channel), window, cx);
+                told(accepted.then(|| (domain.clone(), channel)), window, cx);
             })
         };
         dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
@@ -268,8 +342,12 @@ pub mod incoming {
                     }
                     Some(_) | None => tr::voice::incoming_direct_call(),
                 };
+                let heading = tr::voice::incoming_call(name.clone());
                 (
-                    tr::voice::incoming_call(name.clone()),
+                    match &account {
+                        Some(account) => tr::accounts::notification_title(heading, account),
+                        None => heading,
+                    },
                     place,
                     name,
                     caller.and_then(|user| user.icon),

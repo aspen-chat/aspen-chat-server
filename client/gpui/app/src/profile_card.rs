@@ -723,7 +723,7 @@ impl Render for ProfileCard {
                 mine: store.my_user_id() == Some(self.user),
                 system: user.system,
                 bot: user.bot,
-                blocked: store.blocked(self.user),
+                blocked: store.silenced(self.user),
                 messages_anyone: store
                     .deployment_permissions()
                     .any(|permission| permission == DeploymentPermission::MessageAnyUser),
@@ -823,13 +823,17 @@ impl Render for ProfileCard {
                     .when(facts.blocked, |names| {
                         names.child(
                             h_flex()
+                                .id("card-blocked")
+                                .role(Role::Label)
+                                .aria_label(tr::blocking::blocked())
                                 .gap_1()
                                 .items_center()
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.ink_faint)
                                 .child(KitIcon::new(Icon::Prohibit).xsmall())
-                                .child(tr::blocking::blocked()),
+                                .child(tr::blocking::blocked())
+                                .test_support(),
                         )
                     }),
             )
@@ -903,7 +907,9 @@ impl Render for ProfileCard {
         });
         let roles = self.roles(&name, cx);
         let nickname_form = self.nickname_form(window, cx);
-        let blocked = facts.blocked;
+        // What blocking does here; someone blocked only on another deployment may be blocked
+        // here too.
+        let blocked = self.sync.store().blocked(self.user);
         let confirming = self.confirming_block && !blocked;
         let actions = reach.block_and_report.then(|| {
             v_flex()

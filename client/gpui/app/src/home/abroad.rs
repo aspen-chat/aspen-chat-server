@@ -1,8 +1,8 @@
 //! Showing another deployment the account uses in place of its home (`ForeignScope`,
 //! `HomeScope` in `deployments.tsx`): its sync becomes the one the channels, the conversation,
 //! and the header read, until the home or a community of another deployment is chosen. Links
-//! and the account's own pages (its DMs, the activity feed, the saved messages) are the
-//! home's, so each shows the home first.
+//! and the account's own pages (its DMs, the activity feed, the saved messages) show the home
+//! first; a DM of another deployment, pressed among the DMs, shows its deployment.
 
 use super::Home;
 use super::channels::ListState;
@@ -12,18 +12,78 @@ use aspen_wire::{ChannelId, CommunityId};
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// Every deployment the account is signed in to, the home first: what counts as using the app
-/// is told to each (`activity`).
-pub(super) fn everywhere(home: &Sync, deployments: &Deployments<Sync>) -> crate::activity::Syncs {
+/// One deployment the account is signed in to (`Source` in `everywhere.ts`).
+#[derive(Clone)]
+pub(crate) struct Source {
+    /// Its domain; `None` for the home.
+    pub domain: Option<String>,
+    pub sync: Sync,
+}
+
+/// Every deployment the account is signed in to, the home first, as they are when called
+/// (`useSources`).
+pub(crate) type Sources = Rc<dyn Fn() -> Vec<Source>>;
+
+impl Home {
+    /// Signs in at `domain` if this device has not yet, and reads the DM `channel` there, which
+    /// the home says the user is now in (`foreignDmJoined`), so it shows among the DMs at once.
+    /// A sign-in there under way already reads it with its first page of DMs, where the newest
+    /// is, and one that cannot be is left alone.
+    pub(super) fn read_foreign_dm(
+        &mut self,
+        domain: String,
+        channel: ChannelId,
+        cx: &mut Context<Self>,
+    ) {
+        match self.deployments.get(&domain).map(|known| known.status) {
+            Some(DeploymentStatus::Connecting | DeploymentStatus::Incompatible) => return,
+            None | Some(DeploymentStatus::Ready | DeploymentStatus::Failed) => {}
+        }
+        let deployments = self.deployments.clone();
+        cx.spawn(async move |_, _| {
+            let sync = match deployments.join(&domain, None).await {
+                Ok(joined) => joined.sync,
+                Err(refused) => {
+                    return log::warn!("signing in at {domain} for a DM there failed: {refused:?}");
+                }
+            };
+            if let Some(sync) = sync
+                && let Err(error) = sync.read_channel(channel).await
+            {
+                log::warn!("reading a DM at {domain} failed: {error}");
+            }
+        })
+        .detach();
+    }
+}
+
+/// [`Sources`] of the account whose home is `home`.
+pub(super) fn sources_of(home: &Sync, deployments: &Deployments<Sync>) -> Sources {
     let (home, deployments) = (home.clone(), deployments.clone());
     Rc::new(move || {
         let abroad = deployments.list().into_iter().filter_map(|deployment| {
-            deployment
+            let sync = deployment
                 .sync
-                .filter(|_| deployment.status == DeploymentStatus::Ready)
+                .filter(|_| deployment.status == DeploymentStatus::Ready)?;
+            Some(Source {
+                domain: Some(deployment.domain),
+                sync,
+            })
         });
-        std::iter::once(home.clone()).chain(abroad).collect()
+        std::iter::once(Source {
+            domain: None,
+            sync: home.clone(),
+        })
+        .chain(abroad)
+        .collect()
     })
+}
+
+/// Every deployment the account is signed in to, the home first: what counts as using the app
+/// is told to each (`activity`).
+pub(super) fn everywhere(sources: &Sources) -> crate::activity::Syncs {
+    let sources = sources.clone();
+    Rc::new(move || sources().into_iter().map(|source| source.sync).collect())
 }
 
 impl Home {
@@ -111,6 +171,45 @@ impl Home {
         match holder {
             Some(domain) => self.show_deployment(domain.as_deref(), window, cx),
             None => false,
+        }
+    }
+
+    /// Tells every deployment's store who the account blocked on all of them
+    /// (`identity::share_blocks`), as a block, a blocked person's record, the deployments, or the
+    /// home's name among them changes.
+    pub(super) fn share_blocks(&self) {
+        let home = self.home_sync.federation_domain();
+        let abroad = self
+            .deployments
+            .list()
+            .into_iter()
+            .filter_map(|deployment| deployment.sync.map(|sync| (deployment.domain, sync)));
+        let sources: Vec<(String, Sync)> =
+            std::iter::once((home.clone().unwrap_or_default(), self.home_sync.clone()))
+                .chain(abroad)
+                .collect();
+        aspen_client_core::identity::share_blocks(&sources, home.as_deref());
+    }
+
+    /// Tells the home's sync and every other deployment's which other deployments the account
+    /// uses, whose links their messages open in the app (`Sync::known_hosts`).
+    pub(super) fn share_deployments(&self) {
+        let listed = self.deployments.list();
+        let domains: Vec<String> = listed
+            .iter()
+            .map(|deployment| deployment.domain.clone())
+            .collect();
+        self.home_sync.set_other_deployments(domains.clone());
+        for deployment in listed {
+            if let Some(sync) = deployment.sync {
+                sync.set_other_deployments(
+                    domains
+                        .iter()
+                        .filter(|domain| **domain != deployment.domain)
+                        .cloned()
+                        .collect(),
+                );
+            }
         }
     }
 

@@ -17,7 +17,8 @@ use url::Url;
 pub type Navigate = Rc<dyn Fn(Destination, &mut Window, &mut App)>;
 
 /// Follows a link in a message, `href` as written, that leads to `target`: a route of the home
-/// or an invite of it opens here, and any other page or address the system's browser opens.
+/// or of another deployment the account uses, or an invite of the home, opens here, and any other
+/// page or address the system's browser opens.
 /// `home_names` are the names the home goes by (`Sync::home_names`).
 pub fn follow(
     target: LinkTarget,
@@ -45,7 +46,8 @@ pub fn follow(
         LinkTarget::Invite { code, domain } => {
             match invite_destination(&code, &domain, home_names) {
                 Some(destination) => return navigate(destination, window, cx),
-                // Another deployment's invite opens on its own web client.
+                // Another deployment's invite opens on its own web client: this client joins
+                // only the home's in place.
                 None => invite_page(&domain, &code),
             }
         }
@@ -64,9 +66,10 @@ pub(crate) fn invite_page(domain: &str, code: &str) -> Option<String> {
     deployment_page(domain, &["invite", code], None)
 }
 
-/// The page another deployment's `link` names on that deployment's web client, where it opens;
-/// `None` for a link to the home, and for a sign-in code, which `device_link::open_link` takes
-/// in the app.
+/// The page another deployment's `link` names on that deployment's web client, for a link this
+/// client does not open in place (another deployment's invite or registration, or a deployment
+/// the account does not use); `None` for a link to the home, and for a sign-in code, which
+/// `device_link::open_link` takes in the app.
 pub(crate) fn aspen_link_page(link: &AspenLink) -> Option<String> {
     match link {
         AspenLink::Invite { code, domain } => invite_page(domain.as_deref()?, code),
@@ -87,6 +90,50 @@ pub(crate) fn aspen_link_page(link: &AspenLink) -> Option<String> {
         }
         AspenLink::DeviceLink { .. } => None,
     }
+}
+
+/// The page `to` names on the web client of the deployment `domain`, for one this client is
+/// not signed in to; `None` for what no deployment's web client serves at its root.
+pub(crate) fn route_page(domain: &str, to: &Destination) -> Option<String> {
+    let id = |id: uuid::Uuid| id.to_string();
+    let segments: Vec<String> = match to {
+        Destination::Home => Vec::new(),
+        Destination::Dms => vec!["dms".to_owned()],
+        Destination::Community(community) => vec!["communities".to_owned(), id(community.0)],
+        Destination::Channel {
+            community,
+            channel,
+            message,
+            thread,
+        } => {
+            let mut segments = match community {
+                Some(community) => vec![
+                    "communities".to_owned(),
+                    id(community.0),
+                    "channels".to_owned(),
+                ],
+                None => vec!["dms".to_owned()],
+            };
+            segments.push(id(channel.0));
+            match (message, thread) {
+                (Some(message), _) => segments.extend(["messages".to_owned(), id(message.0)]),
+                (None, Some(thread)) => segments.extend(["threads".to_owned(), id(thread.0)]),
+                (None, None) => {}
+            }
+            segments
+        }
+        Destination::Invite(code) => vec!["invite".to_owned(), code.clone()],
+        Destination::Admin(tab) => std::iter::once("admin".to_owned())
+            .chain(tab.map(|tab| tab.segment().to_owned()))
+            .collect(),
+        Destination::Activity
+        | Destination::Saved
+        | Destination::Registration(_)
+        | Destination::BotAdd { .. }
+        | Destination::At { .. } => return None,
+    };
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    deployment_page(domain, &segments, None)
 }
 
 /// The page at `segments` (and `query`) on the web client of the deployment `domain`, which

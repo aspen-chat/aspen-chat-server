@@ -1,0 +1,138 @@
+{
+  "description": "Who the viewer blocked across every deployment they use, by who each person is (`identityOf`: their home's domain and their id there), which both clients hand every deployment's store so a person blocked on one is silenced and hidden in calls on all of them. The TypeScript client's `blockedIdentities` (packages/protocol/src/identity.ts) and the GPUI client's `aspen_client_core::identity::blocked_identities` both pass. Each source is a deployment the viewer uses, by `domain` (the home's own name among deployments; empty where the home takes no part in federation), and each person blocked there as that deployment's record names them, `homeDomain` and `homeId` null where it names no other home or is not held. `home` is the domain of the viewer's home, null where it takes no part in federation. `identities` is the set, in any order.",
+  "cases": [
+    {
+      "name": "nothing blocked anywhere",
+      "home": "home.example",
+      "sources": [
+        { "domain": "home.example", "blocked": [] },
+        { "domain": "far.example", "blocked": [] }
+      ],
+      "identities": []
+    },
+    {
+      "name": "the home's own user is named by the home",
+      "home": "home.example",
+      "sources": [
+        {
+          "domain": "home.example",
+          "blocked": [
+            { "id": "11111111-1111-7111-8111-000000000001", "homeDomain": null, "homeId": null }
+          ]
+        }
+      ],
+      "identities": ["home.example/11111111-1111-7111-8111-000000000001"]
+    },
+    {
+      "name": "the home is believed about where its users from elsewhere are from",
+      "home": "home.example",
+      "sources": [
+        {
+          "domain": "home.example",
+          "blocked": [
+            {
+              "id": "11111111-1111-7111-8111-000000000002",
+              "homeDomain": "far.example",
+              "homeId": "22222222-2222-7222-8222-000000000002"
+            }
+          ]
+        }
+      ],
+      "identities": ["far.example/22222222-2222-7222-8222-000000000002"]
+    },
+    {
+      "name": "another deployment's own user is named by that deployment",
+      "home": "home.example",
+      "sources": [
+        { "domain": "home.example", "blocked": [] },
+        {
+          "domain": "far.example",
+          "blocked": [
+            { "id": "22222222-2222-7222-8222-000000000003", "homeDomain": null, "homeId": null }
+          ]
+        }
+      ],
+      "identities": ["far.example/22222222-2222-7222-8222-000000000003"]
+    },
+    {
+      "name": "another deployment is not believed about where its users from elsewhere are from",
+      "home": "home.example",
+      "sources": [
+        {
+          "domain": "far.example",
+          "blocked": [
+            {
+              "id": "22222222-2222-7222-8222-000000000004",
+              "homeDomain": "third.example",
+              "homeId": "33333333-3333-7333-8333-000000000004"
+            }
+          ]
+        }
+      ],
+      "identities": ["far.example/22222222-2222-7222-8222-000000000004"]
+    },
+    {
+      "name": "the home's user blocked abroad is named by their home, as the home names them",
+      "home": "home.example",
+      "sources": [
+        {
+          "domain": "far.example",
+          "blocked": [
+            {
+              "id": "22222222-2222-7222-8222-000000000005",
+              "homeDomain": "home.example",
+              "homeId": "11111111-1111-7111-8111-000000000005"
+            }
+          ]
+        }
+      ],
+      "identities": ["far.example/22222222-2222-7222-8222-000000000005"]
+    },
+    {
+      "name": "every deployment's blocks together, one person blocked on two named once",
+      "home": "home.example",
+      "sources": [
+        {
+          "domain": "home.example",
+          "blocked": [
+            { "id": "11111111-1111-7111-8111-000000000006", "homeDomain": null, "homeId": null },
+            {
+              "id": "11111111-1111-7111-8111-000000000007",
+              "homeDomain": "far.example",
+              "homeId": "22222222-2222-7222-8222-000000000007"
+            }
+          ]
+        },
+        {
+          "domain": "far.example",
+          "blocked": [
+            { "id": "22222222-2222-7222-8222-000000000007", "homeDomain": null, "homeId": null },
+            { "id": "22222222-2222-7222-8222-000000000008", "homeDomain": null, "homeId": null }
+          ]
+        }
+      ],
+      "identities": [
+        "home.example/11111111-1111-7111-8111-000000000006",
+        "far.example/22222222-2222-7222-8222-000000000007",
+        "far.example/22222222-2222-7222-8222-000000000008"
+      ]
+    },
+    {
+      "name": "a home taking no part in federation names its users by their id alone",
+      "home": null,
+      "sources": [
+        {
+          "domain": "",
+          "blocked": [
+            {
+              "id": "11111111-1111-7111-8111-000000000009",
+              "homeDomain": "far.example",
+              "homeId": "22222222-2222-7222-8222-000000000009"
+            }
+          ]
+        }
+      ],
+      "identities": ["/11111111-1111-7111-8111-000000000009"]
+    }
+  ]
+}

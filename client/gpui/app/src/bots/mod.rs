@@ -14,7 +14,7 @@ use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint};
-use crate::people_picker::{self, Choosing};
+use crate::people_picker::{self, Choosing, Host};
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::BotTransfer;
@@ -532,8 +532,9 @@ impl BotsDialog {
             confirm_label: tr::bots::transfer(),
             pending_label: tr::bots::transfer(),
             exclude: std::iter::once(bot).chain(me).collect(),
-            max: 1,
-            confirm: Rc::new(move |people, window, cx| {
+            hosts: Host::only(&self.sync, 1),
+            chosen: 0,
+            confirm: Rc::new(move |people, _, window, cx| {
                 let (sync, io, dialog) = (sync.clone(), io.clone(), dialog.clone());
                 let mut cx = window.to_async(cx);
                 async move {
@@ -563,7 +564,7 @@ impl BotsDialog {
                 .boxed_local()
             }),
         };
-        people_picker::open(choosing, &self.sync, window, cx);
+        people_picker::open(choosing, window, cx);
     }
 
     fn withdraw(&mut self, bot: UserId, cx: &mut Context<Self>) {

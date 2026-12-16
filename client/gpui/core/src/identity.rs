@@ -1,6 +1,9 @@
 //! Who a user is across deployments.
 
+use crate::store::RecordStore;
+use crate::sync::Sync;
 use aspen_wire::UserId;
+use std::collections::HashSet;
 
 /// Who a user is across deployments: their home's domain and their id there. A record of one of
 /// `domain`'s own users is `domain/id`. A record of another deployment's user names its home
@@ -21,6 +24,71 @@ pub fn identity_of(
         return format!("{home_domain}/{home_id}");
     }
     format!("{domain}/{}", id.0)
+}
+
+/// One person the viewer blocked on a deployment, as that deployment's record names them:
+/// `home_domain` and `home_id` are `None` where it names no other home, or is not held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Blocked<'a> {
+    pub id: UserId,
+    pub home_domain: Option<&'a str>,
+    pub home_id: Option<uuid::Uuid>,
+}
+
+impl<'a> Blocked<'a> {
+    /// Each person `store` holds as blocked. One whose record it lacks is named as the
+    /// deployment's own user, which is never someone else: their id there is theirs alone, so
+    /// at worst the block reaches no other deployment until the record arrives.
+    pub fn in_store(store: &'a RecordStore) -> impl Iterator<Item = Blocked<'a>> + 'a {
+        store.blocked_users().into_iter().map(|id| {
+            let user = store.user(id);
+            Blocked {
+                id,
+                home_domain: user.and_then(|user| user.home_domain.as_deref()),
+                home_id: user.and_then(|user| user.home_id),
+            }
+        })
+    }
+}
+
+/// Everyone the viewer blocked on any of `sources`, by [`identity_of`]: each source a
+/// deployment's domain (the home's name among deployments, empty where it takes no part in
+/// federation) and who is blocked there; `home` is the viewer's home's domain. The TypeScript
+/// client's `blockedIdentities`, held alike by `spec/blocked_identity_vectors.json`.
+pub fn blocked_identities<'a>(
+    sources: impl IntoIterator<Item = (&'a str, Vec<Blocked<'a>>)>,
+    home: Option<&str>,
+) -> HashSet<String> {
+    sources
+        .into_iter()
+        .flat_map(|(domain, blocked)| {
+            blocked.into_iter().map(move |person| {
+                identity_of(person.id, person.home_domain, person.home_id, domain, home)
+            })
+        })
+        .collect()
+}
+
+/// Tells each deployment's sync in `sources` (its domain, as [`blocked_identities`] takes it,
+/// and its sync) who the viewer blocked on every one of them, so someone blocked on one is
+/// silenced and hidden in calls on all (`RecordStore::silenced`); the TypeScript client's
+/// `ShareBlocksAcrossDeployments`. A store already told the same changes nothing.
+pub fn share_blocks(sources: &[(String, Sync)], home: Option<&str>) {
+    let identities = {
+        let stores: Vec<_> = sources
+            .iter()
+            .map(|(domain, sync)| (domain.as_str(), sync.store()))
+            .collect();
+        blocked_identities(
+            stores
+                .iter()
+                .map(|(domain, store)| (*domain, Blocked::in_store(store).collect())),
+            home,
+        )
+    };
+    for (domain, sync) in sources {
+        sync.set_blocked_identities(domain, home, identities.clone());
+    }
 }
 
 /// What a person is called where no nickname of theirs applies: the display name they chose,
@@ -52,6 +120,98 @@ mod tests {
     use super::*;
     use crate::testing::record;
     use serde_json::json;
+    use std::rc::Rc;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Vectors {
+        cases: Vec<Case>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        name: String,
+        home: Option<String>,
+        sources: Vec<Source>,
+        identities: HashSet<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Source {
+        domain: String,
+        blocked: Vec<Person>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Person {
+        id: UserId,
+        home_domain: Option<String>,
+        home_id: Option<uuid::Uuid>,
+    }
+
+    #[test]
+    fn gathers_blocks_as_the_vectors_say() {
+        let vectors: Vectors = serde_json::from_str(include_str!(
+            "../../../../spec/blocked_identity_vectors.json"
+        ))
+        .unwrap();
+        assert!(!vectors.cases.is_empty());
+        for case in &vectors.cases {
+            let gathered = blocked_identities(
+                case.sources.iter().map(|source| {
+                    let blocked = source
+                        .blocked
+                        .iter()
+                        .map(|person| Blocked {
+                            id: person.id,
+                            home_domain: person.home_domain.as_deref(),
+                            home_id: person.home_id,
+                        })
+                        .collect();
+                    (source.domain.as_str(), blocked)
+                }),
+                case.home.as_deref(),
+            );
+            assert_eq!(gathered, case.identities, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn a_blocked_person_whose_record_is_not_held_is_the_deployments_own() {
+        let mut store = RecordStore::new(Rc::new(|| 0));
+        let held: aspen_wire::message_enum::User = record(
+            "user",
+            json!({
+                "id": "11111111-1111-7111-8111-000000000001",
+                "name": "far",
+                "homeDomain": "far.example",
+                "homeId": "22222222-2222-7222-8222-000000000001",
+            }),
+        );
+        let unheld = UserId("11111111-1111-7111-8111-000000000002".parse().unwrap());
+        store.ingest(
+            aspen_client_api::Included {
+                users: Some(vec![held.clone()]),
+                ..Default::default()
+            },
+            None,
+        );
+        store.replace_blocks(&[held.id, unheld]);
+        let gathered = blocked_identities(
+            [("home.example", Blocked::in_store(&store).collect())],
+            Some("home.example"),
+        );
+        assert_eq!(
+            gathered,
+            HashSet::from([
+                "far.example/22222222-2222-7222-8222-000000000001".to_owned(),
+                format!("home.example/{}", unheld.0),
+            ])
+        );
+    }
 
     #[test]
     fn a_blank_display_name_shows_the_username() {

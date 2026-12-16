@@ -163,6 +163,8 @@ the other's files or both run the same vectors.
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
   | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
+  | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                              | `packages/protocol/test/blockedIdentityVectors.test.ts`                                               |
+  | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                   | `packages/app/src/features/dms/mergeDms.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
@@ -694,13 +696,20 @@ state.
 ## DMs, threads, and reactions
 
 - **DMs.** The rail's first entry shows the DMs in place of a community's channels, marked as a
-  community is for what is unread in them. Each row is named as `dmName.ts` names it
-  (`core::dms::dm_title`) and carries the channel's menu, then blocking the other person of a
-  one-to-one DM or leaving a group. "New message" and a group's "Add people" open one people picker
-  (`app::people_picker`), which offers those the caller shares a community with and holds the choice
-  to the deployment's `dm_recipients`. Older DMs are read a page at a time from a button at the
-  list's foot. A DM's message box closes with a note where its other person is blocked (with Unblock
-  beside it) or is the system account.
+  community is for what is unread in them on any deployment the account uses. The list holds every
+  deployment's DMs, the most recently active first (`core::dms::merge_dms`, held to `mergeDms` by
+  `spec/dm_merge_vectors.json`), another deployment's named under its title and in its row's name
+  ("{name}, on {domain}"); pressing one shows its deployment with it open. Each row is named as
+  `dmName.ts` names it (`core::dms::dm_title`) and carries its deployment's channel items
+  (`home::channels::channel_items`), then blocking the other person of a one-to-one DM or leaving a
+  group. "New message" and a group's "Add people" open one people picker (`app::people_picker`),
+  which offers those the caller shares a community with and holds the choice to the deployment's
+  `dm_recipients`; "New message" asks which deployment to start on while the account uses several,
+  the one shown at first, which hosts the DM. Older DMs are read a page at a time, of every
+  deployment with more, from a button at the list's foot. On `foreignDmJoined` the app signs in at
+  that deployment if it has not and reads the DM (`Home::read_foreign_dm`). A DM's message box
+  closes with a note where its other person is blocked (with Unblock beside it) or is the system
+  account.
 - **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
   thread's own conversation and message box, its starter, drawn by the parent conversation, heading
   the replies as the first row of the same scrolling list once the window reaches the thread's
@@ -749,34 +758,43 @@ arrivals on). Unread lists the channels and DMs the store holds unread and the f
 read through `load_latest`; Mark read moves one position and Mark all read reports every shown
 position through `Sync::mark_many_read`, as many to a request as the deployment takes, then reads
 the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
-survives the entry moving up. Saved messages are read a page of `SAVED_PAGE` at a time as far as the
-saves shown, each removable from its row; saving and pinning are also in every message's actions,
-the bookmark filled while saved, and a saved message carries a quiet filled bookmark named Saved
-after its header's time, or, grouped under another's header, in the room beside its column where a
-header's picture would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the
-channel's pins, newest first, through the same rows, with Unpin for those who may pin there; going
-to one closes the list. The list is the store's, read the first time it shows and kept by `pin`
-events; a pin of a message the store lacks drops every held list, and the list shown reads its own
-again as it is drawn. The feed and the saves are the home's alone; merging the other deployments'
-in, as the TypeScript client does, would go through `aspen_client_core::search::merge`, which
-`spec/search_vectors.json` holds. `--example personal` drives the feed's tabs, its filters, Mark all
-read, the saved page, the saved mark, the pins list with Unpin and going to a pin, and a thread's
-starter heading its replies, checking what the deployment holds after each; `--example a11y` audits
-the pins, the feed, and the saved page.
+survives the entry moving up. Saved messages are every deployment's the account uses, the newest
+save first (save ids are UUIDv7s, so ids of different deployments compare), each deployment's read a
+page of `SAVED_PAGE` at a time by its own cursor as far as its saves among those shown, drawn and
+read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and going there
+(`Destination::at`) for another deployment, a failed read named by its deployment, each removable
+from its row; saving and pinning are also in every message's actions, the bookmark filled while
+saved, and a saved message carries a quiet filled bookmark named Saved after its header's time, or,
+grouped under another's header, in the room beside its column where a header's picture would be. The
+channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins, newest first,
+through the same rows, with Unpin for those who may pin there; going to one closes the list. The
+list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
+store lacks drops every held list, and the list shown reads its own again as it is drawn. The feed
+is the home's alone; merging the other deployments' in, as the TypeScript client does, would go
+through `aspen_client_core::search::merge`, which `spec/search_vectors.json` holds.
+`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
+mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
+checking what the deployment holds after each; `--example a11y` audits the pins, the feed, and the
+saved page.
 
 ## Message search
 
 The channel and DM headers' search control (`app/src/search.rs`) opens a dialog searching the
-messages the reader may read in the channel or DM, its community, or this server, by words, what
-they hold, whether they tag the reader, and, in a community's channel or the community, who wrote
-them, through the member picker with its Anyone option. Enter in a field searches. A deployment
-reads only so far back in one request, so a round that found nothing is asked again from where it
-read to (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching
-beside it; a search given up or failed part way keeps where it had read to, and Show older goes on
-from there. Each result is a plain-text preview, its spoilers masked before its tags are read as
-names (`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
+messages the reader may read in the channel or DM, its community, this server, or, while the account
+uses several, all servers, each through its own sync, by words, what they hold, whether they tag the
+reader, and, in a community's channel or the community, who wrote them, through the member picker
+with its Anyone option. Enter in a field searches. A deployment reads only so far back in one
+request, so a round that found nothing is asked again from where it read to
+(`Sync::search_until_found`), the wait saying how far back it has got with Stop searching beside it;
+a search given up or failed part way keeps where it had read to, and Show older goes on from there.
+Each result is a plain-text preview, its spoilers masked before its tags are read as names
+(`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
 (`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
-its thread. It searches the deployment shown, not every deployment the account uses.
+its thread. A search of all servers asks each at once (whom tagging the reader names being the
+reader's account on each), puts their results in one list through `core::search::merge`, which shows
+nothing older than where a deployment with more to give has read to, names the deployment of each of
+another's and goes there, the home's by its name among deployments, which `Home::go` takes as the
+home, and says which failed by domain; Show older asks again of each with more to give.
 `--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
 audits the dialog with its results.
 
@@ -793,14 +811,21 @@ and pressed, `app::navigate::follow` takes it where it leads:
   tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
   channel they may not see, and a DM not theirs are said in place of the channel, as
   `CommunityScreen` and `ChannelScreen` say them.
+- **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
+  deployment's own address: `Sync::known_hosts` names them, each sync told by `Home` which the
+  account uses) is `Destination::At` it, which `Home::go` shows on that deployment, or, while the
+  app is not signed in there, opens on that deployment's web client (`navigate::route_page`). A
+  message of another deployment names its own routes by its own address, so a link there to it opens
+  on the deployment shown; one to the account's home from there opens in the browser.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
 - **The home's dashboard** (`/admin`, `/admin/{tab}`) opens the Administration Dashboard at that
   tab, or at the first the caller may open, as `AdminDashboard` does; someone it is not offered to
   is told so, with no tabs.
 - **The home's attributions** open in place of the screen (see The shell around the app).
-- **A route of another deployment** opens in the system's browser, at that deployment's web client,
-  and so does its invite, even where the reader has a session there.
+- **A route of a deployment the account does not use**, and another deployment's dashboard, which
+  this client draws only for the home, open in the system's browser, at that deployment's web
+  client; another deployment's invite opens on that deployment's web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -1063,10 +1088,11 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
 - **Presence** (`app::presence`) is drawn as a shape as well as a colour: a disc online, a crescent
   away, a barred disc for do not disturb, and a ring offline or invisible. The user bar's menu
-  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`. The
-  window reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a
-  key, and the window gaining focus; it stops attending when the window loses focus. GPUI has no
-  signal for a window hidden or shown, so only focus says so.
+  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`, set
+  on every deployment the account is signed in to, each that refuses named in a toast. The window
+  reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a key, and
+  the window gaining focus; it stops attending when the window loses focus. GPUI has no signal for a
+  window hidden or shown, so only focus says so.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 
@@ -1130,16 +1156,26 @@ where this one does it.
   `foreignDeploymentsChanged`; each is signed in to by an assertion from the home, only where it
   shares a protocol version with this client (`core::protocol`), and gets a sync of its own
   (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
-  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, DMs,
-  the feed, saved messages, rings), and the sync shown: choosing another deployment's community on
-  the rail shows that deployment (`home::abroad`), and a link, the DMs, the feed, or the saved page
-  shows the home again first. The rail holds every deployment's communities in the account's order,
+  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, the
+  feed, saved messages), and the sync shown: choosing another deployment's community or DM shows
+  that deployment (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows
+  the home again first. The rail holds every deployment's communities in the account's order,
   another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
   last option (`servers::OtherServerForm`), offered only where the home takes part in federation
   (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
   signed in to, and signing out signs out of each before the home.
+- **Blocks across deployments**: as a block, a blocked person's record, the deployments signed in
+  to, or the home's name among them changes, `Home` gathers every deployment's blocks by who each
+  person is (`identity::blocked_identities`, held to the TypeScript client's by
+  `spec/blocked_identity_vectors.json`) and hands them to every deployment's store
+  (`identity::share_blocks`, `Sync::set_blocked_identities`), whose `silenced` then holds someone
+  blocked anywhere: their voice and screens in calls, typing, unread counts, their quoted messages,
+  and the Blocked mark and the ways to reach them on their card and in their menu. The card's and
+  the menu's Block acts on the deployment shown, so someone blocked only on another deployment is
+  marked Blocked and offered Block, which blocks them here too; the TypeScript client offers Unblock
+  there, which lifts nothing.
 - **Several accounts** (`Root`, `root::accounts`): Settings' Accounts section turns them on, lists
   them with Switch and Sign out (pressed twice), adds one, and asks before turning them off, which
   signs out every account but the one in front. `Root` keeps the install's accounts
@@ -1153,18 +1189,25 @@ where this one does it.
   sessions at home and everywhere from there and lets go of it, the window moving to the next. Only
   the account in front reports activity, follows its own language, and opens profile cards
   (`Home::set_front`); the message box says which account it posts as while several are held
-  (`home::acting_as`). An account behind still rings: answering brings it to the front, and its
-  call's bar shows over the account in front, following it bringing its account forward.
-- **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, DM lists
-  mixing deployments, the feed, saved messages, and search across deployments, a foreign
-  registration invite in the join form opening the add-a-server form, each window remembering its
-  own account in front and each account its last route, a ring naming its account, and a call of an
-  account behind drawn full screen.
+  (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
+  rings: answering brings it to the front, and its call's bar shows over the account in front,
+  following it bringing its account forward.
+- **Not yet**: the feed across deployments, a foreign registration invite in the join form opening
+  the add-a-server form, each window remembering its own account in front and each account its last
+  route, and a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
 other deployment, switching back, signing it out, and turning several accounts off. `--example a11y`
-audits Settings' accounts, the add dialog, and the switcher's menu.
+audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
+against the same pair, what an open app shows on one deployment of a change made on the other: a
+block made at home marking the person on their own deployment's card, and one made there marking
+them on the home's, a call in a DM there ringing the app as it shows the home, accepted, a status
+chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
+a message, the other's opened there, a new message started on the home chosen over the one shown,
+app links under `/at/{domain}` opening the other's channel and DM, a save made on each joining the
+open saved page and going to the other's, and a search of all servers finding both and going to the
+other's.
 
 ## The shell around the app
 
@@ -1411,17 +1454,19 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
   under way, and the call bar names a DM's people. A call in a DM rings its other people
   (`calls::rings`, the TypeScript client's `IncomingCall` and `DmCall`) until each joins or
-  declines, the call ends, or the ring's `until` passes, judged by the deployment's clock: the first
-  ring of the user still in force opens a dialog naming the caller and where from, with Decline
-  (Escape too) and Accept, which opens the DM and joins its call, and no close button; nothing rings
-  in do not disturb. While it shows, the ringtone loops, unless the DM is muted; while the user is
-  connected to a call that rings someone else, the dial tone loops under it. The dial tone plays
-  through the call's sounds (`WebRtc::play`), so the echo canceller hears it; the ringtone through
-  the speaker notification sounds play through (see Notifications and sounds). `Home` follows the
-  rings again whenever the store or the call changes, and wakes when the next ring runs out, since a
-  ring ends with no event. `--example dm_calls` drives this against a deployment with a caller
-  ringing the app from an engine of their own: declining, a ring left to run out, accepting, and the
-  app ringing them, checking the ringtone and dial tone by what the app plays.
+  declines, the call ends, or the ring's `until` passes, judged by the clock of the deployment that
+  set it: the first ring of the user still in force, on any deployment the account is signed in to
+  (the home's first), opens a dialog naming the caller and where from, read from that deployment,
+  with Decline (Escape too) and Accept, which shows that deployment's DM and joins its call there,
+  and no close button; nothing rings in the home's do not disturb. While it shows, the ringtone
+  loops, unless the DM is muted; while the user is connected to a call that rings someone else, the
+  dial tone loops under it. The dial tone plays through the call's sounds (`WebRtc::play`), so the
+  echo canceller hears it; the ringtone through the speaker notification sounds play through (see
+  Notifications and sounds). `Home` follows the rings again whenever the store or the call changes,
+  and wakes when the next ring runs out, since a ring ends with no event. `--example dm_calls`
+  drives this against a deployment with a caller ringing the app from an engine of their own:
+  declining, a ring left to run out, accepting, and the app ringing them, checking the ringtone and
+  dial tone by what the app plays.
 
   The engine hears of the call from the event stream as well as from its voice server:
   `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which

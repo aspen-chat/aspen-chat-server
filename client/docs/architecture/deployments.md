@@ -138,7 +138,8 @@ calls `useSync()` acts where it is shown.
 
 - the rail, ordered by the account preference `RAIL_ORDER`, with a globe on another deployment's
   communities
-- the one DM list, ordered by `RecordStore.dmActivity`
+- the one DM list, ordered by `RecordStore.dmActivity` (`mergeDms`; `spec/dm_merge_vectors.json`
+  holds the GPUI client's alike)
 
 Another deployment's users are shown by their handle, `@name@domain` (`handleOf`).
 
@@ -209,6 +210,10 @@ registration invite of another deployment, scanned or pasted, to the add-a-serve
 
 A block made on any deployment hides the person on every one (`useBlocked` with
 `useBlockedAnywhere`). See also [Blocking](blocking.md).
+
+`blockedIdentities` (`packages/protocol/src/identity.ts`) gathers every deployment's blocks by who
+each person is, naming someone whose record a deployment does not hold as that deployment's own
+user; `spec/blocked_identity_vectors.json` holds the GPUI client's alike.
 
 ### Identities
 

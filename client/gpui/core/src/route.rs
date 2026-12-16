@@ -51,19 +51,45 @@ pub enum Destination {
         bot: UserId,
         permissions: Vec<Permission>,
     },
-    /// `/admin` or `/admin/{tab}`: the Administration Dashboard at the tab named, or, for one
-    /// it does not name or the caller may not open, at the first they may (`tab_shown`).
+    /// `/admin` or `/admin/{tab}`: the home's Administration Dashboard at the tab named, or, for
+    /// one it does not name or the caller may not open, at the first they may (`tab_shown`).
     Admin(Option<AdminTab>),
+    /// `/at/{domain}/…`: `to`, one of the routes every deployment has (its front page, a
+    /// community, a channel, its DMs, an invite), on another deployment the account uses, named
+    /// by its domain (host and port, as deployments name each other).
+    At {
+        domain: String,
+        to: Box<Destination>,
+    },
 }
 
-/// Where `target`, a link to the home, opens in this client's screens; `None` for the
-/// attributions, a page the app shows in place of its screen (`aspen_gpui::pages`), and for
-/// another deployment than the home, whose links open in the system's browser.
-pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
-    if target.domain.is_some() {
-        return None;
+impl Destination {
+    /// This route on the deployment named `domain`; itself for `None`, the deployment whose
+    /// route it already is.
+    pub fn at(self, domain: Option<&str>) -> Destination {
+        match domain {
+            None => self,
+            Some(domain) => Destination::At {
+                domain: domain.to_owned(),
+                to: Box::new(self),
+            },
+        }
     }
-    match &target.route {
+}
+
+/// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
+/// `None` for the attributions, a page the app shows in place of its screen
+/// (`aspen_gpui::pages`), and for another deployment's dashboard, which this client draws only
+/// for the home: those but the home's attributions open in the system's browser. Another
+/// deployment's route is [`Destination::At`] it.
+pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
+    let domain = target.domain.as_deref();
+    Some(route_destination(&target.route, domain.is_some())?.at(domain))
+}
+
+/// The screen `route` opens; `abroad` where it is another deployment's.
+fn route_destination(route: &SelfRoute, abroad: bool) -> Option<Destination> {
+    match route {
         SelfRoute::Deployment => Some(Destination::Home),
         SelfRoute::Community { community } => id(community).map(Destination::Community),
         SelfRoute::Channel { place } => channel(place, None, None),
@@ -76,9 +102,9 @@ pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
             bot: id(bot)?,
             permissions: crate::bots::suggested_permissions(permissions.as_deref()),
         }),
-        SelfRoute::Admin { tab } => Some(Destination::Admin(
-            tab.as_deref().and_then(AdminTab::of_segment),
-        )),
+        SelfRoute::Admin { tab } => {
+            (!abroad).then(|| Destination::Admin(tab.as_deref().and_then(AdminTab::of_segment)))
+        }
         SelfRoute::Attributions => None,
     }
 }
@@ -150,15 +176,22 @@ pub fn app_bot_add_destination(text: &str) -> Option<Destination> {
 }
 
 /// Where `link` opens in this client: the home's invite, registration, channel, and DM
-/// screens. `None` for a link to another deployment, which opens in the system's browser, and
-/// for a sign-in code, which is no screen of the home but a sign-in to approve
-/// (`aspen_gpui::device_link::open_link`). `home_hosts` are the home's
-/// addresses, as [`aspen_link`] was given them, since an invite's `?at=` may name the home.
+/// screens, and another deployment's channels and DMs ([`Destination::At`]). `None` for another
+/// deployment's invite, which opens in the browser, and for a sign-in code, which is no screen of
+/// the home but a sign-in to approve (`aspen_gpui::device_link::open_link`). `home_hosts` are the
+/// home's addresses, as [`aspen_link`] was given them, since a link's domain may name the home.
 pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option<Destination> {
     let home = |domain: &Option<String>| {
         domain
             .as_ref()
             .is_none_or(|domain| home_hosts.contains(domain))
+    };
+    let at = |domain: &Option<String>, to: Destination| match domain {
+        Some(domain) if !home_hosts.contains(domain) => Destination::At {
+            domain: domain.clone(),
+            to: Box::new(to),
+        },
+        Some(_) | None => to,
     };
     match link {
         AspenLink::Invite { code, domain } => {
@@ -171,28 +204,24 @@ pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option
             domain,
             community,
             channel,
-        } => {
-            if !home(domain) {
-                return None;
-            }
-            Some(Destination::Channel {
+        } => Some(at(
+            domain,
+            Destination::Channel {
                 community: Some(id(community)?),
                 channel: id(channel)?,
                 message: None,
                 thread: None,
-            })
-        }
-        AspenLink::Dm { domain, channel } => {
-            if !home(domain) {
-                return None;
-            }
-            Some(Destination::Channel {
+            },
+        )),
+        AspenLink::Dm { domain, channel } => Some(at(
+            domain,
+            Destination::Channel {
                 community: None,
                 channel: id(channel)?,
                 message: None,
                 thread: None,
-            })
-        }
+            },
+        )),
         AspenLink::DeviceLink { .. } => None,
     }
 }
@@ -650,16 +679,39 @@ mod tests {
     #[test]
     fn what_this_client_cannot_show_opens_elsewhere() {
         assert_eq!(opened("https://chat.example/attributions"), None);
+    }
+
+    #[test]
+    fn another_deployments_route_opens_there() {
+        let community = Some(Destination::At {
+            domain: "other.example".to_owned(),
+            to: Box::new(Destination::Community(uuid(COMMUNITY))),
+        });
         assert_eq!(
             opened(&format!("https://other.example/communities/{COMMUNITY}")),
-            None
+            community
         );
         assert_eq!(
             opened(&format!(
                 "https://chat.example/at/other.example/communities/{COMMUNITY}"
             )),
-            None
+            community
         );
+        assert_eq!(
+            opened("https://chat.example/at/other.example/dms"),
+            Some(Destination::At {
+                domain: "other.example".to_owned(),
+                to: Box::new(Destination::Dms),
+            })
+        );
+        // Another deployment's dashboard is drawn by that deployment's web client alone.
+        let dashboard = SelfLinkTarget {
+            domain: Some("other.example".to_owned()),
+            route: SelfRoute::Admin {
+                tab: Some("reports".to_owned()),
+            },
+        };
+        assert_eq!(destination(&dashboard), None);
     }
 
     #[test]
@@ -839,7 +891,15 @@ mod tests {
         );
         assert_eq!(
             open(&format!("aspen://app/at/other.example/dms/{DM}")),
-            None
+            Some(Destination::At {
+                domain: "other.example".to_owned(),
+                to: Box::new(Destination::Channel {
+                    community: None,
+                    channel: uuid(DM),
+                    message: None,
+                    thread: None,
+                }),
+            })
         );
         assert_eq!(
             open(

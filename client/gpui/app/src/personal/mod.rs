@@ -5,13 +5,15 @@
 //! home draws. The page scrolls only downwards: what is wider than the column (a code block)
 //! scrolls in itself, and long names in the rail are cut short.
 //!
-//! The GPUI client signs in to one deployment, so every list here is that deployment's; the
-//! decisions shared with the TypeScript client, which merges several, are made in
-//! `aspen_client_core::activity` and `aspen_client_core::search` as that client makes them.
+//! The saved messages are every deployment's the account uses, each drawn and read through its
+//! own deployment ([`Abroad`]); the feed is the home's. The decisions shared with the TypeScript
+//! client are made in `aspen_client_core::activity` and `aspen_client_core::search` as that
+//! client makes them.
 
 mod feed;
 mod saved;
 
+use crate::home::{Source, Sources};
 use crate::listed::{Bodies, OnDemand};
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
@@ -66,9 +68,32 @@ enum Latest {
     Failed,
 }
 
+/// What the pages read of another deployment the account uses: how its messages are drawn, and
+/// read one by one where a page did not bring them.
+struct Abroad {
+    sync: Sync,
+    bodies: Entity<Bodies>,
+    on_demand: OnDemand,
+    _bodies: Subscription,
+}
+
+/// One deployment's part of a page: its domain (`None` for the home), sync, bodies, and reads on
+/// demand.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    domain: Option<&'a str>,
+    sync: &'a Sync,
+    bodies: &'a Entity<Bodies>,
+    on_demand: &'a OnDemand,
+}
+
 pub struct Personal {
     this: WeakEntity<Personal>,
     sync: Sync,
+    /// Every deployment the account uses, the home first.
+    sources: Sources,
+    /// The other deployments' parts, by domain, kept to those of `sources` ([`Personal::scopes`]).
+    abroad: HashMap<String, Abroad>,
     io: Io,
     drafts: Drafts,
     navigate: Navigate,
@@ -90,6 +115,7 @@ pub struct Personal {
 impl Personal {
     pub fn new(
         sync: Sync,
+        sources: Sources,
         io: Io,
         drafts: Drafts,
         navigate: Navigate,
@@ -102,6 +128,8 @@ impl Personal {
         let mut personal = Personal {
             this: cx.entity().downgrade(),
             sync,
+            sources,
+            abroad: HashMap::new(),
             io,
             drafts,
             navigate,
@@ -143,8 +171,64 @@ impl Personal {
         }
     }
 
+    /// Keeps a part for each other deployment the account uses, and none for one it no longer
+    /// does.
+    fn follow_sources(&mut self, cx: &mut Context<Self>) {
+        let sources = (self.sources)();
+        self.abroad.retain(|domain, _| {
+            sources
+                .iter()
+                .any(|source| source.domain.as_deref() == Some(domain.as_str()))
+        });
+        for Source { domain, sync } in sources {
+            let Some(domain) = domain else { continue };
+            if self.abroad.contains_key(&domain) {
+                continue;
+            }
+            let (io, navigate) = (self.io.clone(), self.navigate.clone());
+            let bodies = cx.new(|cx| Bodies::new(sync.clone(), io, navigate, cx));
+            let observed = cx.observe(&bodies, |_, _, cx| cx.notify());
+            self.abroad.insert(
+                domain,
+                Abroad {
+                    on_demand: OnDemand::new(sync.clone()),
+                    sync,
+                    bodies,
+                    _bodies: observed,
+                },
+            );
+        }
+    }
+
+    /// Every deployment's part, the home first, then the others by domain.
+    fn scopes(&self) -> Vec<Scope<'_>> {
+        let mut abroad: Vec<(&String, &Abroad)> = self.abroad.iter().collect();
+        abroad.sort_by(|a, b| a.0.cmp(b.0));
+        std::iter::once(Scope {
+            domain: None,
+            sync: &self.sync,
+            bodies: &self.bodies,
+            on_demand: &self.on_demand,
+        })
+        .chain(abroad.into_iter().map(|(domain, abroad)| Scope {
+            domain: Some(domain.as_str()),
+            sync: &abroad.sync,
+            bodies: &abroad.bodies,
+            on_demand: &abroad.on_demand,
+        }))
+        .collect()
+    }
+
+    /// The part of the deployment named `domain`, `None` for the home.
+    fn scope(&self, domain: Option<&str>) -> Option<Scope<'_>> {
+        self.scopes()
+            .into_iter()
+            .find(|scope| scope.domain == domain)
+    }
+
     /// Reads what the page shown needs and has not read.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.follow_sources(cx);
         match self.page {
             Page::Saved => self.follow_saved(cx),
             Page::Activity => self.follow_feed(cx),
@@ -277,6 +361,7 @@ impl Render for Personal {
                     .child(content),
             )
             .child(self.bodies.clone())
+            .children(self.abroad.values().map(|abroad| abroad.bodies.clone()))
     }
 }
 

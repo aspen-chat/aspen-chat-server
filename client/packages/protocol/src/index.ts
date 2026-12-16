@@ -355,7 +355,7 @@ export {
   securelyReached,
 } from "./urls";
 export { acceptLanguage, setPreferredLanguages } from "./languages";
-export { identityOf } from "./identity";
+export { blockedIdentities, identityOf, type BlocksAt } from "./identity";
 export { compareIds, compareInstants } from "./order";
 export {
   EMPTY_PUSH_STATE,

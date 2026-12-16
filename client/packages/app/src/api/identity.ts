@@ -1,4 +1,4 @@
-import { identityOf as identityOn, type User } from "@aspen/protocol";
+import { blockedIdentities, identityOf as identityOn, type User } from "@aspen/protocol";
 import { useContext, useEffect, useState } from "react";
 import { authMethods } from "@/features/auth/authMethods";
 import { HomeClientContext } from "./context";
@@ -78,18 +78,17 @@ export function useBlockedAnywhere(userId: string | undefined): boolean {
 /** Everyone the viewer blocked on any deployment they use, by `identityOf`. */
 export function useBlockedIdentities(): ReadonlySet<string> {
   const home = useHomeDomain();
-  return useEverywhere(["blocks"], (sources) => {
-    const identities = new Set<string>();
-    for (const source of sources) {
-      for (const id of source.sync.store.blockedUsers()) {
-        const user = source.sync.store.user(id);
-        if (user !== undefined) {
-          identities.add(identityOf(user, source.domain, home));
-        }
-      }
-    }
-    return identities;
-  });
+  return useEverywhere(["blocks"], (sources) =>
+    blockedIdentities(
+      sources.map((source) => ({
+        domain: source.domain ?? home ?? "",
+        blocked: source.sync.store
+          .blockedUsers()
+          .map((id) => source.sync.store.user(id) ?? { id, homeDomain: null, homeId: null }),
+      })),
+      home,
+    ),
+  );
 }
 
 /**

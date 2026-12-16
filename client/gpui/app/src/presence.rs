@@ -7,6 +7,7 @@
 //! the TypeScript client's, drawn on a box ten units across.
 
 use crate::failure::failure_text;
+use crate::home::{Source, Sources};
 use crate::icons::Icon;
 use crate::theme::{ActiveTokens as _, Tokens};
 use aspen_client_core::i18n::{self, tr};
@@ -180,10 +181,12 @@ fn choice_row(status: UserOnlineStatus, detail: String, cx: &App) -> AnyElement 
 
 /// The menu choosing what the caller shows of their presence. Online lets their connections say
 /// it again; away, do not disturb, and invisible each open how long to keep it. The one in force
-/// is ticked, and says until when.
+/// at `sync`, the home, is ticked, and says until when; a choice is set on every one of
+/// `sources`, since it is the user's, not one deployment's.
 pub fn menu(
     popup: PopupMenu,
     sync: &Sync,
+    sources: &Sources,
     io: &Io,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -196,7 +199,7 @@ pub fn menu(
         )),
     });
     let online = {
-        let sync = sync.clone();
+        let sources = sources.clone();
         PopupMenuItem::element(|_, cx| {
             choice_row(
                 UserOnlineStatus::Online,
@@ -206,7 +209,7 @@ pub fn menu(
         })
         .accessibility_label(status_name(UserOnlineStatus::Online))
         .checked(chosen.is_none())
-        .on_click(move |_, window, cx| choose(&sync, None, None, window, cx))
+        .on_click(move |_, window, cx| choose(&sources, None, None, window, cx))
     };
     let mut popup = popup
         .accessibility_label(tr::presence::menu())
@@ -219,7 +222,7 @@ pub fn menu(
             (Some(ends), true) => format!("{} · {ends}", status_name(status)),
             _ => status_name(status),
         };
-        let sync = sync.clone();
+        let sources = sources.clone();
         popup = popup.submenu_with_icon(
             is_chosen.then(|| Icon::Check.into()),
             label,
@@ -228,9 +231,9 @@ pub fn menu(
             move |popup, _, _| {
                 let mut popup = popup.accessibility_label(status_name(status));
                 for duration in DURATIONS {
-                    let sync = sync.clone();
+                    let sources = sources.clone();
                     popup = popup.item(PopupMenuItem::new(duration_name(duration)).on_click(
-                        move |_, window, cx| choose(&sync, Some(choice), duration, window, cx),
+                        move |_, window, cx| choose(&sources, Some(choice), duration, window, cx),
                     ));
                 }
                 popup
@@ -240,23 +243,27 @@ pub fn menu(
     popup
 }
 
-/// Sets what the caller shows, saying in a toast when the deployment refuses.
+/// Sets what the caller shows on every deployment they are signed in to, saying in a toast each
+/// that refuses, named where it is not the home.
 fn choose(
-    sync: &Sync,
+    sources: &Sources,
     chosen: Option<PresenceOverride>,
     duration: Option<Duration>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let sync = sync.clone();
-    window
-        .spawn(cx, async move |cx| {
-            if let Err(error) = sync.set_chosen_presence(chosen, duration).await {
-                let problem = failure_text(&error, sync.client().base_url());
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(tr::presence::failed(problem), cx);
-                });
-            }
-        })
-        .detach();
+    for Source { domain, sync } in sources() {
+        window
+            .spawn(cx, async move |cx| {
+                if let Err(error) = sync.set_chosen_presence(chosen, duration).await {
+                    let problem = failure_text(&error, sync.client().base_url());
+                    let said = match domain {
+                        None => tr::presence::failed(problem),
+                        Some(domain) => tr::presence::failed_on(domain, problem),
+                    };
+                    let _ = cx.update(|window, cx| window.push_notification(said, cx));
+                }
+            })
+            .detach();
+    }
 }

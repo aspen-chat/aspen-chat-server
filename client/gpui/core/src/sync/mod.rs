@@ -395,6 +395,9 @@ struct State {
     /// The home's name among deployments (`federationDomain`), in lower case, as the last
     /// bootstrap read it; `None` before one has, and where the home takes no part in federation.
     federation_domain: Option<String>,
+    /// The other deployments the account uses besides this one and its home, by domain
+    /// (`set_other_deployments`), whose links are the app's own (`known_hosts`).
+    other_deployments: Vec<String>,
     /// The channels the deployment was told the caller is typing in, and when it was last told.
     typing_sent: HashMap<ChannelId, i64>,
     /// When the next of those shown typing runs out.
@@ -468,6 +471,7 @@ impl Default for State {
             attending_sent_at: None,
             web_client_build: None,
             federation_domain: None,
+            other_deployments: Vec::new(),
             typing_sent: HashMap::new(),
             typing_timer: None,
             viewing: IndexMap::new(),
@@ -633,6 +637,35 @@ impl Sync {
     /// What is held, to read. Never hold it across a call into the sync, which may write.
     pub fn store(&self) -> Ref<'_, RecordStore> {
         self.0.store.borrow()
+    }
+
+    /// The other deployments the account uses besides this one and its home, by domain, as the
+    /// account's list of them changes.
+    pub fn set_other_deployments(&self, domains: Vec<String>) {
+        self.0.state.borrow_mut().other_deployments = domains;
+    }
+
+    /// Whose links a message of this deployment opens in the app (`KnownHosts`): this
+    /// deployment's, by the address the app reaches it at, and the other deployments' the
+    /// account uses besides its home ([`Sync::set_other_deployments`]).
+    pub fn known_hosts(&self) -> aspen_client_markup::KnownHosts {
+        aspen_client_markup::KnownHosts {
+            home: crate::route::home_host(self.0.client.base_url())
+                .into_iter()
+                .collect(),
+            foreign: self.0.state.borrow().other_deployments.clone(),
+        }
+    }
+
+    /// Who the viewer blocked on every deployment they use (`identity::share_blocks`), with
+    /// `domain`, this deployment's name among them, and `home`, the viewer's home's.
+    pub fn set_blocked_identities(
+        &self,
+        domain: &str,
+        home: Option<&str>,
+        identities: std::collections::HashSet<String>,
+    ) {
+        self.write(|store| store.set_blocked_identities(domain, home, identities));
     }
 
     pub fn status(&self) -> Status {

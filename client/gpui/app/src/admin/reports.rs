@@ -105,12 +105,7 @@ impl Reports {
         let on_click: OnClick = Rc::new(move |clicked, window, cx| {
             let _ = weak.update(cx, |reports, cx| reports.clicked(clicked, window, cx));
         });
-        let hosts = KnownHosts {
-            home: aspen_client_core::route::home_host(sync.client().base_url())
-                .into_iter()
-                .collect(),
-            foreign: Vec::new(),
-        };
+        let hosts = sync.known_hosts();
         let mut reports = Reports {
             sync,
             io,

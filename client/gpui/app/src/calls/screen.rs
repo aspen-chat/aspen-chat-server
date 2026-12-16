@@ -575,7 +575,7 @@ fn marks(
         let store = sync.store();
         (
             store.me().is_some_and(|me| me.id == user),
-            store.blocked(user),
+            store.silenced(user),
         )
     };
     let muted_for_me = !me && sync.preferences().device(&user_muted(user));

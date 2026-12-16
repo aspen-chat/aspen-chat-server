@@ -1,7 +1,11 @@
 //! A dialog for choosing people the caller shares a community with (`PeoplePicker.tsx`): whom to
 //! start a DM with, whom to add to a group, or whom to offer a bot to. Those excluded (a group's
-//! people, say) are left out, and at most `max` may be chosen. Confirming runs `confirm` with the
-//! choice; the dialog closes once that succeeds and says why otherwise.
+//! people, say) are left out, and at most the host's `max` may be chosen. Confirming runs
+//! `confirm` with the choice; the dialog closes once that succeeds and says why otherwise.
+//!
+//! Offered more than one host, it asks which deployment to start on (`DmLayout.tsx`'s `StartOn`):
+//! the people offered are those of the one chosen, and choosing another forgets who was chosen,
+//! since they are that deployment's people.
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
@@ -15,14 +19,37 @@ use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// What confirming does with the people chosen.
-pub type Confirm =
-    Rc<dyn Fn(Vec<UserId>, &mut Window, &mut App) -> LocalBoxFuture<'static, Result<(), Error>>>;
+/// What confirming does with the people chosen on the host chosen.
+pub type Confirm = Rc<
+    dyn Fn(Vec<UserId>, &Host, &mut Window, &mut App) -> LocalBoxFuture<'static, Result<(), Error>>,
+>;
+
+/// A deployment the people are chosen on, which hosts what is made of them.
+#[derive(Clone)]
+pub struct Host {
+    /// `None` for the home, and for a host offered alone, which goes unnamed.
+    pub domain: Option<String>,
+    pub sync: Sync,
+    /// How many may be chosen there; none until the deployment has said how many a group holds.
+    pub max: usize,
+}
+
+impl Host {
+    /// The one deployment the people are chosen on, with no choice of another.
+    pub fn only(sync: &Sync, max: usize) -> Vec<Host> {
+        vec![Host {
+            domain: None,
+            sync: sync.clone(),
+            max,
+        }]
+    }
+}
 
 /// What the dialog says and allows.
 pub struct Choosing {
@@ -32,15 +59,17 @@ pub struct Choosing {
     pub confirm_label: String,
     pub pending_label: String,
     pub exclude: Vec<UserId>,
-    /// How many may be chosen; none until the deployment has said how many a group holds.
-    pub max: usize,
+    /// The deployments the people may be chosen on, the home first; never empty.
+    pub hosts: Vec<Host>,
+    /// The place among `hosts` of the one chosen at first.
+    pub chosen: usize,
     pub confirm: Confirm,
 }
 
 /// Opens the dialog over the window.
-pub fn open(choosing: Choosing, sync: &Sync, window: &mut Window, cx: &mut App) {
+pub fn open(choosing: Choosing, window: &mut Window, cx: &mut App) {
     let heading = choosing.heading.clone();
-    let picker = cx.new(|cx| PeoplePicker::new(choosing, sync.clone(), window, cx));
+    let picker = cx.new(|cx| PeoplePicker::new(choosing, window, cx));
     dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog.title(heading.clone()).child(picker.clone())
     });
@@ -48,7 +77,7 @@ pub fn open(choosing: Choosing, sync: &Sync, window: &mut Window, cx: &mut App) 
 
 struct PeoplePicker {
     choosing: Choosing,
-    sync: Sync,
+    host: Host,
     search: Entity<InputState>,
     chosen: Vec<UserId>,
     pending: bool,
@@ -57,13 +86,19 @@ struct PeoplePicker {
 }
 
 impl PeoplePicker {
-    fn new(choosing: Choosing, sync: Sync, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(choosing: Choosing, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr::dms::search()));
         search.update(cx, |search, cx| search.focus(window, cx));
         let events = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let host = choosing
+            .hosts
+            .get(choosing.chosen)
+            .or(choosing.hosts.first())
+            .cloned()
+            .expect("a people picker has a host");
         PeoplePicker {
             choosing,
-            sync,
+            host,
             search,
             chosen: Vec::new(),
             pending: false,
@@ -75,7 +110,7 @@ impl PeoplePicker {
     /// Everyone offered that the search matches, by name, then by id where two share one.
     fn offered(&self, cx: &App) -> Vec<(UserId, String, String)> {
         let needle = self.search.read(cx).value().trim().to_lowercase();
-        let store = self.sync.store();
+        let store = self.host.sync.store();
         let mut offered: Vec<(UserId, String, String)> = store
             .people()
             .into_iter()
@@ -100,7 +135,7 @@ impl PeoplePicker {
     fn toggle(&mut self, user: UserId, cx: &mut Context<Self>) {
         if let Some(at) = self.chosen.iter().position(|chosen| *chosen == user) {
             self.chosen.remove(at);
-        } else if self.chosen.len() < self.choosing.max {
+        } else if self.chosen.len() < self.host.max {
             self.chosen.push(user);
         }
         cx.notify();
@@ -112,7 +147,7 @@ impl PeoplePicker {
         }
         self.pending = true;
         self.error = None;
-        let done = (self.choosing.confirm)(self.chosen.clone(), window, cx);
+        let done = (self.choosing.confirm)(self.chosen.clone(), &self.host, window, cx);
         cx.spawn_in(window, async move |picker, cx| {
             let done = done.await;
             let _ = picker.update_in(cx, |picker, window, cx| {
@@ -120,7 +155,8 @@ impl PeoplePicker {
                 match done {
                     Ok(()) => window.close_dialog(cx),
                     Err(error) => {
-                        picker.error = Some(failure_text(&error, picker.sync.client().base_url()))
+                        picker.error =
+                            Some(failure_text(&error, picker.host.sync.client().base_url()))
                     }
                 }
                 cx.notify();
@@ -129,13 +165,74 @@ impl PeoplePicker {
         .detach();
         cx.notify();
     }
+
+    fn start_on(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(host) = self.choosing.hosts.get(at) else {
+            return;
+        };
+        if self.pending || host.domain == self.host.domain {
+            return;
+        }
+        self.host = host.clone();
+        self.chosen.clear();
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Which deployment to start on, while there is more than one.
+    fn hosts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.choosing.hosts.len() < 2 {
+            return None;
+        }
+        let chosen = self
+            .choosing
+            .hosts
+            .iter()
+            .position(|host| host.domain == self.host.domain);
+        let radios = self.choosing.hosts.iter().enumerate().map(|(at, host)| {
+            Radio::new(("start-on", at)).label(
+                host.domain
+                    .clone()
+                    .unwrap_or_else(|| tr::dms::home().to_string()),
+            )
+        });
+        Some(
+            v_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(tr::dms::start_on()),
+                )
+                .child(
+                    div()
+                        .id("start-on-group")
+                        .role(Role::RadioGroup)
+                        .aria_label(tr::dms::start_on())
+                        .test_support()
+                        .child(
+                            RadioGroup::horizontal("start-on")
+                                .gap_2()
+                                .children(radios)
+                                .selected_index(chosen)
+                                .disabled(self.pending)
+                                .on_change(cx.listener(|picker, at: &usize, _, cx| {
+                                    picker.start_on(*at, cx)
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for PeoplePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let offered = self.offered(cx);
-        let full = self.chosen.len() >= self.choosing.max;
+        let max = self.host.max;
+        let full = self.chosen.len() >= max;
         let rows: Vec<AnyElement> = offered
             .into_iter()
             .map(|(id, name, handle)| {
@@ -157,6 +254,7 @@ impl Render for PeoplePicker {
                     .text_color(tokens.ink_muted)
                     .test_support()
             }))
+            .children(self.hosts(cx))
             .child(Input::new(&self.search).aria_label(tr::dms::search()))
             .child(
                 v_flex()
@@ -176,12 +274,12 @@ impl Render for PeoplePicker {
                         )
                     }),
             )
-            .when(full && self.choosing.max > 0, |body| {
+            .when(full && max > 0, |body| {
                 body.child(
                     div()
                         .text_sm()
                         .text_color(tokens.ink_muted)
-                        .child(tr::dms::too_many(self.choosing.max as u64 + 1)),
+                        .child(tr::dms::too_many(max as u64 + 1)),
                 )
             })
             .children(self.error.clone().map(|error| {

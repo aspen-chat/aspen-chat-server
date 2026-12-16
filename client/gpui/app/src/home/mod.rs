@@ -35,7 +35,8 @@ use crate::personal::{Page, Personal};
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
-use abroad::everywhere;
+pub(crate) use abroad::{Source, Sources};
+use abroad::{everywhere, sources_of};
 pub(crate) use accounts::{AccountSummary, acting_as, switcher};
 use aspen_client_core::admin::AdminTab;
 use aspen_client_core::channel_list::landing_channel;
@@ -53,7 +54,7 @@ use aspen_client_core::sync::{
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -140,6 +141,8 @@ pub struct Home {
     /// Whether this account is the one the window shows ([`Home::set_front`]).
     in_front: Rc<Cell<bool>>,
     /// Every deployment the account is signed in to, the home first.
+    sources: Sources,
+    /// The syncs of `sources`.
     everywhere: crate::activity::Syncs,
     io: Io,
     /// What the caller wrote in each channel's box and did not send, kept on this device.
@@ -314,7 +317,8 @@ impl Home {
         let starting = deployments.clone();
         spawn(Box::pin(async move { starting.start().await }));
         let in_front = Rc::new(Cell::new(false));
-        let everywhere = everywhere(&sync, &deployments);
+        let sources = sources_of(&sync, &deployments);
+        let everywhere = everywhere(&sources);
         // An account behind reports no activity, so it shows as away and its phones may be woken.
         let attended: crate::activity::Syncs = {
             let (in_front, everywhere) = (in_front.clone(), everywhere.clone());
@@ -353,6 +357,7 @@ impl Home {
             _deployments: deployments_changed,
             accounts,
             in_front,
+            sources,
             everywhere,
             io,
             drafts: Drafts::new(storage),
@@ -428,10 +433,14 @@ impl Home {
         let mut arrivals = Vec::new();
         let mut told = Vec::new();
         let mut deployments = false;
+        let mut status = false;
         for note in notes {
             match note {
                 Note::Changed(changed) => topics.extend(changed),
-                Note::Status(status, from) => self.follow_connection(status, &from, cx),
+                Note::Status(now, from) => {
+                    status = true;
+                    self.follow_connection(now, &from, cx);
+                }
                 Note::Arrived {
                     message,
                     notifies,
@@ -446,15 +455,19 @@ impl Home {
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
                     self.deployments.follow(&domain, used);
                 }
-                // Signing in there reads the DM with the rest of what the user holds there.
-                Note::Foreign(ForeignNotice::Dm { domain, .. }) => {
-                    self.deployments.follow(&domain, true);
+                Note::Foreign(ForeignNotice::Dm { domain, channel }) => {
+                    self.read_foreign_dm(domain, channel, cx);
                 }
                 Note::Deployments => deployments = true,
             }
         }
         if deployments {
             self.follow_deployments(window, cx);
+            self.share_deployments();
+        }
+        // The home's name among deployments is read with its bootstrap.
+        if deployments || status || self.blocks_changed(&topics) {
+            self.share_blocks();
         }
         if let Some(personal) = &self.personal {
             personal.update(cx, |personal, cx| {
@@ -498,47 +511,97 @@ impl Home {
         cx.notify();
     }
 
-    /// Decides again what DM calls' rings show (`calls::rings`), as the store or the call
-    /// changes and as a ring runs out. What rings is the home's DMs' calls.
+    /// Whether `topics` touch who is blocked on some deployment, or the record of someone
+    /// blocked, which names who they are.
+    fn blocks_changed(&self, topics: &[Topic]) -> bool {
+        let users: Vec<UserId> = topics
+            .iter()
+            .filter_map(|topic| match topic {
+                Topic::User(user) => Some(*user),
+                _ => None,
+            })
+            .collect();
+        topics.contains(&Topic::Blocks)
+            || (!users.is_empty()
+                && self.every_sync().iter().any(|sync| {
+                    let store = sync.store();
+                    users.iter().any(|user| store.blocked(*user))
+                }))
+    }
+
+    /// Decides again what DM calls' rings show (`calls::rings`), as a store or a call changes
+    /// and as a ring runs out: the rings of every deployment the account is signed in to, the
+    /// home's first.
     pub(crate) fn follow_rings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sync = self.home_sync.clone();
-        let open_dm = self.channel.filter(|_| self.dms && self.shown.is_none());
+        let sources: Vec<crate::calls::rings::RingSource> = (self.sources)()
+            .into_iter()
+            .map(|Source { domain, sync }| {
+                #[cfg(calls)]
+                let calls = self
+                    .every_call
+                    .iter()
+                    .find(|(at, ..)| *at == domain)
+                    .map(|(_, calls, ..)| calls.clone());
+                #[cfg(calls)]
+                let joined = calls.as_ref().and_then(|calls| calls.read(cx).channel());
+                #[cfg(not(calls))]
+                let joined = None;
+                let open_dm = self.channel.filter(|_| self.dms && self.shown == domain);
+                crate::calls::rings::RingSource {
+                    channels: open_dm.into_iter().chain(joined).collect(),
+                    domain,
+                    sync,
+                    #[cfg(calls)]
+                    calls,
+                }
+            })
+            .collect();
         #[cfg(calls)]
-        let joined = self.home_calls.read(cx).channel();
-        #[cfg(not(calls))]
-        let joined = None;
-        let channels: Vec<ChannelId> = open_dm.into_iter().chain(joined).collect();
+        let quiet = self.home_sync.store().do_not_disturb();
         #[cfg(calls)]
-        let (calls, answered) = {
+        let answered: crate::calls::rings::incoming::Answered = {
             let home = cx.entity().downgrade();
             let accounts = self.accounts.clone();
-            let answered: crate::calls::rings::incoming::Answered =
-                std::rc::Rc::new(move |accepted, window, cx| {
-                    // Answering a ring of an account behind brings it to the front.
-                    if accepted.is_some() {
-                        accounts.bring_forward(window, cx);
+            std::rc::Rc::new(move |accepted, window, cx| {
+                // Answering a ring of an account behind brings it to the front.
+                if accepted.is_some() {
+                    accounts.bring_forward(window, cx);
+                }
+                let _ = home.update(cx, |home, cx| {
+                    if let Some((domain, channel)) = accepted {
+                        home.show_deployment(domain.as_deref(), window, cx);
+                        home.show_dm(channel, window, cx);
+                        let calls = home.calls_at(domain, window, cx);
+                        calls.update(cx, |calls, cx| calls.join(channel, cx));
                     }
-                    let _ = home.update(cx, |home, cx| {
-                        if let Some(channel) = accepted {
-                            home.show_dm(channel, window, cx);
-                            home.home_calls
-                                .update(cx, |calls, cx| calls.join(channel, cx));
-                        }
-                        home.follow_rings(window, cx);
-                    });
+                    home.follow_rings(window, cx);
                 });
-            (self.home_calls.clone(), answered)
+            })
         };
-        self.rings.follow(
-            &sync,
+        // While several accounts are held, the dialog says which account is rung.
+        #[cfg(calls)]
+        let account = cx
+            .try_global::<crate::root::ActingAs>()
+            .is_some_and(|several| several.0)
+            .then(|| {
+                self.home_sync
+                    .store()
+                    .me()
+                    .map(|me| aspen_client_core::identity::shown_name(me).to_owned())
+            })
+            .flatten();
+        let ringing = crate::calls::rings::Ringing {
+            sources: &sources,
             #[cfg(calls)]
-            &calls,
+            quiet,
+            #[cfg(calls)]
+            sounds: self.home_calls.clone(),
             #[cfg(calls)]
             answered,
-            &channels,
-            window,
-            cx,
-        );
+            #[cfg(calls)]
+            account,
+        };
+        self.rings.follow(ringing, window, cx);
     }
 
     /// Keeps what is shown among what the caller holds: the first community when the one shown
