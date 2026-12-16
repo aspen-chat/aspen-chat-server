@@ -263,9 +263,15 @@ impl Render for ReauthDialog {
         let settings = &self.settings;
         let two_factor = settings.two_factor_enabled;
         let passwordless = !has_password(settings);
-        let passkey = (two_factor || passwordless)
-            && !settings.passkeys.is_empty()
-            && crate::handoff::loopback(&self.io).is_some();
+        // Both hand off to the system's browser and wait for its return at a loopback address,
+        // which the web build has none of, so it offers neither.
+        let handoff = crate::handoff::loopback(&self.io).is_some();
+        let passkey = (two_factor || passwordless) && !settings.passkeys.is_empty() && handoff;
+        let providers = if handoff {
+            linked_identities(settings)
+        } else {
+            &[]
+        };
         let typed = match self.typed {
             Typed::Password => Some((tr::security::reauth_password(), tr::password_label())),
             Typed::Factor(TypedSecondFactor::Totp | TypedSecondFactor::Unrecognized) => {
@@ -307,7 +313,7 @@ impl Render for ReauthDialog {
                     .on_click(cx.listener(|dialog, _, window, cx| dialog.switch_factor(window, cx)))
             }))
             .children(failed("reauth-error", self.error.clone(), cx))
-            .children(linked_identities(settings).iter().map(|identity| {
+            .children(providers.iter().map(|identity| {
                 let provider = identity.provider;
                 Button::new(SharedString::from(format!("reauth-provider-{provider}")))
                     .outline()
