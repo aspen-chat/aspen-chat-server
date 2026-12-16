@@ -225,7 +225,16 @@ function ChoiceRow({ poll, choice, open }: { poll: Poll; choice: PollChoice; ope
             (mine ? "bg-accent-soft" : "bg-surface-sunken")
           }
           style={{ width: `${String(sharePercent(poll, index))}%` }}
-        />
+        >
+          {/* The share's extent at 3:1 on the card (`--color-poll-bar`), which the soft fill
+              alone is not. It lies in the row's padding, under no text. */}
+          <span
+            className={
+              "forced-fill absolute inset-x-0 bottom-0 h-0.75 " +
+              (mine ? "bg-poll-bar-mine" : "bg-poll-bar")
+            }
+          />
+        </span>
         <span className="relative flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-1.5">
             {mine && <CheckIcon size={14} weight="bold" aria-hidden="true" />}

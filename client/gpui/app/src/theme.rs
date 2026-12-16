@@ -415,10 +415,11 @@ mod tests {
     /// Why a pair of colours the client draws text in is left short of 4.5:1.
     #[derive(Debug, Clone, Copy)]
     enum Short {
-        /// A poll's share bar of the reader's own choice is `accent-soft`, under the choice's
-        /// note (`ink-faint`) and voters (`ink-muted`), in `styles.css` as in the web client
-        /// (`PollCard.tsx`); in Aspen's dark scheme the bar is too light for either. (The tint
-        /// behind a message a link led to starts from it too, and fades in a moment.)
+        /// The fill behind a poll answer's share, for the reader's own choice, is `accent-soft`,
+        /// under the choice's note (`ink-faint`) and voters (`ink-muted`), in `styles.css` as in
+        /// the web client (`PollCard.tsx`); in Aspen's dark scheme the fill is too light for
+        /// either. (The tint behind a message a link led to starts from it too, and fades in a
+        /// moment.)
         OwnPollShare,
     }
 
@@ -633,6 +634,44 @@ mod tests {
                 failures.push(format!(
                     "{ink_name} on {ground_name} reaches 4.5:1 everywhere: take {short:?} off"
                 ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The strips that show how far each poll answer's share reaches (`polls::PollCard`), the
+    /// reader's own choice's and the others', reach WCAG 1.4.11's 3:1 for graphics on what they
+    /// end on: the card's raised surface, and the hover beneath the row under the pointer. The
+    /// TypeScript client holds the same tokens to the same in `pollBar.test.ts`.
+    #[test]
+    fn poll_bars_reach_graphics_contrast_on_the_card() {
+        type Named = (&'static str, fn(&Tokens) -> Rgba);
+        let bars: [Named; 2] = [
+            ("poll-bar", |t| t.poll_bar),
+            ("poll-bar-mine", |t| t.poll_bar_mine),
+        ];
+        let grounds: [Named; 2] = [
+            ("surface-raised", |t| t.surface_raised),
+            ("surface-hover", |t| t.surface_hover),
+        ];
+        let mut failures = Vec::new();
+        for palette in Palette::ALL {
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                for level in [Contrast::Standard, Contrast::More] {
+                    let tokens = palette.tokens(scheme, level);
+                    for (bar_name, bar) in bars {
+                        for (ground_name, ground) in grounds {
+                            let ratio = contrast(bar(tokens), ground(tokens));
+                            if ratio < 3.0 {
+                                failures.push(format!(
+                                    "{} {scheme:?} {level:?}: {bar_name} on {ground_name} is \
+                                     {ratio:.2}:1",
+                                    palette.name()
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
