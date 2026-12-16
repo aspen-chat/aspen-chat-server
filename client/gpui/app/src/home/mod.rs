@@ -407,9 +407,8 @@ impl Home {
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
                     self.deployments.follow(&domain, used);
                 }
-                // Signing in there reads the DM with the rest of what the user holds there.
-                Note::Foreign(ForeignNotice::Dm { domain, .. }) => {
-                    self.deployments.follow(&domain, true);
+                Note::Foreign(ForeignNotice::Dm { domain, channel }) => {
+                    self.read_foreign_dm(domain, channel, cx);
                 }
                 Note::Deployments => deployments = true,
             }

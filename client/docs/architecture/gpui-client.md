@@ -164,6 +164,7 @@ the other's files or both run the same vectors.
   | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
   | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                              | `packages/protocol/test/blockedIdentityVectors.test.ts`                                               |
+  | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                   | `packages/app/src/features/dms/mergeDms.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
@@ -694,13 +695,20 @@ state.
 ## DMs, threads, and reactions
 
 - **DMs.** The rail's first entry shows the DMs in place of a community's channels, marked as a
-  community is for what is unread in them. Each row is named as `dmName.ts` names it
-  (`core::dms::dm_title`) and carries the channel's menu, then blocking the other person of a
-  one-to-one DM or leaving a group. "New message" and a group's "Add people" open one people picker
-  (`app::people_picker`), which offers those the caller shares a community with and holds the choice
-  to the deployment's `dm_recipients`. Older DMs are read a page at a time from a button at the
-  list's foot. A DM's message box closes with a note where its other person is blocked (with Unblock
-  beside it) or is the system account.
+  community is for what is unread in them on any deployment the account uses. The list holds every
+  deployment's DMs, the most recently active first (`core::dms::merge_dms`, held to `mergeDms` by
+  `spec/dm_merge_vectors.json`), another deployment's named under its title and in its row's name
+  ("{name}, on {domain}"); pressing one shows its deployment with it open. Each row is named as
+  `dmName.ts` names it (`core::dms::dm_title`) and carries its deployment's channel items
+  (`home::channels::channel_items`), then blocking the other person of a one-to-one DM or leaving a
+  group. "New message" and a group's "Add people" open one people picker (`app::people_picker`),
+  which offers those the caller shares a community with and holds the choice to the deployment's
+  `dm_recipients`; "New message" asks which deployment to start on while the account uses several,
+  the one shown at first, which hosts the DM. Older DMs are read a page at a time, of every
+  deployment with more, from a button at the list's foot. On `foreignDmJoined` the app signs in at
+  that deployment if it has not and reads the DM (`Home::read_foreign_dm`). A DM's message box
+  closes with a note where its other person is blocked (with Unblock beside it) or is the system
+  account.
 - **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
   thread's own conversation and message box, its starter, drawn by the parent conversation, heading
   the replies as the first row of the same scrolling list once the window reaches the thread's
@@ -1112,12 +1120,12 @@ where this one does it.
   `foreignDeploymentsChanged`; each is signed in to by an assertion from the home, only where it
   shares a protocol version with this client (`core::protocol`), and gets a sync of its own
   (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
-  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, DMs,
-  the feed, saved messages), and the sync shown: choosing another deployment's community on the rail
-  shows that deployment (`home::abroad`), and a link, the DMs, the feed, or the saved page shows the
-  home again first. The rail holds every deployment's communities in the account's order, another
-  deployment's marked with a globe and named "{community} at {domain}". The add dialog's last option
-  (`servers::OtherServerForm`), offered only where the home takes part in federation
+  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, the
+  feed, saved messages), and the sync shown: choosing another deployment's community or DM shows
+  that deployment (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows
+  the home again first. The rail holds every deployment's communities in the account's order,
+  another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
+  last option (`servers::OtherServerForm`), offered only where the home takes part in federation
   (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
@@ -1148,11 +1156,10 @@ where this one does it.
   (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
   rings: answering brings it to the front, and its call's bar shows over the account in front,
   following it bringing its account forward.
-- **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, DM lists
-  mixing deployments, the feed, saved messages, and search across deployments, a foreign
-  registration invite in the join form opening the add-a-server form, each window remembering its
-  own account in front and each account its last route, and a call of an account behind drawn full
-  screen.
+- **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, the feed,
+  saved messages, and search across deployments, a foreign registration invite in the join form
+  opening the add-a-server form, each window remembering its own account in front and each account
+  its last route, and a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
@@ -1160,8 +1167,10 @@ other deployment, switching back, signing it out, and turning several accounts o
 audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
 against the same pair, what an open app shows on one deployment of a change made on the other: a
 block made at home marking the person on their own deployment's card, and one made there marking
-them on the home's, a call in a DM there ringing the app as it shows the home, accepted, and a
-status chosen in the user bar set on both.
+them on the home's, a call in a DM there ringing the app as it shows the home, accepted, a status
+chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
+a message, the other's opened there, and a new message started on the home chosen over the one
+shown.
 
 ## The shell around the app
 

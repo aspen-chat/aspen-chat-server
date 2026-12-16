@@ -1,4 +1,5 @@
-//! What a DM or group DM is called and who is in it besides the caller (`dmName.ts`).
+//! What a DM or group DM is called and who is in it besides the caller (`dmName.ts`), and every
+//! deployment's DMs in one list (`mergeDms.ts`).
 
 use crate::i18n::tr;
 use crate::identity::shown_name;
@@ -35,6 +36,23 @@ pub fn dm_title_of(store: &RecordStore, channel: &Channel) -> String {
     let others = other_recipients(channel, store.my_user_id());
     let users: Vec<Option<&User>> = others.iter().map(|user| store.user(*user)).collect();
     dm_title(&users, &tr::unknown_user(), &tr::dms::label())
+}
+
+/// Every deployment's DMs in one list, the most recently active first (`mergeDms`, held alike by
+/// `spec/dm_merge_vectors.json`). Each source is a deployment's DMs in its own order, each with
+/// the id of its newest message: a UUIDv7, ordered by time, so ids from different deployments
+/// compare. DMs with no messages yet follow, in each deployment's own order, the earlier sources
+/// first.
+pub fn merge_dms<T>(sources: impl IntoIterator<Item = Vec<(T, Option<uuid::Uuid>)>>) -> Vec<T> {
+    let mut all: Vec<(T, Option<uuid::Uuid>)> = sources.into_iter().flatten().collect();
+    // Stable, so DMs alike in activity keep the order of their sources and their places there.
+    all.sort_by(|(_, a), (_, b)| match (a, b) {
+        (Some(a), Some(b)) => b.cmp(a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    all.into_iter().map(|(dm, _)| dm).collect()
 }
 
 #[cfg(test)]
@@ -83,5 +101,38 @@ mod tests {
             "Unknown, carol"
         );
         assert_eq!(dm_title(&[], "Unknown", "Nobody"), "Nobody");
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Vectors {
+        cases: Vec<Case>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        sources: Vec<Vec<Listed>>,
+        merged: Vec<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        id: String,
+        activity: Option<uuid::Uuid>,
+    }
+
+    #[test]
+    fn merges_as_the_vectors_say() {
+        let vectors: Vectors =
+            serde_json::from_str(include_str!("../../../../spec/dm_merge_vectors.json")).unwrap();
+        assert!(!vectors.cases.is_empty());
+        for case in vectors.cases {
+            let merged = merge_dms(
+                case.sources
+                    .into_iter()
+                    .map(|source| source.into_iter().map(|dm| (dm.id, dm.activity)).collect()),
+            );
+            assert_eq!(merged, case.merged, "{}", case.name);
+        }
     }
 }

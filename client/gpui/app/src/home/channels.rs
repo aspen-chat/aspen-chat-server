@@ -30,6 +30,8 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::plugins::{PluginMark, channel_mark};
 use aspen_client_core::reorder::{Side, insert, reorder};
 use aspen_client_core::store::{MuteInForce, RecordStore};
+use aspen_client_core::sync::Sync;
+use aspen_client_io::Io;
 use aspen_client_markup::links::channel_url;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::permissions::Permissions;
@@ -280,9 +282,7 @@ impl Home {
 
     /// A channel's menu. A voice channel's begins with Leave while the user is in its call, or
     /// else, for someone with Join voice, Join the call and Join muted, each opening it as
-    /// pressing it does. Mark unread, from its newest message by someone else, is offered on a
-    /// text channel, a DM, or one a plugin shows that is read to its end, since marking one already
-    /// unread would read the rest; Copy link copies the link to share for it.
+    /// pressing it does; then [`channel_items`].
     pub(super) fn channel_menu(
         &self,
         channel: ChannelId,
@@ -291,65 +291,20 @@ impl Home {
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         #[cfg(calls)]
-        let (home, calls) = (cx.entity().downgrade(), self.calls.clone());
+        let (home, calls, sync) = (
+            cx.entity().downgrade(),
+            self.calls.clone(),
+            self.sync.clone(),
+        );
         #[cfg(not(calls))]
         let _ = cx;
-        let sync = self.sync.clone();
-        let io = self.io.clone();
-        let label = tr::mute::options(name);
-        let community = self
-            .sync
-            .store()
-            .channel(channel)
-            .and_then(|held| held.community);
-        let name = name.to_owned();
+        let items = channel_items(&self.sync, &self.io, channel, name, ty);
         move |popup, window, cx| {
-            let markable = matches!(
-                ty,
-                ChannelType::Text | ChannelType::Plugin | ChannelType::Dm | ChannelType::GroupDm
-            ) && sync.store().read_to_its_end(channel);
-            let link = channel_url(
-                sync.client().base_url(),
-                community
-                    .map(|community| community.0.to_string())
-                    .as_deref(),
-                &channel.0.to_string(),
-            );
-            let marking = sync.clone();
-            let popup = popup.accessibility_label(label.clone());
             #[cfg(calls)]
             let popup = popup.when(ty == ChannelType::Voice, |popup| {
                 crate::calls::voice_channel_items(popup, &sync, &calls, &home, channel, cx)
             });
-            popup
-                .when(markable, |popup| {
-                    popup.item(
-                        PopupMenuItem::new(tr::mark_unread())
-                            .icon(Icon::EnvelopeSimple)
-                            .on_click(move |_, window, cx| {
-                                mark_unread(&marking, channel, None, window, cx)
-                            }),
-                    )
-                })
-                .map(|popup| menus::channel_mute(popup, &sync, &io, channel, window, cx))
-                .map(|popup| {
-                    menus::notifications(popup, &sync, LevelOf::Channel(channel), window, cx)
-                })
-                .when_some(link, |popup, link| {
-                    popup.item(
-                        PopupMenuItem::new(tr::reports::copy_link())
-                            .icon(Icon::Link)
-                            .on_click(move |_, window, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                                window.push_notification(
-                                    Notification::new().message(tr::self_links::copied_link()),
-                                    cx,
-                                );
-                            }),
-                    )
-                })
-                .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
-                .map(|popup| copy_id::menu_item(popup, &sync, channel.0, id_thing(ty)))
+            items(popup, window, cx)
         }
     }
 
@@ -384,7 +339,7 @@ impl Home {
             };
             let (fold, all_in, all_out, read) =
                 (sync.clone(), sync.clone(), sync.clone(), sync.clone());
-            let every = move |sync: aspen_client_core::sync::Sync, collapsed: bool| {
+            let every = move |sync: Sync, collapsed: bool| {
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     let Some(community) = community else {
                         return;
@@ -971,5 +926,69 @@ fn id_thing(ty: ChannelType) -> IdThing {
         | ChannelType::Voice
         | ChannelType::Plugin
         | ChannelType::Unrecognized => IdThing::Channel,
+    }
+}
+
+/// The items of channel `channel`'s menu that act on the deployment `sync` is of alone, so a
+/// list mixing deployments gives each row its own: Mark unread, from its newest message by
+/// someone else, on a text channel, a DM, or one a plugin shows that is read to its end, since
+/// marking one already unread would read the rest; its mute and notification settings; Copy
+/// link, the link to share for it on its deployment; and its management.
+pub(super) fn channel_items(
+    sync: &Sync,
+    io: &Io,
+    channel: ChannelId,
+    name: &str,
+    ty: ChannelType,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let sync = sync.clone();
+    let io = io.clone();
+    let label = tr::mute::options(name);
+    let community = sync
+        .store()
+        .channel(channel)
+        .and_then(|held| held.community);
+    let name = name.to_owned();
+    move |popup, window, cx| {
+        let markable = matches!(
+            ty,
+            ChannelType::Text | ChannelType::Plugin | ChannelType::Dm | ChannelType::GroupDm
+        ) && sync.store().read_to_its_end(channel);
+        let link = channel_url(
+            sync.client().base_url(),
+            community
+                .map(|community| community.0.to_string())
+                .as_deref(),
+            &channel.0.to_string(),
+        );
+        let marking = sync.clone();
+        popup
+            .accessibility_label(label.clone())
+            .when(markable, |popup| {
+                popup.item(
+                    PopupMenuItem::new(tr::mark_unread())
+                        .icon(Icon::EnvelopeSimple)
+                        .on_click(move |_, window, cx| {
+                            mark_unread(&marking, channel, None, window, cx)
+                        }),
+                )
+            })
+            .map(|popup| menus::channel_mute(popup, &sync, &io, channel, window, cx))
+            .map(|popup| menus::notifications(popup, &sync, LevelOf::Channel(channel), window, cx))
+            .when_some(link, |popup, link| {
+                popup.item(
+                    PopupMenuItem::new(tr::reports::copy_link())
+                        .icon(Icon::Link)
+                        .on_click(move |_, window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                            window.push_notification(
+                                Notification::new().message(tr::self_links::copied_link()),
+                                cx,
+                            );
+                        }),
+                )
+            })
+            .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
+            .map(|popup| copy_id::menu_item(popup, &sync, channel.0, id_thing(ty)))
     }
 }

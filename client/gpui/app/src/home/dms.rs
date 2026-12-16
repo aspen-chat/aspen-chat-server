@@ -1,26 +1,29 @@
 //! The caller's DMs and group DMs (`DmLayout.tsx`, `DmHeader.tsx`): their entry at the head of
-//! the rail, marked as a community is; in place of a community's channels, the DMs, the most
-//! recently active first, with a way to start one and, while the deployment has older ones than
-//! it listed, to read the next page; and over a DM open, its people's names, with a group's
-//! ways to add people and to leave.
+//! the rail, marked as a community is for what is unread in them on any deployment; in place of
+//! a community's channels, the DMs of every deployment the account uses in one list, the most
+//! recently active first (`merge_dms`), with a way to start one on a deployment chosen among
+//! them and, while any has older ones than it listed, to read the next page of each; and over a
+//! DM open, its people's names, with a group's ways to add people and to leave.
 //!
-//! A DM's row is marked as a channel's is, and its menu offers marking it unread and copying its
-//! link, and blocking or unblocking the other person of a one-to-one DM or leaving a group. Each
-//! name over a DM open shows that person's profile card.
+//! A DM's row is marked as a channel's is, and names its deployment under its title when that is
+//! not the home; pressing it shows that deployment with the DM open. Its menu acts on its own
+//! deployment: marking it unread and copying its link, and blocking or unblocking the other
+//! person of a one-to-one DM or leaving a group. Each name over a DM open shows that person's
+//! profile card.
 
-use super::Home;
 use super::marks::{mention_badge, mute_bell, unread_dot};
 use super::rail::{corner_badge, ring};
 use super::rows::{RowKey, row_key};
+use super::{Home, Source};
 use crate::avatar::{AvatarSize, avatar};
 use crate::blocking::{confirm_block, set_blocked};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
-use crate::people_picker::{self, Choosing};
+use crate::people_picker::{self, Choosing, Host};
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
-use aspen_client_core::channel_list::{ChannelRow, RailMarks, dm_row, place_label};
-use aspen_client_core::dms::{dm_title_of, other_recipients};
+use aspen_client_core::channel_list::{ChannelRow, PlaceMarks, RailMarks, dm_row, place_label};
+use aspen_client_core::dms::{dm_title_of, merge_dms, other_recipients};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::notify_rules::{UnreadPlace, is_dm};
@@ -42,6 +45,9 @@ use std::rc::Rc;
 
 /// What a row shows of its DM.
 struct ListedDm {
+    /// The deployment that holds it, `None` for the home.
+    domain: Option<String>,
+    sync: Sync,
     id: ChannelId,
     title: String,
     group: bool,
@@ -51,8 +57,39 @@ struct ListedDm {
     current: bool,
 }
 
-fn row_key_of(channel: ChannelId) -> String {
-    format!("dm-{}", channel.0)
+/// The row's key, which names its deployment too: ids are each deployment's own.
+fn row_key_of(domain: Option<&str>, channel: ChannelId) -> String {
+    match domain {
+        None => format!("dm-{}", channel.0),
+        Some(domain) => format!("dm-{domain}-{}", channel.0),
+    }
+}
+
+/// Asks whether to leave the group DM `channel` of the deployment `sync` is of, and leaves
+/// it when the caller agrees. Its event takes it from the store, and the DMs then show none
+/// open.
+fn confirm_leave(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let sync = sync.clone();
+        dialog
+            .confirm()
+            .title(tr::dms::leave_heading())
+            .description(tr::dms::leave_hint())
+            .ok_text(tr::dms::leave())
+            .ok_variant(ButtonVariant::Danger)
+            .cancel_text(tr::cancel())
+            .on_ok(move |_, window, cx| {
+                let sync = sync.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        if let Err(error) = sync.leave_dm(channel).await {
+                            let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+                        }
+                    })
+                    .detach();
+                true
+            })
+    });
 }
 
 /// How many people may be chosen to join a DM of `held` people, the caller among them; none
@@ -64,8 +101,8 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 }
 
 impl Home {
-    /// Shows the DMs in place of a community's channels, with none open until one is chosen.
-    /// The DMs shown are the home's.
+    /// Shows the DMs in place of a community's channels, with none open until one is chosen,
+    /// over the home, as the DMs' route does.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.close_admin();
         if self.dms
@@ -83,12 +120,21 @@ impl Home {
     }
 
     /// The rail's entry for the DMs, above the communities, marked as a community is for what
-    /// is unread in them.
+    /// is unread in them on every deployment the account uses.
     pub(super) fn dms_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let marks = {
-            let store = self.sync.store();
-            RailMarks::read(&store, store.do_not_disturb()).of(&store, UnreadPlace::Dms)
-        };
+        // Do not disturb hides every deployment's marks, by the home's answer.
+        let hidden = self.home_sync.store().do_not_disturb();
+        let marks =
+            (self.sources)()
+                .iter()
+                .fold(Default::default(), |marks: PlaceMarks, source| {
+                    let store = source.sync.store();
+                    let here = RailMarks::read(&store, hidden).of(&store, UnreadPlace::Dms);
+                    PlaceMarks {
+                        unread: marks.unread || here.unread,
+                        tags: marks.tags + here.tags,
+                    }
+                });
         let current = self.dms && self.personal.is_none() && self.admin.is_none();
         round_entry(
             RoundEntry {
@@ -171,48 +217,86 @@ impl Home {
             .into_any_element()
     }
 
-    /// Asks whom to message, then opens the DM with them: their one-to-one DM for one person,
-    /// a new group for more.
+    /// Asks whom to message, and on which deployment the account uses (the one shown unless
+    /// another is chosen), then opens the DM with them there: their one-to-one DM for one
+    /// person, a new group for more.
     fn new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let home = cx.entity().downgrade();
-        let sync = self.sync.clone();
-        let opening = sync.clone();
+        let hosts: Vec<Host> = (self.sources)()
+            .into_iter()
+            .map(|Source { domain, sync }| Host {
+                max: room_for(&sync, 1),
+                domain,
+                sync,
+            })
+            .collect();
+        let chosen = hosts
+            .iter()
+            .position(|host| host.domain == self.shown)
+            .unwrap_or(0);
         let choosing = Choosing {
             heading: tr::dms::new_message(),
             above: None,
             confirm_label: tr::dms::start(),
             pending_label: tr::dms::starting(),
             exclude: Vec::new(),
-            max: room_for(&sync, 1),
-            confirm: Rc::new(move |people, window, cx| {
-                let (sync, home) = (opening.clone(), home.clone());
+            hosts,
+            chosen,
+            confirm: Rc::new(move |people, host, window, cx| {
+                let (host, home) = (host.clone(), home.clone());
                 let mut cx = window.to_async(cx);
                 async move {
-                    let dm = sync.open_dm(people).await?;
+                    let dm = host.sync.open_dm(people).await?;
                     let _ = home.update_in(&mut cx, |home, window, cx| {
-                        home.dms = true;
-                        home.open(Some(dm.id), window, cx);
+                        home.show_dm_at(host.domain.as_deref(), dm.id, window, cx)
                     });
                     Ok(())
                 }
                 .boxed_local()
             }),
         };
-        people_picker::open(choosing, &sync, window, cx);
+        people_picker::open(choosing, window, cx);
     }
 
-    /// The DMs, the most recently active first, and the way to the older ones.
+    /// Shows the deployment named `domain` (`None` for the home) with its DM `dm` open among the
+    /// DMs, as pressing the DM's row does.
+    pub(super) fn show_dm_at(
+        &mut self,
+        domain: Option<&str>,
+        dm: ChannelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.show_deployment(domain, window, cx) {
+            return;
+        }
+        self.close_admin();
+        self.personal = None;
+        self.dms = true;
+        self.open(Some(dm), window, cx);
+        cx.notify();
+    }
+
+    /// Every deployment's DMs, the most recently active first, and the way to the older ones.
     pub(super) fn dms_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let listed: Vec<ListedDm> = {
-            let store = self.sync.store();
+        let sources = (self.sources)();
+        let listed: Vec<ListedDm> = merge_dms(sources.iter().map(|source| {
+            let store = source.sync.store();
             let me = store.my_user_id();
             store
                 .dms()
                 .into_iter()
                 .map(|dm| {
-                    let current = self.channel == Some(dm.id);
+                    let current = self.channel == Some(dm.id) && self.shown == source.domain;
                     let group = dm.ty == ChannelType::GroupDm;
-                    ListedDm {
+                    let mut row = dm_row(&store, dm, current);
+                    if let Some(domain) = &source.domain {
+                        row.accessible_name =
+                            tr::deployments::on_domain(&row.accessible_name, domain);
+                    }
+                    let listed = ListedDm {
+                        domain: source.domain.clone(),
+                        sync: source.sync.clone(),
                         id: dm.id,
                         title: dm_title_of(&store, dm),
                         group,
@@ -221,20 +305,26 @@ impl Home {
                         } else {
                             other_recipients(dm, me).first().copied()
                         },
-                        row: dm_row(&store, dm, current),
+                        row,
                         current,
-                    }
+                    };
+                    (listed, store.dm_activity(dm.id))
                 })
                 .collect()
-        };
-        let complete = self.sync.store().dms_complete();
-        let loading = listed.is_empty() && self.sync.status() == Status::Bootstrapping;
-        let keys: Vec<String> = listed.iter().map(|dm| row_key_of(dm.id)).collect();
+        }));
+        let complete = sources
+            .iter()
+            .all(|source| source.sync.store().dms_complete());
+        let loading = listed.is_empty() && self.home_sync.status() == Status::Bootstrapping;
+        let keys: Vec<String> = listed
+            .iter()
+            .map(|dm| row_key_of(dm.domain.as_deref(), dm.id))
+            .collect();
         self.list.rows.retain(&keys);
         let current = listed
             .iter()
             .find(|dm| dm.current)
-            .map(|dm| row_key_of(dm.id));
+            .map(|dm| row_key_of(dm.domain.as_deref(), dm.id));
         let stop = self
             .list
             .rows
@@ -245,7 +335,7 @@ impl Home {
             .iter()
             .enumerate()
             .map(|(at, dm)| {
-                let key = row_key_of(dm.id);
+                let key = row_key_of(dm.domain.as_deref(), dm.id);
                 let focus = self
                     .list
                     .rows
@@ -306,17 +396,26 @@ impl Home {
             .into_any_element()
     }
 
+    /// Reads the next page of DMs of every deployment with older ones than it listed, saying
+    /// which failed of those that did.
     fn load_older_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.older_dms.is_some() {
             return;
         }
-        let sync = self.sync.clone();
+        let syncs: Vec<Sync> = (self.sources)()
+            .into_iter()
+            .map(|source| source.sync)
+            .filter(|sync| !sync.store().dms_complete())
+            .collect();
         self.older_dms = Some(cx.spawn_in(window, async move |home, cx| {
-            let read = sync.load_more_dms().await;
+            let reads =
+                futures::future::join_all(syncs.iter().map(|sync| sync.load_more_dms())).await;
             let _ = home.update_in(cx, |home, window, cx| {
                 home.older_dms = None;
-                if let Err(error) = read {
-                    say_failure(&home.sync, &error, window, cx);
+                for (sync, read) in syncs.iter().zip(reads) {
+                    if let Err(error) = read {
+                        say_failure(sync, &error, window, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -334,8 +433,8 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tokens = cx.tokens();
-        let id = dm.id;
-        let key = row_key_of(id);
+        let (id, domain) = (dm.id, dm.domain.clone());
+        let key = row_key_of(domain.as_deref(), id);
         let row_group: SharedString = format!("channel-{key}").into();
         let focused = focus.contains_focused(window, cx);
         let ChannelRow {
@@ -359,17 +458,17 @@ impl Home {
                 .into_any_element()
         } else {
             let (name, icon) = {
-                let store = self.sync.store();
+                let store = dm.sync.store();
                 let user = dm.other.and_then(|other| store.user(other));
                 (
                     user.map_or_else(|| dm.title.clone(), |user| shown_name(user).to_owned()),
                     user.and_then(|user| user.icon),
                 )
             };
-            avatar(&name, icon, AvatarSize::Md, &self.sync, cx)
+            avatar(&name, icon, AvatarSize::Md, &dm.sync, cx)
         };
         // A call under way in it (`DmLayout.tsx`'s `calling`).
-        let calling = !self.sync.store().channel_voice(id).participants.is_empty();
+        let calling = !dm.sync.store().channel_voice(id).participants.is_empty();
         let bell = mute
             .as_ref()
             .map(|mute| mute_bell(format!("{key}-muted"), self.mute_text(mute).into(), cx));
@@ -378,73 +477,84 @@ impl Home {
             &dm.title,
             row_group.clone(),
             focused,
-            self.dm_menu(dm, cx),
+            self.dm_menu(dm),
             cx,
         );
-        let row =
-            div()
-                .flex_row_dir(cx)
-                .id(ElementId::Name(format!("channel-{key}").into()))
-                .relative()
-                .items_center()
-                .gap_2()
-                .rounded_md()
-                .px_2()
-                .py(px(6.))
-                .cursor_pointer()
-                .text_sm()
-                .text_color(tokens.ink_muted)
-                .when(*marked, |row| {
-                    row.border_1()
-                        .border_color(tokens.accent)
-                        .bg(Hsla::from(tokens.accent).opacity(0.2))
-                        .text_color(tokens.ink)
-                })
-                .when(*dimmed, |row| row.text_color(tokens.ink_faint))
-                .when(dm.current, |row| {
-                    row.bg(tokens.surface_hover)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(tokens.ink)
-                })
-                .test_support()
-                .group(row_group)
-                .track_focus(focus)
-                .role(Role::ListBoxOption)
-                .aria_label(accessible_name.clone())
-                .aria_selected(dm.current)
-                .aria_position_in_set(at + 1)
-                .aria_size_of_set(count)
-                .hover(|style| style.bg(tokens.surface_hover).text_color(tokens.ink))
-                .focus_visible(|style| {
-                    style
-                        .border_1()
-                        .border_color(Hsla::from(tokens.accent).opacity(0.5))
-                })
-                .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
-                    home.open(Some(id), window, cx)
-                }))
-                .child(picture)
-                .child(div().flex_1().min_w_0().truncate().child(dm.title.clone()))
-                .children(mention_badge(i64::from(*tags), cx))
-                .when(calling, |row| {
-                    row.child(
+        let row = div()
+            .flex_row_dir(cx)
+            .id(ElementId::Name(format!("channel-{key}").into()))
+            .relative()
+            .items_center()
+            .gap_2()
+            .rounded_md()
+            .px_2()
+            .py(px(6.))
+            .cursor_pointer()
+            .text_sm()
+            .text_color(tokens.ink_muted)
+            .when(*marked, |row| {
+                row.border_1()
+                    .border_color(tokens.accent)
+                    .bg(Hsla::from(tokens.accent).opacity(0.2))
+                    .text_color(tokens.ink)
+            })
+            .when(*dimmed, |row| row.text_color(tokens.ink_faint))
+            .when(dm.current, |row| {
+                row.bg(tokens.surface_hover)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink)
+            })
+            .test_support()
+            .group(row_group)
+            .track_focus(focus)
+            .role(Role::ListBoxOption)
+            .aria_label(accessible_name.clone())
+            .aria_selected(dm.current)
+            .aria_position_in_set(at + 1)
+            .aria_size_of_set(count)
+            .hover(|style| style.bg(tokens.surface_hover).text_color(tokens.ink))
+            .focus_visible(|style| {
+                style
+                    .border_1()
+                    .border_color(Hsla::from(tokens.accent).opacity(0.5))
+            })
+            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
+                home.show_dm_at(domain.as_deref(), id, window, cx)
+            }))
+            .child(picture)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(dm.title.clone()))
+                    .children(dm.domain.clone().map(|domain| {
                         div()
-                            .id(ElementId::Name(format!("{key}-calling").into()))
-                            .test_support()
-                            .role(Role::Image)
-                            .aria_label(tr::voice::call_under_way())
-                            .flex_none()
-                            .text_color(tokens.online)
-                            .child(KitIcon::new(Icon::Phone.weight(Weight::Fill)).size(px(14.))),
-                    )
-                })
-                .children(bell)
-                .child(menu_button);
+                            .truncate()
+                            .text_xs()
+                            .text_color(tokens.ink_faint)
+                            .child(domain)
+                    })),
+            )
+            .children(mention_badge(i64::from(*tags), cx))
+            .when(calling, |row| {
+                row.child(
+                    div()
+                        .id(ElementId::Name(format!("{key}-calling").into()))
+                        .test_support()
+                        .role(Role::Image)
+                        .aria_label(tr::voice::call_under_way())
+                        .flex_none()
+                        .text_color(tokens.online)
+                        .child(KitIcon::new(Icon::Phone.weight(Weight::Fill)).size(px(14.))),
+                )
+            })
+            .children(bell)
+            .child(menu_button);
         super::with_menu(
             format!("channel-{key}"),
             tr::mute::options(&dm.title),
             row,
-            self.dm_menu(dm, cx),
+            self.dm_menu(dm),
         )
     }
 
@@ -453,21 +563,20 @@ impl Home {
     fn dm_menu(
         &self,
         dm: &ListedDm,
-        cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let channel_items = self.channel_menu(dm.id, &dm.title, ChannelType::Dm, cx);
-        let sync = self.sync.clone();
+        let channel_items =
+            super::channels::channel_items(&dm.sync, &self.io, dm.id, &dm.title, ChannelType::Dm);
+        let sync = dm.sync.clone();
         let (id, other, group, title) = (dm.id, dm.other, dm.group, dm.title.clone());
-        let home = cx.entity().downgrade();
         move |popup, window, cx| {
             let popup = channel_items(popup, window, cx);
             if group {
-                let home = home.clone();
+                let sync = sync.clone();
                 return popup.separator().item(
                     PopupMenuItem::new(tr::dms::leave())
                         .icon(Icon::SignOut)
                         .on_click(move |_, window, cx| {
-                            let _ = home.update(cx, |home, cx| home.confirm_leave(id, window, cx));
+                            confirm_leave(sync.clone(), id, window, cx);
                         }),
                 );
             }
@@ -495,34 +604,6 @@ impl Home {
         }
     }
 
-    /// Asks whether to leave the group DM `channel`, and leaves it when the caller agrees. Its
-    /// event takes it from the store, and the DMs then show none open.
-    fn confirm_leave(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
-        let sync = self.sync.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let sync = sync.clone();
-            dialog
-                .confirm()
-                .title(tr::dms::leave_heading())
-                .description(tr::dms::leave_hint())
-                .ok_text(tr::dms::leave())
-                .ok_variant(ButtonVariant::Danger)
-                .cancel_text(tr::cancel())
-                .on_ok(move |_, window, cx| {
-                    let sync = sync.clone();
-                    window
-                        .spawn(cx, async move |cx| {
-                            if let Err(error) = sync.leave_dm(channel).await {
-                                let _ =
-                                    cx.update(|window, cx| say_failure(&sync, &error, window, cx));
-                            }
-                        })
-                        .detach();
-                    true
-                })
-        });
-    }
-
     /// Asks whom to add to the group DM `channel`, then adds them one by one.
     fn add_people(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
         let sync = self.sync.clone();
@@ -537,9 +618,10 @@ impl Home {
             above: None,
             confirm_label: tr::dms::add(),
             pending_label: tr::dms::adding(),
-            max: room_for(&sync, recipients.len()),
+            hosts: Host::only(&sync, room_for(&sync, recipients.len())),
             exclude: recipients,
-            confirm: Rc::new(move |people, _, _| {
+            chosen: 0,
+            confirm: Rc::new(move |people, _, _, _| {
                 let sync = adding.clone();
                 async move {
                     for person in people {
@@ -550,7 +632,7 @@ impl Home {
                 .boxed_local()
             }),
         };
-        people_picker::open(choosing, &sync, window, cx);
+        people_picker::open(choosing, window, cx);
     }
 
     /// The bar over the DM open: its people's names, and a group's ways to add people and to
@@ -677,7 +759,7 @@ impl Home {
                                 .accessibility_label(tr::dms::leave())
                                 .tooltip(tr::dms::leave())
                                 .on_click(cx.listener(move |home, _, window, cx| {
-                                    home.confirm_leave(channel, window, cx)
+                                    confirm_leave(home.sync.clone(), channel, window, cx)
                                 })),
                         )
                 })
@@ -731,8 +813,10 @@ impl Home {
     /// there are none (`DmIndex`).
     pub(super) fn dms_index(&self, cx: &App) -> AnyElement {
         let tokens = cx.tokens();
-        let none =
-            self.sync.store().dms().is_empty() && self.sync.status() != Status::Bootstrapping;
+        let none = (self.sources)()
+            .iter()
+            .all(|source| source.sync.store().dms().is_empty())
+            && self.home_sync.status() != Status::Bootstrapping;
         v_flex()
             .flex_1()
             .items_center()

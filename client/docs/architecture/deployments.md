@@ -138,7 +138,8 @@ calls `useSync()` acts where it is shown.
 
 - the rail, ordered by the account preference `RAIL_ORDER`, with a globe on another deployment's
   communities
-- the one DM list, ordered by `RecordStore.dmActivity`
+- the one DM list, ordered by `RecordStore.dmActivity` (`mergeDms`; `spec/dm_merge_vectors.json`
+  holds the GPUI client's alike)
 
 Another deployment's users are shown by their handle, `@name@domain` (`handleOf`).
 

@@ -14,6 +14,10 @@
 //!   accepting shows that deployment's DM and joins its call there.
 //! - **Status**: what the user chooses to show from the user bar's menu is set on both
 //!   deployments, and so is going back to online.
+//! - **DMs**: the DMs of both deployments show in one list, the most recently active first, the
+//!   other deployment's named under its title; a message on either moves its DM to the top.
+//!   Pressing the other deployment's DM shows it there, and a new message started on the home,
+//!   chosen in the picker over the deployment shown, opens the home's.
 //!
 //! Both deployments must allow registration without an invite, let their users sign in at each
 //! other (`aspen-ul settings set --users-emigration open --users-immigration open`), and be
@@ -296,6 +300,9 @@ fn main() {
         "Welcome to the far side",
     );
     let (me_far, me_far_id) = signed_in_abroad(&io, &me_home, &other_origin);
+    let me_home_id = block_on(me_home.call(operations::get_user(&"@me".to_owned())))
+        .expect("reading the account")
+        .id;
     join(&me_far, &far_community, &far_invite);
 
     let mut cx = support::drive::app();
@@ -320,10 +327,25 @@ fn main() {
     );
     println!("blocks: every step held");
 
-    rings(
+    let far_dm = rings(
         &mut cx, window, &directory, &io, &host_far, &host, me_far_id, &home_name,
     );
     println!("rings: every step held");
+
+    dms(
+        &mut cx,
+        window,
+        &directory,
+        Dms {
+            host_home: &host_home,
+            host_far: &host_far,
+            host: &host,
+            me_home_id,
+            far_dm,
+            other_domain: &other_domain,
+        },
+    );
+    println!("DMs: every step held");
 
     status(&mut cx, window, &directory, &me_home, &me_far);
     println!("status: every step held");
@@ -373,7 +395,7 @@ fn status(
 }
 
 /// A call in a DM on the other deployment rings the app showing the home, and accepting it
-/// joins the call there.
+/// joins the call there; that DM.
 #[expect(
     clippy::too_many_arguments,
     reason = "the window, and who calls whom on which deployment"
@@ -387,7 +409,7 @@ fn rings(
     host: &str,
     me_far_id: UserId,
     home_name: &str,
-) {
+) -> ChannelId {
     choose(cx, window, home_name);
     let dm: ChannelId = block_on(host_far.call(operations::open_dm(&request(json!({
         "recipients": [me_far_id],
@@ -422,6 +444,128 @@ fn rings(
         !shows(window, &tr::voice::call_bar_label())
     });
     engine.leave();
+    dm
+}
+
+/// What the DMs step needs: the host on each deployment, by their name, the account's id at
+/// home, and the DM the host and the account share on the other deployment.
+struct Dms<'a> {
+    host_home: &'a Client,
+    host_far: &'a Client,
+    host: &'a str,
+    me_home_id: UserId,
+    far_dm: ChannelId,
+    other_domain: &'a str,
+}
+
+/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
+fn dms_entry(window: &Window) -> ElementSnapshot {
+    window
+        .find_all_by_role(Role::Link)
+        .into_iter()
+        .find(|link| {
+            link.label()
+                .is_some_and(|label| label.starts_with(&tr::dms::label()))
+        })
+        .expect("the rail's DMs entry")
+}
+
+/// The rows of the DMs with `host`, in the order listed, each with whether it names the
+/// deployment `abroad` and whether it is the one open.
+fn dm_rows(window: &Window, host: &str, abroad: &str) -> Vec<(bool, bool)> {
+    let on = tr::deployments::on_domain("", abroad);
+    window
+        .find_all_by_role(Role::ListBoxOption)
+        .into_iter()
+        .filter_map(|row| {
+            let label = row.label()?;
+            label
+                .starts_with(host)
+                .then(|| (label.ends_with(&on), row.selected() == Some(true)))
+        })
+        .collect()
+}
+
+/// Every deployment's DMs in one list, each acting on its own deployment.
+fn dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, at: Dms) {
+    let home_dm: ChannelId = block_on(at.host_home.call(operations::open_dm(&request(json!({
+        "recipients": [at.me_home_id],
+    })))))
+    .expect("opening the DM at home")
+    .id;
+    post(at.host_home, home_dm, "Hello at home");
+    post(at.host_far, at.far_dm, "Hello from far");
+
+    cx.update_window(window, |_, window, cx| {
+        let entry = dms_entry(window);
+        click(window, &entry, cx);
+    })
+    .unwrap();
+    settle(cx, window, "both DMs, the far one first", |window| {
+        dm_rows(window, at.host, at.other_domain)
+            .iter()
+            .map(|(abroad, _)| *abroad)
+            .eq([true, false])
+    });
+    save(cx, window, directory, "dms-everywhere");
+
+    // A message at home, after the far one, moves the home's DM to the top of the open list.
+    post(at.host_home, home_dm, "Still here at home");
+    settle(cx, window, "the home's DM first", |window| {
+        dm_rows(window, at.host, at.other_domain)
+            .iter()
+            .map(|(abroad, _)| *abroad)
+            .eq([false, true])
+    });
+
+    // Pressing the far DM shows it on its deployment.
+    cx.update_window(window, |_, window, cx| {
+        let on = tr::deployments::on_domain("", at.other_domain);
+        let row = window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .find(|row| {
+                row.label()
+                    .is_some_and(|label| label.starts_with(at.host) && label.ends_with(&on))
+            })
+            .unwrap();
+        click(window, &row, cx);
+    })
+    .unwrap();
+    let placeholder = tr::dms::placeholder(at.host);
+    settle(cx, window, "the far DM open", |window| {
+        dm_rows(window, at.host, at.other_domain) == [(false, false), (true, true)]
+            && shows(window, &placeholder)
+    });
+    save(cx, window, directory, "dm-open-abroad");
+
+    // A new message chooses its deployment, the one shown at first; started on the home, it
+    // opens the home's DM.
+    press_label(cx, window, &tr::dms::new_message());
+    wait_for(cx, window, &tr::dms::start_on());
+    settle(cx, window, "the deployment shown chosen", |window| {
+        window
+            .find_all_by_role(Role::RadioButton)
+            .iter()
+            .any(|radio| radio.label() == Some(at.other_domain) && radio.selected() == Some(true))
+    });
+    save(cx, window, directory, "new-message-start-on");
+    press_label(cx, window, &tr::dms::home());
+    let choice = format!("{} (@{}@{})", at.host, at.host, at.other_domain);
+    press_label(cx, window, &choice);
+    settle(cx, window, "the host chosen at home", |window| {
+        window
+            .find_all_by_label(&choice)
+            .iter()
+            .any(|choice| choice.checked() == Some(true))
+    });
+    press_label(cx, window, &tr::dms::start());
+    settle(cx, window, "the home's DM open", |window| {
+        dm_rows(window, at.host, at.other_domain) == [(false, true), (true, false)]
+            && shows(window, &placeholder)
+    });
+    linger(cx, window, Duration::from_secs(1));
+    save(cx, window, directory, "dm-started-at-home");
 }
 
 /// The host's call, which the driver does not watch.

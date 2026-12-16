@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// The shared vectors, which the GPUI client's `core::dms` runs too, so both clients list every
+// deployment's DMs in one order.
+import vectors from "../../../../../../spec/dm_merge_vectors.json";
 import { mergeDms } from "./mergeDms";
 
 const source = (dms: [string, string | undefined][]) => ({
@@ -37,5 +40,18 @@ describe("mergeDms", () => {
       ["a2", undefined],
     ]);
     expect(mergeDms([home, away])).toEqual(["h1", "a1", "h2", "h3", "a2"]);
+  });
+});
+
+describe("DM merge vectors", () => {
+  it.each(vectors.cases)("$name", ({ sources, merged }) => {
+    expect(
+      mergeDms(
+        sources.map((dms) => ({
+          dms,
+          activity: (dm: { activity: string | null }) => dm.activity ?? undefined,
+        })),
+      ).map((dm) => dm.id),
+    ).toEqual(merged);
   });
 });

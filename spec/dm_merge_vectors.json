@@ -1,0 +1,75 @@
+{
+  "description": "Every deployment's DMs in one list, the order both clients show them in: by the id of each DM's newest message, a UUIDv7 ordered by time so ids from different deployments compare (by code unit, never by the reader's language), the newest first; DMs with no messages yet follow, in each deployment's own order, the earlier sources first. The TypeScript client's `mergeDms` (packages/app/src/features/dms/mergeDms.ts) and the GPUI client's `aspen_client_core::dms::merge_dms` both pass. `sources` are the deployments in the order the client reads them, the home first, each its DMs in its own order with the id of each one's newest message, null for none; `merged` is the DMs' ids in the order shown.",
+  "cases": [
+    {
+      "name": "no DMs anywhere",
+      "sources": [[], []],
+      "merged": []
+    },
+    {
+      "name": "one deployment keeps its own order",
+      "sources": [
+        [
+          { "id": "h1", "activity": "01900000-0000-7000-8000-000000000003" },
+          { "id": "h2", "activity": "01900000-0000-7000-8000-000000000001" }
+        ]
+      ],
+      "merged": ["h1", "h2"]
+    },
+    {
+      "name": "every deployment's DMs by their newest message, quiet ones last",
+      "sources": [
+        [
+          { "id": "h1", "activity": "01900000-0000-7000-8000-000000000003" },
+          { "id": "h2", "activity": "01900000-0000-7000-8000-000000000001" },
+          { "id": "h3", "activity": null }
+        ],
+        [
+          { "id": "a1", "activity": "01900000-0000-7000-8000-000000000002" },
+          { "id": "a2", "activity": null }
+        ]
+      ],
+      "merged": ["h1", "a1", "h2", "h3", "a2"]
+    },
+    {
+      "name": "ids compare by code unit, whatever letters a language sorts apart",
+      "sources": [
+        [{ "id": "h1", "activity": "01900000-0000-7000-8000-0000000000aa" }],
+        [{ "id": "a1", "activity": "01900000-0000-7000-8000-0000000000ab" }]
+      ],
+      "merged": ["a1", "h1"]
+    },
+    {
+      "name": "a later deployment's newer DM comes before the home's",
+      "sources": [
+        [{ "id": "h1", "activity": "01900000-0000-7000-8000-000000000001" }],
+        [{ "id": "a1", "activity": "01910000-0000-7000-8000-000000000001" }],
+        [{ "id": "b1", "activity": "01920000-0000-7000-8000-000000000001" }]
+      ],
+      "merged": ["b1", "a1", "h1"]
+    },
+    {
+      "name": "quiet DMs keep each deployment's order, the earlier deployments first",
+      "sources": [
+        [
+          { "id": "h1", "activity": null },
+          { "id": "h2", "activity": null }
+        ],
+        [
+          { "id": "a1", "activity": null },
+          { "id": "a2", "activity": "01900000-0000-7000-8000-000000000001" },
+          { "id": "a3", "activity": null }
+        ]
+      ],
+      "merged": ["a2", "h1", "h2", "a1", "a3"]
+    },
+    {
+      "name": "the same newest message id on two deployments keeps the earlier deployment first",
+      "sources": [
+        [{ "id": "h1", "activity": "01900000-0000-7000-8000-000000000001" }],
+        [{ "id": "a1", "activity": "01900000-0000-7000-8000-000000000001" }]
+      ],
+      "merged": ["h1", "a1"]
+    }
+  ]
+}
