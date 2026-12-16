@@ -11,10 +11,10 @@
 //! Intel One Mono: text falls back to Aspen's own and the choice is forgotten. Then opens the
 //! app again over the same install before anyone signs in, with a family the library no longer
 //! holds chosen for text: code is drawn in Inclusive Sans at once, and the stale choice is
-//! forgotten. Linux and FreeBSD only, where the app keeps a library. The deployment must allow
-//! registration without an invite.
+//! forgotten. Linux, FreeBSD, and macOS only, where the app keeps a library. The deployment must
+//! allow registration without an invite.
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[path = "support/mod.rs"]
 #[allow(
     dead_code,
@@ -22,17 +22,17 @@
 )]
 mod support;
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn main() {
     drive::main();
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
 fn main() {
-    eprintln!("the font library is kept on Linux and FreeBSD only");
+    eprintln!("the font library is kept on Linux, FreeBSD, and macOS only");
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 mod drive {
     use crate::support;
     use aspen_client_core::font_library::FontRole;

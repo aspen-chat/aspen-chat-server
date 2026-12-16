@@ -38,9 +38,13 @@ pub struct FaceSource {
     /// The file it was read from, or `None` for a face added from memory (`add_fonts`).
     pub path: Option<std::path::PathBuf>,
     pub family: String,
-    /// The weight it is drawn at: on its `wght` axis where `has_weight_axis`, else its own.
+    /// The weight it is drawn at: on its `wght` axis where `has_weight_axis`, else its own. Every
+    /// other axis of a variable face is drawn at its default.
     pub weight: u16,
     pub has_weight_axis: bool,
+    /// How many times its font size it is shaped and drawn at (`LazyFont::size_adjust`); 1 for a
+    /// face that is not a lazy one.
+    pub size_adjust: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -307,7 +311,9 @@ impl CosmicTextSystem {
 
     /// Aspen fork: the face `font_id` draws from, for checks that shape or measure the same face
     /// apart from cosmic-text (the GPUI client's text checks hold this text system's shaping to
-    /// HarfBuzz's). `None` for an id this text system did not make.
+    /// HarfBuzz's), and for a platform's rasterizer to draw the glyphs this text system shaped
+    /// from the same face at the same instance (`gpui_platform_apple`'s Core Text). `None` for an
+    /// id this text system did not make.
     pub fn face_source(&self, font_id: FontId) -> Option<FaceSource> {
         let state = self.0.read();
         let loaded = state.loaded_fonts.get(font_id.0)?;
@@ -331,6 +337,7 @@ impl CosmicTextSystem {
             },
             weight: loaded.weight.0,
             has_weight_axis: loaded.weight_axis.is_some(),
+            size_adjust: loaded.size_adjust,
         })
     }
 
@@ -795,7 +802,7 @@ impl CosmicTextSystemState {
             // the last given first, as CSS tries the last `@font-face` rule of a family first
             // where several rules' ranges hold a character.
             let members: SmallVec<[FontId; 4]> = if self.lazy.is_lazy(fallback_name) {
-                let mut members = fb_ids.clone();
+                let mut members = fb_ids;
                 members.sort_by_key(|id| {
                     std::cmp::Reverse(
                         self.lazy

@@ -114,7 +114,7 @@ pub fn open(
 
 /// The Fonts section, where this build keeps a font library and the app has said where.
 fn fonts_section(cx: &mut App) -> Option<AnyView> {
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     if crate::fonts::library::installed(cx)
         && let Some(storage) = cx.try_global::<InstallStorage>()
     {

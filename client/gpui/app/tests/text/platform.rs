@@ -1,12 +1,15 @@
 //! The text system the checks run over: the one the app draws with on the platform they run on,
-//! Core Text on macOS and cosmic-text everywhere else, each with the system's fonts.
+//! with the system's fonts. Every platform shapes with the cosmic-text text system; on macOS it
+//! shapes for Core Text, which draws its glyphs (`gpui_platform_apple`, held by `seam`).
 
 use std::sync::Arc;
 
+pub use gpui_renderer_wgpu::FaceSource;
+
 #[cfg(target_os = "macos")]
-pub use gpui_platform_apple::{AppleTextSystem as Platform, FaceSource};
+pub use gpui_platform_apple::AppleTextSystem as Platform;
 #[cfg(not(target_os = "macos"))]
-pub use gpui_renderer_wgpu::{CosmicTextSystem as Platform, FaceSource};
+pub use gpui_renderer_wgpu::CosmicTextSystem as Platform;
 
 #[cfg(target_os = "macos")]
 pub fn new() -> Arc<Platform> {

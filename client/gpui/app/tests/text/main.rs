@@ -1,8 +1,9 @@
 //! The GPUI client's text, checked by machine against references that share none of its code,
 //! over every case of `spec/text/corpus.json`, in the faces the app draws with: its own two and
-//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as the platform's text
-//! system (`platform`: Core Text on macOS, cosmic-text elsewhere) finds them. Each check gathers every failure before it fails, and names the
-//! case, what differs, and both answers.
+//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as the cosmic-text text
+//! system finds them (`platform`, which every platform shapes with). Each check gathers every
+//! failure before it fails, and names the case, what differs, and both answers. On macOS, `seam`
+//! holds that Core Text draws the glyphs the shaping chose.
 //!
 //! What a check finds that is not fixed yet is in `known.rs`, with its reason, so it fails when a
 //! new failure appears and when a known one stops failing.
@@ -12,8 +13,9 @@ mod corpus;
 mod known;
 mod platform;
 mod reference;
+#[cfg(target_os = "macos")]
+mod seam;
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use aspen_client_core::font_library;
 use aspen_gpui::fonts::{self, FontRole};
 use corpus::{Case, Feature};
@@ -22,7 +24,7 @@ use gpui_kit::{
     WindowTextSystem, WrappedLine, black, px,
 };
 use icu_properties::CodePointSetData;
-use known::Check;
+use known::{Check, Where};
 use platform::{FaceSource, Platform};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +58,6 @@ struct Stack {
 /// The face the reader chooses for text in the checks of a chosen font: Intel One Mono (OFL), a
 /// face that draws Latin, and only some of it, in a design of its own, so Inclusive Sans and the
 /// bundled faces draw the rest.
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 const CHOSEN_FACES: [&[u8]; 2] = [
     include_bytes!("../../../fonts/intelonemono/IntelOneMono[wght].ttf"),
     include_bytes!("../../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
@@ -81,9 +82,6 @@ impl Stack {
 
     /// Text in a family the reader chose ([`CHOSEN_FACES`]), registered as the font library
     /// registers it: under an alias of its own, never drawn by the text system's own fallback.
-    /// Only Linux's and FreeBSD's text system registers a family under an alias, as only there
-    /// does the reader keep a library.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn chosen() -> Self {
         let platform = platform::new();
         let text_system = Arc::new(TextSystem::new(platform.clone()));
@@ -277,6 +275,8 @@ impl Line {
 struct Report {
     check: Option<Check>,
     failures: BTreeMap<String, Vec<String>>,
+    /// The families that drew each case, where the check records them ([`Report::drawn`]).
+    families: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Report {
@@ -291,10 +291,36 @@ impl Report {
         self.failures.entry(case.id.clone()).or_default().push(what);
     }
 
-    /// Fails unless the cases that failed are those `known` lists for this check.
+    /// Records the families that drew `line` of `case`, which decide whether a failure known
+    /// where a system face draws the case ([`Where::DrawnBy`]) is expected.
+    fn drawn(&mut self, case: &Case, stack: &Stack, line: &Line) {
+        let families = line
+            .glyphs
+            .iter()
+            .map(|glyph| stack.face(glyph.font).family);
+        self.families
+            .entry(case.id.clone())
+            .or_default()
+            .extend(families);
+    }
+
+    /// Fails unless the cases that failed are those `known` lists for this check, where it says.
     fn finish(self) {
         let check = self.check.expect("a report is made for a check");
-        let known = known::failing(check);
+        let known: BTreeSet<&str> = known::failing(check)
+            .into_iter()
+            .filter(|(case, at)| match at {
+                Where::Everywhere => true,
+                Where::DrawnBy(family) => self
+                    .families
+                    .get(*case)
+                    .unwrap_or_else(|| {
+                        panic!("{check:?} records no families, which {case}'s known failure needs")
+                    })
+                    .contains(*family),
+            })
+            .map(|(case, _)| case)
+            .collect();
         let mut message = String::new();
         for (case, failures) in &self.failures {
             if known.contains(case.as_str()) {
@@ -442,12 +468,7 @@ fn compare(
             .map(|g| (g.cluster, g.id, g.x, g.y))
             .collect(),
     );
-    let actual = sorted(
-        actual
-            .iter()
-            .map(|g| (holding_cluster(&starts, g.index), g.id, g.x, g.y))
-            .collect(),
-    );
+    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)).collect());
     let ids =
         |glyphs: &[Placed]| -> Vec<(usize, u32)> { glyphs.iter().map(|g| (g.0, g.1)).collect() };
     if ids(&expected) != ids(&actual) {
@@ -464,15 +485,6 @@ fn compare(
         }
     }
     None
-}
-
-/// The start of the cluster of HarfBuzz's, among `starts`, that holds the text at `index`. Core
-/// Text numbers each glyph by its own character, where HarfBuzz (and cosmic-text, which GPUI shapes
-/// with elsewhere) gives a base and its marks, or a syllable, one cluster; the checks hold where a
-/// glyph belongs in the text, which is that cluster either way. A cluster wider than HarfBuzz's (a
-/// ligature over two of its clusters) is still numbered by where it starts, and still differs.
-fn holding_cluster(starts: &BTreeSet<usize>, index: usize) -> usize {
-    starts.range(..=index).next_back().copied().unwrap_or(index)
 }
 
 /// How far a cluster may sit from where the order of its neighbours puts it, in pixels: well under
@@ -771,7 +783,9 @@ const DRAWN_WITH_MARKS: [&str; 8] = [
 const BESIDE_THEIR_BASE: [char; 1] = ['\u{05B9}'];
 
 /// Every combining mark that takes no room of its own (a glyph its face's GDEF classes as a mark,
-/// to which HarfBuzz gives no advance; spacing vowel signs are drawn beside their consonant) is
+/// or in a face that classes no glyphs, as Apple's system faces class none, the glyph of a
+/// nonspacing mark's character, as HarfBuzz classes it there; to which HarfBuzz gives no advance;
+/// spacing vowel signs are drawn beside their consonant) is
 /// drawn on its base: in the same cluster as a base glyph, its ink overlapping the base's across.
 /// A mark drawn from a face other than its base's, and so after it, fails here, as does one whose
 /// face has no anchor to attach it to its base by.
@@ -779,13 +793,15 @@ const BESIDE_THEIR_BASE: [char; 1] = ['\u{05B9}'];
 fn marks_sit_on_their_bases() {
     let stack = Stack::new();
     let prepended = CodePointSetData::new::<icu_properties::props::PrependedConcatenationMark>();
+    let categories =
+        icu_properties::CodePointMapData::<icu_properties::props::GeneralCategory>::new();
     let mut report = Report::new(Check::Marks);
     for case in corpus::cases() {
         let text = case.text.as_str();
         let line = stack.line(text);
+        report.drawn(&case, &stack, &line);
         let bidi = reference::Bidi::new(text);
         let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
-        let starts = harfbuzz_starts(text, &line, &stack);
         for (range, font, rtl) in items(text, &line, &bidi) {
             let face = stack.face(font);
             for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
@@ -812,12 +828,18 @@ fn marks_sit_on_their_bases() {
             let beside = BESIDE_THEIR_BASE
                 .iter()
                 .any(|&mark| face.glyph_index(mark) == Some(id));
-            let cluster = holding_cluster(&starts, glyph.index);
-            let (bases, marks, has_base) = clusters.entry(cluster).or_default();
-            if face.tables().gdef.and_then(|gdef| gdef.glyph_class(id))
-                == Some(ttf_parser::gdef::GlyphClass::Mark)
-                && nonspacing.contains(&(cluster, glyph.id))
-            {
+            let is_mark = match face.tables().gdef.filter(|gdef| gdef.has_glyph_classes()) {
+                Some(gdef) => gdef.glyph_class(id) == Some(ttf_parser::gdef::GlyphClass::Mark),
+                None => text[glyph.index..line.cluster_end(glyph.index, text)]
+                    .chars()
+                    .any(|character| {
+                        categories.get(character)
+                            == icu_properties::props::GeneralCategory::NonspacingMark
+                            && face.glyph_index(character) == Some(id)
+                    }),
+            };
+            let (bases, marks, has_base) = clusters.entry(glyph.index).or_default();
+            if is_mark && nonspacing.contains(&(glyph.index, glyph.id)) {
                 if let Some((left, right)) = ink.filter(|_| !beside) {
                     marks.push((glyph.id, left, right, source.family.clone()));
                 }
@@ -952,9 +974,10 @@ fn no_space_or_format_character_draws_ink_in_any_script() {
         .filter(|&character| reference::is_inkless(&character.to_string()))
         .collect();
     assert!(characters.contains(&'\u{202F}') && characters.contains(&'\u{2060}'));
-    let known: BTreeMap<char, known::Contexts> = known::inked_characters().into_iter().collect();
+    let known: BTreeSet<(char, &str)> = known::inked_characters().into_iter().collect();
     let mut failures = Vec::new();
-    let mut inked_known = BTreeMap::<char, BTreeSet<&str>>::new();
+    let mut drawn_known = BTreeSet::new();
+    let mut inked_known = BTreeSet::new();
     // A line feed ends a line before the text system lays one out, so is never drawn within one.
     for character in characters
         .into_iter()
@@ -964,44 +987,26 @@ fn no_space_or_format_character_draws_ink_in_any_script() {
             let mut letters = context.chars();
             let first = letters.next().unwrap();
             let text = format!("{first}{character}{}", letters.as_str());
-            let inked = inked(&stack, &text);
-            let known_here = known
-                .get(&character)
-                .is_some_and(|contexts| match contexts {
-                    known::Contexts::Some | known::Contexts::Every => true,
-                    known::Contexts::Only(only) => only.contains(&context),
-                });
-            if known_here {
-                if !inked.is_empty() {
-                    inked_known.entry(character).or_default().insert(context);
+            for drawn in inkless_glyphs(&stack, &text) {
+                let entry = known
+                    .iter()
+                    .find(|&&(known, family)| known == character && family == drawn.family);
+                if let Some(&entry) = entry {
+                    drawn_known.insert(entry);
+                    if drawn.inked {
+                        inked_known.insert(entry);
+                    }
+                } else if drawn.inked {
+                    failures.push(drawn.failure(&text));
                 }
-            } else {
-                failures.extend(inked);
             }
         }
     }
-    for (character, contexts) in &known {
-        let inked = inked_known.get(character).cloned().unwrap_or_default();
-        let clean: Vec<&str> = match contexts {
-            known::Contexts::Some if inked.is_empty() => vec!["any context"],
-            known::Contexts::Some => Vec::new(),
-            known::Contexts::Every => INK_CONTEXTS
-                .into_iter()
-                .filter(|context| !inked.contains(context))
-                .collect(),
-            known::Contexts::Only(only) => only
-                .iter()
-                .copied()
-                .filter(|context| !inked.contains(context))
-                .collect(),
-        };
-        if !clean.is_empty() {
-            failures.push(format!(
-                "{character:?} draws no ink now in {}: take it out of known.rs's \
-                 inked_characters, or narrow its contexts",
-                clean.join(", ")
-            ));
-        }
+    for (character, family) in drawn_known.difference(&inked_known) {
+        failures.push(format!(
+            "{character:?} draws no ink in {family} now: take it out of known.rs's \
+             inked_characters"
+        ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -1049,10 +1054,30 @@ fn a_mongolian_suffix_is_shaped_with_its_word() {
     assert_eq!(drawn, whole);
 }
 
-/// What draws ink of the clusters of `text` that are spaces and format characters alone.
-fn inked(stack: &Stack, text: &str) -> Vec<String> {
+/// A glyph of a cluster that is spaces and format characters alone.
+struct InklessGlyph {
+    cluster: Range<usize>,
+    id: u32,
+    family: String,
+    /// Whether the glyph has ink: an outline, a colour glyph, or a bitmap with a pixel inked.
+    inked: bool,
+}
+
+impl InklessGlyph {
+    fn failure(&self, text: &str) -> String {
+        format!(
+            "{} in {text:?} draws glyph {} of {}, which has ink",
+            describe(text, self.cluster.clone()),
+            self.id,
+            self.family
+        )
+    }
+}
+
+/// The glyphs of the clusters of `text` that are spaces and format characters alone.
+fn inkless_glyphs(stack: &Stack, text: &str) -> Vec<InklessGlyph> {
     let line = stack.line(text);
-    let mut failures = Vec::new();
+    let mut glyphs = Vec::new();
     for glyph in &line.glyphs {
         let end = line.cluster_end(glyph.index, text);
         if !reference::is_inkless(&text[glyph.index..end]) {
@@ -1061,19 +1086,50 @@ fn inked(stack: &Stack, text: &str) -> Vec<String> {
         let source = stack.face(glyph.font);
         let face = parse(&source);
         let id = ttf_parser::GlyphId(glyph.id as u16);
-        if outline_bounds(&face, id).is_some()
+        let inked = outline_bounds(&face, id).is_some()
             || face.is_color_glyph(id)
-            || face.glyph_raster_image(id, u16::MAX).is_some()
-        {
-            failures.push(format!(
-                "{} in {text:?} draws glyph {} of {}, which has ink",
-                describe(text, glyph.index..end),
-                glyph.id,
-                source.family
-            ));
+            || face
+                .glyph_raster_image(id, u16::MAX)
+                .is_some_and(|image| raster_has_ink(&image));
+        glyphs.push(InklessGlyph {
+            cluster: glyph.index..end,
+            id: glyph.id,
+            family: source.family,
+            inked,
+        });
+    }
+    glyphs
+}
+
+/// Whether a face's bitmap of a glyph inks a pixel: a face may hold a blank bitmap for a space
+/// (Geneva holds one for each size it has bitmaps of). One that cannot be read counts as ink.
+fn raster_has_ink(image: &ttf_parser::RasterGlyphImage) -> bool {
+    match image.format {
+        ttf_parser::RasterImageFormat::PNG => image::load_from_memory(image.data)
+            .map(|picture| picture.to_rgba8().pixels().any(|pixel| pixel[3] > 0))
+            .unwrap_or(true),
+        // Every other format is uncompressed, and a pixel of no ink is zero in each: a bit unset,
+        // a grey of no coverage, or premultiplied BGRA of no alpha.
+        ttf_parser::RasterImageFormat::BitmapMono
+        | ttf_parser::RasterImageFormat::BitmapMonoPacked
+        | ttf_parser::RasterImageFormat::BitmapGray2
+        | ttf_parser::RasterImageFormat::BitmapGray2Packed
+        | ttf_parser::RasterImageFormat::BitmapGray4
+        | ttf_parser::RasterImageFormat::BitmapGray4Packed
+        | ttf_parser::RasterImageFormat::BitmapGray8
+        | ttf_parser::RasterImageFormat::BitmapPremulBgra32 => {
+            image.data.iter().any(|&byte| byte != 0)
         }
     }
-    failures
+}
+
+/// What draws ink of the clusters of `text` that are spaces and format characters alone.
+fn inked(stack: &Stack, text: &str) -> Vec<String> {
+    inkless_glyphs(stack, text)
+        .into_iter()
+        .filter(|glyph| glyph.inked)
+        .map(|glyph| glyph.failure(text))
+        .collect()
 }
 
 /// Readers' languages and the regional face each one's Han characters are drawn in, as the
@@ -1291,7 +1347,6 @@ fn each_grapheme_is_drawn_in_the_face_the_typescript_client_chooses() {
 /// face draws what it lacks, as the TypeScript client's `--font-text-chosen` before its stack
 /// never does.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest() {
     let stack = Stack::chosen();
     let drawn = check_faces(&stack, Check::ChosenFaces);
@@ -1337,6 +1392,7 @@ fn check_faces(stack: &Stack, check: Check) -> BTreeMap<String, usize> {
     for case in corpus::cases() {
         let text = case.text.as_str();
         let line = stack.line_for(text, "en");
+        report.drawn(&case, stack, &line);
         let fonts = line.cluster_fonts();
         let starts = reference::grapheme_starts(text);
         for (at, &start) in starts.iter().enumerate() {
@@ -1505,6 +1561,20 @@ fn outline_bounds(face: &ttf_parser::Face, id: ttf_parser::GlyphId) -> Option<tt
     face.outline_glyph(id, &mut Ignore)
 }
 
+/// How far a glyph's ink reaches below and above its baseline, in font units: its outline's, or
+/// for a colour glyph, whose outline is empty (as a COLR face's base glyphs are), the clip box its
+/// paint is drawn within.
+fn ink_extent(face: &ttf_parser::Face, id: ttf_parser::GlyphId) -> Option<(f32, f32)> {
+    if let Some(bounds) = outline_bounds(face, id) {
+        return Some((bounds.y_min.into(), bounds.y_max.into()));
+    }
+    let clip = face
+        .tables()
+        .colr?
+        .clip_box(id, face.variation_coordinates())?;
+    Some((clip.y_min, clip.y_max))
+}
+
 /// The height of a row of text in the selection checks, in pixels: the app's message text's.
 const LINE_HEIGHT: f32 = FONT_SIZE * 1.5;
 
@@ -1516,29 +1586,14 @@ const SELECTION_TOLERANCE: f32 = 0.5;
 const RASTER_ROUNDING: f32 = 2.;
 
 /// The starts of the clusters a selection takes whole: HarfBuzz's clusters joined where one
-/// starts within a grapheme, since a selection's ends are grapheme boundaries. GPUI's clusters
-/// over Core Text are finer than HarfBuzz's ([`holding_cluster`]), so only a start of both is one.
-fn selection_clusters(text: &str, line: &Line, stack: &Stack) -> Vec<usize> {
+/// starts within a grapheme, since a selection's ends are grapheme boundaries.
+fn selection_clusters(text: &str, line: &Line) -> Vec<usize> {
     let graphemes: BTreeSet<usize> = reference::grapheme_starts(text).into_iter().collect();
-    let harfbuzz = harfbuzz_starts(text, line, stack);
     line.cluster_starts
         .iter()
         .copied()
-        .filter(|start| graphemes.contains(start) && harfbuzz.contains(start))
+        .filter(|start| graphemes.contains(start))
         .collect()
-}
-
-/// Where each of HarfBuzz's clusters starts, shaping each of the line's items as GPUI drew it.
-fn harfbuzz_starts(text: &str, line: &Line, stack: &Stack) -> BTreeSet<usize> {
-    let bidi = reference::Bidi::new(text);
-    let mut starts = BTreeSet::new();
-    for (range, font, rtl) in items(text, line, &bidi) {
-        let face = stack.face(font);
-        for glyph in reference::shape(&face, text, range, rtl, size_in(&face)) {
-            starts.insert(glyph.cluster);
-        }
-    }
-    starts
 }
 
 /// The ranges each case is selected over: each of `clusters` alone, each word, and the whole
@@ -1584,7 +1639,6 @@ fn selections_cover_what_they_select() {
 /// [`selections_cover_what_they_select`] in a family the reader chose, whose faces sit beside the
 /// bundled faces drawing what it lacks.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn selections_cover_what_they_select_in_a_chosen_family() {
     selections_cover(&Stack::chosen(), Check::ChosenSelection);
 }
@@ -1596,7 +1650,7 @@ fn selections_cover(stack: &Stack, check: Check) {
         let line = stack.line(text);
         let bidi = reference::Bidi::new(text);
         let advances = advances(text, &line, &bidi, stack);
-        let clusters = selection_clusters(text, &line, stack);
+        let clusters = selection_clusters(text, &line);
         let cluster_of = |index: usize| clusters[clusters.partition_point(|&s| s <= index) - 1];
         let widths: Vec<f32> = if case.features.contains(&Feature::Wrap) {
             WRAP_WIDTHS.into_iter().chain([f32::MAX]).collect()
@@ -1622,13 +1676,11 @@ fn selections_cover(stack: &Stack, check: Check) {
                         let source = stack.face(glyph.font);
                         let face = parse(&source);
                         let scale = size_in(&source) / f32::from(face.units_per_em());
-                        if let Some(bounds) =
-                            outline_bounds(&face, ttf_parser::GlyphId(glyph.id as u16))
+                        if let Some((y_min, y_max)) =
+                            ink_extent(&face, ttf_parser::GlyphId(glyph.id as u16))
                         {
-                            ink_top = ink_top
-                                .min(top + baseline + glyph.y - f32::from(bounds.y_max) * scale);
-                            ink_bottom = ink_bottom
-                                .max(top + baseline + glyph.y - f32::from(bounds.y_min) * scale);
+                            ink_top = ink_top.min(top + baseline + glyph.y - y_max * scale);
+                            ink_bottom = ink_bottom.max(top + baseline + glyph.y - y_min * scale);
                         }
                     }
                     let mut joined: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
@@ -1746,7 +1798,6 @@ fn selection_never_changes_shaping() {
 
 /// [`selection_never_changes_shaping`] in a family the reader chose.
 #[test]
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn selection_never_changes_shaping_in_a_chosen_family() {
     selection_keeps_shaping(&Stack::chosen(), Check::ChosenSelectionShaping);
 }
@@ -1772,7 +1823,7 @@ fn selection_keeps_shaping(stack: &Stack, check: Check) {
         let text = case.text.as_str();
         let plain = glyphs(&stack.shaped(text));
         let line = stack.line(text);
-        let clusters = selection_clusters(text, &line, stack);
+        let clusters = selection_clusters(text, &line);
         for selection in selections(text, &clusters) {
             let mut runs = Vec::new();
             for (range, selected) in [

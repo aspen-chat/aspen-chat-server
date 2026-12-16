@@ -1,6 +1,6 @@
-//! Aspen fork: a variable font added with `add_fonts` is shaped, measured, and drawn at the
-//! weight asked of it, as the wgpu fork's test of the same name holds of the cosmic-text text
-//! system.
+//! Aspen fork: a variable font added with `add_fonts` is shaped and measured (by the cosmic-text
+//! text system the Apple one shapes with) and drawn (by Core Text) at the weight asked of it, as
+//! the wgpu fork's test of the same name holds of the cosmic-text text system alone.
 //!
 //! Inclusive Sans, Aspen's text face, is one file with a `wght` axis from 300 to 700 whose
 //! default is 400, and whose bold advances are wider than its regular ones. Intel One Mono, its

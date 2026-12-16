@@ -86,7 +86,7 @@ fn main() {
         }
     };
     // The reader's font files, beside the install's other data.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     let fonts_dir = data_dir.as_ref().ok().map(|dir| dir.join("fonts"));
     let (tray_actions, tray_asked) = mpsc::unbounded::<TrayAction>();
     #[cfg(not(target_os = "ios"))]
@@ -114,7 +114,7 @@ fn main() {
             cx.quit();
             return;
         }
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         if let Some(dir) = fonts_dir {
             aspen_gpui::fonts::library::install(dir, cx);
         }

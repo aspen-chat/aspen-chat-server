@@ -50,11 +50,11 @@ accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
 # notifications in the app's language (`set_close_label`), where 1.0.0 names them "Close" in every
 # one, and to keep an icon-only button's tooltip its name.
 gpui-component = { path = "forks/gpui-component" }
-# cosmic-text, which GPUI's Linux, Android, and web text system shapes with, made to shape for a
-# caller that wraps lines itself: each run of one direction shaped whole, so kerning and contextual
-# forms reach across the places a line may break, and each grapheme drawn from a face that has all
-# of it. 0.19.0 shapes word by word, and splices the clusters its first face lacks in from another
-# face's shaping, which can cut a cluster between two faces.
+# cosmic-text, which GPUI's text system shapes with on every platform but Windows, made to shape
+# for a caller that wraps lines itself: each run of one direction shaped whole, so kerning and
+# contextual forms reach across the places a line may break, and each grapheme drawn from a face
+# that has all of it. 0.19.0 shapes word by word, and splices the clusters its first face lacks in
+# from another face's shaping, which can cut a cluster between two faces.
 cosmic-text = { path = "forks/cosmic-text" }
 # GPUI itself, with two of upstream's fixes from after 0.3.0 (a file dropped after typing is dropped,
 # and a key pressed during a click does not cancel it, where 0.3.0 reads nothing as hovered), and
@@ -64,21 +64,21 @@ cosmic-text = { path = "forks/cosmic-text" }
 # right-to-left row's wrapped parts in logical order, and breaks Thai, Lao, Khmer, and Myanmar only
 # at spaces.
 gpui = { path = "forks/gpui" }
-# GPUI's cosmic-text text system, which Linux and the web build draw with, made to draw a variable
-# font at the weight asked for (GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
-# face's default), to shape each line whole with the cosmic-text fork, and to hand GPUI each glyph's
-# pen position and advance, which its line layout places clusters by.
+# GPUI's cosmic-text text system, which every platform but Windows shapes with (Linux and the web
+# build draw with it too), made to draw a variable font at the weight asked for (GPUI 0.3.0's draws
+# every weight of a face with a `wght` axis at the face's default), to shape each line whole with
+# the cosmic-text fork, to hand GPUI each glyph's pen position and advance, which its line layout
+# places clusters by, and to build without the renderer for `gpui_platform_apple`.
 gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
 # GPUI's Linux platform, its Wayland and X11 windows made to hide and show again
 # (`PlatformWindow::set_shown`) so the app keeps running in the tray: 0.3.0 can only close a window,
 # which ends everything drawn in it.
 gpui_platform_linux = { path = "forks/gpui_platform_linux" }
-# GPUI's macOS and iOS text system, made to draw a variable font added from bytes at the weight
-# asked for (upstream's fixes after 0.3.0, which draws each weight at the face's default), to draw
-# what a font lacks from the faces the TypeScript client ships, read lazily and chosen grapheme by
-# grapheme as the cosmic-text text system chooses them, where 0.3.0 can only fall back to the
-# system's faces, to shape runs of one font as one, so a selection never changes how text is
-# shaped, and to hand GPUI each glyph's pen position and advance.
+# GPUI's macOS and iOS text system, made to shape, fall back, and lay out with the cosmic-text text
+# system above, as every other platform does, and to draw with Core Text the glyph ids it chose,
+# from the same face's bytes at the same variation instance. 0.3.0 shapes with Core Text and falls
+# back through Core Text's cascade list, which joins Arabic apart where a face changes and draws
+# characters HarfBuzz and Chromium draw as nothing.
 gpui_platform_apple = { path = "forks/gpui_platform_apple" }
 # gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
 # cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow

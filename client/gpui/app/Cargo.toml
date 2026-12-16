@@ -136,7 +136,8 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 font-kit = { package = "zed-font-kit", version = "=0.3.0", default-features = false, features = ["source"] }
 ttf-parser = "0.25"
 
-# Core Text's text system, which the text checks run over on macOS (`tests/text/platform.rs`).
+# The Apple text system, which the text checks run over on macOS (`tests/text/platform.rs`), and
+# whose Core Text drawing the seam check holds to the shaping (`tests/text/seam.rs`).
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 
