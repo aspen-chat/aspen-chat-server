@@ -96,6 +96,14 @@
   --color-chart-1: light-dark(#2a78d6, #3987e5);
   --color-chart-2: light-dark(#eb6834, #d95926);
   --color-chart-3: light-dark(#1baf7a, #199e70);
+
+  /* The strip along the foot of a poll answer's share (`PollCard.tsx`), which shows how far the
+     share reaches: the soft fill above it is too faint against the card to read as a bar, and
+     stays so the answer's text keeps its contrast. The reader's own choice's in the accent, the
+     others' in the faint ink; both reach 3:1 on the card and its hover, as
+     `features/messages/pollBar.test.ts` and the GPUI client's `theme.rs` hold. */
+  --color-poll-bar: var(--palette-ink-faint);
+  --color-poll-bar-mine: var(--palette-accent);
 }
 
 /* Aspen: the default palette. Neutral greys with a forest-green accent. */

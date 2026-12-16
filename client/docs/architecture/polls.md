@@ -36,6 +36,15 @@ A poll is a record of its own, shown in a message and kept current by the event 
   and `VotersDialog` lists everyone who voted for it a page at a time (`AspenSync.loadVoters`,
   through `useCursorPages`): Show more asks for the next page by the `nextCursor` the last answer
   gave, and is offered until an answer gives `null`, whatever number of voters a page holds.
+- Each answer's share is drawn behind it as a soft fill (`accent-soft` for the reader's own choice,
+  `surface-sunken` for the others), under the answer's text, which keeps its contrast on it. Along
+  the fill's foot, as wide as the share and in the row's padding under no text, runs a 3 px strip,
+  `poll-bar-mine` (the accent) or `poll-bar` (the faint ink). The strip is what reads as the bar: it
+  reaches WCAG 1.4.11's 3:1 for graphics against the card (`surface-raised`) and the hover under the
+  pointer, which the fill alone does not, in every palette, scheme, and contrast (`pollBar.test.ts`;
+  the GPUI client draws the same tokens and holds them in `theme.rs`). Under forced colours the fill
+  takes the system's ground and the strip its text colour (`forced-fill`); the reader's own choice
+  is marked there by the pressed outline and the check.
 - Message reads sideload `polls` with the caller's `pollVotes`. This is the only way to learn one's
   own vote on an anonymous poll.
 - `usePoll` fetches a poll the window did not bring.

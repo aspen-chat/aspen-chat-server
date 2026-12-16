@@ -333,7 +333,22 @@ impl PollCard {
                         tokens.accent_soft
                     } else {
                         tokens.surface_sunken
-                    }),
+                    })
+                    // The share's extent at 3:1 on the card (`--color-poll-bar`), which the soft
+                    // fill alone is not. It lies in the row's padding, under no text.
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(rems(0.1875))
+                            .bg(if mine {
+                                tokens.poll_bar_mine
+                            } else {
+                                tokens.poll_bar
+                            }),
+                    ),
             )
             .child(
                 v_flex()

@@ -1229,9 +1229,11 @@ deployment holds after each.
   decides (the answers and their indexes, the outcome, the time left, each share) is `core::polls`,
   as `poll.ts` decides it; the tally is the poll record's `results`, which every vote republishes,
   so nothing counts votes. The time left is drawn again each second in the poll's last hour and each
-  minute before, on the deployment's clock. A poll's row is laid out again on its topic, and when
-  the card's own state changes its height. The voters dialog reads a page at a time
-  (`Sync::load_voters`); a write-in's removal asks first (`manage::Confirm`).
+  minute before, on the deployment's clock. Each answer's share is the web client's soft fill with
+  its strip along the foot (`poll-bar`, `poll-bar-mine`; see [Polls](polls.md)), which `theme.rs`'s
+  tests hold to 3:1 on the card. A poll's row is laid out again on its topic, and when the card's
+  own state changes its height. The voters dialog reads a page at a time (`Sync::load_voters`); a
+  write-in's removal asks first (`manage::Confirm`).
 - **Opening one** is the message box's poll tool (`polls::create`), bounded by the deployment's
   limits as the request is (`Sync::create_poll`, which holds a poll the channel's mana holds back as
   any held message).
