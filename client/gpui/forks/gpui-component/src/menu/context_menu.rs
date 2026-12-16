@@ -110,6 +110,7 @@ pub struct ContextMenu<E: ParentElement + Styled + Sized> {
     anchor: Anchor,
     occlude: bool,
     keyboard: KeyboardTrigger,
+    claims_long_press: Option<Rc<LongPressClaim>>,
 }
 
 impl<E: ParentElement + Styled> ContextMenu<E> {
@@ -123,7 +124,22 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
             occlude: false,
             _ignore_style: StyleRefinement::default(),
             keyboard: KeyboardTrigger::default(),
+            claims_long_press: None,
         }
+    }
+
+    /// Aspen fork: a long press starting where `claims` holds opens this menu,
+    /// ahead of whatever inside the trigger would take it (a tooltip shown by
+    /// a press, text a press selects): a link drawn inside a message's text,
+    /// whose menu its press opens. Where it does not hold, the press goes on
+    /// as it would.
+    #[must_use]
+    pub fn claims_long_press(
+        mut self,
+        claims: impl Fn(Point<Pixels>, &Window, &App) -> bool + 'static,
+    ) -> Self {
+        self.claims_long_press = Some(Rc::new(claims));
+        self
     }
 
     /// Where this trigger is once painted, for the keyboard to open its
@@ -481,13 +497,29 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         // by the window layer, which runs later; yield over its text geometry.
         window.on_mouse_event({
             let trigger = trigger.clone();
+            let claims = self.claims_long_press.clone();
             move |event: &LongPressEvent, phase, window, cx| {
-                if phase.bubble()
-                    && event.phase == TouchPhase::Started
-                    && !window.default_prevented()
-                    && trigger.hitbox.is_hovered(window)
-                    && !gpui_base::TextSelection::is_selectable_at(event.start_position, window, cx)
+                if event.phase != TouchPhase::Started
+                    || window.default_prevented()
+                    || !trigger.hitbox.is_hovered(window)
                 {
+                    return;
+                }
+                // Aspen fork: a press the trigger claims is taken as it is
+                // captured, before anything inside the trigger (a tooltip, a
+                // selection) can take it as it bubbles.
+                if phase.capture() {
+                    if claims
+                        .as_ref()
+                        .is_some_and(|claims| claims(event.start_position, window, cx))
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        open_menu(&trigger, event.start_position, window, cx);
+                    }
+                    return;
+                }
+                if !gpui_base::TextSelection::is_selectable_at(event.start_position, window, cx) {
                     window.prevent_default();
                     open_menu(&trigger, event.start_position, window, cx);
                 }
@@ -540,6 +572,9 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
 }
 
 type MenuBuilder = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
+
+/// Aspen fork: whether a long press starting at a point is the trigger's own.
+type LongPressClaim = dyn Fn(Point<Pixels>, &Window, &App) -> bool;
 
 /// A context menu trigger as painted in the current frame.
 pub(crate) struct Trigger {
@@ -1577,6 +1612,67 @@ mod tests {
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    }
+
+    /// Aspen fork: selectable text inside a trigger that claims its long press
+    /// only where `claims` says, counting the menus built.
+    struct ClaimingRoot {
+        text: Entity<gpui_base::TextViewState>,
+        claims: bool,
+        built: Rc<Cell<usize>>,
+    }
+
+    impl Render for ClaimingRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let built = self.built.clone();
+            let claims = self.claims;
+            div()
+                .w(px(300.))
+                .child(gpui_base::TextSelectionLayer)
+                .child(
+                    div()
+                        .id("line")
+                        .child(gpui_base::TextView::new(&self.text).selectable(true))
+                        .context_menu(move |menu, _, _| {
+                            built.set(built.get() + 1);
+                            menu.menu("Copy", Box::new(CopyText))
+                        })
+                        .claims_long_press(move |_, _, _| claims),
+                )
+        }
+    }
+
+    /// Aspen fork: a long press over selectable text selects it, unless the
+    /// trigger claims the press, which opens its menu.
+    #[gpui::test]
+    fn a_long_press_claimed_over_text_opens_the_menu(cx: &mut TestAppContext) {
+        for claims in [false, true] {
+            cx.update(|cx| crate::init(cx));
+            let built = Rc::new(Cell::new(0));
+            let (_, cx) = cx.add_window_view({
+                let built = built.clone();
+                move |_, cx| ClaimingRoot {
+                    text: cx.new(|cx| gpui_base::TextViewState::markdown("quick select value", cx)),
+                    claims,
+                    built,
+                }
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            let start_position = point(px(10.), px(16.));
+            cx.simulate_event(LongPressEvent {
+                phase: TouchPhase::Started,
+                start_position,
+                position: start_position,
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            assert_eq!(built.get(), usize::from(claims), "claimed: {claims}");
         }
     }
 }

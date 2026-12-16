@@ -1,4 +1,4 @@
-import { shownApartRole, type Role, type User } from "@aspen/protocol";
+import type { User } from "@aspen/protocol";
 import { PaneEdge } from "@/features/layout/ResizablePane";
 import { ProhibitIcon } from "@phosphor-icons/react";
 import { Button } from "react-aria-components";
@@ -10,6 +10,7 @@ import { useNameColor } from "@/features/users/nameColor";
 import { useNameIn } from "@/features/users/nameIn";
 import { StatusDot } from "@/features/users/PresenceMark";
 import { knownStatus, showsConnected } from "@/features/users/presenceStatus";
+import { memberGroups, type MemberGroupHeading } from "./memberGroups";
 import { displayNameOf, statusLine } from "@/features/users/profile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
@@ -50,51 +51,36 @@ export function MemberGroups({
   const members = useMembers(communityId);
   const { roles, of } = useRolesOfMembers(communityId);
   const nicknames = useNicknames(communityId);
-  const byName = (a: User, b: User): number =>
-    (nicknames.get(a.id) ?? displayNameOf(a)).localeCompare(
-      nicknames.get(b.id) ?? displayNameOf(b),
-    );
-  const apart = new Map<string, { role: Role; users: User[] }>();
-  const online: User[] = [];
-  const offline: User[] = [];
-  for (const user of members) {
-    if (!showsConnected(user.onlineStatus)) {
-      offline.push(user);
-      continue;
+  const groups = memberGroups(
+    members,
+    roles,
+    of,
+    (user) => nicknames.get(user.id) ?? displayNameOf(user),
+    (a, b) => a.localeCompare(b),
+  );
+  const headingOf = (heading: MemberGroupHeading, count: number): string => {
+    switch (heading.kind) {
+      case "role":
+        return format(m.roleGroup, { role: heading.role.name, count });
+      case "online":
+        return format(m.onlineGroup, { count });
+      case "offline":
+        return format(m.offlineGroup, { count });
+      default:
+        return heading satisfies never;
     }
-    const role = shownApartRole(roles, of(user.id));
-    if (role === undefined) {
-      online.push(user);
-    } else {
-      const group = apart.get(role.id) ?? { role, users: [] };
-      group.users.push(user);
-      apart.set(role.id, group);
-    }
-  }
-  const groups = Array.from(apart.values()).sort((a, b) => b.role.position - a.role.position);
+  };
   return (
     <>
-      {groups.map(({ role, users }) => (
+      {groups.map(({ heading, users }) => (
         <MemberGroup
-          key={role.id}
-          heading={format(m.roleGroup, { role: role.name, count: users.length })}
+          key={heading.kind === "role" ? heading.role.id : heading.kind}
+          heading={headingOf(heading, users.length)}
           headingLevel={headingLevel}
-          users={users.sort(byName)}
+          users={users}
           communityId={communityId}
         />
       ))}
-      <MemberGroup
-        heading={format(m.onlineGroup, { count: online.length })}
-        headingLevel={headingLevel}
-        users={online.sort(byName)}
-        communityId={communityId}
-      />
-      <MemberGroup
-        heading={format(m.offlineGroup, { count: offline.length })}
-        headingLevel={headingLevel}
-        users={offline.sort(byName)}
-        communityId={communityId}
-      />
     </>
   );
 }

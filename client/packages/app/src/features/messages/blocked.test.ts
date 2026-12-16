@@ -1,21 +1,14 @@
 import { describe, expect, it } from "vitest";
+// The shared vectors, which the GPUI client's `core::blocked_runs` runs too, so both clients
+// collapse the same runs of messages by blocked people.
+import vectors from "../../../../../../spec/blocked_run_vectors.json";
 import { windowParts } from "@/features/messages/blocked";
 
 describe("windowParts", () => {
-  it("collapses consecutive blocked messages into runs and keeps the rest", () => {
-    const blocked = new Set(["b", "c", "e"]);
-    expect(windowParts(["a", "b", "c", "d", "e"], (id) => blocked.has(id))).toEqual([
-      { kind: "message", id: "a", index: 0 },
-      { kind: "blocked", ids: ["b", "c"], index: 1 },
-      { kind: "message", id: "d", index: 3 },
-      { kind: "blocked", ids: ["e"], index: 4 },
-    ]);
-  });
-
-  it("leaves a window with nothing blocked as it is", () => {
-    expect(windowParts(["a", "b"], () => false)).toEqual([
-      { kind: "message", id: "a", index: 0 },
-      { kind: "message", id: "b", index: 1 },
-    ]);
-  });
+  for (const vector of vectors.cases) {
+    it(vector.name, () => {
+      const blocked = new Set(vector.blocked);
+      expect(windowParts(vector.ids, (id) => blocked.has(id))).toEqual(vector.parts);
+    });
+  }
 });

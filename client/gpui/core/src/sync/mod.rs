@@ -48,6 +48,7 @@ pub use live::{
     WATCH_ACK_TIMEOUT_MS,
 };
 pub use manage::OverrideTarget;
+pub use moderation::MEMBER_RESAMPLE_SPREAD;
 pub use personal::{GiveUp, MessageSearch, SearchPage};
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
@@ -384,6 +385,8 @@ struct State {
     /// Communities whose access is to be read again, each with how many community reads had
     /// been sent when it was asked for.
     access_reloads: HashMap<CommunityId, u64>,
+    /// Communities whose member sample is to be read again (`schedule_member_resample`).
+    member_resamples: HashSet<CommunityId>,
     /// The number of the last community read sent for each community.
     community_reads: HashMap<CommunityId, u64>,
     community_reads_sent: u64,
@@ -463,6 +466,7 @@ impl Default for State {
             unreported: HashMap::new(),
             read_report: None,
             access_reloads: HashMap::new(),
+            member_resamples: HashSet::new(),
             community_reads: HashMap::new(),
             community_reads_sent: 0,
             last_activity_at: None,
@@ -793,9 +797,14 @@ impl Sync {
             let result = write(&mut store);
             (result, store.take_changes())
         };
-        if topics.is_empty() {
-            return result;
+        if !topics.is_empty() {
+            self.tell(&topics);
         }
+        result
+    }
+
+    /// Tells the views `topics` changed.
+    fn tell(&self, topics: &[Topic]) {
         // Whom to watch follows the members shown, the calls, the communities, and the caller.
         if topics.iter().any(|topic| {
             matches!(
@@ -807,7 +816,7 @@ impl Sync {
         }
         let listener = self.0.listener.borrow().clone();
         if let Some(listener) = listener {
-            listener.changed(&topics);
+            listener.changed(topics);
         }
         let watching: Vec<ChangeListener> = self
             .0
@@ -817,9 +826,8 @@ impl Sync {
             .map(|(_, listener)| listener.clone())
             .collect();
         for listener in watching {
-            listener(&topics);
+            listener(topics);
         }
-        result
     }
 
     fn set_status(&self, status: Status) {
@@ -1465,6 +1473,7 @@ impl Sync {
             }
             _ => false,
         };
+        let resamples = self.may_resample_members(&event);
         let call_event = self.call_event(&event);
         self.write(|store| store.apply_event(event));
         if let Some(call_event) = call_event {
@@ -1485,6 +1494,9 @@ impl Sync {
         // Something announced about the community may not have happened; it is read again.
         if let Some(community) = resync_community {
             self.schedule_access_reload(community);
+        }
+        if let Some(community) = resamples {
+            self.schedule_member_resample(community);
         }
         if let Some(author) = author {
             self.ensure_user(author);

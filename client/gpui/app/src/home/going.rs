@@ -4,7 +4,7 @@
 //! caller may not see is said in place of the channel (`CommunityScreen`'s and
 //! `ChannelScreen`'s missing states).
 
-use super::{Home, landing};
+use super::{Home, landing_in};
 use crate::bots::add::BotAddScreen;
 use crate::handoff;
 use crate::joining::invite::InviteScreen;
@@ -129,7 +129,10 @@ impl Home {
                 let (community, channel) = {
                     let store = self.sync.store();
                     let community = store.communities().first().map(|community| community.id);
-                    (community, community.and_then(|c| landing(&store, c)))
+                    (
+                        community,
+                        community.and_then(|c| landing_in(&store, c, window)),
+                    )
                 };
                 self.community = community;
                 self.open(channel, window, cx);
@@ -206,7 +209,7 @@ impl Home {
                     self.going = None;
                     self.dms = false;
                     self.community = Some(community);
-                    let channel = landing(&self.sync.store(), community);
+                    let channel = landing_in(&self.sync.store(), community, window);
                     self.open(channel, window, cx);
                 }
                 Reach::Gone => self.show_missing(Absent::Community, window, cx),

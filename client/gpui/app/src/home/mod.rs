@@ -17,6 +17,7 @@ mod dms;
 mod going;
 mod header;
 pub(crate) mod marks;
+mod members;
 mod pane;
 mod rail;
 pub(crate) mod rows;
@@ -46,7 +47,9 @@ use aspen_client_core::deployments::{Deployments, DeploymentsOptions, Deployment
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
-use aspen_client_core::preferences::{ADMIN_RAIL, CHANNEL_LIST, LANGUAGE};
+use aspen_client_core::preferences::{
+    ADMIN_RAIL, CHANNEL_LIST, LANGUAGE, MEMBER_LIST, THREAD_PANEL,
+};
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{
@@ -67,7 +70,7 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 pub(crate) use header::head_height;
-use pane::{EdgeDrag, Pane};
+use pane::{Edge, EdgeDrag, Pane};
 use rail::RailState;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -162,6 +165,14 @@ pub struct Home {
     plugin: Option<(Entity<PluginChannel>, Subscription)>,
     /// The thread open beside the conversation, and what it and the conversation ask.
     thread: Option<Entity<ThreadPanel>>,
+    /// The thread panel's width.
+    thread_pane: Pane,
+    /// The member list's pane, drawn on a large window while `members_open`, and its width.
+    members: Option<Entity<crate::members::MemberList>>,
+    members_open: bool,
+    members_pane: Pane,
+    /// The member list in the drawer over the channel on a smaller window, while it is open.
+    members_drawer: Option<Entity<crate::members::MemberList>>,
     /// The activity feed or the saved messages, shown in place of the channels and the
     /// conversation while open.
     personal: Option<Entity<Personal>>,
@@ -392,7 +403,12 @@ impl Home {
             admin_focus: cx.focus_handle(),
             list: ListState::default(),
             older_dms: None,
-            pane: Pane::new(CHANNEL_LIST, cx),
+            pane: Pane::new(CHANNEL_LIST, Edge::End, cx),
+            thread_pane: Pane::new(THREAD_PANEL, Edge::Start, cx),
+            members: None,
+            members_open: true,
+            members_pane: Pane::new(MEMBER_LIST, Edge::Start, cx),
+            members_drawer: None,
             opened,
             _notes: notes,
             _arrivals: arrivals,
@@ -408,7 +424,7 @@ impl Home {
             language_followed: false,
             rings: crate::calls::rings::Rings::default(),
             admin: None,
-            admin_pane: Pane::new(ADMIN_RAIL, cx),
+            admin_pane: Pane::new(ADMIN_RAIL, Edge::End, cx),
             telling: telling::Telling::default(),
         }
     }
@@ -506,6 +522,7 @@ impl Home {
             plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
         }
         self.pins.update(cx, |pins, cx| pins.changed(&topics, cx));
+        self.members_changed(&topics, cx);
         if let Some((admin, _)) = &self.admin {
             admin.update(cx, |admin, cx| admin.changed(&topics, cx));
         }
@@ -648,7 +665,7 @@ impl Home {
                         .channel(*channel)
                         .is_some_and(|held| held.community.is_some() && held.community == community)
                 });
-                open.or_else(|| community.and_then(|c| landing(&store, c)))
+                open.or_else(|| community.and_then(|c| landing_in(&store, c, window)))
             };
             (community, channel)
         };
@@ -675,7 +692,7 @@ impl Home {
         self.personal = None;
         self.dms = false;
         self.community = Some(community);
-        let channel = landing(&self.sync.store(), community);
+        let channel = landing_in(&self.sync.store(), community, window);
         self.open(channel, window, cx);
         cx.notify();
     }
@@ -1016,6 +1033,12 @@ impl Home {
 }
 
 impl Home {
+    /// Whether the community open has a channel it opens at.
+    fn lands(&self) -> bool {
+        self.community
+            .is_some_and(|community| landing(&self.sync.store(), community).is_some())
+    }
+
     /// Whether the caller, their first read answered, belongs to no community.
     fn belongs_nowhere(&self) -> bool {
         bootstrapped(&self.sync) && self.sync.store().communities().is_empty()
@@ -1041,6 +1064,17 @@ impl Home {
         let join = cx.new(|cx| JoinForm::new(sync, navigate, false, other_server, window, cx));
         self.join = Some(join.clone());
         join
+    }
+}
+
+/// Where `community` opens on a window wide enough for a list and a channel side by side
+/// ([`landing_channel`]); on a narrower one, at its index, which is its channel list
+/// (`CommunityIndex`).
+fn landing_in(store: &RecordStore, community: CommunityId, window: &Window) -> Option<ChannelId> {
+    if crate::layout::medium_window(window) {
+        landing(store, community)
+    } else {
+        None
     }
 }
 
@@ -1291,54 +1325,113 @@ impl Render for Home {
                 (sidebar_header, channel_list, header, main, width, edge)
             }
         };
-        let thread = self.thread.clone().filter(|_| self.admin.is_none());
+        let thread = self
+            .thread
+            .clone()
+            .filter(|_| self.admin.is_none())
+            .map(|thread| {
+                let edge = self.thread_pane.edge(
+                    tr::layout::thread_panel(),
+                    &self.sync,
+                    |home: &mut Home| &mut home.thread_pane,
+                    window,
+                    cx,
+                );
+                div()
+                    .id("thread-pane")
+                    .role(Role::Complementary)
+                    .aria_label(tr::threads::heading())
+                    .relative()
+                    .w(px(self.thread_pane.width(&self.sync)))
+                    .h_full()
+                    .flex_none()
+                    .child(thread)
+                    .child(edge)
+            });
+        let members = self.members_pane(window, cx);
+        self.settle_members_drawer(window, cx);
+        // On a window too narrow for a list and a channel side by side, one of them is shown:
+        // the list at a community's index or among the DMs with none open, otherwise what is
+        // open, the whole width, the rail included (`useOnePane`).
+        let one_pane =
+            !crate::layout::medium_window(window) && self.admin.is_none() && personal.is_none();
+        let at_index = self.channel.is_none()
+            && self.missing.is_none()
+            && self.invite.is_none()
+            && (self.dms || self.community.is_some());
+        let (show_list, show_main) = match (one_pane, at_index) {
+            (false, _) => (true, true),
+            (true, true) => (true, false),
+            (true, false) => (false, true),
+        };
+        // Widened at a community's index, the window opens where the community lands.
+        if !one_pane && at_index && !self.dms && personal.is_none() && self.lands() {
+            cx.defer_in(window, |home, window, cx| home.settle(window, cx));
+        }
         div()
             .relative()
             .flex_row_dir(cx)
             .size_full()
             .on_drag_move(cx.listener(|home, event: &DragMoveEvent<EdgeDrag>, _, cx| {
                 let at = event.event.position.x;
-                if home.pane.dragged(at, cx) | home.admin_pane.dragged(at, cx) {
+                if home.pane.dragged(at, cx)
+                    | home.admin_pane.dragged(at, cx)
+                    | home.members_pane.dragged(at, cx)
+                    | home.thread_pane.dragged(at, cx)
+                {
                     cx.notify();
                 }
             }))
             .on_drop(cx.listener(|home, _: &EdgeDrag, _, cx| {
                 home.pane.dropped(&home.sync);
                 home.admin_pane.dropped(&home.home_sync);
+                home.members_pane.dropped(&home.sync);
+                home.thread_pane.dropped(&home.sync);
                 cx.notify();
             }))
             .child(crate::activity::listener(&self.everywhere))
-            .child(rail)
-            .child(
-                v_flex()
-                    .id("sidebar")
-                    .role(Role::Region)
-                    .aria_label(self.sidebar_title())
-                    .relative()
-                    .w(px(width))
-                    .h_full()
-                    .flex_none()
-                    .bg(tokens.surface_raised)
-                    .border_e(px(1.), cx)
-                    .border_color(tokens.line)
-                    .child(sidebar_header)
-                    .child(channel_list)
-                    .children(call_bar)
-                    .child(footer)
-                    .child(edge),
-            )
-            .child(
-                v_flex()
-                    .id("main")
-                    .role(Role::Main)
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .children(header)
-                    .children(status)
-                    .child(main),
-            )
-            .children(thread)
+            .when(show_list, |row| row.child(rail))
+            .when(show_list, |row| {
+                row.child(
+                    v_flex()
+                        .id("sidebar")
+                        .role(Role::Region)
+                        .aria_label(self.sidebar_title())
+                        .relative()
+                        .map(|sidebar| {
+                            if show_main {
+                                sidebar.w(px(width)).flex_none()
+                            } else {
+                                sidebar.flex_1().min_w_0()
+                            }
+                        })
+                        .h_full()
+                        .bg(tokens.surface_raised)
+                        .when(show_main, |sidebar| {
+                            sidebar.border_e(px(1.), cx).border_color(tokens.line)
+                        })
+                        .child(sidebar_header)
+                        .child(channel_list)
+                        .children(call_bar)
+                        .child(footer)
+                        .when(show_main, |sidebar| sidebar.child(edge)),
+                )
+            })
+            .when(show_main, |row| {
+                row.child(
+                    v_flex()
+                        .id("main")
+                        .role(Role::Main)
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .children(header)
+                        .children(status)
+                        .child(main),
+                )
+                .children(thread)
+                .children(members)
+            })
             .children(full_screen)
     }
 }

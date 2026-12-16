@@ -566,9 +566,16 @@ impl Reports {
             mentions: &message.mentions,
             channel: Some(message.channel_id),
             pointed: None,
+            links: markdown::vouched(&store, message.author),
         };
-        let body = (!message.content.trim().is_empty())
-            .then(|| markdown::body(&aspen_client_markup::parse(&message.content), &drawing, cx));
+        let body = (!message.content.trim().is_empty()).then(|| {
+            markdown::body(
+                &aspen_client_markup::parse(&message.content),
+                &message.content,
+                &drawing,
+                cx,
+            )
+        });
         let files: Vec<AnyElement> = message
             .attachments
             .iter()

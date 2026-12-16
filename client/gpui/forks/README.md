@@ -672,6 +672,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
     copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
     chooses the item.
+  - A context menu may claim a long press where it says (`ContextMenu::claims_long_press`): a
+    claimed press opens the menu as the press is captured, before a tooltip or text selection inside
+    the trigger can take it as it bubbles, so a link drawn inside a message's selectable text opens
+    its own menu on a long press. 1.0.0 opens a context menu on a long press only away from text a
+    press may select, and after whatever inside it took the press.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -679,9 +684,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text and names every one, starts its overlays below an application's
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
-  placeholder it does not draw, places and chooses context menus, keeps menus open, keeps a
-  selection through a menu, shows a dialog beside what opened it, and shows its notifications within
-  a region the app draws, as above.
+  placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
+  press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
+  opened it, and shows its notifications within a region the app draws, as above.
 
 ### Running its tests
 

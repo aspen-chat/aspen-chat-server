@@ -1,0 +1,55 @@
+{
+  "description": "How a window of messages is split into rows where people the reader blocked wrote some of them: each run of consecutive messages by blocked people is one part, which the message list collapses into one row saying how many and opening them on request; every other message is a part of its own. The TypeScript client's `windowParts` (packages/app/src/features/messages/blocked.ts) and the GPUI client's `aspen_client_core::blocked_runs::window_parts` both pass. `ids` is the window oldest first, `blocked` the messages whose authors are blocked, and `parts` the parts in order, each with `index`, where it starts in `ids`.",
+  "cases": [
+    {
+      "name": "an empty window",
+      "ids": [],
+      "blocked": [],
+      "parts": []
+    },
+    {
+      "name": "nothing blocked leaves every message its own part",
+      "ids": ["a", "b"],
+      "blocked": [],
+      "parts": [
+        { "kind": "message", "id": "a", "index": 0 },
+        { "kind": "message", "id": "b", "index": 1 }
+      ]
+    },
+    {
+      "name": "consecutive blocked messages are one run, and a lone one a run of one",
+      "ids": ["a", "b", "c", "d", "e"],
+      "blocked": ["b", "c", "e"],
+      "parts": [
+        { "kind": "message", "id": "a", "index": 0 },
+        { "kind": "blocked", "ids": ["b", "c"], "index": 1 },
+        { "kind": "message", "id": "d", "index": 3 },
+        { "kind": "blocked", "ids": ["e"], "index": 4 }
+      ]
+    },
+    {
+      "name": "a run at the start of the window",
+      "ids": ["a", "b", "c"],
+      "blocked": ["a", "b"],
+      "parts": [
+        { "kind": "blocked", "ids": ["a", "b"], "index": 0 },
+        { "kind": "message", "id": "c", "index": 2 }
+      ]
+    },
+    {
+      "name": "a window wholly blocked is one run",
+      "ids": ["a", "b", "c"],
+      "blocked": ["a", "b", "c"],
+      "parts": [{ "kind": "blocked", "ids": ["a", "b", "c"], "index": 0 }]
+    },
+    {
+      "name": "runs by different blocked people side by side are one run",
+      "ids": ["a", "b", "c", "d"],
+      "blocked": ["b", "c", "d"],
+      "parts": [
+        { "kind": "message", "id": "a", "index": 0 },
+        { "kind": "blocked", "ids": ["b", "c", "d"], "index": 1 }
+      ]
+    }
+  ]
+}

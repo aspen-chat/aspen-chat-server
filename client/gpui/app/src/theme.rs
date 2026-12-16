@@ -204,6 +204,9 @@ pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
         theme.apply_config(&config);
         // Toasts drop in at the top of what shows them, in its middle (`Toasts.tsx`).
         theme.notification.placement = Anchor::TopCenter;
+        // A sheet already stands below the title bar the app draws; the kit's own margin for
+        // one would leave a strip above the sheet.
+        theme.sheet.margin_top = gpui_kit::px(0.);
     });
 }
 

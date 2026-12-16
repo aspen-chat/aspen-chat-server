@@ -32,6 +32,7 @@ pub enum IdThing {
     FileOffer,
     RegistrationInvite,
     DeploymentRole,
+    Attachment,
 }
 
 impl IdThing {
@@ -52,6 +53,7 @@ impl IdThing {
             IdThing::FileOffer => id_of::file_offer(),
             IdThing::RegistrationInvite => id_of::registration_invite(),
             IdThing::DeploymentRole => id_of::deployment_role(),
+            IdThing::Attachment => id_of::attachment(),
         }
     }
 }

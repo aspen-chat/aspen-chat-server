@@ -11,11 +11,13 @@
 //! else by a plain cover, each keeping its room. A right click on an attachment offers its own
 //! actions before the message's. Playing a video opens it in the system's browser.
 
+use crate::copy_id::{CopyIdButton, IdThing};
 use crate::files;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
 use crate::sideways::Sideways;
+use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::groups;
 use aspen_client_core::i18n::tr;
@@ -29,6 +31,7 @@ use aspen_client_io::Io;
 use aspen_wire::AttachmentId;
 use aspen_wire::message_enum::Message;
 use futures::FutureExt as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -79,6 +82,8 @@ pub struct MediaDrawing<'a> {
     pub message_menu: MessageMenu,
     /// Where the row notes the files it is waiting on, so it is laid out again when they come.
     pub waits: &'a Waits,
+    /// Whether each file offers to copy its id: while the ID wizard is on (`copy_id::on`).
+    pub ids: bool,
 }
 
 /// How the store holds each of `message`'s attachments, asking for those it lacks.
@@ -235,7 +240,10 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
         );
     }
     for file in files.iter().chain(sounds) {
-        let chip = chip(drawing, file, cx);
+        let chip = beside(
+            chip(drawing, file, cx),
+            controls(drawing, file.id, false, cx),
+        );
         items.push(item(drawing, file, chip));
     }
     for text in texts {
@@ -244,6 +252,10 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
     }
     for video in videos {
         let poster = video_poster(drawing, video, cx);
+        let poster = match video.preview {
+            Some(_) => over(poster, controls(drawing, video.id, true, cx), cx),
+            None => beside(poster, controls(drawing, video.id, false, cx)),
+        };
         items.push(item(drawing, video, poster));
     }
     for (at, picture) in shown.iter().enumerate() {
@@ -384,6 +396,72 @@ fn removing(
     )
 }
 
+/// A file's own controls (`Attachments.tsx`'s `controls`), which stay usable over its spoiler's
+/// cover: the ID wizard's copy button, while it is on. `raised` sets them on a ground of their
+/// own, to lie over a picture or a card.
+fn controls(
+    drawing: &MediaDrawing,
+    file: AttachmentId,
+    raised: bool,
+    cx: &App,
+) -> Option<AnyElement> {
+    if !drawing.ids {
+        return None;
+    }
+    let tokens = cx.tokens();
+    let button = CopyIdButton::new(
+        SharedString::from(format!("copy-attachment-{}", file.0)),
+        file.0,
+        IdThing::Attachment,
+    );
+    Some(
+        div()
+            .flex_none()
+            .rounded_md()
+            .when(raised, |ground| {
+                ground.bg(tokens.surface_raised.opacity(0.9)).shadow_sm()
+            })
+            .child(button)
+            .into_any_element(),
+    )
+}
+
+/// `contents` with `controls` beside it, at its end.
+fn beside(contents: AnyElement, controls: Option<AnyElement>) -> AnyElement {
+    match controls {
+        Some(controls) => h_flex()
+            .min_w_0()
+            .max_w_full()
+            .items_center()
+            .gap_1()
+            .child(contents)
+            .child(controls)
+            .into_any_element(),
+        None => contents,
+    }
+}
+
+/// `contents` with `controls` over its top end corner.
+fn over(contents: AnyElement, controls: Option<AnyElement>, cx: &App) -> AnyElement {
+    match controls {
+        Some(controls) => div()
+            .relative()
+            .min_w_0()
+            .max_w_full()
+            .child(contents)
+            .child(
+                h_flex()
+                    .absolute()
+                    .top_1()
+                    .inset_e(px(4.), cx)
+                    .gap_1()
+                    .child(controls),
+            )
+            .into_any_element(),
+        None => contents,
+    }
+}
+
 fn covered(drawing: &MediaDrawing, file: &Shown) -> bool {
     file.spoiler && !drawing.revealed.contains(&file.id)
 }
@@ -501,7 +579,12 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
     let still = covered(drawing, file);
     let lines_id = SharedString::from(format!("lines-{}", file.id.0));
     let lines = match head {
-        Head::Failed => return chip(drawing, file, cx),
+        Head::Failed => {
+            return beside(
+                chip(drawing, file, cx),
+                controls(drawing, file.id, false, cx),
+            );
+        }
         Head::Reading => {
             drawing.waits.wait(&file.download_url, drawing.message.id);
             let skeleton = waiting::skeleton().h(rems(6.)).rounded_sm();
@@ -515,8 +598,12 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
             }
         }
         Head::Read(head) => {
-            let shown = SharedString::from(head.text.trim_end_matches('\n').to_owned());
-            fn code<E: Styled + ParentElement>(lines: E, shown: SharedString) -> E {
+            let shown = crate::code_colours::code_text(
+                SharedString::from(head.text.trim_end_matches('\n').to_owned()),
+                text.language.as_deref(),
+                cx,
+            );
+            fn code<E: Styled + ParentElement>(lines: E, shown: StyledText) -> E {
                 lines
                     .px_3()
                     .py_2()
@@ -591,12 +678,17 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
                 .gap_1()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(head_row),
+                .child(head_row)
+                .when(!still, |row| {
+                    row.children(controls(drawing, file.id, false, cx))
+                }),
         )
         .child(lines)
         .into_any_element();
     if still {
-        spoiler_cover(drawing, file.id, card, false, None, cx)
+        // The card's controls lie over its cover, to be used without revealing it.
+        let cover = spoiler_cover(drawing, file.id, card, false, None, cx);
+        over(cover, controls(drawing, file.id, true, cx), cx)
     } else {
         card
     }
@@ -807,7 +899,13 @@ fn picture_item(
         .relative()
         .min_w_0()
         .max_w_full()
-        .child(shown)
+        .child(over(
+            shown,
+            picture
+                .attachment
+                .and_then(|attachment| controls(drawing, attachment, true, cx)),
+            cx,
+        ))
         .named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
         .into_any_element()
 }

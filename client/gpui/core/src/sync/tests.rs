@@ -2749,3 +2749,148 @@ fn the_call_hears_of_ended_calls_and_of_server_mutes_of_the_caller_alone() {
         ]
     );
 }
+
+const SHOWN_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000001";
+const NOT_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000002";
+
+/// A sync gone live holding `COMMUNITY` with a role shown apart and one not, and `AUTHOR` among
+/// its members, then hearing `frames`.
+fn with_roles(frames: Vec<Value>) -> Harness {
+    let created = |kind: &str, server_event: &str, fields: Value| {
+        let mut created = record_json(kind, fields);
+        created["serverEvent"] = json!(server_event);
+        created["type"] = json!("create");
+        created
+    };
+    let role = |id: &str, hoist: bool, position: i32| {
+        created(
+            "role",
+            "role",
+            json!({ "id": id, "community": COMMUNITY, "hoist": hoist, "position": position }),
+        )
+    };
+    let member = created(
+        "membership",
+        "userCommunity",
+        json!({ "community": COMMUNITY, "user": AUTHOR, "roles": [] }),
+    );
+    let mut heard = vec![
+        event(1, community_created()),
+        event(2, role(SHOWN_APART, true, 2)),
+        event(3, role(NOT_APART, false, 1)),
+        event(4, member),
+    ];
+    heard.extend(
+        frames
+            .into_iter()
+            .enumerate()
+            .map(|(at, frame)| event(5 + at as u64, frame)),
+    );
+    live(|_| None, heard)
+}
+
+#[test]
+fn a_change_to_a_role_shown_apart_reads_the_member_sample_again_once_within_the_spread() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let moved = json!({
+        "serverEvent": "role", "type": "update", "id": SHOWN_APART, "position": 3,
+    });
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let mut h = with_roles(vec![moved, given]);
+    assert_eq!(
+        h.asked(&members),
+        0,
+        "nothing is read before the spread runs out"
+    );
+    h.pass(10_000, MEMBER_RESAMPLE_SPREAD);
+    assert_eq!(
+        h.asked(&members),
+        1,
+        "two changes meanwhile read the sample once"
+    );
+}
+
+#[test]
+fn a_change_to_a_role_shown_apart_or_not_is_told_apart() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let changes = [
+        (
+            "a role not shown apart moving",
+            json!({ "serverEvent": "role", "type": "update", "id": NOT_APART, "position": 5 }),
+            false,
+        ),
+        (
+            "a role coming to be shown apart",
+            json!({ "serverEvent": "role", "type": "update", "id": NOT_APART, "hoist": true }),
+            true,
+        ),
+        (
+            "a role shown apart going",
+            json!({ "serverEvent": "role", "type": "delete", "id": SHOWN_APART }),
+            true,
+        ),
+        (
+            "a role not shown apart given",
+            json!({
+                "serverEvent": "userCommunity", "type": "update",
+                "community": COMMUNITY, "user": AUTHOR, "roles": [NOT_APART],
+            }),
+            false,
+        ),
+        (
+            "a nickname changed",
+            json!({
+                "serverEvent": "userCommunity", "type": "update",
+                "community": COMMUNITY, "user": AUTHOR, "nickname": "Ash",
+            }),
+            false,
+        ),
+    ];
+    for (what, change, resamples) in changes {
+        let mut h = with_roles(vec![change]);
+        h.runtime.end_waits(MEMBER_RESAMPLE_SPREAD);
+        h.run();
+        assert_eq!(h.asked(&members), usize::from(resamples), "{what}");
+    }
+}
+
+#[test]
+fn the_member_resample_spread_is_the_typescript_clients() {
+    let source = include_str!("../../../../packages/protocol/src/sync.ts");
+    let ms = MEMBER_RESAMPLE_SPREAD.as_millis();
+    let written = format!("{},{:03}", ms / 1000, ms % 1000).replace(',', "_");
+    let declaration = format!("export const MEMBER_RESAMPLE_SPREAD_MS = {written};");
+    assert!(
+        source.lines().any(|line| line == declaration),
+        "sync.ts no longer declares {declaration}"
+    );
+}
+
+#[test]
+fn a_channel_read_on_demand_is_shown_under_way_until_it_ends_even_when_it_fails() {
+    let channel = format!("/api/v1/channels/{CHANNEL}");
+    let answered = channel.clone();
+    let mut h = live(
+        move |request| (path(request) == answered).then(|| problem(500, "internal")),
+        Vec::new(),
+    );
+    h.heard.topics.borrow_mut().clear();
+    h.sync.ensure_channel(channel_id());
+    assert!(h.sync.channel_loading(channel_id()));
+    h.run();
+    assert!(!h.sync.channel_loading(channel_id()));
+    assert_eq!(h.asked(&channel), 1);
+    assert!(
+        h.heard
+            .topics
+            .borrow()
+            .contains(&Topic::Channel(channel_id())),
+        "what showed the read under way is told it ended"
+    );
+    let store = h.sync.store();
+    assert!(store.channel(channel_id()).is_none());
+    assert!(!store.missing(Missing::Channel(channel_id())));
+}

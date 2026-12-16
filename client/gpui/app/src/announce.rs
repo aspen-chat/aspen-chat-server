@@ -208,3 +208,31 @@ fn held(message: &Message, store: &RecordStore) -> String {
         tr::notifications::attachment()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Message, RecordStore, notification, tr};
+    use std::rc::Rc;
+
+    /// A message saying `content`, written over the store's template message.
+    fn message(content: &str) -> Message {
+        let templates: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../spec/store_templates.json"
+        )))
+        .unwrap();
+        let mut message = templates["message"].clone();
+        message["content"] = content.into();
+        serde_json::from_value(message).unwrap()
+    }
+
+    #[test]
+    fn a_notification_hides_what_a_spoiler_hides() {
+        let store = RecordStore::new(Rc::new(|| 0));
+        let (_, body) = notification(&message("the ending: ||they win|| at last"), &store);
+        assert_eq!(
+            body,
+            format!("the ending: {} at last", tr::replies::spoiler())
+        );
+    }
+}

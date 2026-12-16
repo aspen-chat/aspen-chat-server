@@ -4,8 +4,12 @@
 //! that answer a click. A link to a route of the home is drawn as a chip naming what it leads to
 //! rather than its address (`SelfLink`), the address its tooltip.
 
+use crate::code_colours::code_text;
+use crate::contained::contained;
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::icons::Icon;
+use crate::manage::colors::{name_color, role_color};
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedContextMenu as _;
 use crate::person_menu;
@@ -15,6 +19,7 @@ use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::route::{link_dm, link_names};
+use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_markup::draw::{Block, Footnote, List, Piece, RichText, Run, Style, Table};
@@ -24,6 +29,9 @@ use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
 use aspen_wire::mention::Mentions;
 use aspen_wire::{ChannelId, CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -80,7 +88,13 @@ struct Chip {
     shown: String,
     /// The names as a screen reader hears them, a comma between each two.
     spoken: String,
+    /// Where in `shown` a name on its way stands, drawn as a skeleton ([`NAME_SKELETON`]).
+    skeleton: Option<Range<usize>>,
 }
+
+/// A word-sized stand-in for a name on its way (`NameSkeleton`, `w-16`): figure spaces, which
+/// do not break, drawn as a solid block.
+const NAME_SKELETON: &str = "\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}";
 
 /// What separates two names in a chip (`CaretRight`); mirrored where the line reads right to
 /// left, as a bidirectionally mirrored character.
@@ -112,6 +126,9 @@ pub struct Drawing<'a> {
     /// Where a right click on a link records it, for a message whose menu offers links; `None`
     /// where its menu does not.
     pub pointed: Option<Pointed>,
+    /// Whether addresses are links: not in the system account's notices, which quote names
+    /// others chose (`MessageBody`'s `fromSystem`), so nothing in them seems vouched for.
+    pub links: bool,
 }
 
 /// No tag counted: every tag in the text drawn plain.
@@ -128,28 +145,58 @@ pub struct AfterMark {
     pub tip: String,
 }
 
-/// Draws `document`, the text of `drawing.message`.
-pub fn body(document: &Document, drawing: &Drawing, cx: &App) -> AnyElement {
-    body_after(document, drawing, &[], cx)
+/// Whether a message by `author` is drawn with its links ([`Drawing::links`]): unless the
+/// system account wrote it.
+pub fn vouched(store: &RecordStore, author: UserId) -> bool {
+    !store.user(author).is_some_and(|user| user.system)
+}
+
+/// Draws `document`, the text of `drawing.message`, read from `source`, which is shown as it was
+/// written if drawing the document fails ([`contained`]).
+pub fn body(document: &Document, source: &str, drawing: &Drawing, cx: &App) -> AnyElement {
+    body_after(document, source, drawing, &[], cx)
 }
 
 /// Draws `document` as [`body`] does, with `after` where its text ends: after its last word
 /// where the line has room, beside a last block whose lines are not text.
 pub fn body_after(
     document: &Document,
+    source: &str,
     drawing: &Drawing,
     after: &[AfterMark],
     cx: &App,
 ) -> AnyElement {
-    let mut drawer = Drawer {
-        drawing,
-        cx,
-        texts: 0,
-        room: None,
-        bold: false,
-        after,
-    };
-    drawer.blocks(&document.blocks, false).into_any_element()
+    contained(
+        "a message's text",
+        || {
+            let mut drawer = Drawer {
+                drawing,
+                cx,
+                texts: 0,
+                room: None,
+                bold: false,
+                after,
+            };
+            drawer.blocks(&document.blocks, false).into_any_element()
+        },
+        || plain(source, drawing.message, after, cx),
+    )
+}
+
+/// `source`, the text of `message`, as it was written, with `after` under it: a text whose
+/// drawing failed.
+fn plain(source: &str, message: MessageId, after: &[AfterMark], cx: &App) -> AnyElement {
+    v_flex()
+        .w_full()
+        .child(SharedString::from(source.to_owned()))
+        .when(!after.is_empty(), |text| {
+            text.child(after_line(
+                SharedString::from(format!("after-plain-{message}")),
+                after,
+                cx,
+            ))
+        })
+        .into_any_element()
 }
 
 /// `after` as a line of its own, for a message whose text is not drawn or ends with a block
@@ -246,7 +293,7 @@ impl Drawer<'_, '_> {
                     .into_any_element()
             }
             Block::List(list) => self.list(list),
-            Block::Code { text, .. } => div()
+            Block::Code { language, text } => div()
                 .w_full()
                 .rounded_md()
                 .px_3()
@@ -256,7 +303,11 @@ impl Drawer<'_, '_> {
                 .border_color(theme.border)
                 .font_family(CODE_FAMILY)
                 .text_size(message_text::CODE)
-                .child(SharedString::from(text.trim_end_matches('\n').to_owned()))
+                .child(code_text(
+                    SharedString::from(text.trim_end_matches('\n').to_owned()),
+                    language.as_deref(),
+                    self.cx,
+                ))
                 .into_any_element(),
             Block::Table(table) => self.table(table),
             Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
@@ -310,14 +361,14 @@ impl Drawer<'_, '_> {
         };
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         let share = relative(1. / columns.max(1) as f32);
+        // Each cell written draws its own rule and ground, and a row short of cells ends where
+        // they do, nothing drawn in their place (`tableRow`). Neighbouring cells overlap by their
+        // rule, so two rules meet as one, as `border-collapse` draws them.
         v_flex()
-            .border_1()
-            .border_color(line)
             .children(table.rows.iter().enumerate().map(|(row, cells)| {
                 h_flex()
                     .flex_row_dir(self.cx)
-                    .when(row == 0, |row| row.bg(head))
-                    .when(row > 0, |row| row.border_t_1().border_color(line))
+                    .when(row > 0, |row| row.mt(px(-1.)))
                     .children(cells.iter().enumerate().map(|(column, text)| {
                         let align = table.align.get(column).copied().unwrap_or(Align::None);
                         self.bold = row == 0;
@@ -329,9 +380,10 @@ impl Drawer<'_, '_> {
                             .min_w_0()
                             .px_2()
                             .py_1()
-                            .when(column > 0, |cell| {
-                                cell.border_s(px(1.), self.cx).border_color(line)
-                            })
+                            .border_1()
+                            .border_color(line)
+                            .when(row == 0, |cell| cell.bg(head))
+                            .when(column > 0, |cell| cell.ms(px(-1.), self.cx))
                             // A column with no alignment written takes the reading
                             // direction's; one written left or right is that side, as GFM
                             // writes `text-align`.
@@ -385,8 +437,9 @@ impl Drawer<'_, '_> {
             })
             .collect();
 
-        let targets: Vec<LinkTarget> = text
-            .links
+        // Text nobody vouches for has no links: every address in it is drawn as its text.
+        let links = if drawing.links { &text.links[..] } else { &[] };
+        let targets: Vec<LinkTarget> = links
             .iter()
             .map(|link| link_target(&link.href, drawing.hosts))
             .collect();
@@ -399,7 +452,7 @@ impl Drawer<'_, '_> {
             .collect();
         // The link whose chip `at`, a run of it, is drawn as.
         let chip_of = |at: usize| {
-            let link = text.links.iter().position(|link| link.runs.contains(&at))?;
+            let link = links.iter().position(|link| link.runs.contains(&at))?;
             Some((link, chips[link].as_ref()?))
         };
 
@@ -416,17 +469,19 @@ impl Drawer<'_, '_> {
             let start = line.text.len();
             let spoken = line.spoken.len();
             let chip = chip_of(at);
+            let mut skeleton = None;
             match chip {
                 // A chip is written once, in its first run's place; its other runs take none.
                 Some((link, chip)) => {
-                    if text.links[link].runs.start == at {
+                    if links[link].runs.start == at {
+                        skeleton = chip.skeleton.clone();
                         line.text.push_str(&chip.shown);
                         line.spoken.push_str(&chip.spoken);
                     }
                 }
                 None => self.write(run, &mut line),
             }
-            let in_link = text.links.iter().any(|link| link.runs.contains(&at));
+            let in_link = links.iter().any(|link| link.runs.contains(&at));
             let hidden = text
                 .spoilers
                 .iter()
@@ -461,7 +516,11 @@ impl Drawer<'_, '_> {
                     in_spoiler,
                     hidden,
                 };
-                runs.push(self.run_style(run, written.len() - start, marks));
+                let style = self.run_style(run, written.len() - start, marks);
+                match skeleton {
+                    Some(skeleton) => runs.extend(skeleton_runs(style, skeleton, self.cx)),
+                    None => runs.push(style),
+                }
             }
         }
         let range_of = |runs: &Range<usize>| -> Range<usize> {
@@ -508,8 +567,7 @@ impl Drawer<'_, '_> {
             keys.push((range, self.person_key(at, user, name)));
         }
         // A chip's address is its tooltip, as a link's title is.
-        let mut tips: Vec<(Range<usize>, String)> = text
-            .links
+        let mut tips: Vec<(Range<usize>, String)> = links
             .iter()
             .zip(&chips)
             .filter(|(_, chip)| chip.is_some())
@@ -517,7 +575,13 @@ impl Drawer<'_, '_> {
             .collect();
         // What a right click finds: the links that open somewhere, and the tags of people.
         let mut pointed: Vec<(Range<usize>, PointedLink)> = Vec::new();
-        for (link, target) in text.links.iter().zip(targets) {
+        // The chips a menu is offered on: those a concealed spoiler does not hide.
+        let menu_chips: Vec<(Range<usize>, String)> = tips
+            .iter()
+            .filter(|(room, _)| !concealed_rooms.iter().any(|hidden| overlaps(hidden, room)))
+            .cloned()
+            .collect();
+        for (link, target) in links.iter().zip(targets) {
             let range = range_of(&link.runs);
             if clicks.iter().any(|(taken, _)| overlaps(taken, &range)) {
                 continue;
@@ -570,9 +634,11 @@ impl Drawer<'_, '_> {
                         on_click(action.clone(), window, cx);
                     }
                 });
+        let chip_menu = (!menu_chips.is_empty()).then(|| chip_menu(index, &layout, menu_chips));
         let line = div()
             .w_full()
             .when(right_to_left, |line| line.text_right())
+            .when_some(chip_menu, |line, menu| line.relative().child(menu))
             .map(|line| self.on_right_click(line, layout.clone(), pointed, &people, &tagged));
         // Each emoji is named on hover, as its picture's title is.
         tips.extend(glyphs.iter().map(|(room, glyph)| {
@@ -642,7 +708,9 @@ impl Drawer<'_, '_> {
 
     /// `line`, noting where a right click lands, for the menu that opens next to read: a link,
     /// for the message's menu ([`Drawing::pointed`]); someone's tag, for the line's own
-    /// ([`Self::tags_menu`]), into `tagged`.
+    /// ([`Self::tags_menu`]), into `tagged`. Noted as the press is captured, since a menu inside
+    /// the line ([`chip_menu`]'s) takes the press as it bubbles, and the menus around it open on
+    /// it when that one has nothing to offer.
     fn on_right_click(
         &self,
         line: Div,
@@ -656,7 +724,10 @@ impl Drawer<'_, '_> {
             return line;
         }
         let (people, tagged) = (people.to_vec(), tagged.clone());
-        line.on_mouse_down(MouseButton::Right, move |event, _, _| {
+        line.capture_any_mouse_down(move |event, _, _| {
+            if event.button != MouseButton::Right {
+                return;
+            }
             let at = layout.index_for_position(event.position).ok();
             let within = |range: &Range<usize>| at.is_some_and(|at| range.contains(&at));
             if let Some(pointed) = &pointed {
@@ -814,9 +885,30 @@ impl Drawer<'_, '_> {
         }
         let home = drawing.hosts.home.first().map_or("", String::as_str);
         let names = link_names(target, drawing.store, home);
-        Chip {
-            shown: names.join(CARET),
-            spoken: names.join(", "),
+        // A DM leads the names of a link into it; while it is read, a skeleton stands in.
+        let reading = link_dm(target).is_some_and(|dm| {
+            drawing.store.channel(dm).is_none()
+                && drawing.sync.is_some_and(|sync| sync.channel_loading(dm))
+        });
+        match names.split_first() {
+            Some((_, rest)) if reading => {
+                let shown = std::iter::once(NAME_SKELETON.to_owned())
+                    .chain(rest.iter().cloned())
+                    .collect::<Vec<_>>();
+                let spoken = std::iter::once(tr::loading())
+                    .chain(rest.iter().cloned())
+                    .collect::<Vec<_>>();
+                Chip {
+                    shown: shown.join(CARET),
+                    spoken: spoken.join(", "),
+                    skeleton: Some(0..NAME_SKELETON.len()),
+                }
+            }
+            _ => Chip {
+                shown: names.join(CARET),
+                spoken: names.join(", "),
+                skeleton: None,
+            },
         }
     }
 
@@ -906,6 +998,23 @@ impl Drawer<'_, '_> {
             .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
     }
 
+    /// The colour a tag is drawn in (`Mention`): a person's name colour where the message is,
+    /// a role's own; `None` for a tag of everyone, or of someone or a role without one.
+    fn mention_color(&self, kind: MentionKind, id: &str) -> Option<Hsla> {
+        let sync = self.drawing.sync?;
+        let id = uuid::Uuid::parse_str(id).ok()?;
+        match kind {
+            MentionKind::Everyone => None,
+            MentionKind::User => {
+                name_color(sync, UserId::from(id), self.drawing.community, self.cx)
+            }
+            MentionKind::Role => {
+                let hue = self.drawing.store.role(RoleId::from(id))?.hue;
+                role_color(sync, hue, self.cx)
+            }
+        }
+    }
+
     fn run_style(&self, run: &Run, len: usize, marks: Marks) -> TextRun {
         let Marks {
             link,
@@ -948,6 +1057,10 @@ impl Drawer<'_, '_> {
             color = tokens.accent_strong.into();
             background = Some(tokens.accent_soft.into());
         }
+        // A tag counted is in the colour of whom it tags, where they have one (`UserMention`).
+        if mention && let Piece::Mention { kind, id, .. } = &run.piece {
+            color = self.mention_color(*kind, id).unwrap_or(color);
+        }
         if after {
             color = self.cx.tokens().ink_faint.into();
         }
@@ -986,6 +1099,88 @@ struct Marks {
     chip: bool,
     in_spoiler: bool,
     hidden: bool,
+}
+
+/// What a right click or a long press on a chip of the line `index` offers (`SelfLink`'s menu):
+/// to copy its address, or open it as an ordinary link would. Laid over the line, after its
+/// text, so its long press is taken before the text's tooltip or selection takes it; elsewhere
+/// on the line it offers nothing, and the press reaches what holds the line.
+fn chip_menu(
+    index: usize,
+    layout: &TextLayout,
+    chips: Vec<(Range<usize>, String)>,
+) -> impl IntoElement {
+    let layout = layout.clone();
+    let chip_at = Rc::new(move |position: Point<Pixels>| {
+        let at = layout.index_for_position(position).ok()?;
+        chips
+            .iter()
+            .find(|(room, _)| room.contains(&at))
+            .map(|(_, href)| href.clone())
+    });
+    // Where a long press began, which the menu is built for after it.
+    let pressed: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
+    let claims = {
+        let (chip_at, pressed) = (chip_at.clone(), pressed.clone());
+        move |position: Point<Pixels>, _: &Window, _: &App| {
+            let claimed = chip_at(position).is_some();
+            if claimed {
+                pressed.set(Some(position));
+            }
+            claimed
+        }
+    };
+    div()
+        .id(ElementId::NamedInteger("chip-menu".into(), index as u64))
+        .test_support()
+        .absolute()
+        .inset_0()
+        .named_context_menu(tr::self_links::options(), move |menu, window, _| {
+            let at = pressed.take().unwrap_or_else(|| window.mouse_position());
+            let Some(href) = chip_at(at) else {
+                return menu;
+            };
+            let copied = href.clone();
+            menu.item(
+                PopupMenuItem::new(tr::self_links::copy_link())
+                    .icon(Icon::Copy)
+                    .on_click(move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        window.push_notification(
+                            Notification::new().message(tr::self_links::copied_link()),
+                            cx,
+                        );
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(tr::self_links::open_original())
+                    .icon(Icon::ArrowSquareOut)
+                    .on_click(move |_, _, cx| match message_link_url(&href) {
+                        Some(url) => cx.open_url(&url),
+                        None => log::info!("not opening a link that is not a web page"),
+                    }),
+            )
+        })
+        .claims_long_press(claims)
+}
+
+/// `chip`, a chip's run, cut where `skeleton` lies in it, which is drawn as a solid block.
+fn skeleton_runs(chip: TextRun, skeleton: Range<usize>, cx: &App) -> Vec<TextRun> {
+    let block = cx.theme().skeleton;
+    [
+        (0..skeleton.start, None),
+        (skeleton.clone(), Some(block)),
+        (skeleton.end..chip.len, None),
+    ]
+    .into_iter()
+    .filter(|(room, _)| !room.is_empty())
+    .map(|(room, block)| TextRun {
+        len: room.len(),
+        color: block.unwrap_or(chip.color),
+        background_color: block.or(chip.background_color),
+        ..chip.clone()
+    })
+    .collect()
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {

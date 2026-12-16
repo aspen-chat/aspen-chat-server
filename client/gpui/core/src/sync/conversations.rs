@@ -6,7 +6,7 @@ use super::{DM_PAGE, Sent, Sync};
 use crate::net::Error;
 use crate::net::server_delay;
 use crate::net::stream::reconnect_delay;
-use crate::store::Missing;
+use crate::store::{Missing, Topic};
 use aspen_client_api::operations::{
     self as ops, EchoReplyAnswer, ListDmsQuery, ListReactorsQuery, ReplyInThreadAnswer,
 };
@@ -125,7 +125,15 @@ impl Sync {
         self.spawn(async move {
             let _ = sync.read_channel(channel).await;
             sync.0.state.borrow_mut().channel_loads.remove(&channel);
+            // What shows the read under way ([`Sync::channel_loading`]) is drawn again, as a
+            // read that failed writes nothing that would.
+            sync.tell(&[Topic::Channel(channel)]);
         });
+    }
+
+    /// Whether [`Sync::ensure_channel`]'s read of `channel` is under way (`useChannelLoading`).
+    pub fn channel_loading(&self, channel: ChannelId) -> bool {
+        self.0.state.borrow().channel_loads.contains(&channel)
     }
 
     /// Reads the channel `channel` into the store, or marks it missing where the deployment

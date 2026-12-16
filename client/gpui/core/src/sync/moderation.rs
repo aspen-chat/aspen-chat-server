@@ -18,11 +18,18 @@ use aspen_client_api::{
     ProfileReportRequestExplanation,
 };
 use aspen_wire::bulk_ban::BulkBan;
-use aspen_wire::message_enum::server_event::{CommunityBanEvent, ServerEvent};
+use aspen_wire::message_enum::server_event::{
+    CommunityBanEvent, RoleEvent, ServerEvent, UserCommunityEvent,
+};
 use aspen_wire::message_enum::{CommunityBan, ReportCategory};
 use aspen_wire::report::ProfileAspect;
 use aspen_wire::{BulkBanId, CommunityId, MessageId, ReportCategoryId, UserId};
 use chrono::{DateTime, Utc};
+use std::time::Duration;
+
+/// Across how long the reads of a community's member sample, asked for by a change to a role
+/// shown apart that every member hears of at once, are spread (`MEMBER_RESAMPLE_SPREAD_MS`).
+pub const MEMBER_RESAMPLE_SPREAD: Duration = Duration::from_secs(10);
 
 impl Sync {
     /// Reads the first page of a community's standing bans into the store, for a holder of Ban
@@ -202,6 +209,79 @@ impl Sync {
         let bulk_ban = self.0.client.call(ops::read_bulk_ban(&id)).await?;
         self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
         Ok(bulk_ban)
+    }
+
+    /// The community whose member sample `event` may change, before it is applied: the server
+    /// puts connected holders of roles shown apart first, by their rank, so a role coming to be
+    /// shown apart or not, one shown apart moving or going, or one given or taken, may change who
+    /// is in it (`#mayResampleMembers` in the TypeScript client's `sync.ts`).
+    pub(super) fn may_resample_members(&self, event: &ServerEvent) -> Option<CommunityId> {
+        let store = self.store();
+        match event {
+            ServerEvent::Role(role) => {
+                let id = match role {
+                    RoleEvent::Create(_) => return None,
+                    RoleEvent::Update { id, .. } | RoleEvent::Delete { id } => *id,
+                };
+                let held = store.role(id)?;
+                let shown_apart = held.hoist;
+                let changes = match role {
+                    RoleEvent::Create(_) => false,
+                    RoleEvent::Delete { .. } => shown_apart,
+                    RoleEvent::Update {
+                        hoist, position, ..
+                    } => {
+                        hoist.is_some_and(|hoist| hoist != shown_apart)
+                            || (shown_apart && position.is_some())
+                    }
+                };
+                changes.then_some(held.community)
+            }
+            ServerEvent::UserCommunity(UserCommunityEvent::Update {
+                community,
+                user,
+                roles: Some(after),
+                ..
+            }) => {
+                let before = store.member_roles(*community, *user).unwrap_or_default();
+                let shown_apart = store.roles(*community).iter().any(|role| {
+                    role.hoist && before.contains(&role.id) != after.contains(&role.id)
+                });
+                shown_apart.then_some(*community)
+            }
+            _ => None,
+        }
+    }
+
+    /// Reads a community's member sample again soon, at a random moment within
+    /// [`MEMBER_RESAMPLE_SPREAD`], once however many changes ask meanwhile.
+    pub(super) fn schedule_member_resample(&self, community: CommunityId) {
+        let generation = {
+            let mut state = self.0.state.borrow_mut();
+            if !state.member_resamples.insert(community) {
+                return;
+            }
+            state.generation
+        };
+        let sync = self.clone();
+        let wait = MEMBER_RESAMPLE_SPREAD.mul_f64(self.0.runtime.random());
+        let sleep = self.0.runtime.sleep(wait);
+        self.spawn(async move {
+            sleep.await;
+            sync.0
+                .state
+                .borrow_mut()
+                .member_resamples
+                .remove(&community);
+            if sync.current(generation)
+                && let Err(error) = sync.load_member_sample(community).await
+            {
+                log::warn!(
+                    "reading community {}'s members again failed: {error}",
+                    community.0
+                );
+            }
+        });
     }
 
     /// Reads a community's member sample again, with each member's roles.

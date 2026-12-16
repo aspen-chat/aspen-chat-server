@@ -20,6 +20,8 @@ aspen_locale = { path = "../../../server/locale", default-features = false }
 aspen_wire.workspace = true
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 icu_calendar = "2"
+# Orders people's names in the reader's language, as `localeCompare` does (Unicode-3.0).
+icu_collator = "2"
 icu_datetime = "2"
 icu_decimal = "2"
 # Units named in full in the reader's language (a call's length), as `Intl.NumberFormat`'s
@@ -56,6 +58,11 @@ roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# Code blocks and code files highlighted, by Sublime Text grammars over pure-Rust regular
+# expressions, so the web build has them too (MIT).
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+# bat's collection of grammars for syntect, about two hundred languages (MIT OR Apache-2.0).
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 # Which way a person's text reads, as the first strong character in it says.
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
 # Where one character a person sees ends, as `Intl.Segmenter` finds graphemes.

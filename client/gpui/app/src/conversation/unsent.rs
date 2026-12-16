@@ -289,12 +289,15 @@ impl Conversation {
                     mentions: &markdown::NO_MENTIONS,
                     channel: Some(self.channel),
                     pointed: None,
+                    // The caller's own, who is never the system account.
+                    links: true,
                 };
                 div()
                     .w_full()
                     .text_size(message_text::BODY)
                     .child(markdown::body(
                         &aspen_client_markup::parse(content),
+                        content,
                         &drawing,
                         cx,
                     ))
