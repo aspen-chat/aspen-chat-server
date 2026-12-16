@@ -2,8 +2,9 @@
 //! TypeScript client sets `--font-sans` and `--font-mono`. The faces are google/fonts' whole
 //! variable files (`client/gpui/fonts/`, fetched by `faces.py`), one per family and slant.
 //!
-//! What they do not draw falls back, on the desktop, to the faces the TypeScript client ships,
-//! read as it reads them (`bundled`), and elsewhere to the system's Noto faces.
+//! What they do not draw falls back, where the platform's text system reads lazy faces (Linux and
+//! macOS), to the faces the TypeScript client ships, read as it reads them (`bundled`), and
+//! elsewhere to the system's Noto faces.
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub mod bundled;

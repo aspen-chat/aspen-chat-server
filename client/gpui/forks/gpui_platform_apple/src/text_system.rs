@@ -34,9 +34,9 @@ use font_kit::{
 };
 use gpui::{
     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
-    FontStyle, FontWeight, GlyphId, GlyphMetrics, LazyFont, LineLayout, Pixels,
-    PlatformTextSystem, RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs,
-    ShapedRun, SharedString, Size, TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
+    FontStyle, FontWeight, GlyphId, GlyphMetrics, LazyFont, LineLayout, Pixels, PlatformTextSystem,
+    RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun,
+    SharedString, Size, TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
@@ -760,9 +760,7 @@ impl AppleTextSystemState {
     /// holds it in its ranges.
     fn covers(&self, font_id: FontId, character: char) -> bool {
         let loaded = &self.fonts[font_id.0];
-        loaded
-            .lazy
-            .is_none_or(|ix| self.lazy.holds(ix, character))
+        loaded.lazy.is_none_or(|ix| self.lazy.holds(ix, character))
             && loaded.font.glyph_for_char(character).is_some()
     }
 
@@ -842,7 +840,8 @@ impl AppleTextSystemState {
             }
             Err(error) => {
                 log::warn!("fallback family {family:?} was not found: {error:#}");
-                self.missing_families.insert(SharedString::from(family.to_owned()));
+                self.missing_families
+                    .insert(SharedString::from(family.to_owned()));
                 None
             }
         }
@@ -856,12 +855,12 @@ impl AppleTextSystemState {
         let mut chain = SmallVec::new();
         for family in families {
             if let Some(members) = self.lazy.by_family.get(family.as_str()) {
-                chain.extend(members.iter().rev().filter_map(|&ix| {
-                    match self.lazy.faces[ix].read {
+                chain.extend(members.iter().rev().filter_map(
+                    |&ix| match self.lazy.faces[ix].read {
                         LazyRead::Read(font_id) => Some(font_id),
                         LazyRead::Unread | LazyRead::Failed => None,
-                    }
-                }));
+                    },
+                ));
             } else if let Some(font_id) = self.fallback_face(primary, family) {
                 chain.push(font_id);
             }
@@ -956,8 +955,7 @@ impl AppleTextSystemState {
             let mut start = range.start;
             for (grapheme_start, grapheme) in text[range.clone()].grapheme_indices(true) {
                 let grapheme_start = range.start + grapheme_start;
-                if !(grapheme.len() == 1 && grapheme.is_ascii()) && !self.draws(primary, grapheme)
-                {
+                if !(grapheme.len() == 1 && grapheme.is_ascii()) && !self.draws(primary, grapheme) {
                     let read = self.fonts.len();
                     self.read_lazy_faces(primary, families, grapheme);
                     if self.fonts.len() != read {
@@ -967,9 +965,8 @@ impl AppleTextSystemState {
                 let face = self.face_for(grapheme, current, primary, &chain);
                 if face != current {
                     if grapheme_start > start {
-                        let font_id = current.map_or(primary, |face| {
-                            self.instance_for_weight(face, weight)
-                        });
+                        let font_id =
+                            current.map_or(primary, |face| self.instance_for_weight(face, weight));
                         parts.push(FontRun {
                             font_id,
                             len: grapheme_start - start,
@@ -1016,8 +1013,11 @@ impl AppleTextSystemState {
             let font_id = FontId(self.fonts.len());
             self.font_ids_by_postscript_name
                 .insert(postscript_name, font_id);
-            let font =
-                font_kit::font::Font::from_core_graphics_font(requested_font.copy_to_CGFont());
+            // Aspen fork: from its descriptor, not its `CGFont`, so that it keeps the file it was
+            // read from (`face_source`) and the coordinates of its axes.
+            let font = core_text::font::new_from_descriptor(&requested_font.copy_descriptor(), 16.);
+            // SAFETY: `font` is a valid Core Text font.
+            let font = unsafe { font_kit::loaders::core_text::Font::from_native_font(&font) };
             self.fonts.push(LoadedFont {
                 has_color_glyphs: has_color_glyphs(&font),
                 font,
@@ -1052,7 +1052,6 @@ impl AppleTextSystemState {
         // Expand the bounds by 1 pixel on each side to give CG room for anti-aliasing.
         Ok(bounds.dilate(DevicePixels(1)))
     }
-
 
     fn rasterize_glyph(
         &self,

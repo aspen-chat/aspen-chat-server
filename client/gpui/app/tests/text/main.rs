@@ -18,9 +18,9 @@ use corpus::{Case, Feature};
 use gpui_kit::{
     FontId, LineLayout, ShapedLine, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px,
 };
-use platform::{FaceSource, Platform};
 use icu_properties::CodePointSetData;
 use known::Check;
+use platform::{FaceSource, Platform};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

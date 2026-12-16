@@ -77,7 +77,10 @@ fn holding(character: char) -> Vec<RangeInclusive<u32>> {
 fn text_system(members: Vec<LazyFont>) -> (AppleTextSystem, FontId) {
     let system = AppleTextSystem::new();
     system.add_fonts(vec![Cow::Borrowed(FACE)]).unwrap();
-    assert!(system.add_lazy_fonts(members), "Core Text reads faces lazily");
+    assert!(
+        system.add_lazy_fonts(members),
+        "Core Text reads faces lazily"
+    );
     let id = system
         .font_id(&Font {
             fallbacks: Some(FontFallbacks::from_fonts(vec![LAZY.to_owned()])),
@@ -111,9 +114,10 @@ fn faces(system: &AppleTextSystem, id: FontId, text: &str) -> Vec<(String, f32)>
                 .iter()
                 .map(|metrics| f32::from(metrics.advance))
                 .sum();
-            let family = system
-                .face_source(run.font_id)
-                .map_or_else(|| "a face whose file is unread".to_owned(), |face| face.family);
+            let family = system.face_source(run.font_id).map_or_else(
+                || "a face whose file is unread".to_owned(),
+                |face| face.family,
+            );
             (family, width)
         })
         .collect()
@@ -126,7 +130,11 @@ fn a_lazy_face_is_read_once_a_line_needs_it() {
     let (system, id) = text_system(vec![member(MONO, holding(character), 1., &reads)]);
 
     faces(&system, id, "Aspen");
-    assert_eq!(reads.load(Ordering::SeqCst), 0, "Inclusive Sans draws all of it");
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "Inclusive Sans draws all of it"
+    );
 
     let drawn = faces(&system, id, &format!("a{character}"));
     assert_eq!(reads.load(Ordering::SeqCst), 1);
@@ -146,7 +154,11 @@ fn a_lazy_face_draws_only_what_its_ranges_hold() {
     let reads = Arc::new(AtomicUsize::new(0));
     let (system, id) = text_system(vec![member(MONO, holding(held), 1., &reads)]);
     let drawn = faces(&system, id, &format!("a{other}"));
-    assert_eq!(reads.load(Ordering::SeqCst), 0, "nothing asked for its ranges");
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "nothing asked for its ranges"
+    );
     assert!(drawn.iter().all(|(family, _)| family != LAZY), "{drawn:?}");
     faces(&system, id, &format!("a{held}"));
     assert_eq!(reads.load(Ordering::SeqCst), 1);
@@ -227,7 +239,10 @@ fn a_size_adjustment_scales_the_face_alone() {
         faces(&system, id, &text)
     };
     let (plain, larger) = (widths(1.), widths(1.5));
-    assert_eq!(plain[0], larger[0], "the primary face's glyphs keep their size");
+    assert_eq!(
+        plain[0], larger[0],
+        "the primary face's glyphs keep their size"
+    );
     let (plain, larger) = (plain.last().unwrap().1, larger.last().unwrap().1);
     assert!(
         (larger - plain * 1.5).abs() < 0.01,

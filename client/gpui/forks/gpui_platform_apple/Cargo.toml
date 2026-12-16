@@ -323,7 +323,8 @@ features = [
 ]
 default-features = false
 
-# Aspen fork: its tests of the fork's changes, which read the client's bundled fonts.
+# Aspen fork: its tests of the fork's changes, which read the client's bundled fonts and the
+# `gpui_renderer_wgpu` fork's COLR test font.
 [[test]]
 name = "variable_weight"
 path = "tests/variable_weight.rs"
@@ -337,6 +338,11 @@ required-features = ["font-kit"]
 [[test]]
 name = "layout"
 path = "tests/layout.rs"
+required-features = ["font-kit"]
+
+[[test]]
+name = "colr"
+path = "tests/colr.rs"
 required-features = ["font-kit"]
 
 [lints.cargo]

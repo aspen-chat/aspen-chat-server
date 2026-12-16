@@ -14,10 +14,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The text system the app draws with on this platform, over the system's fonts.
+#[cfg(target_os = "macos")]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    Arc::new(gpui_platform_apple::AppleTextSystem::new())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans"))
+}
+
 /// A headless app with the client's fonts and icons, the network answering in real time.
 pub fn app() -> HeadlessAppContext {
     let mut cx = HeadlessAppContext::with_platform(
-        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
+        text_system(),
         Arc::new(aspen_gpui::icons::Assets::default()),
         || {
             gpui_kit::platform::current_headless_renderer()
@@ -535,13 +546,16 @@ pub fn input(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
 /// Pastes `text` where the focus is: one edit, as long text reaches the box.
 pub fn paste(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())));
-    press(cx, window, "ctrl-v");
+    press(cx, window, "secondary-v");
 }
 
 /// Empties the box labelled `label`, focusing it first: opening a channel leaves the focus where
 /// it was, as the TypeScript client does.
+///
+/// `secondary` is the platform's command key: Ctrl, and ⌘ on macOS, where Ctrl-A moves to the
+/// line's start.
 pub fn clear(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     click_label(cx, window, label);
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
 }

@@ -169,7 +169,9 @@ fn a_weight_past_the_axis_draws_its_end() {
         "Inclusive Sans's axis ends at {end}, not between bold and 1000",
     );
     assert_eq!(
-        text_system.font_id(&at(FontWeight(f32::from(end)))).unwrap(),
+        text_system
+            .font_id(&at(FontWeight(f32::from(end))))
+            .unwrap(),
         heaviest
     );
 }
