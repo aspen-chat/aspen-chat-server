@@ -106,20 +106,19 @@ fn main() {
     });
 
     for (ix, batch) in BATCHES.iter().enumerate() {
-        let mut last = String::new();
         for id in *batch {
-            last = text_of(id);
-            support::post(&io, &origin, &other, &seeded.channel, &last);
+            support::post(&io, &origin, &other, &seeded.channel, &text_of(id));
         }
-        // The batch's last message is in the list, and its faces are read.
-        let shown = last.lines().next().unwrap().to_owned();
-        settle(&mut cx, window, |window| {
-            window.try_find_by_label(&shown).is_some()
-        });
-        linger(&mut cx, window, Duration::from_secs(1));
+        // A message's text is no accessible label to wait for, so the batch is given time to
+        // arrive over the event stream and its faces to be read; the screen shows whether it did.
+        linger(&mut cx, window, Duration::from_secs(4));
         save(&mut cx, window, &directory, &format!("corpus-{}", ix + 1));
     }
 
+    // A box paints its caret and selection only in the active window, which the headless
+    // platform makes none until asked.
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
     click_label(&mut cx, window, &message_box);
     input(&mut cx, window, MIXED);
     linger(&mut cx, window, Duration::from_millis(500));
@@ -127,7 +126,7 @@ fn main() {
     press(&mut cx, window, "secondary-a");
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "composer-selected");
-    // From the end, back over the emoji and the Thai: the selection's boxes cover only those.
+    // From the end, back over the emoji, the Thai, and 京: the selection's boxes cover only those.
     press(&mut cx, window, "end");
     for _ in 0..12 {
         press(&mut cx, window, "shift-left");
