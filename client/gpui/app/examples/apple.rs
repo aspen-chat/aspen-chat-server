@@ -15,12 +15,10 @@
 )]
 mod support;
 
-use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
-use gpui_kit::test::TestQueryExt;
 use std::path::PathBuf;
 use std::time::Duration;
-use support::drive::{click_label, input, linger, press, save, settle};
+use support::drive::{click_box, input, linger, press, save, settle, shows_box};
 
 /// The corpus's cases posted, a batch to a screen: every script and emoji feature the corpus
 /// names, a selection of them, as many as a screen of messages shows.
@@ -100,10 +98,7 @@ fn main() {
 
     let mut cx = support::drive::app();
     let window = support::drive::sign_in(&mut cx, &io, &origin, &name);
-    let message_box = tr::message_placeholder("general");
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&message_box).is_some()
-    });
+    settle(&mut cx, window, |window| shows_box(window, "general"));
 
     for (ix, batch) in BATCHES.iter().enumerate() {
         for id in *batch {
@@ -119,7 +114,7 @@ fn main() {
     // platform makes none until asked.
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
-    click_label(&mut cx, window, &message_box);
+    click_box(&mut cx, window, "general");
     input(&mut cx, window, MIXED);
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "composer");
