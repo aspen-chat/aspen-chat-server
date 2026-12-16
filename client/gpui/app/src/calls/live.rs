@@ -33,8 +33,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use voice_client::peer_connection::TrackId;
 use voice_client::sounds::SoundCue;
-use voice_client::state::{CallObserver, CallState, CallStatus, EndedReason, SessionEndReason};
-use voice_protocol::signal::{MediaKind, MediaSource, WatchedVideo};
+use voice_client::state::{
+    CallObserver, CallState, CallStatus, EndedReason, FilesState, SessionEndReason,
+};
+use voice_protocol::signal::{MediaKind, MediaSource, TransferMode, WatchedVideo};
 
 /// Carries each snapshot from the engine's thread to the window's, and plays the call's sounds
 /// on the engine's thread as it gives them.
@@ -84,11 +86,35 @@ pub struct CallScreen(pub ScreenChoice);
 impl Global for CallScreen {}
 
 /// The devices the system lists, as last asked (`Calls::list_devices`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Devices {
     pub microphones: Vec<Device>,
     pub speakers: Vec<Device>,
     pub cameras: Vec<Device>,
+}
+
+impl Devices {
+    /// What the system lists now. PulseAudio is asked for its microphones and speakers, so this
+    /// can take some milliseconds.
+    fn read(webrtc: &WebRtc) -> Devices {
+        Devices {
+            microphones: webrtc.devices(true),
+            speakers: webrtc.devices(false),
+            cameras: webrtc.cameras(),
+        }
+    }
+}
+
+/// How often a [`DeviceWatch`] reads the devices again: nothing tells of a device coming or
+/// going (WebRTC's audio device module on Linux has no such callback), so a change shows within
+/// this.
+const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Keeps [`Calls::devices`] current for as long as it is held, as a list of them shows
+/// (`Calls::watch_devices`).
+#[must_use = "the devices are kept current only while the watch is held"]
+pub struct DeviceWatch {
+    _polling: Task<()>,
 }
 
 /// The device preferences as last given to WebRTC.
@@ -130,6 +156,8 @@ pub enum CameraFailure {
 /// picker is the user's choice and no failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareFailure {
+    /// The desktop offers no way to share a screen: no portal answers for its ScreenCast.
+    Unsupported,
     /// The capture failed before anything was picked, or WebRTC made no track.
     Failed,
     /// The voice server would not take it.
@@ -186,6 +214,8 @@ pub struct Calls {
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
     _shares: Option<Task<()>>,
+    /// Redraws the offers' countdowns while any stands (`follow_offers`).
+    ticking: Option<Task<()>>,
     _call_events: Task<()>,
 }
 
@@ -250,6 +280,7 @@ impl Calls {
             _answering: None,
             _frames: None,
             _shares: None,
+            ticking: None,
             _call_events: call_events,
         }
     }
@@ -388,6 +419,86 @@ impl Calls {
         }
     }
 
+    /// Whether the user may offer files to the call they are connected to (Transfer files).
+    pub fn can_transfer(&self) -> bool {
+        self.state.status == CallStatus::Connected && self.state.grants.transfer_files
+    }
+
+    /// The call's files: offers, this device's transfers, everyone's links, and a file command
+    /// that failed.
+    pub fn files(&self) -> &FilesState {
+        &self.state.files
+    }
+
+    /// Offers the file at `path` to the call as `name`, standing `valid_for_seconds`, letting
+    /// receivers connect directly when `allow_direct`. The engine opens it for its size first,
+    /// and says so in `files().failure` when it cannot.
+    pub fn offer_file(
+        &self,
+        path: String,
+        name: String,
+        allow_direct: bool,
+        valid_for_seconds: u32,
+    ) {
+        if let Some(engine) = &self.engine {
+            engine
+                .engine()
+                .offer_file(Uuid::now_v7(), path, name, allow_direct, valid_for_seconds);
+        }
+    }
+
+    pub fn withdraw_offer(&self, offer: Uuid) {
+        if let Some(engine) = &self.engine {
+            engine.engine().withdraw_offer(offer);
+        }
+    }
+
+    /// Accepts `offer` in `mode`, writing the file to `path`, which the user chose.
+    pub fn accept_offer(&self, offer: Uuid, mode: TransferMode, path: String) {
+        if let Some(engine) = &self.engine {
+            engine.engine().accept_offer(offer, mode, path);
+        }
+    }
+
+    pub fn cancel_transfer(&self, offer: Uuid, peer: Uuid) {
+        if let Some(engine) = &self.engine {
+            engine.engine().cancel_transfer(offer, peer);
+        }
+    }
+
+    pub fn dismiss_transfer(&self, offer: Uuid, peer: Uuid) {
+        if let Some(engine) = &self.engine {
+            engine.engine().dismiss_transfer(offer, peer);
+        }
+    }
+
+    pub fn clear_file_failure(&self) {
+        if let Some(engine) = &self.engine {
+            engine.engine().clear_file_failure();
+        }
+    }
+
+    /// Redraws every second while an offer stands, so its countdown moves; an offer's end is
+    /// the engine's, which takes it down then.
+    fn follow_offers(&mut self, cx: &mut Context<Self>) {
+        let standing = !self.state.files.offers.is_empty();
+        if standing == self.ticking.is_some() {
+            return;
+        }
+        self.ticking = standing.then(|| {
+            cx.spawn(async move |calls, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    if calls.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
     /// Follows the preferences and blocks again, after one may have changed: each person's
     /// volumes, whose videos are watched, and the devices and input volume, each told to WebRTC
     /// only when it changed. A camera on moves to the one chosen now.
@@ -423,12 +534,39 @@ impl Calls {
                 return;
             }
         };
-        self.devices = Devices {
-            microphones: webrtc.devices(true),
-            speakers: webrtc.devices(false),
-            cameras: webrtc.cameras(),
-        };
+        self.devices = Devices::read(&webrtc);
         cx.notify();
+    }
+
+    /// Reads the system's devices now and then every [`DEVICE_POLL`] for as long as the watch
+    /// is held, off the main thread, telling observers only of a change; nothing more where
+    /// WebRTC cannot start.
+    pub fn watch_devices(&mut self, cx: &mut Context<Self>) -> DeviceWatch {
+        self.list_devices(cx);
+        let webrtc = self.webrtc.clone();
+        DeviceWatch {
+            _polling: cx.spawn(async move |calls, cx| {
+                let Some(webrtc) = webrtc else {
+                    return;
+                };
+                loop {
+                    cx.background_executor().timer(DEVICE_POLL).await;
+                    let reading = webrtc.clone();
+                    let read = cx
+                        .background_spawn(async move { Devices::read(&reading) })
+                        .await;
+                    let updated = calls.update(cx, |calls, cx| {
+                        if calls.devices != read {
+                            calls.devices = read;
+                            cx.notify();
+                        }
+                    });
+                    if updated.is_err() {
+                        return;
+                    }
+                }
+            }),
+        }
     }
 
     /// Plays the ringtone while `ringtone` and the dial tone while `dial_tone` (`calls::rings`),
@@ -656,17 +794,51 @@ impl Calls {
     }
 
     /// Opens the portal's picker (or what `CallScreen` names) for a screen to share; it is sent
-    /// once the user picks.
+    /// once the user picks. The portal is asked first whether it shares screens at all, and a
+    /// desktop where none answers is told so (`ShareFailure::Unsupported`) rather than shown a
+    /// capture that fails.
     pub fn start_share(&mut self, cx: &mut Context<Self>) {
-        let (Some(engine), Some(shares)) = (&self.engine, &self.shares) else {
+        if self.engine.is_none() || self.shares.is_none() {
             return;
-        };
+        }
         self.share_failure = None;
         let choice = cx
             .try_global::<CallScreen>()
             .map_or(ScreenChoice::Portal, |screen| screen.0);
         self.share_serial += 1;
-        let (serial, shares) = (self.share_serial, shares.clone());
+        let serial = self.share_serial;
+        match choice {
+            ScreenChoice::Pattern => self.open_share(serial, choice, cx),
+            ScreenChoice::Portal => {
+                cx.spawn(async move |calls, cx| {
+                    let offered = portal_shares_screens().await;
+                    let _ = calls.update(cx, |calls, cx| {
+                        // Another share asked for since, or the call left, decides instead.
+                        if calls.share_serial != serial
+                            || calls.state.status != CallStatus::Connected
+                        {
+                            return;
+                        }
+                        if offered {
+                            calls.open_share(serial, choice, cx);
+                        } else {
+                            calls.share_failure = Some(ShareFailure::Unsupported);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the capture of the share `serial` asked for.
+    fn open_share(&mut self, serial: u64, choice: ScreenChoice, cx: &mut Context<Self>) {
+        let (Some(engine), Some(shares)) = (&self.engine, &self.shares) else {
+            return;
+        };
+        let shares = shares.clone();
         let opened = engine.start_share(
             choice,
             Box::new(move |state| {
@@ -994,6 +1166,7 @@ impl Calls {
         self.apply_volumes();
         self.follow_video(cx);
         self.follow_speaker(cx);
+        self.follow_offers(cx);
         cx.notify();
     }
 
@@ -1031,4 +1204,28 @@ impl Calls {
             }
         }
     }
+}
+
+/// Whether the desktop's portal shares screens or windows (xdg-desktop-portal's ScreenCast, which
+/// `ScreenChoice::Portal` captures through). A desktop where no portal answers, or whose portal
+/// has no ScreenCast or offers it nothing to share, has no way to share a screen.
+#[cfg(target_os = "linux")]
+async fn portal_shares_screens() -> bool {
+    use ashpd::desktop::screencast::{Screencast, SourceType};
+    let types = match Screencast::new().await {
+        Ok(portal) => portal.available_source_types().await,
+        Err(error) => Err(error),
+    };
+    match types {
+        Ok(types) => types.intersects(SourceType::Monitor | SourceType::Window),
+        Err(error) => {
+            log::info!("the desktop portal shares no screens: {error}");
+            false
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn portal_shares_screens() -> bool {
+    true
 }

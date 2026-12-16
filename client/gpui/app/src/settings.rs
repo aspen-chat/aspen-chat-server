@@ -142,13 +142,14 @@ pub struct Settings {
     _searching: Subscription,
 }
 
-/// What Audio and video draws from: the account's calls, which list the devices as Settings
-/// opens, and the input and output volumes' sliders.
+/// What Audio and video draws from: the account's calls, whose devices are kept current while
+/// Settings is open, and the input and output volumes' sliders.
 #[cfg(calls)]
 struct AudioSettings {
     calls: Entity<crate::calls::live::Calls>,
     input: Entity<gpui_kit::component::slider::SliderState>,
     output: Entity<gpui_kit::component::slider::SliderState>,
+    _devices: crate::calls::live::DeviceWatch,
 }
 
 #[cfg(calls)]
@@ -156,11 +157,11 @@ impl AudioSettings {
     fn new(sync: &Sync, calls: &Entity<crate::calls::live::Calls>, cx: &mut App) -> AudioSettings {
         use crate::calls::devices::volume_slider;
         use aspen_client_core::preferences::{INPUT_VOLUME, OUTPUT_VOLUME};
-        calls.update(cx, |calls, cx| calls.list_devices(cx));
         AudioSettings {
             calls: calls.clone(),
             input: volume_slider(INPUT_VOLUME, sync, calls, cx),
             output: volume_slider(OUTPUT_VOLUME, sync, calls, cx),
+            _devices: calls.update(cx, |calls, cx| calls.watch_devices(cx)),
         }
     }
 }
@@ -530,6 +531,7 @@ impl Settings {
             calls,
             input,
             output,
+            _devices,
         } = &self.audio;
         section("settings-audio", tr::settings::audio(), cx)
             .child(anchor(

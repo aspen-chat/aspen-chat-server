@@ -295,6 +295,39 @@ pub fn click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
     window.pointer_up(center, MouseButton::Left, cx);
 }
 
+/// Double clicks the middle of `element`: two presses, the second counted as the platform
+/// counts a double click's.
+pub fn double_click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
+    let center = element.bounds().center();
+    window.pointer_move(center, None, cx);
+    for click_count in 1..=2 {
+        let modifiers = window.modifiers();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers,
+                click_count,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+}
+
 /// Runs the app, real time passing, until `done` holds of a rendered frame.
 pub fn settle(
     cx: &mut HeadlessAppContext,
@@ -404,6 +437,40 @@ pub fn within(element: &ElementSnapshot, id: &str) -> bool {
         ElementId::NamedInteger(name, _) => name.as_ref() == id,
         _ => false,
     })
+}
+
+/// The element labelled `label` inside the element `scope` names, while one shows.
+pub fn in_scope(window: &Window, scope: &str, label: &str) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_label(label)
+        .into_iter()
+        .find(|element| within(element, scope))
+}
+
+/// Waits for the element labelled `label` inside the element `scope` names, and clicks it.
+pub fn click_within(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    scope: &str,
+    label: &str,
+) {
+    shows_within(cx, window, scope, label);
+    cx.update_window(window, |_, window, cx| {
+        let element = in_scope(window, scope, label).unwrap();
+        click(window, &element, cx);
+    })
+    .unwrap();
+}
+
+pub fn shows_within(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    scope: &str,
+    label: &str,
+) {
+    settle(cx, window, |window| {
+        in_scope(window, scope, label).is_some()
+    });
 }
 
 /// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.

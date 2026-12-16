@@ -1,7 +1,7 @@
 //! A picture of the call made full screen: someone's camera or a shared screen, drawn over the
 //! whole window, letterboxed, with the window itself made full screen for as long as it shows.
-//! Escape, F, or the button in its corner leave it, as does the picture's ceasing to be shown
-//! (the camera turned off, the share ended, the call left, the stage left).
+//! Escape, F, a double click, or the button in its corner leave it, as does the picture's ceasing
+//! to be shown (the camera turned off, the share ended, the call left, the stage left).
 
 use super::live::{Calls, Expanded};
 use crate::icons::Icon;
@@ -11,6 +11,12 @@ use aspen_client_core::sync::Sync;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use gpui_kit::*;
+
+/// Whether `event` is F, which makes the large shared screen full screen and leaves it
+/// (`isFullScreenKey`): pressed alone, not held down.
+pub fn is_full_screen_key(event: &KeyDownEvent) -> bool {
+    !event.is_held && !event.keystroke.modifiers.modified() && event.keystroke.key == "f"
+}
 
 /// What the window was before a picture was made full screen, so leaving puts it back.
 #[derive(Default)]
@@ -91,11 +97,22 @@ impl FullScreen {
                 .absolute()
                 .inset_0()
                 .bg(black())
-                .on_key_down(move |event, _, cx| {
-                    let keystroke = &event.keystroke;
-                    let plain = !keystroke.modifiers.modified();
-                    if plain && (keystroke.key == "escape" || keystroke.key == "f") {
-                        cx.stop_propagation();
+                // Nothing under the picture takes the pointer: the voice channel's header puts
+                // its share button where the leave button sits.
+                .occlude()
+                .on_key_down({
+                    let leaving = leaving.clone();
+                    move |event, _, cx| {
+                        let keystroke = &event.keystroke;
+                        let escape = !keystroke.modifiers.modified() && keystroke.key == "escape";
+                        if escape || is_full_screen_key(event) {
+                            cx.stop_propagation();
+                            leaving.update(cx, |calls, cx| calls.expand(None, cx));
+                        }
+                    }
+                })
+                .on_click(move |event, _, cx| {
+                    if event.click_count() == 2 {
                         leaving.update(cx, |calls, cx| calls.expand(None, cx));
                     }
                 })

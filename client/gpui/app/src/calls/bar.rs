@@ -85,6 +85,11 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
     };
     let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
     let channel = held.channel();
+    // Named by what it reads, as a link is by its text.
+    let place_label = match &detail {
+        Some(detail) => format!("{status} {detail}"),
+        None => status.clone(),
+    };
     let place = v_flex()
         .id("call-place")
         .min_w_0()
@@ -92,6 +97,13 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             place
                 .cursor_pointer()
                 .role(Role::Link)
+                .aria_label(place_label)
+                // A stop of its own, where Enter presses it as a click does.
+                .tab_index(0)
+                .rounded_md()
+                .border_1()
+                .border_color(transparent_black())
+                .focus_visible(|style| style.border_color(tokens.accent))
                 .on_click(move |_, window, cx| open(channel, window, cx))
         })
         .child(
@@ -121,10 +133,7 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 CameraFailure::Failed => tr::voice::camera_failed(),
                 CameraFailure::Unsent => tr::voice::camera_unsent(),
             });
-            let share = held.share_failure().map(|failure| match failure {
-                ShareFailure::Failed => tr::voice::share_failed(),
-                ShareFailure::Unsent => tr::voice::share_unsent(),
-            });
+            let share = held.share_failure().map(share_failure_text);
             [
                 ("call-camera-problem", camera),
                 ("call-share-problem", share),
@@ -171,6 +180,64 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 )
             }))
             .children(problems)
+            .into_any_element(),
+    )
+}
+
+fn share_failure_text(failure: ShareFailure) -> String {
+    match failure {
+        ShareFailure::Unsupported => tr::voice::share_unsupported(),
+        ShareFailure::Failed => tr::voice::share_failed(),
+        ShareFailure::Unsent => tr::voice::share_unsent(),
+    }
+}
+
+/// Why the user's screen is not shared, on a voice channel's screen under its header while the
+/// user is in its call, as under the call bar, until dismissed.
+pub(crate) fn share_problem(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+    let held = calls.read(cx);
+    if held.state().status != CallStatus::Connected {
+        return None;
+    }
+    let text = share_failure_text(held.share_failure()?);
+    let calls = calls.clone();
+    Some(problem(
+        "voice-share-problem",
+        text,
+        move |cx| calls.update(cx, |calls, cx| calls.clear_source_failure(cx)),
+        cx,
+    ))
+}
+
+/// Share, or Stop sharing while the user shares, as a labelled button in a voice channel's
+/// header while the user is in its call and may share (`ShareControl`'s `panel`).
+pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+    let held = calls.read(cx);
+    let state = held.state();
+    let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
+    if !connected || !state.grants.share_screen {
+        return None;
+    }
+    let on = held.sharing();
+    let calls = calls.clone();
+    let button = Button::new("voice-share").icon(Icon::Screencast);
+    let button = if on {
+        button.danger().label(tr::voice::stop_sharing())
+    } else {
+        button.ghost().label(tr::voice::share_screen())
+    };
+    Some(
+        button
+            .toggled(on)
+            .on_click(move |_, _, cx| {
+                calls.update(cx, |calls, cx| {
+                    if on {
+                        calls.stop_share(cx);
+                    } else {
+                        calls.start_share(cx);
+                    }
+                });
+            })
             .into_any_element(),
     )
 }

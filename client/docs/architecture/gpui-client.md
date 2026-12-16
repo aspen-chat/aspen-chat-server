@@ -1408,9 +1408,14 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   dispatched on a GLib main context the share's own thread makes and iterates. `ShareEvents` hears
   whether the user picked (`Started`), closed the picker (`Declined`), or the share failed or was
   stopped from the system's own control (`Ended`). The portal gives no sound, so a share from Linux
-  has none. `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a
-  picker on the desktop they run on: `webrtc/tests/portal.rs` asks a portal on a D-Bus bus of its
-  own that starts no service, and requires the share to end.
+  has none. Before the picker opens, `calls::live` asks the portal whether it offers ScreenCast with
+  monitors or windows among its sources (`ashpd`); a desktop whose portal offers neither, or has no
+  portal, gets the `unsupported` failure rather than a picker that never comes.
+  `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a picker on the
+  desktop they run on: `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no
+  service (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
+  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
+  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
@@ -1435,7 +1440,11 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
     lets the user send them, and leave; under them, why the camera or the screen is not sent
-    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
+    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`, `shareFailed`,
+    `shareUnsent`), until dismissed. A voice channel's header has Share screen (Stop sharing while
+    the user shares) too, while the user is in its call and may share (`ShareControl`'s `panel`),
+    and why the screen is not sent shows at the top of the channel's screen as well; a DM's call
+    shares from the call bar alone;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
@@ -1444,11 +1453,32 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     reader, then a darkened tile for each person a DM's call still rings. A participant whose camera
     shows has a 16:9 tile of its own, tiled first, the picture cropped to fill it and their name and
     marks over its foot; the rest have a tile of their avatar. The large screen and each camera tile
-    have a button, and a camera tile a double click, that makes the picture full screen
-    (`calls::full_screen`): drawn letterboxed over the whole window, which is made full screen too
-    unless it already was, and left by Escape, F, the button in its corner, or the picture's ceasing
-    to show. The screens and cameras of someone silenced are neither watched nor drawn, and the
-    sound of their share is not played.
+    have a button, and a double click, that makes the picture full screen, and F does for the large
+    screen while focus is anywhere on the call screen; the large screen is a tab stop, which a click
+    focuses (`calls::full_screen`). The picture is drawn letterboxed over the whole window, which is
+    made full screen too unless it already was, and nothing under it takes the pointer; it is left
+    by Escape, F, a double click, the button in its corner, or the picture's ceasing to show. The
+    screens and cameras of someone silenced are neither watched nor drawn, and the sound of their
+    share is not played.
+
+    While the user is in the call, its files follow the tiles (`calls::files`, the TypeScript
+    client's `FilesPanel` as the desktop shows it): Offer a file, then what others offer the user
+    (not those silenced), the user's own offers with the time each has left and Withdraw, the
+    transfers with their progress, route, Cancel, and Dismiss once ended, and a file command that
+    failed before any transfer, until dismissed. Offering asks for the file, how long the offer
+    stands (`core::call_files::VALIDITY_CHOICES`), and whether a direct connection is allowed;
+    receiving asks how the file travels among the ways its sender and the server allow, each spelled
+    out, then where to save it, and closes by itself once the offer can no longer be taken. Every
+    name someone else chose is shown plain (`plain_file_name`) and saved without directories
+    (`core::call_files::safe_file_name`), so a right-to-left override cannot disguise an extension.
+    A transfer under way draws a marching dashed line between its two people's tiles
+    (`calls::links`), still while the reader asks for reduced motion. The engine moves the files
+    (`voice_client::transfers`), reading an offered file a chunk at a time and writing a received
+    one where the user chose. Drivers choose the files through the `CallFilePicker` global, so no
+    system picker opens. `--example call_files` drives this against a deployment that relays: a
+    direct receive of a file with a disguised name, a relayed one cancelled midway, an offer of the
+    app's received by the other, an offer withdrawn while its dialog is open, an offer from a
+    blocked person hidden until unblocked, and a receive that fails and is dismissed.
 
   A DM's header offers Start a call, or Join the call while one is under way, to someone with Join
   voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
@@ -1488,23 +1518,24 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
   Pressing a voice channel opens it and joins its call, where Join voice lets the user; its menu
   (`calls::voice_channel_items`, ahead of the channel menu's own items) offers Join the call and
-  Join muted, or Leave while its call is the one joined. A right click on a participant
-  (`calls::menu`) opens, for someone else, their volume and Mute for me; for a reader with Manage
-  calls in the community, Server mute (or Unmute, as the store's `voiceMute` records say, read once
-  if it holds none) and Remove from call; and then, after a rule, the person's own menu
-  (`person_menu`, see Profiles), on everyone's, as the TypeScript client's `ParticipantMenu` does.
-  Community settings' Members list who is muted in calls to such a reader (`calls::muted_list`), by
-  the server's pages, each with Unmute. `--example call_moderation` drives these against a
-  deployment, with a member in the call whom the app's user blocks, server mutes, unmutes from the
-  list, and removes, and an owner who mutes and removes the app's user. The volume (0 to 200%) and
-  Mute for me are kept in the account's preferences under the TypeScript client's keys
-  (`voice.volume.{user}`, `voice.muted.{user}`, held together by `spec/preference_vectors.json`);
-  the gain the engine is given for each is that volume times `audio.outputVolume`, or nothing for
-  someone silenced (blocked here or on another deployment the user uses), and the sound of their
-  share likewise its own volume and mute (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`),
-  told again whenever a preference or a block changes. Drivers give the app a tone for a microphone
-  through the `CallAudio` global, and the pattern for a camera and a screen through `CallCamera` and
-  `CallScreen`.
+  Join muted, or Leave while its call is the one joined. A right click on a participant's row or
+  tile, or the three dots on someone else's (shown on a row while the pointer is over it or the dots
+  have focus), opens their call menu (`calls::menu`): for someone else, their volume and Mute for
+  me; for a reader with Manage calls in the community, Server mute (or Unmute, as the store's
+  `voiceMute` records say, read once if it holds none) and Remove from call; and then, after a rule,
+  the person's own menu (`person_menu`, see Profiles), on everyone's, as the TypeScript client's
+  `ParticipantMenu` does. Community settings' Members list who is muted in calls to such a reader
+  (`calls::muted_list`), by the server's pages, each with Unmute. `--example call_moderation` drives
+  these against a deployment, with a member in the call whom the app's user blocks, server mutes,
+  unmutes from the list, and removes, and an owner who mutes and removes the app's user. The volume
+  (0 to 200%) and Mute for me are kept in the account's preferences under the TypeScript client's
+  keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
+  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
+  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
+  user uses), and the sound of their share likewise its own volume and mute
+  (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
+  block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
+  the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
   arrow at the end of the call bar's mute (there too while the server mutes the user or they listen
@@ -1512,14 +1543,23 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   preferences under the TypeScript client's keys (`audio.input`, `audio.output`, `video.input`,
   `audio.inputVolume`, `audio.outputVolume`), each choice kept by id and label and found again by
   `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds to the TypeScript client's
-  `resolveDevice`. A device remembered but not connected stays chosen, shown as such. The account's
+  `resolveDevice`. A device remembered but not connected stays chosen, shown as such. The devices
+  are read as an arrow's menu opens, and while Settings is open every two seconds off the main
+  thread (`Calls::watch_devices`), since nothing tells of a device coming or going. The account's
   WebRTC is made by the first join or the first list of devices, and is given each choice as it
   changes (`Calls::preferences_changed`); a camera on moves to the one chosen. PulseAudio gives its
   devices no id, so a microphone or speaker is known by its name, and a name two devices share
   chooses neither but the system's default, since the two cannot be told apart. `--example calls`
   drives it against a deployment with a second account in the call, which sends the app a camera and
-  counts the frames of the app's camera and share it receives, and opens the microphone's arrow and
-  Settings' Audio and video.
+  counts the frames of the app's camera and share it receives, opens the microphone's arrow and
+  Settings' Audio and video, opens the other's menu from their row's and tile's dots, and makes the
+  share full screen by a double click and by F.
+
+  The microphone is closed as the call is left, with the leave sound already playing: the shim's
+  `CallAdm` keeps its playout running for the sounds (`PlayForCues`) whether or not it records, so
+  closing the microphone changes nothing the sound plays through. The TypeScript client holds the
+  microphone until its sounds end only because Chromium takes a page's outputs out of its echo
+  canceller's mix once the last capture closes, which this client does not do.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
