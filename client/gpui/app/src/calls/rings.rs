@@ -76,6 +76,7 @@ pub struct Ringing<'a> {
     /// Every deployment the account is signed in to, the home's first.
     pub sources: &'a [RingSource],
     /// Whether nothing rings the user: the home's do not disturb.
+    #[cfg(calls)]
     pub quiet: bool,
     /// The home's calls, which the ringtone and the dial tone play through.
     #[cfg(calls)]
@@ -106,10 +107,11 @@ impl Rings {
     /// follows them again (`Home::follow_rings`) when the next ring among the user's own and
     /// those of each source's channels runs out, so its tile and its sounds go with it.
     pub fn follow(&mut self, ringing: Ringing, window: &mut Window, cx: &mut Context<Home>) {
-        let Ringing { sources, quiet, .. } = ringing;
+        let Ringing { sources, .. } = ringing;
         #[cfg(calls)]
         {
             let Ringing {
+                quiet,
                 sounds,
                 answered,
                 account,

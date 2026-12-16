@@ -505,6 +505,7 @@ impl Home {
                 }
             })
             .collect();
+        #[cfg(calls)]
         let quiet = self.home_sync.store().do_not_disturb();
         #[cfg(calls)]
         let answered: crate::calls::rings::incoming::Answered = {
@@ -540,6 +541,7 @@ impl Home {
             .flatten();
         let ringing = crate::calls::rings::Ringing {
             sources: &sources,
+            #[cfg(calls)]
             quiet,
             #[cfg(calls)]
             sounds: self.home_calls.clone(),
