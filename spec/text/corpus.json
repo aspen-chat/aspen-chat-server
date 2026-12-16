@@ -428,6 +428,56 @@
       "features": []
     },
     {
+      "id": "english-times",
+      "text": "Dec 16, 2026, 1:39 AM – 10:05 PM, 512 kB",
+      "what": "A date and times as ICU writes them in English, a narrow no-break space before AM and PM, which the text face has no glyph for and must still draw as a narrow space.",
+      "features": []
+    },
+    {
+      "id": "french-numbers",
+      "text": "16 déc. 2026, 01:39 · 1 234 567,891 · -1 234,50 € · 42 % · 512 ko · « Bonjour ! »",
+      "what": "Numbers, money, and a quotation as ICU and French typography write them: narrow no-break spaces between thousands and before high punctuation, no-break spaces before units and inside guillemets.",
+      "features": []
+    },
+    {
+      "id": "russian-numbers",
+      "text": "16 дек. 2026 г., 01:39 · 1 234 567,891 · −1 234,50 € · 42 %",
+      "what": "A date and numbers as ICU writes them in Russian, no-break spaces between thousands and before units.",
+      "features": []
+    },
+    {
+      "id": "arabic-dates-and-numbers",
+      "text": "16‏/12‏/2026، 1:39 ص · ‏‎-1,234.50 € · 42‎%‎ · ١٦‏/١٢‏/٢٠٢٦ · ؜-‏١٬٢٣٤٫٥٠ € · ٤٢٪؜",
+      "what": "A date and numbers as ICU writes them in Arabic, Western and Eastern Arabic digits held in place by left-to-right, right-to-left, and Arabic letter marks, which draw nothing.",
+      "features": []
+    },
+    {
+      "id": "japanese-dates",
+      "text": "2026年12月16日 1:39　午前1時39分　1,234,567円",
+      "what": "A date, a time, and money in Japanese, set apart by ideographic spaces as wide as a Han character.",
+      "features": [
+        "han-by-language"
+      ]
+    },
+    {
+      "id": "unicode-spaces",
+      "text": "en space, em space, three per em, four per em, six per em, figure 1, punctuation space, thin space, hair space, medium math, no-break space, narrow no-break, ideographic　space, en quad, em quad",
+      "what": "Every space of Unicode's General Punctuation and the ideographic space, between words of the text face, which has glyphs for few of them: each must draw as a space of its own width.",
+      "features": []
+    },
+    {
+      "id": "format-characters",
+      "text": "zero​width, word⁠joiner, soft­hyphen, zero‌non‍joiner, byte﻿order, f⁡x⁢y⁣z⁤w, grapheme͏joiner, a name ⁨Sam⁩ and ⁦Kim⁩, marked‎ and‏",
+      "what": "Format characters a sentence, a name, or formula can hold: zero-width spaces and joiners, a soft hyphen, the byte order mark, invisible operators, the combining grapheme joiner, and bidirectional isolates and marks. None draws ink.",
+      "features": []
+    },
+    {
+      "id": "mongolian-suffix",
+      "text": "ᠮᠣᠩᠭᠣᠯ ᠤᠨ ᠪᠢᠴᠢᠭ",
+      "what": "Mongolian with a case suffix joined by a narrow no-break space, which Mongolian writes between a word and its suffix.",
+      "features": []
+    },
+    {
       "id": "emoji-zwj",
       "text": "👨\u200d👩\u200d👧\u200d👦 🧑🏽\u200d💻 👩🏿\u200d🤝\u200d👩🏻 🏳\ufe0f\u200d🌈 🏴\u200d☠\ufe0f ❤\ufe0f\u200d🔥",
       "what": "Emoji joined with zero-width joiners into one picture each: a family, people with a skin tone, flags, and a heart on fire.",

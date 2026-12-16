@@ -51,11 +51,14 @@ const BLUR_SIGMA: f32 = 1.5;
 const THRESHOLD: f32 = 0.15;
 /// The pairs known to differ, each with why GPUI is left drawing it as it does. The comparison
 /// fails on a pair listed here that no longer differs, so the list stays true.
-const KNOWN: [(&str, &str); 4] = [
+const KNOWN: [(&str, &str); 7] = [
     ("long-url", BREAKS_AFTER_SLASH),
     ("long-url.selected", BREAKS_AFTER_SLASH),
     ("long-url.typescript", BREAKS_AFTER_SLASH),
     ("latin-stacked-marks.typescript", MARKS_FROM_THE_SYSTEM),
+    ("mongolian-suffix", SUFFIX_APART),
+    ("mongolian-suffix.selected", SUFFIX_APART),
+    ("mongolian-suffix.typescript", SUFFIX_APART),
 ];
 /// GPUI breaks the URL after a slash before a letter, where UAX #14 allows a break and the
 /// wrapping check in `tests/text`, against ICU4X, holds that it does; Chromium allows none there,
@@ -67,6 +70,12 @@ const BREAKS_AFTER_SLASH: &str = "Chromium breaks no line after a slash before a
 /// which has them but anchors none to q or x (`tests/text`'s known `latin-stacked-marks`).
 const MARKS_FROM_THE_SYSTEM: &str =
     "the TypeScript client draws marks its faces' slices leave out from the system's faces";
+/// Chromium draws a narrow no-break space in the first face of the stack, Inclusive Sans, from
+/// its own space, which splits a Mongolian word's run there, so the suffix after it is shaped as a
+/// word of its own and its first letter takes the form that begins a word. GPUI keeps the space in
+/// Noto Sans Mongolian and shapes the suffix with its word, as `tests/text`'s
+/// `a_mongolian_suffix_is_shaped_with_its_word` holds.
+const SUFFIX_APART: &str = "Chromium shapes a Mongolian suffix apart from its word";
 /// The language the pictures are drawn for, which chooses the regional CJK face.
 const LOCALE: &str = "en";
 

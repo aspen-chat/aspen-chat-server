@@ -835,6 +835,144 @@ fn nothing_is_drawn_as_notdef() {
     report.finish();
 }
 
+/// A cluster of spaces and format characters alone ([`reference::is_inkless`]) draws no ink: none
+/// of its glyphs has an outline, a colour layer, or a picture in the face it is drawn in. A face
+/// whose `unicode-range` holds such a character can draw it visibly (Noto Sans Mongolian draws a
+/// narrow no-break space outside Mongolian as a dotted box), so a space the text face lacks is
+/// drawn by HarfBuzz from that face's own space rather than taken from such a face.
+#[test]
+fn spaces_and_format_characters_draw_no_ink() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Ink);
+    for case in corpus::cases() {
+        for failure in inked(&stack, &case.text) {
+            report.fail(&case, failure);
+        }
+    }
+    report.finish();
+}
+
+/// Letters of each script a bundled face draws in, two of each, for a character between them to
+/// be drawn in that script's face and shaped in its context.
+const INK_CONTEXTS: [&str; 12] = [
+    "ab", "бв", "مر", "של", "कम", "กข", "ᠮᠣ", "漢字", "かな", "한국", "ཀཁ", "ߒߞ",
+];
+
+/// No space or format character Unicode has draws ink, alone between two letters of each script
+/// the bundled faces draw: every one, not only the corpus's, since any face whose `unicode-range`
+/// holds one could hold a visible glyph for it.
+#[test]
+fn no_space_or_format_character_draws_ink_in_any_script() {
+    use icu_properties::props::{DefaultIgnorableCodePoint, WhiteSpace};
+    let stack = Stack::new();
+    let white = CodePointSetData::new::<WhiteSpace>();
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let characters: BTreeSet<char> = white
+        .iter_ranges()
+        .chain(ignorable.iter_ranges())
+        .flatten()
+        .filter_map(char::from_u32)
+        .filter(|&character| reference::is_inkless(&character.to_string()))
+        .collect();
+    assert!(characters.contains(&'\u{202F}') && characters.contains(&'\u{2060}'));
+    let known = known::inked_characters();
+    let mut failures = Vec::new();
+    let mut inked_known = BTreeSet::new();
+    // A line feed ends a line before the text system lays one out, so is never drawn within one.
+    for character in characters
+        .into_iter()
+        .filter(|&character| character != '\n')
+    {
+        for context in INK_CONTEXTS {
+            let mut letters = context.chars();
+            let first = letters.next().unwrap();
+            let text = format!("{first}{character}{}", letters.as_str());
+            let inked = inked(&stack, &text);
+            if known.contains(&character) {
+                inked_known.extend(inked.first().map(|_| character));
+            } else {
+                failures.extend(inked);
+            }
+        }
+    }
+    for character in known.difference(&inked_known) {
+        failures.push(format!(
+            "{character:?} draws no ink now: take it out of known.rs's inked_characters"
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A Mongolian suffix after a narrow no-break space is shaped with the word before it, as
+/// Mongolian writes it: the space and the suffix in the Mongolian face with the word, drawn as
+/// HarfBuzz shapes the whole in that face, never as a word of its own, whose first letter would
+/// take the form that begins a word.
+#[test]
+fn a_mongolian_suffix_is_shaped_with_its_word() {
+    let stack = Stack::new();
+    let case = corpus::cases()
+        .into_iter()
+        .find(|case| case.id == "mongolian-suffix")
+        .unwrap();
+    let text = case.text.as_str();
+    let word = 0..text.find(' ').unwrap();
+    let suffix = text.find('\u{202F}').unwrap() + '\u{202F}'.len_utf8()..word.end;
+    let line = stack.line(text);
+    let glyphs: Vec<&Glyph> = line
+        .glyphs
+        .iter()
+        .filter(|glyph| word.contains(&glyph.index))
+        .collect();
+    let face = stack.face(glyphs[0].font);
+    assert_eq!(face.family, "Aspen Noto Sans Mongolian");
+    assert!(
+        glyphs.iter().all(|glyph| glyph.font == glyphs[0].font),
+        "the word, its space, and its suffix are drawn in one face"
+    );
+    let ids = |glyphs: Vec<reference::Glyph>| glyphs.iter().map(|glyph| glyph.id).collect();
+    let whole: Vec<u32> = ids(reference::shape(&face, text, word, false, FONT_SIZE));
+    let apart: Vec<u32> = ids(reference::shape(
+        &face,
+        &text[suffix.clone()],
+        0..suffix.len(),
+        false,
+        FONT_SIZE,
+    ));
+    assert!(
+        !whole.ends_with(&apart),
+        "the suffix is drawn alike with its word and apart, so this case shows nothing"
+    );
+    let drawn: Vec<u32> = glyphs.iter().map(|glyph| glyph.id).collect();
+    assert_eq!(drawn, whole);
+}
+
+/// What draws ink of the clusters of `text` that are spaces and format characters alone.
+fn inked(stack: &Stack, text: &str) -> Vec<String> {
+    let line = stack.line(text);
+    let mut failures = Vec::new();
+    for glyph in &line.glyphs {
+        let end = line.cluster_end(glyph.index, text);
+        if !reference::is_inkless(&text[glyph.index..end]) {
+            continue;
+        }
+        let source = stack.face(glyph.font);
+        let face = parse(&source);
+        let id = ttf_parser::GlyphId(glyph.id as u16);
+        if outline_bounds(&face, id).is_some()
+            || face.is_color_glyph(id)
+            || face.glyph_raster_image(id, u16::MAX).is_some()
+        {
+            failures.push(format!(
+                "{} in {text:?} draws glyph {} of {}, which has ink",
+                describe(text, glyph.index..end),
+                glyph.id,
+                source.family
+            ));
+        }
+    }
+    failures
+}
+
 /// Readers' languages and the regional face each one's Han characters are drawn in, as the
 /// TypeScript client's `:lang()` rules choose it (`fallbackFonts.ts`): a language that calls for
 /// none, English or Spanish, gets Simplified Chinese's.

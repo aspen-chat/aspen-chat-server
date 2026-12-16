@@ -1800,9 +1800,9 @@ fn slot_font_id(
 /// Aspen fork: the face of the chain that draws `grapheme` as cosmic-text's coverage shaping
 /// chooses one (`cosmic_text::face_draws`): the whole grapheme, not its first character alone,
 /// in a colour face where it asks for an emoji and in another where it asks for text. The
-/// primary face is tried first, then the face the run is in, then the chain in order; `None`
-/// where the primary draws it, and where none does, which leaves the system's faces to
-/// cosmic-text's fallback.
+/// primary face is tried first (but for a narrow no-break space the face the run is in has), then
+/// the face the run is in, then the chain in order; `None` where the primary draws it, and where
+/// none does, which leaves the system's faces to cosmic-text's fallback.
 fn pick_covering_slot(
     grapheme: &str,
     current: Option<usize>,
@@ -1815,6 +1815,14 @@ fn pick_covering_slot(
         return None;
     }
     let draws = |id: FontId| cosmic_text::face_draws(grapheme, |ch| covers(id, ch), colour(id));
+    // A narrow no-break space stays in the face of the text before it where that face has one of
+    // its own: Mongolian writes it between a word and its suffix and shapes the suffix by it, which
+    // the primary face drawing it from its own space (`cosmic_text::face_has`) would cut off.
+    if grapheme == "\u{202F}"
+        && current.is_some_and(|slot| covers(fallback_chain[slot].0, '\u{202F}'))
+    {
+        return current;
+    }
     if draws(primary) {
         return None;
     }

@@ -18,6 +18,7 @@ pub enum Check {
     Marks,
     HanByLanguage,
     Faces,
+    Ink,
 }
 
 /// Why a known failure is left.
@@ -41,6 +42,15 @@ enum Reason {
     /// a sentence's punctuation in its own script's design; the TypeScript client would agree if
     /// `fallbackFonts.ts` left those characters out of the faces of other scripts.
     KeepsTheRunsFace,
+    /// A control character no face has a glyph for, which the text system draws as the text
+    /// face's .notdef box (U+000B, U+000C) or from a system face that maps it to a picture
+    /// (U+0085, which D050000L draws as a dingbat). Chromium, given the TypeScript client's
+    /// stylesheets, draws U+000B and U+0085 so too and U+000C as nothing.
+    ControlCharacter,
+    /// A format control one script's shaping reads, drawn alone, outside that script, as the
+    /// face of that script draws it there: Noto Sans Duployan, a system face, draws its shorthand
+    /// format controls (U+1BCA0–U+1BCA3) as dotted boxes, as Chromium does.
+    ScriptsOwnFormatControl,
 }
 
 /// The cases `check` is known to fail on.
@@ -67,4 +77,19 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
         .filter(|(of, ..)| *of == check)
         .map(|(_, case, _)| *case)
         .collect()
+}
+
+/// The characters the sweep of every space and format character
+/// (`no_space_or_format_character_draws_ink_in_any_script`) knows draw ink.
+pub fn inked_characters() -> BTreeSet<char> {
+    let known: &[(char, Reason)] = &[
+        ('\u{B}', Reason::ControlCharacter),
+        ('\u{C}', Reason::ControlCharacter),
+        ('\u{85}', Reason::ControlCharacter),
+        ('\u{1BCA0}', Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA1}', Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA2}', Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA3}', Reason::ScriptsOwnFormatControl),
+    ];
+    known.iter().map(|(character, _)| *character).collect()
 }

@@ -37,6 +37,15 @@ pub fn is_default_ignorable(character: char) -> bool {
     u32::from(character).is_default_ignorable()
 }
 
+/// Aspen fork: whether shaping draws `character`, a space, with the font's own U+0020 glyph at
+/// the space's width (an em, a fraction of one, a digit's, a full stop's, or half the font's
+/// space) where the font has no glyph for it, as HarfBuzz's space fallback does. A face with a
+/// space draws these whether or not it has them.
+pub fn is_drawn_from_space(character: char) -> bool {
+    use hb::unicode::CharExt;
+    u32::from(character).space_fallback() != hb::unicode::hb_unicode_funcs_t::NOT_SPACE
+}
+
 bitflags::bitflags! {
     /// Flags for buffers.
     #[derive(Default, Debug, Clone, Copy)]

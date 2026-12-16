@@ -213,6 +213,12 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   - its glyphs with HarfBuzz's shaping of the same face (`harfbuzz_rs_now`), each item in the script
     UAX #24 resolves it to, so a number after Hebrew is shaped as Hebrew;
   - no character a face on the machine draws is drawn as `.notdef`, and every mark sits on its base;
+  - no space or format character draws ink: not in the corpus, and not any of Unicode's, each alone
+    between two letters of every script the bundled faces draw
+    (`no_space_or_format_character_draws_ink_in_any_script`), since a face whose `unicode-range`
+    holds one can draw it as a visible placeholder (Noto Sans Mongolian's narrow no-break space
+    outside Mongolian); and a Mongolian suffix after a narrow no-break space is shaped with its
+    word;
   - the visual order with UAX #9 (`unicode-bidi` over ICU4X's classes), and each wrapped row's
     breaks with UAX #14 and ICU4X's dictionaries for Thai, Lao, Khmer, and Myanmar;
   - carets stop at every grapheme boundary and nowhere else (UAX #29), move under the arrow keys as
@@ -236,7 +242,10 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole; and punctuation two
   scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
   stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
-  Arabic `؟` in Noto Sans Adlam).
+  Arabic `؟` in Noto Sans Adlam). The sweep of spaces and format characters knows the control
+  characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a system
+  face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws as boxes
+  outside Duployan.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,

@@ -201,7 +201,12 @@ cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/eleme
   where it asks for text (variation selector 15), leaving a grapheme no face of the chain draws so
   to the system's faces. Upstream chooses by the grapheme's first character alone, and sends every
   grapheme starting with an ASCII character to the primary face, so a keycap (`1️⃣`) was drawn from
-  FreeMono's outline keycap, `©️` as text, and `☺︎` as an emoji.
+  FreeMono's outline keycap, `©️` as text, and `☺︎` as an emoji. A space the primary face has no
+  glyph of its own for, but which shaping draws from its U+0020 (a thin or narrow no-break space),
+  is drawn by the primary face as Chromium draws it, rather than taken from the first face whose
+  character map has it: Noto Sans Mongolian draws a narrow no-break space outside Mongolian as a
+  dotted box. A narrow no-break space after text of a face that has one stays in that face, since
+  Mongolian shapes the suffix after it with the word before it.
 
   A line's ascent and descent, which place its baseline in its line height, are those of the fonts
   its runs ask for (`asked_extent`), as CSS places a line's baseline by its first available font.
@@ -318,10 +323,12 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     forms never reach across a place a line may break (Japanese, Tibetan, and Latin kerning were
     lost);
   - each grapheme is drawn from the first face of the fallback order that has every character of it
-    but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`),
-    and each run of graphemes in one face is shaped together. Upstream shapes the run in its first
-    face and splices the clusters that face lacks in from another face's shaping of the whole run,
-    which can split a cluster between two faces.
+    but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`), a
+    space shaping draws from the face's own U+0020 (harfrust's `is_drawn_from_space`) counted as had
+    by a face with a space (`face_has`), as a browser draws a thin or narrow no-break space in the
+    first face of its stack, and each run of graphemes in one face is shaped together. Upstream
+    shapes the run in its first face and splices the clusters that face lacks in from another face's
+    shaping of the whole run, which can split a cluster between two faces.
 
   A grapheme that asks for an emoji (variation selector 16) is drawn from the first colour face that
   has it, and one that asks for text (variation selector 15) from the first face that is not colour
@@ -342,6 +349,11 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
   common, and any-face fallbacks of `FontFallbackIter`), so it is drawn only where text names its
   family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
   excludes the lazy faces it reads, each of which draws only the characters of its ranges.
+
+  `layout_spans`, laying a line out from its beginning, lays out all of its first span when that
+  span runs against the line's direction (`resumes`): upstream takes the first span's first glyph
+  for a place to resume at, which for such a span is where it ends, so the digits opening a
+  right-to-left line (`16/12/2026` before Arabic) were dropped from it.
 
 - **Upstream's own fix:** none. Drop this fork if cosmic-text gains a way to shape lines unwrapped
   whole and by coverage, or if GPUI's text system moves off cosmic-text.
@@ -372,8 +384,9 @@ rm Cargo.lock
     consonant has a below-base form when finding a syllable's base, and Noto Sans Bengali forms
     ra-phala with a format 3 lookup, so every প্র and দ্র was drawn as a visible virama and a whole
     র.
-  - `is_default_ignorable`, the characters shaping hides, made public for the `cosmic-text` fork,
-    which then need not keep a list of its own.
+  - `is_default_ignorable`, the characters shaping hides, and `is_drawn_from_space`, the spaces it
+    draws from a font's U+0020 where the font has no glyph of their own, made public for the
+    `cosmic-text` fork, which then need not keep lists of its own.
 
   Its manifest has a `[workspace]` table, marked.
 
