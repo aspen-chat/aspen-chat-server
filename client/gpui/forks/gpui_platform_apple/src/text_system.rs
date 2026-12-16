@@ -922,9 +922,10 @@ impl AppleTextSystemState {
     /// Aspen fork: the face of `chain` that draws `grapheme`, as the wgpu fork's
     /// `pick_covering_slot` chooses it: the whole grapheme, not its first character alone, in a
     /// colour face where it asks for an emoji and in another where it asks for text
-    /// (`cosmic_text::face_draws`). The primary face is tried first, then the face the grapheme
-    /// before it took, then the chain in order; `None` where the primary draws it, and where none
-    /// does, which leaves the system's faces to Core Text's cascade list.
+    /// (`cosmic_text::face_draws`). The primary face is tried first (but for a narrow no-break
+    /// space the face the grapheme before it took has), then the face the grapheme before it
+    /// took, then the chain in order; `None` where the primary draws it, and where none does,
+    /// which leaves the system's faces to Core Text's cascade list.
     fn face_for(
         &self,
         grapheme: &str,
@@ -934,6 +935,16 @@ impl AppleTextSystemState {
     ) -> Option<FontId> {
         if grapheme.len() == 1 && grapheme.is_ascii() {
             return None;
+        }
+        // A narrow no-break space stays in the face of the text before it where that face has one
+        // of its own: Mongolian writes it between a word and its suffix and shapes the suffix by
+        // it, which the primary face drawing it from its own space (`cosmic_text::face_has`) would
+        // cut off.
+        if grapheme == "\u{202F}"
+            && let Some(current) = current
+            && self.covers(current, '\u{202F}')
+        {
+            return Some(current);
         }
         if self.draws(primary, grapheme) {
             return None;
