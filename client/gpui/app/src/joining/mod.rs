@@ -12,18 +12,20 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
 use crate::navigate::{Navigate, invite_page};
-use crate::servers::{OtherServerForm, Servers};
+use crate::saved::LOOPBACK_PLAIN_TEXT;
+use crate::servers::{OtherServer, OtherServerForm, Prefill, Servers};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::route::Destination;
+use aspen_client_core::route::{Destination, aspen_link};
 use aspen_client_core::sync::{Status, Sync};
-use aspen_client_markup::links::pasted_invite;
+use aspen_client_markup::links::{AspenLink, pasted_invite};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// Whether the caller's first read of what they hold has answered, so an empty list of
 /// communities means they belong to none (`useFirstBootstrap`).
@@ -42,6 +44,8 @@ pub struct JoinForm {
     input: Entity<InputState>,
     error: Option<String>,
     in_dialog: bool,
+    /// Where another deployment's registration invite is taken.
+    other_server: OtherServer,
     _events: Subscription,
 }
 
@@ -50,6 +54,7 @@ impl JoinForm {
         sync: Sync,
         navigate: Navigate,
         in_dialog: bool,
+        other_server: OtherServer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -76,6 +81,7 @@ impl JoinForm {
             input,
             error: None,
             in_dialog,
+            other_server,
             _events: events,
         }
     }
@@ -84,7 +90,32 @@ impl JoinForm {
         let text = self.input.read(cx).value().to_string();
         let homes = self.sync.home_names();
         let Some((code, domain)) = pasted_invite(&text, &homes) else {
-            self.error = Some(tr::invite_input_invalid());
+            // Typed text is an invite to a community unless it is another deployment's
+            // registration invite, which is the one other link this field has somewhere to take
+            // (`routeJoinLink`): the add-a-server form, or a refusal naming its deployment.
+            self.error = match aspen_link(text.trim(), &homes, LOOPBACK_PLAIN_TEXT) {
+                Some(AspenLink::Registration {
+                    code,
+                    domain: Some(domain),
+                }) => {
+                    let prefill = Prefill {
+                        domain: domain.clone(),
+                        registration_invite: code,
+                    };
+                    if (self.other_server)(prefill, window, cx) {
+                        return;
+                    }
+                    Some(tr::qr::registration_elsewhere(&domain))
+                }
+                Some(
+                    AspenLink::Registration { domain: None, .. }
+                    | AspenLink::Invite { .. }
+                    | AspenLink::Channel { .. }
+                    | AspenLink::Dm { .. }
+                    | AspenLink::DeviceLink { .. },
+                )
+                | None => Some(tr::invite_input_invalid()),
+            };
             cx.notify();
             return;
         };
@@ -243,6 +274,18 @@ pub struct AddCommunity {
 
 impl AddCommunity {
     fn go(&mut self, step: AddStep, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_filled(step, None, window, cx);
+    }
+
+    /// Goes to `step`, the server step filled in with `prefill`; the back arrow's return to the
+    /// choice forgets what was filled.
+    fn go_filled(
+        &mut self,
+        step: AddStep,
+        prefill: Option<Prefill>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
         self.form = match step {
             AddStep::Choose => None,
@@ -250,12 +293,26 @@ impl AddCommunity {
                 cx.new(|cx| CreateCommunity::new(sync, navigate, window, cx))
                     .into(),
             ),
-            AddStep::Join => Some(
-                cx.new(|cx| JoinForm::new(sync, navigate, true, window, cx))
-                    .into(),
-            ),
+            AddStep::Join => {
+                // Another deployment's registration invite gives way to the server step.
+                let add = cx.entity().downgrade();
+                let other_server: OtherServer = Rc::new(move |prefill, window, cx| {
+                    add.update(cx, |add, cx| {
+                        let taken = add.servers.is_some();
+                        if taken {
+                            add.go_filled(AddStep::Server, Some(prefill), window, cx);
+                        }
+                        taken
+                    })
+                    .unwrap_or(false)
+                });
+                Some(
+                    cx.new(|cx| JoinForm::new(sync, navigate, true, other_server, window, cx))
+                        .into(),
+                )
+            }
             AddStep::Server => self.servers.clone().map(|servers| {
-                cx.new(|cx| OtherServerForm::new(servers, window, cx))
+                cx.new(|cx| OtherServerForm::new(servers, prefill, window, cx))
                     .into()
             }),
         };

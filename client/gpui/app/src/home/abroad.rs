@@ -192,7 +192,8 @@ impl Home {
     }
 
     /// Tells the home's sync and every other deployment's which other deployments the account
-    /// uses, whose links their messages open in the app (`Sync::known_hosts`).
+    /// uses, whose links their messages open in the app (`Sync::known_hosts`): the home's by
+    /// every name a link may give it, to another deployment's.
     pub(super) fn share_deployments(&self) {
         let listed = self.deployments.list();
         let domains: Vec<String> = listed
@@ -200,12 +201,14 @@ impl Home {
             .map(|deployment| deployment.domain.clone())
             .collect();
         self.home_sync.set_other_deployments(domains.clone());
+        let home_names = self.home_sync.home_names();
         for deployment in listed {
             if let Some(sync) = deployment.sync {
                 sync.set_other_deployments(
                     domains
                         .iter()
                         .filter(|domain| **domain != deployment.domain)
+                        .chain(home_names.iter())
                         .cloned()
                         .collect(),
                 );

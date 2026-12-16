@@ -468,9 +468,12 @@ impl Home {
         }
         if deployments {
             self.follow_deployments(window, cx);
+        }
+        // The home's name among deployments, which other deployments' links name it by and
+        // blocks are shared under, is read with its bootstrap.
+        if deployments || status {
             self.share_deployments();
         }
-        // The home's name among deployments is read with its bootstrap.
         if deployments || status || self.blocks_changed(&topics) {
             self.share_blocks();
         }
@@ -1019,7 +1022,18 @@ impl Home {
             return join.clone();
         }
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
-        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, window, cx));
+        // Another deployment's registration invite opens the add-a-server form in a dialog of
+        // its own, where the home takes part in federation.
+        let home = cx.weak_entity();
+        let other_server: crate::servers::OtherServer = Rc::new(move |prefill, window, cx| {
+            let servers = home.update(cx, |home, cx| home.servers(cx)).ok().flatten();
+            let taken = servers.is_some();
+            if let Some(servers) = servers {
+                crate::servers::open_other_server(servers, Some(prefill), window, cx);
+            }
+            taken
+        });
+        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, other_server, window, cx));
         self.join = Some(join.clone());
         join
     }

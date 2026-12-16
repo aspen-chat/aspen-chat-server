@@ -80,10 +80,9 @@ impl Home {
         // deployment shown, whose views' links name its routes (`Sync::home_names`), unless it
         // names another deployment.
         let destination = match destination {
-            // The home by its own name among deployments.
-            Destination::At { domain, to }
-                if self.home_sync.federation_domain().as_ref() == Some(&domain) =>
-            {
+            // The home by any name a link gives it: its name among deployments, or the address
+            // the app reaches it at, as another deployment's messages name it.
+            Destination::At { domain, to } if self.home_sync.home_names().contains(&domain) => {
                 self.show_deployment(None, window, cx);
                 *to
             }

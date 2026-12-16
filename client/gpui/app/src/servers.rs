@@ -23,6 +23,19 @@ use std::rc::Rc;
 /// communities when one was given.
 pub type ShowServer = Rc<dyn Fn(String, Option<String>, &mut Window, &mut App)>;
 
+/// Another deployment's registration invite, which the add-a-server form opens filled in with
+/// (`OtherServerPrefill`): its domain, and the invite's code, in the field a first arrival's
+/// invite goes in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefill {
+    pub domain: String,
+    pub registration_invite: String,
+}
+
+/// Takes another deployment's registration invite to the add-a-server form; `false` where there
+/// is none, the home taking no part in federation.
+pub type OtherServer = Rc<dyn Fn(Prefill, &mut Window, &mut App) -> bool>;
+
 /// What signing in at another server needs of the signed-in screen.
 #[derive(Clone)]
 pub struct Servers {
@@ -48,13 +61,24 @@ pub struct OtherServerForm {
 }
 
 impl OtherServerForm {
-    pub fn new(servers: Servers, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The form, filled in with `prefill`'s domain and registration invite where it is given:
+    /// nothing is sent until its person presses Sign in.
+    pub fn new(
+        servers: Servers,
+        prefill: Option<Prefill>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let domain = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr::deployments::domain_placeholder())
         });
-        domain.update(cx, |input, cx| input.focus(window, cx));
         let invite = cx.new(|cx| InputState::new(window, cx));
-        let events = vec![
+        let registration = prefill.map(|prefill| {
+            domain.update(cx, |input, cx| input.set_value(prefill.domain, window, cx));
+            cx.new(|cx| InputState::new(window, cx).default_value(prefill.registration_invite))
+        });
+        domain.update(cx, |input, cx| input.focus(window, cx));
+        let mut events = vec![
             cx.subscribe_in(&domain, window, Self::edited),
             cx.subscribe_in(&invite, window, |form, invite, event, window, cx| {
                 // A link names its deployment, or is on its address, which fills in the domain
@@ -73,11 +97,14 @@ impl OtherServerForm {
                 form.edited(invite, event, window, cx);
             }),
         ];
+        if let Some(input) = &registration {
+            events.push(cx.subscribe_in(input, window, Self::edited));
+        }
         OtherServerForm {
             servers,
             domain,
             invite,
-            registration: None,
+            registration,
             pending: false,
             error: None,
             _events: events,
@@ -208,6 +235,26 @@ impl Render for OtherServerForm {
                     .on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))),
             )
     }
+}
+
+/// Opens the add-a-server form in a dialog of its own, filled in with `prefill`.
+pub fn open_other_server(
+    servers: Servers,
+    prefill: Option<Prefill>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| OtherServerForm::new(servers, prefill, window, cx));
+    crate::dialogs::open(
+        window,
+        cx,
+        crate::dialogs::Enter::InFields,
+        move |dialog, _, _| {
+            dialog
+                .title(tr::deployments::use_other())
+                .child(form.clone())
+        },
+    );
 }
 
 /// Settings' list of the other servers the account signs in to, each to leave: signing out
