@@ -8,18 +8,29 @@
 //! box holds the keyboard, and a status beside the box says how many there are and how to pick
 //! one. A header above the options (a command's form) shows even when there are none.
 
-use super::Composer;
-use super::commands::CommandCompletions;
+use super::commands::{CommandCompletions, Completion};
 use super::emoji_completion::EmojiCompletions;
+use super::field::{Field, Writes};
 use super::tagging::Completions;
+use aspen_client_core::composer::emoji::EmojiSuggestion;
+use aspen_client_core::composer::tags::TagSuggestion;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
+use aspen_client_markup::mentions::Query;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// What picks a row.
-pub type Pick = Box<dyn Fn(&mut Composer, &mut Window, &mut Context<Composer>)>;
+/// What a row writes when it is picked.
+#[derive(Clone)]
+pub enum Chosen {
+    /// A tag, over the `@` word.
+    Tag(Query, TagSuggestion),
+    /// An emoji, over the `:` word.
+    Emoji(Query, EmojiSuggestion),
+    /// A command, or a value of its argument at the caret.
+    Command(Completion),
+}
 
 /// One row of the list.
 pub struct Row {
@@ -30,7 +41,7 @@ pub struct Row {
     pub description: Option<String>,
     /// Its picture: an avatar's initial, an icon, or the emoji itself.
     pub leading: AnyElement,
-    pub pick: Pick,
+    pub chosen: Chosen,
 }
 
 /// What is offered for the word at the caret.
@@ -91,9 +102,9 @@ pub(super) fn initial(name: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-impl Composer {
-    /// What the word at the caret may complete to, if anything: while the text begins with `/`,
-    /// only what a command line takes.
+impl Field {
+    /// What the word at the caret may complete to, if anything: while the text is a command
+    /// line, only what a command line takes.
     pub(super) fn offered(&self, store: &RecordStore) -> Option<Offered> {
         if self.command_line() {
             return self.command_completions(store).map(Offered::Commands);
@@ -103,7 +114,7 @@ impl Composer {
             .or_else(|| self.emoji_completions(store).map(Offered::Emoji))
     }
 
-    pub(super) fn step_completions(&mut self, step: isize, cx: &mut Context<Self>) {
+    pub(super) fn step_completions<H: 'static>(&mut self, step: isize, cx: &mut Context<H>) {
         let offered = {
             let store = self.sync.store();
             self.offered(&store)
@@ -122,7 +133,7 @@ impl Composer {
     }
 
     /// Closes the list where it is, until the word changes; whether it was open.
-    pub(super) fn dismiss_completions(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn dismiss_completions<H: 'static>(&mut self, cx: &mut Context<H>) -> bool {
         let offered = {
             let store = self.sync.store();
             self.offered(&store)
@@ -142,40 +153,60 @@ impl Composer {
     }
 
     /// Picks the chosen suggestion; whether there was one.
-    pub(super) fn pick_current(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let offered = {
+    pub(super) fn pick_current<H: 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<H>,
+    ) -> bool {
+        let chosen = {
             let store = self.sync.store();
-            self.offered(&store)
+            match self.offered(&store) {
+                Some(Offered::Tags(tags)) => tags
+                    .shown
+                    .into_iter()
+                    .nth(tags.current)
+                    .map(|chosen| Chosen::Tag(tags.query, chosen)),
+                Some(Offered::Emoji(emoji)) => emoji
+                    .shown
+                    .into_iter()
+                    .nth(emoji.current)
+                    .map(|chosen| Chosen::Emoji(emoji.query, chosen)),
+                Some(Offered::Commands(commands)) => commands
+                    .shown
+                    .into_iter()
+                    .nth(commands.current)
+                    .map(Chosen::Command),
+                None => None,
+            }
         };
-        match offered {
-            Some(Offered::Tags(tags)) => {
-                let Some(chosen) = tags.shown.into_iter().nth(tags.current) else {
-                    return false;
-                };
-                self.pick_tag(tags.query, chosen, window, cx);
-                true
-            }
-            Some(Offered::Emoji(emoji)) => {
-                let Some(chosen) = emoji.shown.into_iter().nth(emoji.current) else {
-                    return false;
-                };
-                self.pick_emoji(emoji.query, chosen, window, cx);
-                true
-            }
-            Some(Offered::Commands(commands)) => {
-                let Some(chosen) = commands.shown.into_iter().nth(commands.current) else {
-                    return false;
-                };
-                self.pick_command(chosen, window, cx);
-                true
-            }
-            None => false,
+        let Some(chosen) = chosen else {
+            return false;
+        };
+        self.pick(chosen, window, cx);
+        true
+    }
+
+    /// Writes what `chosen` names over the word it completes.
+    pub(super) fn pick<H: 'static>(
+        &mut self,
+        chosen: Chosen,
+        window: &mut Window,
+        cx: &mut Context<H>,
+    ) {
+        match chosen {
+            Chosen::Tag(query, suggestion) => self.pick_tag(query, suggestion, window, cx),
+            Chosen::Emoji(query, suggestion) => self.pick_emoji(query, suggestion, window, cx),
+            Chosen::Command(completion) => self.pick_command(completion, window, cx),
         }
     }
 
     /// The list above the box, each row picked by a press, which leaves the keyboard in the box,
     /// beneath its header where it has one.
-    pub(super) fn suggestion_list(&self, offered: &Offered, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn suggestion_list<H: Writes>(
+        &self,
+        offered: &Offered,
+        cx: &mut Context<H>,
+    ) -> AnyElement {
         let (id, label, rows, header) = match offered {
             Offered::Tags(tags) => (
                 "tag-suggestions",
@@ -200,6 +231,9 @@ impl Composer {
             ),
         };
         let current_at = offered.current();
+        // The box keeps the focus; the current row is its active descendant, as the TypeScript
+        // client's box names it by `aria-activedescendant`.
+        let focus = self.input.read(cx).focus_handle(cx);
         let theme = cx.theme();
         let rows = rows.into_iter().enumerate().map(|(at, row)| {
             let current = at == current_at;
@@ -220,13 +254,13 @@ impl Composer {
             } else {
                 theme.muted_foreground
             };
-            let pick = row.pick;
+            let chosen = row.chosen;
             h_flex()
                 .id((id, at))
                 .role(Role::ListBoxOption)
                 .aria_label(spoken)
                 .aria_selected(current)
-                .when(current, |row| row.aria_active_descendant())
+                .when(current, |row| row.aria_active_descendant_of(&focus))
                 .gap_2()
                 .px_2()
                 .py_1p5()
@@ -240,7 +274,9 @@ impl Composer {
                 .when(!current, |row| row.hover(|row| row.bg(theme.accent)))
                 // A press picks without taking the keyboard from the box.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(cx.listener(move |composer, _, window, cx| pick(composer, window, cx)))
+                .on_click(cx.listener(move |host: &mut H, _, window, cx| {
+                    host.field_mut().pick(chosen.clone(), window, cx)
+                }))
                 .child(row.leading)
                 .child(
                     v_flex()

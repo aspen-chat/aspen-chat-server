@@ -5,10 +5,10 @@
 //! that emoji (`PickedText`), so it is sent as the emoji picked whatever shares its name. What
 //! the emoji keyboard picks goes in where the caret is, written the same way ([`insert_emoji`]).
 //!
-//! [`insert_emoji`]: Composer::insert_emoji
+//! [`insert_emoji`]: Field::insert_emoji
 
-use super::Composer;
-use super::completions::Row;
+use super::completions::{Chosen, Row};
+use super::field::Field;
 use crate::custom_emoji::Glyph;
 use aspen_client_core::composer::emoji::{
     EmojiSuggestion, MAX_SUGGESTIONS, asks, emoji_suggestions, keyboard_pick,
@@ -46,7 +46,7 @@ pub struct EmojiCompletions {
     pub current: usize,
 }
 
-impl Composer {
+impl Field {
     /// The community's own emoji, which the box offers and looks up a `:name:` typed by hand
     /// among; none in a DM.
     pub(super) fn custom_emoji<'a>(&self, store: &'a RecordStore) -> Vec<&'a CustomEmoji> {
@@ -78,12 +78,12 @@ impl Composer {
 
     /// Writes `suggestion` over the `:` word and a space after it, a custom emoji remembered as
     /// what it is, with the caret after the space.
-    pub(super) fn pick_emoji(
+    pub(super) fn pick_emoji<H: 'static>(
         &mut self,
         query: Query,
         suggestion: EmojiSuggestion,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<H>,
     ) {
         let (start, end) = (query.start, self.caret);
         let text = suggestion.text();
@@ -101,8 +101,9 @@ impl Composer {
 
     /// Puts `emoji`, as the keyboard names it (a glyph, or a custom emoji's reference), into
     /// the box where its caret is, in place of whatever is selected, and leaves the caret after
-    /// it: a custom emoji as `:name:`, a pick of it.
-    pub fn insert_emoji(&mut self, emoji: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// it: a custom emoji as `:name:`, a pick of it. What follows a change of the text is the
+    /// holder's (`Writes::insert_emoji`).
+    pub(super) fn insert_emoji(&mut self, emoji: &str, window: &mut Window, cx: &mut App) {
         let (shown, target) = {
             let store = self.sync.store();
             keyboard_pick(emoji, &self.custom_emoji(&store))
@@ -117,15 +118,10 @@ impl Composer {
             input.replace(shown, window, cx);
             input.set_selected_range(caret..caret, cx);
         });
-        self.after_edit(cx);
     }
 
     /// The rows of the list for `completions`: each custom emoji's picture, or the glyph.
-    pub(super) fn emoji_rows(
-        &self,
-        completions: &EmojiCompletions,
-        cx: &mut Context<Self>,
-    ) -> Vec<Row> {
+    pub(super) fn emoji_rows(&self, completions: &EmojiCompletions, cx: &App) -> Vec<Row> {
         let store = self.sync.store();
         let community = self.community(&store);
         let loopback = self.sync.client().loopback_plain_text();
@@ -154,15 +150,12 @@ impl Composer {
                         None,
                     ),
                 };
-                let (query, chosen) = (completions.query.clone(), suggestion.clone());
                 Row {
                     label: suggestion.label(),
                     detail,
                     description: None,
                     leading,
-                    pick: Box::new(move |composer, window, cx| {
-                        composer.pick_emoji(query.clone(), chosen.clone(), window, cx)
-                    }),
+                    chosen: Chosen::Emoji(completions.query.clone(), suggestion.clone()),
                 }
             })
             .collect()

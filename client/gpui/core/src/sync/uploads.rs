@@ -14,8 +14,15 @@
 //! What an upload shows and whether it is a spoiler reach the deployment as soon as it is
 //! reserved, so a message sent meanwhile carries them. The views hear of every change through
 //! [`Topic::Uploads`].
+//!
+//! The uploads a sent message waits for are noted in the install's storage, per account
+//! ([`NOTED_KEY`], the TypeScript client's list), and the next session's start finds those it is
+//! not sending (`restore_uploads`): the run sending them ended, so they show failed,
+//! [`FailureCause::Interrupted`], with nothing to send again, until the deployment's held
+//! messages say their message is gone (`retain_uploads`).
 
 use super::{Abort, Sync};
+use crate::net::Storage;
 use crate::net::{Error, FileBody, FilePut, failure_text};
 use crate::store::Topic;
 use aspen_client_api::operations as ops;
@@ -23,11 +30,14 @@ use aspen_client_api::{
     AttachmentUpdateRequest, AttachmentUploadHandle, AttachmentUploadInitRequest,
     AttachmentUploadRenewRequest, ProblemCode,
 };
+use aspen_wire::UserId;
 use aspen_wire::message_enum::Attachment;
 use aspen_wire::{AttachmentId, HeldMessageId};
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashSet;
 
 /// The most characters of a file's name a reservation carries
@@ -124,6 +134,34 @@ pub(super) struct Uploads {
     /// Held messages this device cancelled itself, whose files whoever asked keeps or lets go;
     /// `heldMessageCancelled` for any other means another device cancelled it.
     cancelling: HashSet<HeldMessageId>,
+    /// What was last noted of this account's uploads in storage, so a change that leaves the
+    /// list as it was (an upload's progress) writes nothing.
+    noted: Option<Vec<Noted>>,
+}
+
+/// Where the install notes the uploads sent messages wait for, every account's in one list
+/// (`STORAGE_KEY` in `uploads.ts`).
+pub const NOTED_KEY: &str = "aspen.uploads.detached";
+
+/// What storage keeps of an upload a sent message waits for (`Noted` in `uploads.ts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Noted {
+    /// The account it is for, so one signed in here later is not shown another's.
+    user_id: UserId,
+    attachment_id: AttachmentId,
+    name: String,
+    mime_type: String,
+    byte_size: u64,
+}
+
+/// What `storage` notes under [`NOTED_KEY`], each entry as written; nothing when what is there
+/// is not a list.
+fn noted_in(storage: &dyn Storage) -> Vec<Value> {
+    storage
+        .get(NOTED_KEY)
+        .and_then(|kept| serde_json::from_str::<Vec<Value>>(&kept).ok())
+        .unwrap_or_default()
 }
 
 /// `name` within [`MAX_FILE_NAME_CHARS`]: its stem shortened, its extension kept where the
@@ -477,20 +515,131 @@ impl Sync {
         self.uploads_changed();
     }
 
-    /// Stops every upload, as the session ends; nothing is deleted.
+    /// Stops every upload, as the session ends; nothing is deleted, and what is noted of the
+    /// uploads sent messages wait for stays, for the next session to find.
     pub(super) fn stop_uploads(&self) {
         let stopped = std::mem::take(&mut *self.0.uploads.borrow_mut());
         if stopped.entries.is_empty() {
             return;
         }
         drop(stopped);
-        self.uploads_changed();
+        self.tell_uploads();
+    }
+
+    /// Finds the uploads noted for this account that this session is not sending: the run that
+    /// sent them ended first. Each shows failed, cut off, with nothing to send again. Call as
+    /// the session starts, before the deployment's held messages are read, which let go of
+    /// those whose message is gone.
+    pub(super) fn restore_uploads(&self) {
+        let Some(user) = self.0.client.session().map(|session| session.user_id) else {
+            return;
+        };
+        let storage = self.0.preferences.store.borrow().storage();
+        let found: Vec<Noted> = noted_in(&*storage)
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value::<Noted>(entry).ok())
+            .filter(|noted| noted.user_id == user)
+            .collect();
+        let mut restored = false;
+        {
+            let mut uploads = self.0.uploads.borrow_mut();
+            for noted in found {
+                let known = uploads
+                    .entries
+                    .values()
+                    .any(|entry| entry.upload.attachment == Some(noted.attachment_id));
+                if known {
+                    continue;
+                }
+                uploads.next_key += 1;
+                let key = UploadKey(uploads.next_key);
+                uploads.entries.insert(
+                    key,
+                    Entry {
+                        upload: Upload {
+                            key,
+                            name: noted.name,
+                            mime_type: noted.mime_type,
+                            byte_size: noted.byte_size,
+                            attachment: Some(noted.attachment_id),
+                            body: None,
+                            detached: true,
+                            state: UploadState::Failed {
+                                cause: FailureCause::Interrupted,
+                                reason: None,
+                                retriable: false,
+                            },
+                        },
+                        size: None,
+                        changes: None,
+                        reserved: Vec::new(),
+                        settled: Vec::new(),
+                        attempt: 0,
+                        task: None,
+                    },
+                );
+                restored = true;
+            }
+        }
+        if restored {
+            self.uploads_changed();
+        }
     }
 
     fn uploads_changed(&self) {
+        self.note_uploads();
+        self.tell_uploads();
+    }
+
+    fn tell_uploads(&self) {
         let listener = self.0.listener.borrow().clone();
         if let Some(listener) = listener {
             listener.changed(&[Topic::Uploads]);
+        }
+    }
+
+    /// Writes down the uploads sent messages wait for, in place of those noted for this account,
+    /// when they differ from what was last noted.
+    fn note_uploads(&self) {
+        let Some(user) = self.0.client.session().map(|session| session.user_id) else {
+            return;
+        };
+        let mine: Vec<Noted> = {
+            let mut uploads = self.0.uploads.borrow_mut();
+            let mine: Vec<Noted> = uploads
+                .entries
+                .values()
+                .filter(|entry| entry.upload.detached)
+                .filter_map(|entry| {
+                    Some(Noted {
+                        user_id: user,
+                        attachment_id: entry.upload.attachment?,
+                        name: entry.upload.name.clone(),
+                        mime_type: entry.upload.mime_type.clone(),
+                        byte_size: entry.upload.byte_size,
+                    })
+                })
+                .collect();
+            if uploads.noted.as_ref() == Some(&mine) {
+                return;
+            }
+            uploads.noted = Some(mine.clone());
+            mine
+        };
+        let storage = self.0.preferences.store.borrow().storage();
+        let user_value = serde_json::to_value(user).unwrap_or(Value::Null);
+        let mut all: Vec<Value> = noted_in(&*storage)
+            .into_iter()
+            .filter(|entry| entry.get("userId") != Some(&user_value))
+            .collect();
+        all.extend(
+            mine.iter()
+                .filter_map(|noted| serde_json::to_value(noted).ok()),
+        );
+        if all.is_empty() {
+            storage.remove(NOTED_KEY);
+        } else if let Ok(written) = serde_json::to_string(&all) {
+            storage.set(NOTED_KEY, &written);
         }
     }
 

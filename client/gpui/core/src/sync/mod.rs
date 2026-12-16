@@ -717,6 +717,7 @@ impl Sync {
         };
         self.set_status(Status::Bootstrapping);
         self.hold();
+        self.restore_uploads();
         let sync = self.clone();
         self.spawn(async move {
             if sync.bootstrap(generation).await && sync.current(generation) {

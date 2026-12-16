@@ -11,6 +11,7 @@ mod unsent;
 use crate::announce::Arrivals;
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
+use crate::composer::editor::{Done as EditorDone, MessageEditor};
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
@@ -38,7 +39,7 @@ use aspen_client_core::paging::{self, Ends, Heading, Place};
 use aspen_client_core::route;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
-use aspen_client_core::sync::{Edited, Reply, ShownSet, Sync, Watched};
+use aspen_client_core::sync::{Reply, ShownSet, Sync, Watched};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
@@ -50,10 +51,9 @@ use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId}
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -657,43 +657,23 @@ impl Conversation {
         cx.notify();
     }
 
-    /// Opens the message's editor in place of its body, holding its text as it was written.
+    /// Opens the message's editor in place of its body (`composer::editor`).
     fn start_editing(&mut self, message: MessageId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(content) = self
-            .sync
-            .store()
-            .message(message)
-            .map(|message| message.content.clone())
-        else {
+        let Some(editor) = MessageEditor::open(self.sync.clone(), message, window, cx) else {
             return;
         };
-        let input = cx.new(|cx| {
-            let mut input = TextareaState::new(window, cx)
-                .auto_grow(1, 10)
-                .submit_on_enter(true);
-            let end = content.len();
-            input.set_value(content, window, cx);
-            // The caret starts after the text, as a browser's does when a box's text is set.
-            input.set_selected_range(end..end, cx);
-            input
+        let done = cx.subscribe(&editor, |conversation, _, _: &EditorDone, cx| {
+            conversation.stop_editing(cx)
         });
-        let events = cx.subscribe_in(&input, window, move |conversation, _, event, window, cx| {
-            match event {
-                InputEvent::PressEnter { shift: false, .. } => conversation.save_edit(window, cx),
-                // The editor grows and shrinks with its text.
-                InputEvent::Change => conversation.remeasure(message),
-                InputEvent::PressEnter { shift: true, .. }
-                | InputEvent::Focus
-                | InputEvent::Blur => {}
-            }
+        // The editor grows and shrinks with its text, its notes, and its keyboard.
+        let resized = cx.observe(&editor, move |conversation, _, _| {
+            conversation.remeasure(message)
         });
-        input.update(cx, |input, cx| input.focus(window, cx));
         if let Some(previous) = self.editing.replace(Editing {
             message,
-            input,
-            saving: false,
-            error: None,
-            _events: events,
+            editor,
+            _done: done,
+            _resized: resized,
         }) {
             self.remeasure(previous.message);
         }
@@ -705,55 +685,6 @@ impl Conversation {
             self.remeasure(editing.message);
             cx.notify();
         }
-    }
-
-    /// Saves the editor's text, closing it once saved; text unchanged closes it at once, and
-    /// text emptied saves nothing, since a message is deleted, not emptied.
-    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editing) = self.editing.as_mut() else {
-            return;
-        };
-        let content = editing.input.read(cx).value().trim().to_owned();
-        if content.is_empty() || editing.saving {
-            return;
-        }
-        let message = editing.message;
-        let unchanged = self
-            .sync
-            .store()
-            .message(message)
-            .is_some_and(|held| held.content == content);
-        if unchanged {
-            self.stop_editing(cx);
-            return;
-        }
-        editing.saving = true;
-        editing.error = None;
-        cx.notify();
-        let sync = self.sync.clone();
-        cx.spawn_in(window, async move |conversation, cx| {
-            let edited = sync.edit_message(message, content).await;
-            let _ = conversation.update(cx, |conversation, cx| {
-                let Some(editing) = conversation
-                    .editing
-                    .as_mut()
-                    .filter(|editing| editing.message == message)
-                else {
-                    return;
-                };
-                match edited {
-                    Ok(Edited::Edited(_) | Edited::Held(_)) => conversation.stop_editing(cx),
-                    Err(error) => {
-                        editing.saving = false;
-                        editing.error =
-                            Some(failure_text(&error, conversation.sync.client().base_url()));
-                        conversation.remeasure(message);
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     /// Brings `message` of this conversation into view, reading the history around it when the
@@ -1669,7 +1600,7 @@ impl Conversation {
             .echo_of
             .filter(|_| message.kind == MessageKind::ThreadEcho);
         let text = match (editing, echoed) {
-            (Some(editing), _) => Some(self.editor(editing, cx)),
+            (Some(editing), _) => Some(editing.editor.clone().into_any_element()),
             (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
             // A message that is only links to pictures shows the pictures alone, and its marks.
             (None, None) if media.picture_only => (!after.is_empty()).then(|| {
@@ -1691,6 +1622,8 @@ impl Conversation {
                     sync: Some(&self.sync),
                     loopback: self.loopback,
                     text: self.text,
+                    mentions: &message.mentions,
+                    channel: Some(self.channel),
                 };
                 let body = div()
                     .w_full()
@@ -1848,6 +1781,7 @@ impl Conversation {
         } else {
             self.headed(message, community, &author, &sent, body, &store, cx)
         };
+        let tags_me = store.mentions_me(message);
         drop(store);
         let focused_in = self.focused_in(id, starter);
         let shows_actions =
@@ -1863,6 +1797,7 @@ impl Conversation {
             .relative()
             .w_full()
             .on_hover(self.on_pointer(Under::Row, id))
+            .when(tags_me, |row| row.child(tagged_mark(cx)))
             .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
             .when(shows_actions, |row| {
@@ -1964,6 +1899,8 @@ impl Conversation {
             sync: Some(&self.sync),
             loopback: self.loopback,
             text: self.text,
+            mentions: &held.mentions,
+            channel: Some(held.channel_id),
         };
         let this = self.this.clone();
         v_flex()
@@ -2166,64 +2103,6 @@ impl Conversation {
             )
             .into_any_element()
     }
-
-    /// The editor a message's body gives way to while it is rewritten: Enter saves, Shift+Enter
-    /// starts a new line, and Escape leaves it as it was.
-    fn editor(&self, editing: &Editing, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let (cancel, save, escape) = (self.this.clone(), self.this.clone(), self.this.clone());
-        v_flex()
-            .w_full()
-            .mt_1()
-            .gap_1()
-            .on_action(move |_: &Escape, _, cx| {
-                let _ = escape.update(cx, |conversation, cx| conversation.stop_editing(cx));
-            })
-            .child(
-                self.text
-                    .field(Textarea::new(&editing.input).aria_label(tr::edit_message_label())),
-            )
-            .children(editing.error.clone().map(|error| {
-                div()
-                    .id("edit-failed")
-                    .role(Role::Alert)
-                    .text_sm()
-                    .text_color(theme.danger)
-                    .child(error)
-            }))
-            .child(
-                h_flex()
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(div().flex_1().child(tr::editing_hint()))
-                    .child(
-                        Button::new("edit-cancel")
-                            .ghost()
-                            .xsmall()
-                            .label(tr::cancel())
-                            .on_click(move |_, _, cx| {
-                                let _ = cancel
-                                    .update(cx, |conversation, cx| conversation.stop_editing(cx));
-                            }),
-                    )
-                    .child(
-                        Button::new("edit-save")
-                            .ghost()
-                            .xsmall()
-                            .label(tr::save())
-                            .disabled(editing.saving)
-                            .on_click(move |_, window, cx| {
-                                let _ = save.update(cx, |conversation, cx| {
-                                    conversation.save_edit(window, cx)
-                                });
-                            }),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
 /// The name `message`'s author goes by where it was sent: their nickname in `community`, else
@@ -2254,11 +2133,30 @@ fn heard_as(author: &str, sent: &str) -> SharedString {
 /// A message being rewritten in place of its body.
 struct Editing {
     message: MessageId,
-    input: Entity<TextareaState>,
-    saving: bool,
-    /// Why the last save failed, shown until the next try.
-    error: Option<String>,
-    _events: Subscription,
+    editor: Entity<MessageEditor>,
+    _done: Subscription,
+    _resized: Subscription,
+}
+
+/// Behind the row of a message that tags the reader (`RecordStore::mentions_me`), the accent's
+/// soft tint at half strength with a bar of the accent at its start edge, as the TypeScript client
+/// marks one (`data-mentions-me`). The bar lies over the row's padding, moving nothing.
+fn tagged_mark(cx: &App) -> AnyElement {
+    let tokens = cx.tokens();
+    div()
+        .absolute()
+        .inset_0()
+        .bg(Hsla::from(tokens.accent_soft).opacity(0.5))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .inset_s(px(0.), cx)
+                .w(px(2.))
+                .bg(tokens.accent),
+        )
+        .into_any_element()
 }
 
 /// How long a linked message's flash fades over (`--motion-highlight`).

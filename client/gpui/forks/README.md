@@ -91,6 +91,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
     column heading sorts its table, written into the node as AccessKit's sort direction and into the
     debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
+  - `StatefulInteractiveElement::aria_active_descendant_of` names an element the active descendant
+    of the field whose focus handle it is given, as `aria-activedescendant` on that field does: the
+    frame claims it while painting, and once the frame is written (`settle_descendant_claims`) the
+    field's node names it. So a completion list beside the message box, rather than inside it, tells
+    a screen reader which row is chosen while focus stays in the box. 0.3.0's
+    `aria_active_descendant` names one only inside the focused element.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -143,6 +149,7 @@ cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
   <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
+cp client/gpui/forks/gpui/src/window/a11y.rs <gpui>/crates/gpui/src/window/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \

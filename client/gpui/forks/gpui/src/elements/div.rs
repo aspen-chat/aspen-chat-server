@@ -18,7 +18,7 @@
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
     DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
-    ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
+    ExternalDragPayloadSource, FileDropEvent, FocusHandle, FocusId, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, IsZero, KeyContext, KeyDownEvent, KeyUpEvent,
     KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent, ModifiersChangedEvent,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
@@ -1419,6 +1419,17 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Aspen fork: claims this element as the active descendant while `focus` is focused, wherever
+    /// it stands in the tree, as the web's `aria-activedescendant` names an element anywhere: the
+    /// highlighted suggestion of a list drawn beside a text field rather than inside it. The
+    /// claim is weighed once the frame's focus is known. Like
+    /// [`aria_active_descendant`][Self::aria_active_descendant], the element needs a role and an
+    /// id.
+    fn aria_active_descendant_of(mut self, focus: &FocusHandle) -> Self {
+        self.interactivity().active_descendant_of = Some(focus.id);
+        self
+    }
+
     /// Contribute synthetic accessibility nodes — nodes that don't correspond
     /// to any element — as children of this element's a11y node. For example,
     /// text runs describing an editor's text content.
@@ -2293,6 +2304,8 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    /// Aspen fork: see `aria_active_descendant_of`.
+    pub(crate) active_descendant_of: Option<FocusId>,
     pub(crate) override_role: Option<accesskit::Role>,
     pub(crate) aria: AriaProperties,
 
@@ -2449,6 +2462,14 @@ impl Interactivity {
                     .a11y
                     .set_active_descendant(global_id.accesskit_node_id());
             }
+        }
+        // Aspen fork: see `aria_active_descendant_of`.
+        if let (Some(focus), Some(global_id)) = (self.active_descendant_of, global_id)
+            && window.a11y.is_active()
+        {
+            window
+                .a11y
+                .claim_active_descendant_of(global_id.accesskit_node_id(), focus);
         }
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
@@ -4816,6 +4837,84 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(clicks.get(), 1);
+    }
+
+    struct BesideFieldView {
+        field: FocusHandle,
+    }
+
+    impl Render for BesideFieldView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("options")
+                        .role(accesskit::Role::ListBox)
+                        .child(
+                            div()
+                                .id("current")
+                                .role(accesskit::Role::ListBoxOption)
+                                .aria_label("Current")
+                                .aria_active_descendant_of(&self.field),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("field")
+                        .role(accesskit::Role::TextInput)
+                        .aria_label("Field")
+                        .size(px(10.))
+                        .track_focus(&self.field),
+                )
+        }
+    }
+
+    /// Aspen fork: an element claiming to be the active descendant of a field it does not stand
+    /// inside, drawn before it, is reported as focused while the field is, and not otherwise.
+    #[gpui::test]
+    fn test_aspen_a11y_active_descendant_of_a_field_beside_it(cx: &mut TestAppContext) {
+        let field = cx.update(|cx| cx.focus_handle());
+        let window = cx.add_window({
+            let field = field.clone();
+            move |_, _| BesideFieldView { field }
+        });
+        let window = AnyWindowHandle::from(window);
+        let callbacks = Rc::new(RefCell::new(None));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        let attached = cx
+            .update_window(window, |_, window, _| {
+                let (callbacks, updates) = (callbacks.clone(), updates.clone());
+                window.attach_a11y_adapter(move |given| {
+                    *callbacks.borrow_mut() = Some(given);
+                    Box::new(move |update| updates.borrow_mut().push(update))
+                })
+            })
+            .unwrap();
+        assert!(attached);
+        let initial = (callbacks.borrow().as_ref().unwrap().activation)();
+        assert!(initial.is_some());
+        let focused_label = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let updates = updates.borrow();
+            let last = updates.last().expect("a tree update");
+            updates
+                .iter()
+                .flat_map(|update| update.nodes.iter())
+                .rev()
+                .find(|(id, _)| *id == last.focus)
+                .and_then(|(_, node)| node.label().map(str::to_owned))
+        };
+        cx.run_until_parked();
+        assert_ne!(focused_label(cx).as_deref(), Some("Current"));
+        cx.update_window(window, |_, window, cx| field.focus(window, cx))
+            .unwrap();
+        assert_eq!(focused_label(cx).as_deref(), Some("Current"));
     }
 
     #[gpui::test]

@@ -7,7 +7,7 @@
 //! client.
 
 use aspen_client_core::composer::picks::{PickedText, Stretch, retype, retype_spans, splice};
-use aspen_client_markup::emoticons::{emoticon_ending_at, ends_emoticon, in_code};
+use aspen_client_markup::emoticons::{emoticon_ending_at, emoticons_in, ends_emoticon, in_code};
 
 /// An emoticon turned into its emoji as it was typed, and what Backspace puts back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +130,24 @@ pub struct Emoticons {
 }
 
 impl Emoticons {
+    /// What a box opening on `text` remembers: each emoticon in it kept as it is written, as a
+    /// sent message's are when it is edited.
+    pub fn keeping(text: &str) -> Emoticons {
+        Emoticons {
+            declined: Declined {
+                text: text.to_owned(),
+                spans: emoticons_in(text)
+                    .into_iter()
+                    .map(|found| Stretch {
+                        start: found.start,
+                        end: found.end,
+                    })
+                    .collect(),
+            },
+            undo: None,
+        }
+    }
+
     /// Takes the box's own edit, from `held` to `next` with the caret at `caret`: the picks and
     /// the emoticons kept as typed carried along, and an emoticon just ended by the character
     /// typed turned into its emoji unless `converting` is off (an input method composing).

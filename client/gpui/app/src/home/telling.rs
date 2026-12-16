@@ -30,11 +30,15 @@ use aspen_client_core::notifications::{
 use aspen_client_core::plugins::plugin_text;
 use aspen_client_core::preferences::NOTIFICATION_SOUNDS;
 use aspen_client_core::route::Destination;
-use aspen_client_core::sync::{PluginNotice, Status, Sync, WeakSync};
+use aspen_client_core::sync::{
+    FailureCause, PluginNotice, Status, Sync, UploadKey, UploadState, WeakSync,
+};
 use aspen_wire::ChannelId;
 use aspen_wire::message_enum::Message;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What may be told of.
@@ -51,6 +55,9 @@ pub(super) struct Telling {
     budgets: HashMap<Option<String>, ReadBudget>,
     /// Each deployment's connection, as heard.
     connections: Vec<Connection>,
+    /// The uploads of sent messages, by deployment and key, whose failure has been told and
+    /// still stands (`tell_upload_failures`).
+    failed_uploads: HashSet<(String, UploadKey)>,
 }
 
 struct Connection {
@@ -343,6 +350,45 @@ impl Home {
             .and_then(|connection| connection.sounds.grace_passed());
         if let Some(sound) = heard {
             crate::sounds::play(sound, &notification_output(&self.home_sync), cx);
+        }
+    }
+}
+
+impl Home {
+    /// Tells the account, wherever it is, that a message it sent will not be posted because one
+    /// of its files failed to upload (`uploadFailures.ts`): the message says so itself at the
+    /// foot of its channel, which the account may have left. A file that fails in a message box
+    /// is the box's to say, and one cut off by the app closing is said where it is found, so
+    /// neither is told here. One tried again that fails again is told again.
+    pub(super) fn tell_upload_failures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut failing = HashSet::new();
+        let mut tell = Vec::new();
+        for sync in self.every_sync() {
+            let deployment = sync.client().base_url().to_owned();
+            for upload in sync.uploads() {
+                let failed_here = match upload.state {
+                    UploadState::Failed { cause, .. } => match cause {
+                        FailureCause::Refused | FailureCause::Unreachable => true,
+                        FailureCause::Interrupted => false,
+                    },
+                    UploadState::Uploading { .. } => false,
+                };
+                if !upload.detached || !failed_here {
+                    continue;
+                }
+                let key = (deployment.clone(), upload.key);
+                if !self.telling.failed_uploads.contains(&key) {
+                    tell.push(upload.name.clone());
+                }
+                failing.insert(key);
+            }
+        }
+        self.telling.failed_uploads = failing;
+        for name in tell {
+            window.push_notification(
+                Notification::new().message(tr::pending::failed_elsewhere(&name)),
+                cx,
+            );
         }
     }
 }

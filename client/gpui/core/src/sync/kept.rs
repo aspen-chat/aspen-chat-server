@@ -400,6 +400,9 @@ impl Sync {
                 },
             ))
             .await?;
+        // Its files still on their way are taken back with it, not let go when its cancellation
+        // is heard.
+        self.cancelling(scheduled);
         self.0
             .client
             .call(ops::delete_scheduled_message(&scheduled))

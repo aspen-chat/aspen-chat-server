@@ -3,15 +3,14 @@
 //! completions for tags, and the note on the text's length. The conversation's message list is
 //! above it (`conversation`).
 //!
-//! Enter sends and Shift+Enter writes a new line. The box keeps its text with what was picked in
-//! it (`PickedText`): each edit of the box's is carried to the picks by where it fell, and edits
-//! the box makes itself (a pick, an emoticon becoming its emoji) are written to `written` first
-//! and then to the input, whose change then finds nothing new. What is written is kept as a
-//! draft per account and channel (`Drafts`), noted on every change and kept a moment later and
-//! when the box goes. Words after `@` and `:` complete to tags and emoji in one list
-//! (`completions`), and a text beginning with `/` to bots' commands and their arguments, which
-//! sending invokes (`commands`). Others hear the caller is typing as the text changes, and that
-//! they stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
+//! Enter sends and Shift+Enter writes a new line. The text is written in a [`field::Field`], which
+//! the message editor (`editor`) shares: what was picked in it, completions of tags, emoji, and,
+//! here alone, bots' commands and their arguments, which sending invokes (`commands`), emoticons
+//! becoming emoji, and the emoji keyboard. What is written is kept as a draft per account and
+//! channel (`Drafts`), noted on every change and kept a moment later, and at once when the box
+//! goes, the window is put away, or the app quits. Others hear the caller is typing as the text
+//! changes, and that they stopped once it is empty, sent, or the box goes; a draft the box opens
+//! with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
 //! once the deployment has the message, posted or held. Where the caller may not post, the box
@@ -30,8 +29,10 @@ mod closed;
 mod commands;
 mod completions;
 pub(crate) mod describe;
+pub(crate) mod editor;
 mod emoji_completion;
 mod emoticons;
+mod field;
 mod held;
 mod keyboard;
 mod mana;
@@ -50,28 +51,22 @@ use crate::media::{Arrived, Media};
 use crate::message_text::MessageText;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
-use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked};
 use aspen_client_core::composer::{LengthNote, message_length};
 use aspen_client_core::dms::dm_title_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::notify_rules::is_dm;
-use aspen_client_core::preferences::EMOTICON_EMOJI;
 use aspen_client_core::store::{HeldPlace, RecordStore, Topic};
 use aspen_client_core::sync::{Reply, Sync, UploadKey, Viewing};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
-use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use chrono::{DateTime, Utc};
-use emoji_completion::EmojiCompleting;
-use emoticons::Emoticons;
+use field::{Field, Writes};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{
-    Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
-};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
 };
@@ -79,7 +74,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 use std::time::Duration;
-use tagging::Tagging;
 
 /// How long typing pauses before the draft is kept.
 const DRAFT_SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -100,11 +94,7 @@ pub struct Composer {
     /// The account the draft is kept for; `None` while the caller's record is not known, when
     /// nothing is kept.
     me: Option<String>,
-    input: Entity<TextareaState>,
-    /// The box's text and what was picked in it, as last seen or written.
-    written: PickedText,
-    /// Where the caret stands in the box, in bytes.
-    caret: usize,
+    field: Field,
     /// What the text replies to, shown over the box until it is sent or cancelled.
     reply: Option<Reply>,
     /// Whether a reply in a thread is shown in the parent channel too; carried in the draft, and
@@ -128,11 +118,6 @@ pub struct Composer {
     failures_seen: usize,
     /// The text others were last told of: typing while it is not blank.
     typed: String,
-    emoticons: Emoticons,
-    tagging: Tagging,
-    emoji_completing: EmojiCompleting,
-    commanding: commands::Commanding,
-    keyboard: Option<keyboard::Keyboard>,
     /// The list of what is scheduled here, while it is open, which follows the store.
     scheduled_list: Option<WeakEntity<scheduled::ScheduledList>>,
     held: held::Rows,
@@ -145,10 +130,10 @@ pub struct Composer {
     placeholder: Option<String>,
     /// Who else is typing here; `None` in a thread not made yet.
     _typing: Option<Viewing>,
-    _input_events: Subscription,
-    _caret: Subscription,
     _arrivals: Subscription,
     _release: Subscription,
+    _hidden: Subscription,
+    _quitting: Subscription,
 }
 
 impl Composer {
@@ -190,37 +175,15 @@ impl Composer {
             .as_deref()
             .and_then(|me| drafts.read(me, &draft_place(channel, starts_thread_of)))
             .unwrap_or_default();
-        let text = draft.held.text.clone();
-        let input = cx.new(|cx| {
-            let mut input = TextareaState::new(window, cx)
-                .auto_grow(1, 10)
-                .submit_on_enter(true);
-            if !text.is_empty() {
-                let end = text.len();
-                input.set_value(text, window, cx);
-                input.set_selected_range(end..end, cx);
-            }
-            input
-        });
-        let input_events =
-            cx.subscribe_in(
-                &input,
-                window,
-                |composer, _, event, window, cx| match event {
-                    InputEvent::Change => composer.edited(window, cx),
-                    InputEvent::PressEnter { shift: false, .. } => composer.send(window, cx),
-                    InputEvent::Blur => composer.emoticons.forget(),
-                    InputEvent::PressEnter { shift: true, .. } | InputEvent::Focus => {}
-                },
-            );
-        // The caret moves with no change of text too; completions follow it.
-        let caret_watch = cx.observe(&input, |composer, input, cx| {
-            let caret = input.read(cx).cursor();
-            if caret != composer.caret {
-                composer.caret = caret;
-                cx.notify();
-            }
-        });
+        let field = Field::new(
+            sync.clone(),
+            channel,
+            true,
+            draft.held.clone(),
+            "",
+            window,
+            cx,
+        );
         if sync.client().known_limits().is_none() {
             let client = sync.client().clone();
             cx.spawn(async move |composer, cx| {
@@ -234,7 +197,6 @@ impl Composer {
         let typing = starts_thread_of
             .is_none()
             .then(|| sync.watch_typing(channel));
-        let caret = draft.held.text.len();
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |composer, _, Arrived(url), cx| {
@@ -250,6 +212,17 @@ impl Composer {
             }
             composer.let_go_of_files(cx);
         });
+        // A draft is kept at once when the window is put away or the app quits, which may end
+        // the app before a pause would.
+        let hidden = cx.observe_window_activation(window, |composer, window, _| {
+            if !window.is_window_active() {
+                composer.keep_now();
+            }
+        });
+        let quitting = cx.on_app_quit(|composer, _| {
+            composer.keep_now();
+            async {}
+        });
         let text = MessageText::of(&sync);
         let mut composer = Composer {
             this: cx.entity().downgrade(),
@@ -259,11 +232,8 @@ impl Composer {
             channel,
             starts_thread_of,
             me,
-            input,
+            field,
             typed: draft.held.text.clone(),
-            emoticons: Emoticons::default(),
-            written: draft.held,
-            caret,
             reply: draft.reply,
             echo: draft.echo,
             scheduled_for: draft.scheduled_for,
@@ -274,10 +244,6 @@ impl Composer {
             send_waiting: false,
             error: None,
             failures_seen,
-            tagging: Tagging::default(),
-            emoji_completing: EmojiCompleting::default(),
-            commanding: commands::Commanding::default(),
-            keyboard: None,
             scheduled_list: None,
             held: held::Rows::default(),
             mana: mana::Bar::default(),
@@ -285,10 +251,10 @@ impl Composer {
             text,
             placeholder: None,
             _typing: typing,
-            _input_events: input_events,
-            _caret: caret_watch,
             _arrivals: arrivals,
             _release: release,
+            _hidden: hidden,
+            _quitting: quitting,
         };
         composer.files_of_draft(draft.attachments);
         composer
@@ -315,7 +281,7 @@ impl Composer {
             self.uploads_changed(cx);
         }
         if topics.contains(&Topic::Commands(self.channel)) {
-            self.load_commands_if_needed();
+            self.field.load_commands_if_needed();
         }
         if topics.contains(&Topic::Scheduled(self.channel))
             && let Some(list) = self.scheduled_list.as_ref().and_then(WeakEntity::upgrade)
@@ -326,26 +292,32 @@ impl Composer {
     }
 
     /// Makes what is written here reply to `message`, tagging its author unless the writer
-    /// turns that off, and puts the keyboard in the box.
+    /// turns that off, and puts the keyboard in the box once whatever the reply was chosen from
+    /// (a menu, which gives the focus back to where it was as it closes) has gone.
     pub fn reply_to(&mut self, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
         self.reply = Some(reply);
         self.note_draft(cx);
-        self.focus(window, cx);
+        let this = self.this.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |composer, cx| composer.focus(window, cx));
+        });
         cx.notify();
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.field.focus(window, cx);
+    }
+
+    /// Puts a tag of `user` at the end of what is written (`Field::insert_tag`): Mention, from a
+    /// person's menu.
+    pub fn insert_tag(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
+        self.field.insert_tag(user, window, cx);
     }
 
     /// The community whose people and roles the box names: the channel's, or for a thread its
     /// parent's; `None` in a DM.
     fn community(&self, store: &RecordStore) -> Option<CommunityId> {
-        let channel = store.channel(self.channel)?;
-        match channel.parent_channel {
-            Some(parent) => store.channel(parent)?.community,
-            None => channel.community,
-        }
+        self.field.community(store)
     }
 
     /// Whether the box writes in a thread, made or not.
@@ -403,84 +375,13 @@ impl Composer {
         self.placeholder = Some(placeholder);
     }
 
-    /// The box's edit, taken in: the picks carried to the new text, and an emoticon just ended
-    /// turned into its emoji, which the box is then made to show.
-    fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (value, caret, composing) = {
-            let input = self.input.read(cx);
-            (
-                input.value().to_string(),
-                input.cursor(),
-                input.is_composing(),
-            )
-        };
-        self.caret = caret;
-        if value != self.written.text {
-            let (written, conversion) =
-                self.emoticons
-                    .typed(&self.written, &value, caret, !composing && self.converts());
-            self.written = written;
-            if let Some(conversion) = conversion {
-                self.caret = conversion.caret;
-                let emoji =
-                    conversion.held.text[conversion.emoji.start..conversion.emoji.end].to_owned();
-                self.input.update(cx, |input, cx| {
-                    input
-                        .set_selected_range(conversion.emoticon.start..conversion.emoticon.end, cx);
-                    input.replace(emoji, window, cx);
-                    input.set_selected_range(conversion.caret..conversion.caret, cx);
-                });
-            }
-        }
-        self.after_edit(cx);
-    }
-
-    /// Backspace straight after an emoticon became its emoji puts the emoticon back as it was
-    /// typed, deleting nothing; whether it did.
-    fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (text, selected) = {
-            let input = self.input.read(cx);
-            (input.value().to_string(), input.selected_range())
-        };
-        let Some(conversion) = self.emoticons.take_back(&text, selected) else {
-            return false;
-        };
-        let emoticon =
-            conversion.typed.text[conversion.emoticon.start..conversion.emoticon.end].to_owned();
-        self.written = conversion.typed.clone();
-        self.caret = conversion.typed_caret;
-        self.input.update(cx, |input, cx| {
-            input.set_selected_range(conversion.emoji.start..conversion.emoji.end, cx);
-            input.replace(emoticon, window, cx);
-            input.set_selected_range(conversion.typed_caret..conversion.typed_caret, cx);
-        });
-        true
-    }
-
-    /// What follows any change of what is written: others told whether the caller is typing,
-    /// completions searched for, and the draft noted.
-    fn after_edit(&mut self, cx: &mut Context<Self>) {
-        if self.written.text != self.typed && self.starts_thread_of.is_none() {
-            self.typed.clone_from(&self.written.text);
-            if self.typed.trim().is_empty() {
-                self.sync.stop_typing(self.channel);
-            } else {
-                self.sync.note_typing(self.channel);
-            }
-        }
-        self.load_commands_if_needed();
-        self.search_members(cx);
-        self.note_draft(cx);
-        cx.notify();
-    }
-
     fn place(&self) -> String {
         draft_place(self.channel, self.starts_thread_of)
     }
 
     fn draft(&self) -> Draft {
         Draft {
-            held: self.written.clone(),
+            held: self.field.written.clone(),
             attachments: self.arrived_files(),
             echo: self.echo,
             reply: self.reply,
@@ -507,45 +408,21 @@ impl Composer {
         }
     }
 
-    /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference,
-    /// outside a command line.
-    fn converts(&self) -> bool {
-        !self.command_line() && self.sync.preferences().account(&EMOTICON_EMOJI)
-    }
-
-    /// The text as it is sent: trimmed, an emoticon left at its end as its emoji, each pick as
-    /// its reference, and a custom emoji's `:name:` typed by hand looked up among the
-    /// community's.
-    fn encoded(&self, store: &RecordStore) -> String {
-        let custom: Vec<(String, String)> = self
-            .custom_emoji(store)
-            .into_iter()
-            .map(|emoji| (emoji.name.clone(), emoji.id.0.to_string()))
-            .collect();
-        encode_picked(
-            &trim_picked(&if self.converts() {
-                self.emoticons.outgoing(&self.written)
-            } else {
-                self.written.clone()
-            }),
-            |text| encode_custom_emoji(text, &custom),
-        )
-    }
-
-    /// The deployment's limit on a message's characters, once known.
-    fn max_length(&self) -> Option<usize> {
-        self.sync
-            .client()
-            .known_limits()
-            .and_then(|limits| usize::try_from(limits.message_chars).ok())
+    /// Keeps the draft now, rather than once typing pauses, where one is waiting to be kept.
+    fn keep_now(&mut self) {
+        if self.keep_soon.take().is_some() {
+            self.keep();
+        }
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending || (self.written.text.trim().is_empty() && !self.has_files_to_send()) {
+        if self.sending || (self.field.written.text.trim().is_empty() && !self.has_files_to_send())
+        {
             return;
         }
-        let content = self.encoded(&self.sync.store());
+        let content = self.field.encoded(&self.sync.store());
         if self
+            .field
             .max_length()
             .is_some_and(|max| message_length(&content) > max)
         {
@@ -647,14 +524,7 @@ impl Composer {
 
     /// Empties the box once what it held is sent, and forgets its draft.
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.written = PickedText::default();
-        self.caret = 0;
-        self.input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.tagging.reset();
-        self.emoji_completing.reset();
-        self.commanding.reset();
-        self.emoticons.clear();
+        self.field.clear(window, cx);
         self.reply = None;
         self.echo = false;
         self.scheduled_for = None;
@@ -667,24 +537,6 @@ impl Composer {
         if self.starts_thread_of.is_none() {
             self.sync.stop_typing(self.channel);
         }
-    }
-
-    /// Escape in the box closes the completions first, then puts the emoji keyboard away, and
-    /// then stops replying; whether it was taken.
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.dismiss_completions(cx) {
-            return true;
-        }
-        if self.keyboard_open() {
-            self.close_keyboard(window, cx);
-            return true;
-        }
-        if self.reply.take().is_some() {
-            self.note_draft(cx);
-            cx.notify();
-            return true;
-        }
-        false
     }
 
     fn reply_bar(&self, store: &RecordStore, cx: &App) -> Option<AnyElement> {
@@ -711,46 +563,12 @@ impl Composer {
                     let _ = on_cancel.update(cx, |composer, cx| {
                         composer.reply = None;
                         composer.note_draft(cx);
-                        composer.focus(window, cx);
+                        composer.field.focus(window, cx);
                         cx.notify();
                     });
                 }),
             }
             .draw(cx),
-        )
-    }
-
-    /// Beneath the box: nothing while the text is well within the deployment's limit, or while
-    /// that is not known; a count of its characters once it nears it, and once over it, how far,
-    /// while sending waits.
-    fn length_note(note: LengthNote, cx: &App) -> Option<AnyElement> {
-        let theme = cx.theme();
-        let (length, max, over) = match note {
-            LengthNote::Quiet => return None,
-            LengthNote::Count { length, max } => (length, max, false),
-            LengthNote::Over { length, max } => (length, max, true),
-        };
-        Some(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(if over {
-                    theme.danger
-                } else {
-                    theme.muted_foreground
-                })
-                .when(over, |note| {
-                    note.child(
-                        div()
-                            .id("message-too-long")
-                            .role(Role::Alert)
-                            .flex_1()
-                            .child(tr::message_too_long(max, length - max))
-                            .test_support(),
-                    )
-                })
-                .child(div().ml_auto().child(tr::message_length_count(length, max)))
-                .into_any_element(),
         )
     }
 
@@ -789,6 +607,45 @@ impl Composer {
             .tooltip(label)
             .disabled(!can_send)
             .on_click(cx.listener(|composer, _, window, cx| composer.send(window, cx)))
+    }
+}
+
+impl Writes for Composer {
+    fn field(&self) -> &Field {
+        &self.field
+    }
+
+    fn field_mut(&mut self) -> &mut Field {
+        &mut self.field
+    }
+
+    /// Others told whether the caller is typing, and the draft noted.
+    fn after_edit(&mut self, cx: &mut Context<Self>) {
+        let written = &self.field.written.text;
+        if *written != self.typed && self.starts_thread_of.is_none() {
+            self.typed.clone_from(written);
+            if self.typed.trim().is_empty() {
+                self.sync.stop_typing(self.channel);
+            } else {
+                self.sync.note_typing(self.channel);
+            }
+        }
+        self.note_draft(cx);
+        cx.notify();
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send(window, cx);
+    }
+
+    /// Escape the field leaves stops replying.
+    fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.reply.take().is_none() {
+            return false;
+        }
+        self.note_draft(cx);
+        cx.notify();
+        true
     }
 }
 
@@ -855,10 +712,9 @@ impl Render for Composer {
         }
         let placeholder = self.placeholder(&store);
         let echo_target = self.echo_target(&store);
-        let length = message_length(&self.encoded(&store));
-        let note = LengthNote::of(length, self.max_length());
+        let note = self.field.length_note(&self.field.encoded(&store));
         let can_send = !self.sending
-            && (!self.written.text.trim().is_empty() || self.has_files_to_send())
+            && (!self.field.written.text.trim().is_empty() || self.has_files_to_send())
             && !matches!(note, LengthNote::Over { .. });
         let reply_bar = self.reply_bar(&store, cx);
         let schedule_bar = self.schedule_bar(cx);
@@ -869,7 +725,6 @@ impl Render for Composer {
         };
         let held = self.held_rows(&store, cx);
         let strip = self.scheduled_strip(&store, cx);
-        let offered = self.offered(&store);
         let acting_as = cx
             .try_global::<crate::root::ActingAs>()
             .is_some_and(|several| several.0)
@@ -877,17 +732,11 @@ impl Render for Composer {
             .flatten();
         drop(store);
         let acting_as = acting_as.map(|me| crate::home::acting_as(&me, &sync, cx));
-        let suggestions = offered
-            .as_ref()
-            .map(|offered| self.suggestion_list(offered, cx));
-        let announcement = offered
-            .as_ref()
-            .map(completions::Offered::announcement)
-            .unwrap_or_default();
-        let open = offered.as_ref().is_some_and(|offered| offered.len() > 0);
-        let empty = self.written.text.is_empty() && !self.input.read(cx).is_composing();
+        let empty = self.field.written.text.is_empty() && !self.field.input.read(cx).is_composing();
         let tray = self.tray(cx);
         let paste = self.this.clone();
+        let frame = self.field.frame("message-box", cx);
+        let smiley = field::smiley(&self.field, CONTROL, cx);
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
@@ -926,72 +775,12 @@ impl Render for Composer {
                     .gap_2()
                     .children(tools)
                     .child(
-                        div()
-                            .id("message-box")
-                            .relative()
+                        frame
                             .flex_1()
                             .min_w_0()
-                            .capture_action(cx.listener(move |composer, _: &MoveUp, _, cx| {
-                                if open {
-                                    composer.step_completions(-1, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(move |composer, _: &MoveDown, _, cx| {
-                                if open {
-                                    composer.step_completions(1, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(move |composer, _: &Enter, window, cx| {
-                                if open && composer.pick_current(window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(
-                                move |composer, _: &IndentInline, window, cx| {
-                                    if open && composer.pick_current(window, cx) {
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
-                            .capture_action(cx.listener(|composer, _: &Escape, window, cx| {
-                                if composer.escape(window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|composer, _: &Backspace, window, cx| {
-                                if composer.take_back(window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            // Anything else pressed, or a press in the box, gives up taking the
-                            // last emoticon back.
-                            .capture_key_down(cx.listener(
-                                |composer, event: &KeyDownEvent, _, _| {
-                                    if event.keystroke.key != "backspace" {
-                                        composer.emoticons.forget();
-                                    }
-                                },
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|composer, _, _, _| composer.emoticons.forget()),
-                            )
-                            .children(suggestions)
-                            .child(
-                                div()
-                                    .id("completion-status")
-                                    .role(Role::Status)
-                                    .absolute()
-                                    .size_0()
-                                    .overflow_hidden()
-                                    .aria_label(announcement)
-                                    .test_support(),
-                            )
                             .child(
                                 self.text.field(
-                                    Textarea::new(&self.input)
+                                    Textarea::new(&self.field.input)
                                         .min_h(CONTROL)
                                         .aria_label(placeholder.clone())
                                         .on_paste(move |item, window, cx| {
@@ -1024,15 +813,15 @@ impl Render for Composer {
                             // Over the box's corner, drawn after it.
                             .children(acting_as),
                     )
-                    .child(self.smiley_button(cx))
+                    .child(smiley)
                     .child(self.send_button(can_send, cx)),
             )
-            .children(Self::length_note(note, cx));
+            .children(field::length_note(note, cx));
         // The keyboard is beside the form, not in it, so Enter in its search reaches no box.
         v_flex()
             .child(typing_line)
             .child(form)
-            .children(self.keyboard_panel(window, cx))
+            .children(self.field.keyboard_panel(window, cx))
             // The gallery lies over the whole window, drawn after everything else.
             .children(self.gallery.clone().map(|gallery| {
                 deferred(anchored().position(point(px(0.), px(0.))).child(gallery)).with_priority(1)

@@ -14,7 +14,8 @@
 //! as a message. A command is run when it is sent, so it cannot be scheduled.
 
 use super::Composer;
-use super::completions::{Row, initial};
+use super::completions::{Chosen, Row, initial};
+use super::field::Field;
 use crate::icons::Icon;
 use aspen_client_api::{BotCommands, Command, Parameter, ParameterType};
 use aspen_client_core::composer::commands::{
@@ -197,12 +198,7 @@ pub(super) async fn invoke(
     sync.invoke_command(target, invoked).await
 }
 
-impl Composer {
-    /// Whether the text is a command line.
-    pub(super) fn command_line(&self) -> bool {
-        self.written.text.starts_with('/')
-    }
-
+impl Field {
     /// Reads the channel's commands where the text is a command line and they are not held;
     /// the store drops them when they may have changed, and they are read again here.
     pub(super) fn load_commands_if_needed(&self) {
@@ -441,11 +437,11 @@ impl Composer {
 
     /// Writes `completion` over the text from where it begins to the caret, and the space after
     /// the caret, with a space after it, remembered as what it names, the caret after the space.
-    pub(super) fn pick_command(
+    pub(super) fn pick_command<H: 'static>(
         &mut self,
         completion: Completion,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<H>,
     ) {
         let rest = &self.written.text[self.caret..];
         let end = self.caret + rest.len() - rest.trim_start().len();
@@ -483,15 +479,12 @@ impl Composer {
                         .text_color(theme.muted_foreground)
                         .into_any_element(),
                 };
-                let chosen = completion.clone();
                 Row {
                     label: completion.label.clone(),
                     detail: completion.detail.clone(),
                     description: completion.description.clone(),
                     leading,
-                    pick: Box::new(move |composer, window, cx| {
-                        composer.pick_command(chosen.clone(), window, cx)
-                    }),
+                    chosen: Chosen::Command(completion.clone()),
                 }
             })
             .collect()
@@ -570,7 +563,9 @@ impl Composer {
             .test_support()
             .into_any_element()
     }
+}
 
+impl Composer {
     /// What sending the text is to do. A command line is read against the channel's commands,
     /// which are read first where they are not held, sending again once they are; a line two
     /// bots answer is refused, as is scheduling a command.
@@ -579,13 +574,13 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Sending {
-        let line = trim_picked(&self.written);
+        let line = trim_picked(&self.field.written);
         if !line.text.starts_with('/') {
             return Sending::Message;
         }
         let held = self.sync.store().commands(self.channel).is_some();
-        if !held && !self.commanding.asked_on_send {
-            self.commanding.asked_on_send = true;
+        if !held && !self.field.commanding.asked_on_send {
+            self.field.commanding.asked_on_send = true;
             self.sending = true;
             let load = self.sync.load_commands(self.channel);
             cx.spawn_in(window, async move |composer, cx| {
@@ -601,7 +596,7 @@ impl Composer {
             .detach();
             return Sending::Stop;
         }
-        self.commanding.asked_on_send = false;
+        self.field.commanding.asked_on_send = false;
         let store = self.sync.store();
         let lists = store.commands(self.channel).unwrap_or_default();
         let offered = offered_commands(lists);
@@ -621,7 +616,7 @@ impl Composer {
                     bot,
                     command: command.clone(),
                     arguments_at,
-                    community: self.community(&store),
+                    community: self.field.community(&store),
                     line,
                 };
                 return Sending::Command(Box::new(to_invoke));

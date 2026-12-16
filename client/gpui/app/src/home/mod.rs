@@ -505,6 +505,9 @@ impl Home {
             calls.update(cx, |calls, cx| calls.preferences_changed(cx));
         }
         self.follow_rings(window, cx);
+        if topics.contains(&Topic::Uploads) {
+            self.tell_upload_failures(window, cx);
+        }
         for told in told {
             self.tell(told, window, cx);
         }
