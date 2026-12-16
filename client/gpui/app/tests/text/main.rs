@@ -952,9 +952,9 @@ fn no_space_or_format_character_draws_ink_in_any_script() {
         .filter(|&character| reference::is_inkless(&character.to_string()))
         .collect();
     assert!(characters.contains(&'\u{202F}') && characters.contains(&'\u{2060}'));
-    let known = known::inked_characters();
+    let known: BTreeMap<char, known::Contexts> = known::inked_characters().into_iter().collect();
     let mut failures = Vec::new();
-    let mut inked_known = BTreeSet::new();
+    let mut inked_known = BTreeMap::<char, BTreeSet<&str>>::new();
     // A line feed ends a line before the text system lays one out, so is never drawn within one.
     for character in characters
         .into_iter()
@@ -965,17 +965,43 @@ fn no_space_or_format_character_draws_ink_in_any_script() {
             let first = letters.next().unwrap();
             let text = format!("{first}{character}{}", letters.as_str());
             let inked = inked(&stack, &text);
-            if known.contains(&character) {
-                inked_known.extend(inked.first().map(|_| character));
+            let known_here = known
+                .get(&character)
+                .is_some_and(|contexts| match contexts {
+                    known::Contexts::Some | known::Contexts::Every => true,
+                    known::Contexts::Only(only) => only.contains(&context),
+                });
+            if known_here {
+                if !inked.is_empty() {
+                    inked_known.entry(character).or_default().insert(context);
+                }
             } else {
                 failures.extend(inked);
             }
         }
     }
-    for character in known.difference(&inked_known) {
-        failures.push(format!(
-            "{character:?} draws no ink now: take it out of known.rs's inked_characters"
-        ));
+    for (character, contexts) in &known {
+        let inked = inked_known.get(character).cloned().unwrap_or_default();
+        let clean: Vec<&str> = match contexts {
+            known::Contexts::Some if inked.is_empty() => vec!["any context"],
+            known::Contexts::Some => Vec::new(),
+            known::Contexts::Every => INK_CONTEXTS
+                .into_iter()
+                .filter(|context| !inked.contains(context))
+                .collect(),
+            known::Contexts::Only(only) => only
+                .iter()
+                .copied()
+                .filter(|context| !inked.contains(context))
+                .collect(),
+        };
+        if !clean.is_empty() {
+            failures.push(format!(
+                "{character:?} draws no ink now in {}: take it out of known.rs's \
+                 inked_characters, or narrow its contexts",
+                clean.join(", ")
+            ));
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
