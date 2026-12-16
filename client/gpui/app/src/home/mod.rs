@@ -452,9 +452,9 @@ impl Home {
                     from,
                 } => {
                     if notifies {
-                        told.push(telling::Told::Message(message.clone(), from));
+                        told.push(telling::Told::Message(message.clone(), from.clone()));
                     }
-                    arrivals.push(message);
+                    arrivals.push((message, from));
                 }
                 Note::PluginNotice(notice, from) => told.push(telling::Told::Notice(notice, from)),
                 Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
@@ -479,8 +479,10 @@ impl Home {
         }
         if let Some(personal) = &self.personal {
             personal.update(cx, |personal, cx| {
-                for message in &arrivals {
-                    personal.arrived(message, cx);
+                for (message, from) in &arrivals {
+                    if let Some(from) = from.upgrade() {
+                        personal.arrived(message, &from, cx);
+                    }
                 }
                 personal.changed(&topics, cx);
             });

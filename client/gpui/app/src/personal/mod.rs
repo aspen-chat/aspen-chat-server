@@ -5,8 +5,8 @@
 //! home draws. The page scrolls only downwards: what is wider than the column (a code block)
 //! scrolls in itself, and long names in the rail are cut short.
 //!
-//! The saved messages are every deployment's the account uses, each drawn and read through its
-//! own deployment ([`Abroad`]); the feed is the home's. The decisions shared with the TypeScript
+//! The feed and the saved messages are every deployment's the account uses, each drawn and read
+//! through its own deployment ([`Abroad`]). The decisions shared with the TypeScript
 //! client are made in `aspen_client_core::activity` and `aspen_client_core::search` as that
 //! client makes them.
 
@@ -103,10 +103,11 @@ pub struct Personal {
     feed: feed::FeedState,
     /// Whether the rail's filters are unfolded.
     filters_open: bool,
-    /// Each thread entry's message box, kept by its thread so what is written stays while the
-    /// entry moves up the feed.
-    composers: HashMap<ChannelId, Entity<Composer>>,
-    latest: RefCell<HashMap<ChannelId, Latest>>,
+    /// Each thread entry's message box, kept by its deployment's domain and its thread so what
+    /// is written stays while the entry moves up the feed.
+    composers: HashMap<(Option<String>, ChannelId), Entity<Composer>>,
+    /// How each entry's latest page is read, by its deployment's domain and its channel.
+    latest: RefCell<HashMap<(Option<String>, ChannelId), Latest>>,
     on_demand: OnDemand,
     scroll: ScrollHandle,
     _bodies: Subscription,
@@ -164,9 +165,22 @@ impl Personal {
         cx.notify();
     }
 
-    /// A message arrived live; it joins the feed if the tab shown holds it.
-    pub fn arrived(&mut self, message: &Message, cx: &mut Context<Self>) {
-        if self.page == Page::Activity && self.feed.arrived(message, &self.sync) {
+    /// A message arrived live through `from`, one of the account's deployments; it joins that
+    /// deployment's part of the feed if the tab shown holds it.
+    pub fn arrived(&mut self, message: &Message, from: &Sync, cx: &mut Context<Self>) {
+        if self.page != Page::Activity {
+            return;
+        }
+        let Some(domain) = self
+            .scopes()
+            .into_iter()
+            .find(|scope| scope.sync.is(from))
+            .map(|scope| scope.domain.map(str::to_owned))
+        else {
+            return;
+        };
+        let hidden = hidden(&self.sync);
+        if self.feed.arrived(message, domain.as_deref(), from, &hidden) {
             cx.notify();
         }
     }

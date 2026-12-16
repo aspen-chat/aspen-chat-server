@@ -11,7 +11,8 @@
 //! - **Blocks**: someone blocked at home is marked blocked on their own deployment's card, and
 //!   someone blocked there is marked blocked on the home's; lifting each takes the mark away.
 //! - **Rings**: a call in a DM on the other deployment rings the app while it shows the home;
-//!   accepting shows that deployment's DM and joins its call there.
+//!   accepting shows that deployment's DM and joins its call there. A build without the WebRTC
+//!   library cannot call, and says the step was not run.
 //! - **Status**: what the user chooses to show from the user bar's menu is set on both
 //!   deployments, and so is going back to online.
 //! - **DMs**: the DMs of both deployments show in one list, the most recently active first, the
@@ -22,6 +23,8 @@
 //!   newest save first, the other deployment's placed on it; going to it shows it there.
 //! - **Search**: a search of all servers finds what was said on both, the newest first, and the
 //!   other deployment's result goes there.
+//! - **Activity**: the feed's All tab lists what was said on both, the newest first, a message
+//!   said on the other while it is open joins the top, and going to it shows it there.
 //! - **Routes**: an app link to the other deployment's channel, or to its DM, under
 //!   `/at/{domain}`, opens it there.
 //!
@@ -337,10 +340,19 @@ fn main() {
     );
     println!("blocks: every step held");
 
-    let far_dm = rings(
-        &mut cx, window, &directory, &io, &host_far, &host, me_far_id, &home_name,
-    );
-    println!("rings: every step held");
+    choose(&mut cx, window, &home_name);
+    let far_dm: ChannelId = block_on(host_far.call(operations::open_dm(&request(json!({
+        "recipients": [me_far_id],
+    })))))
+    .expect("opening the DM")
+    .id;
+    // A build without the WebRTC library cannot call; it says so rather than passing.
+    if aspen_client_webrtc::AVAILABLE {
+        rings(&mut cx, window, &directory, &io, &host_far, &host, far_dm);
+        println!("rings: every step held");
+    } else {
+        println!("rings: not run, since this build has no WebRTC library");
+    }
 
     dms(
         &mut cx,
@@ -387,6 +399,20 @@ fn main() {
 
     search(&mut cx, window, &directory, kept, &home_name, &far_row);
     println!("search: every step held");
+
+    activity(
+        &mut cx,
+        window,
+        &directory,
+        Activity {
+            host_home: &host_home,
+            host_far: &host_far,
+            home_general: support::default_channel(&home_community),
+            far_general: support::default_channel(&far_community),
+            far_row: &far_row,
+        },
+    );
+    println!("activity: every step held");
 
     status(&mut cx, window, &directory, &me_home, &me_far);
     println!("status: every step held");
@@ -435,12 +461,8 @@ fn status(
     both(cx, "online on both deployments", None);
 }
 
-/// A call in a DM on the other deployment rings the app showing the home, and accepting it
-/// joins the call there; that DM.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the window, and who calls whom on which deployment"
-)]
+/// A call in `dm`, on the other deployment, rings the app showing the home, and accepting it
+/// joins the call there.
 fn rings(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -448,15 +470,8 @@ fn rings(
     io: &Io,
     host_far: &Client,
     host: &str,
-    me_far_id: UserId,
-    home_name: &str,
-) -> ChannelId {
-    choose(cx, window, home_name);
-    let dm: ChannelId = block_on(host_far.call(operations::open_dm(&request(json!({
-        "recipients": [me_far_id],
-    })))))
-    .expect("opening the DM")
-    .id;
+    dm: ChannelId,
+) {
     let (engine, answering) = CallEngine::start(
         io,
         host_far,
@@ -485,7 +500,6 @@ fn rings(
         !shows(window, &tr::voice::call_bar_label())
     });
     engine.leave();
-    dm
 }
 
 /// What the DMs step needs: the host on each deployment, by their name, the account's id at
@@ -818,4 +832,71 @@ fn search(
             .iter()
             .any(|row| names(row, far_row) && row.selected() == Some(true))
     });
+}
+
+/// What the activity step needs: the host on each deployment, each deployment's community's
+/// first channel, and the other's row on the rail.
+struct Activity<'a> {
+    host_home: &'a Client,
+    host_far: &'a Client,
+    home_general: ChannelId,
+    far_general: ChannelId,
+    far_row: &'a str,
+}
+
+/// The feed's All tab merges both deployments' messages, the newest first; one said on the
+/// other deployment while the feed is open joins the top; going to it shows it there.
+fn activity(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, at: Activity) {
+    let home = post(at.host_home, at.home_general, "Said at home, for the feed");
+    let far = post(at.host_far, at.far_general, "Said far away, for the feed");
+    press_label(cx, window, &tr::activity::open());
+    press_label(cx, window, &tr::activity::tab_all());
+    let (far_row, home_row) = (format!("listed-{far}"), format!("listed-{home}"));
+    settle(
+        cx,
+        window,
+        "both deployments' messages, the far one first",
+        |window| {
+            matches!(
+                (drawn_at(window, &far_row), drawn_at(window, &home_row)),
+                (Some(far), Some(home)) if far < home
+            )
+        },
+    );
+    save(cx, window, directory, "activity-everywhere");
+    let live = post(
+        at.host_far,
+        at.far_general,
+        "Said far away while the feed is open",
+    );
+    let live_row = format!("listed-{live}");
+    settle(
+        cx,
+        window,
+        "the far message said live, at the top",
+        |window| {
+            matches!(
+                (drawn_at(window, &live_row), drawn_at(window, &far_row)),
+                (Some(live), Some(far)) if live < far
+            )
+        },
+    );
+    save(cx, window, directory, "activity-arrived-abroad");
+    let go = format!("go-{far}");
+    cx.update_window(window, |_, window, cx| {
+        let link = window
+            .elements()
+            .into_iter()
+            .find(|element| within(element, &go))
+            .unwrap();
+        click(window, &link, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the far message shown there", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| names(row, at.far_row) && row.selected() == Some(true))
+    });
+    save(cx, window, directory, "activity-gone-abroad");
 }
