@@ -2,7 +2,7 @@ use anyhow::anyhow;
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     attributed_string::CFMutableAttributedString,
-    base::{CFRange, CFType, TCFType},
+    base::{CFIndex, CFRange, CFType, TCFType},
     number::CFNumber,
     string::CFString,
 };
@@ -10,7 +10,7 @@ use core_graphics::{
     base::{CGFloat, CGGlyph, kCGImageAlphaPremultipliedLast},
     color_space::CGColorSpace,
     context::{CGContext, CGTextDrawingMode},
-    geometry::CGPoint,
+    geometry::{CGPoint, CGSize},
 };
 use core_text::{
     font::CTFont,
@@ -20,6 +20,7 @@ use core_text::{
         kCTFontWidthTrait,
     },
     line::CTLine,
+    run::{CTRun, CTRunRef},
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
 };
 use font_kit::{
@@ -33,9 +34,9 @@ use font_kit::{
 };
 use gpui::{
     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
-    FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
-    Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
-    TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
+    FontStyle, FontWeight, GlyphId, GlyphMetrics, LazyFont, LineLayout, Pixels,
+    PlatformTextSystem, RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs,
+    ShapedRun, SharedString, Size, TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
@@ -46,7 +47,8 @@ use pathfinder_geometry::{
     vector::Vector2F,
 };
 use smallvec::SmallVec;
-use std::{borrow::Cow, char, convert::TryFrom, ptr::NonNull, sync::Arc};
+use std::{borrow::Cow, char, convert::TryFrom, path::PathBuf, ptr::NonNull, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[cfg(target_os = "macos")]
 use {
@@ -54,10 +56,66 @@ use {
     std::sync::OnceLock,
 };
 
-use crate::open_type::apply_features_and_fallbacks;
+use crate::open_type::{WeightAxis, apply_features_and_fallbacks};
 
 #[allow(non_upper_case_globals)]
 const kCGImageAlphaOnly: u32 = 7;
+
+/// Aspen fork: upstream's zed-industries/gpui#313, returning the fonts rather than handles to
+/// them, so that `add_lazy_fonts`' faces are read without joining the families `load_family`
+/// finds by name. Loads each font in `bytes` as its own: the named instances of a variable font
+/// (Regular, Bold, ...), the fonts of a collection, or the one font of any other font file.
+///
+/// Loading the data as a single font would offer only a variable font's default instance and a
+/// collection's first font.
+fn fonts_in_data(bytes: &Arc<Cow<'static, [u8]>>) -> Result<Vec<FontKitFont>> {
+    unsafe extern "C" {
+        fn CTFontManagerCreateFontDescriptorsFromData(
+            data: core_foundation::data::CFDataRef,
+        ) -> CFArrayRef;
+    }
+    let data = core_foundation::data::CFData::from_arc(Arc::clone(bytes));
+    // SAFETY: `data` is a valid CFData. The function follows the Create Rule,
+    // so the returned array is owned here and wrapped exactly once.
+    let descriptors = unsafe {
+        let array_ref = CTFontManagerCreateFontDescriptorsFromData(data.as_concrete_TypeRef());
+        if array_ref.is_null() {
+            return Err(anyhow!("Could not load font data."));
+        }
+        CFArray::<CTFontDescriptor>::wrap_under_create_rule(array_ref)
+    };
+    if descriptors.is_empty() {
+        return Err(anyhow!("Font data contains no fonts."));
+    }
+    Ok(descriptors
+        .iter()
+        .map(|descriptor| {
+            let font = core_text::font::new_from_descriptor(&descriptor, 16.0);
+            // SAFETY: `font` is a valid Core Text font that keeps its own
+            // reference to the font data.
+            unsafe { font_kit::loaders::core_text::Font::from_native_font(&font) }
+        })
+        .collect())
+}
+
+/// Aspen fork: what a face is drawn from, for checks that shape and draw it again with other
+/// software, as `gpui_renderer_wgpu`'s `FaceSource` says of the cosmic-text text system's faces
+/// (the client's text checks shape it with HarfBuzz).
+#[derive(Clone)]
+pub struct FaceSource {
+    /// The bytes of the file the face is in, a collection's whole.
+    pub data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    /// The face's index in a collection; 0 in a file of one face.
+    pub index: u32,
+    /// The file it was read from, or `None` for a face added from memory (`add_fonts`,
+    /// `add_lazy_fonts`).
+    pub path: Option<PathBuf>,
+    /// The family a lazy face was given as (`LazyFont::family`), or the one any other face names.
+    pub family: String,
+    /// The weight it is drawn at: on its `wght` axis where `has_weight_axis`, else its own.
+    pub weight: u16,
+    pub has_weight_axis: bool,
+}
 
 /// Apple text system using CoreText for font shaping.
 pub struct AppleTextSystem(RwLock<AppleTextSystemState>);
@@ -76,14 +134,120 @@ struct TabParagraphStyle(CFType);
 unsafe impl Send for TabParagraphStyle {}
 unsafe impl Sync for TabParagraphStyle {}
 
+/// Aspen fork: a face the text system shapes and draws with, and what it keeps beside it. 0.3.0
+/// keeps the faces and whether each has colour glyphs in two lists; upstream's
+/// zed-industries/gpui#477 joins them with the weight axis, as here.
+struct LoadedFont {
+    font: FontKitFont,
+    has_color_glyphs: bool,
+    /// The `wght` axis of a face the app gave (`add_fonts`, `add_lazy_fonts`), which is drawn at
+    /// the weight asked for on it (`instance_for_weight`); `None` for an installed face, which
+    /// keeps its named instances, as Apple's own put no CSS weights on their axes.
+    weight_axis: Option<WeightAxis>,
+    /// The features it was loaded with, which a family it falls back to is loaded with too.
+    features: FontFeatures,
+    /// The families text in this font falls back to, as `Font::fallbacks` names them. `layout_line`
+    /// draws from the lazy ones among them itself (`face_for`), and Core Text from the rest
+    /// through the cascade list `load_family` gives it.
+    fallbacks: Option<FontFallbacks>,
+    /// The lazy face it was read from (`LazyFaces::faces`), whose ranges alone it draws and whose
+    /// size adjustment it is drawn at.
+    lazy: Option<usize>,
+    /// Its bytes, for a face given from memory (`face_source`).
+    data: Option<FaceData>,
+}
+
+/// Aspen fork: the bytes a face given from memory was read from, and its index among them.
+#[derive(Clone)]
+struct FaceData {
+    bytes: Arc<Cow<'static, [u8]>>,
+    index: u32,
+}
+
+/// Aspen fork: the faces the text system reads once text needs them (`add_lazy_fonts`), as a
+/// browser fetches an `@font-face` source only once the page holds a character in its
+/// `unicode-range`.
+#[derive(Default)]
+struct LazyFaces {
+    faces: Vec<LazyFace>,
+    /// Each family's members, in the order given.
+    by_family: FxHashMap<SharedString, Vec<usize>>,
+    /// For each character asked about, the members whose ranges hold it, of every family.
+    by_char: FxHashMap<char, SmallVec<[usize; 2]>>,
+}
+
+struct LazyFace {
+    font: LazyFont,
+    read: LazyRead,
+}
+
+enum LazyRead {
+    Unread,
+    Read(FontId),
+    /// Its bytes could not be read, or were no font; logged once and not asked again.
+    Failed,
+}
+
+impl LazyFaces {
+    fn add(&mut self, fonts: Vec<LazyFont>) {
+        for font in fonts {
+            self.by_family
+                .entry(font.family.clone())
+                .or_default()
+                .push(self.faces.len());
+            self.faces.push(LazyFace {
+                font,
+                read: LazyRead::Unread,
+            });
+        }
+        self.by_char.clear();
+    }
+
+    fn is_lazy(&self, family: &str) -> bool {
+        self.by_family.contains_key(family)
+    }
+
+    fn holds(&self, ix: usize, character: char) -> bool {
+        let code = u32::from(character);
+        self.faces[ix]
+            .font
+            .ranges
+            .iter()
+            .any(|range| range.contains(&code))
+    }
+
+    /// The members whose ranges hold `character`, of every family.
+    fn holding(&mut self, character: char) -> &[usize] {
+        let faces = &self.faces;
+        self.by_char.entry(character).or_insert_with(|| {
+            let code = u32::from(character);
+            faces
+                .iter()
+                .enumerate()
+                .filter(|(_, face)| face.font.ranges.iter().any(|range| range.contains(&code)))
+                .map(|(ix, _)| ix)
+                .collect()
+        })
+    }
+}
+
 struct AppleTextSystemState {
     memory_source: MemSource,
     system_source: SystemSource,
-    fonts: Vec<FontKitFont>,
+    fonts: Vec<LoadedFont>,
     font_selections: FxHashMap<Font, FontId>,
     font_ids_by_postscript_name: FxHashMap<String, FontId>,
     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
-    has_color_glyphs: Vec<bool>,
+    /// Aspen fork: upstream's zed-industries/gpui#477. The source face includes its features and
+    /// fallbacks. The coordinate is clamped.
+    variations: FxHashMap<(FontId, u64), FontId>,
+    /// Aspen fork: the bytes of each face `add_fonts` added, by its PostScript name.
+    added_data: FxHashMap<String, FaceData>,
+    /// Aspen fork: faces read once text needs them (`add_lazy_fonts`).
+    lazy: LazyFaces,
+    /// Aspen fork: fallback families no face has, which `face_for` passes over without looking
+    /// for them again.
+    missing_families: FxHashSet<SharedString>,
     tab_paragraph_styles: FxHashMap<(FontId, Pixels), TabParagraphStyle>,
     /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
     /// keeps the fonts it sets instead of making a fresh one for each run of each line.
@@ -103,11 +267,67 @@ impl AppleTextSystem {
             font_selections: FxHashMap::default(),
             font_ids_by_postscript_name: FxHashMap::default(),
             font_ids_by_font_key: FxHashMap::default(),
-            has_color_glyphs: Vec::new(),
+            variations: FxHashMap::default(),
+            added_data: FxHashMap::default(),
+            lazy: LazyFaces::default(),
+            missing_families: FxHashSet::default(),
             tab_paragraph_styles: FxHashMap::default(),
             sized_fonts: FxHashMap::default(),
         }))
     }
+}
+
+impl AppleTextSystem {
+    /// Aspen fork: the face `font_id` draws from, for checks that shape or draw the same face
+    /// with other software. `None` for a face whose file cannot be read.
+    pub fn face_source(&self, font_id: FontId) -> Option<FaceSource> {
+        let state = self.0.read();
+        let loaded = state.fonts.get(font_id.0)?;
+        let native_font = loaded.font.native_font();
+        let (data, index, path): (Arc<dyn AsRef<[u8]> + Send + Sync>, u32, Option<PathBuf>) =
+            match &loaded.data {
+                Some(data) => (data.bytes.clone(), data.index, None),
+                None => {
+                    let path = native_font.url()?.to_path()?;
+                    let bytes = std::fs::read(&path).ok()?;
+                    let index = face_index(&bytes, &native_font.postscript_name());
+                    (Arc::new(bytes), index, Some(path))
+                }
+            };
+        let family = match loaded.lazy {
+            Some(ix) => state.lazy.faces[ix].font.family.to_string(),
+            None => native_font.family_name(),
+        };
+        // The coordinate it is drawn at, which an installed face's named instance sets too.
+        let axis = WeightAxis::of(&native_font);
+        let weight = axis.map_or(loaded.font.properties().weight.0, |axis| {
+            axis.current as f32
+        });
+        Some(FaceSource {
+            data,
+            index,
+            path,
+            family,
+            weight: weight.round().clamp(1., 1000.) as u16,
+            has_weight_axis: axis.is_some(),
+        })
+    }
+}
+
+/// Aspen fork: the index in `data`, a font file or collection, of the face named
+/// `postscript_name`; 0 where none is so named.
+fn face_index(data: &[u8], postscript_name: &str) -> u32 {
+    let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
+    (0..count)
+        .find(|&index| {
+            ttf_parser::Face::parse(data, index).is_ok_and(|face| {
+                face.names().into_iter().any(|name| {
+                    name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
+                        && name.to_string().as_deref() == Some(postscript_name)
+                })
+            })
+        })
+        .unwrap_or(0)
 }
 
 impl Default for AppleTextSystem {
@@ -119,6 +339,12 @@ impl Default for AppleTextSystem {
 impl PlatformTextSystem for AppleTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
+    }
+
+    // Aspen fork: lazy faces, which `layout_line` draws from (`face_for`).
+    fn add_lazy_fonts(&self, fonts: Vec<LazyFont>) -> bool {
+        self.0.write().add_lazy_fonts(fonts);
+        true
     }
 
     fn all_font_names(&self) -> Vec<String> {
@@ -177,7 +403,7 @@ impl PlatformTextSystem for AppleTextSystem {
 
             let candidate_properties = candidates
                 .iter()
-                .map(|font_id| lock.fonts[font_id.0].properties())
+                .map(|font_id| lock.fonts[font_id.0].font.properties())
                 .collect::<SmallVec<[_; 4]>>();
 
             let ix = font_kit::matching::find_best_match(
@@ -190,18 +416,22 @@ impl PlatformTextSystem for AppleTextSystem {
             )?;
 
             let font_id = candidates[ix];
+            // Aspen fork: upstream's zed-industries/gpui#477.
+            let font_id = lock.instance_for_weight(font_id, font.weight);
             lock.font_selections.insert(font.clone(), font_id);
             Ok(font_id)
         }
     }
 
     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
-        font_kit_metrics_to_metrics(self.0.read().fonts[font_id.0].metrics())
+        font_kit_metrics_to_metrics(self.0.read().fonts[font_id.0].font.metrics())
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
         Ok(bounds_from_rect(
-            self.0.read().fonts[font_id.0].typographic_bounds(glyph_id.0)?,
+            self.0.read().fonts[font_id.0]
+                .font
+                .typographic_bounds(glyph_id.0)?,
         ))
     }
 
@@ -278,23 +508,36 @@ fn font_smoothing_allowed_by_user() -> bool {
 
 impl AppleTextSystemState {
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
-        let fonts = fonts
-            .into_iter()
-            .map(|bytes| match bytes {
-                Cow::Borrowed(embedded_font) => {
-                    let data_provider = unsafe {
-                        core_graphics::data_provider::CGDataProvider::from_slice(embedded_font)
-                    };
-                    let font = core_graphics::font::CGFont::from_data_provider(data_provider)
-                        .map_err(|()| anyhow!("Could not load an embedded font."))?;
-                    let font = font_kit::loaders::core_text::Font::from_core_graphics_font(font);
-                    Ok(Handle::from_native(&font))
+        // Aspen fork: upstream's zed-industries/gpui#313, keeping each face's bytes for
+        // `face_source`.
+        let mut handles = Vec::new();
+        for bytes in fonts {
+            let bytes = Arc::new(bytes);
+            for font in fonts_in_data(&bytes)? {
+                if let Some(postscript_name) = font.postscript_name() {
+                    let index = face_index(&bytes, &postscript_name);
+                    self.added_data.insert(
+                        postscript_name,
+                        FaceData {
+                            bytes: Arc::clone(&bytes),
+                            index,
+                        },
+                    );
                 }
-                Cow::Owned(bytes) => Ok(Handle::from_memory(Arc::new(bytes), 0)),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.memory_source.add_fonts(fonts.into_iter())?;
+                handles.push(Handle::from_native(&font));
+            }
+        }
+        self.memory_source.add_fonts(handles.into_iter())?;
         Ok(())
+    }
+
+    /// Aspen fork: the faces a lazy family is read from. Fonts already chosen are chosen again,
+    /// since the cascade list `load_family` gives Core Text names no lazy family.
+    fn add_lazy_fonts(&mut self, fonts: Vec<LazyFont>) {
+        self.lazy.add(fonts);
+        self.font_selections.clear();
+        self.font_ids_by_font_key.clear();
+        self.missing_families.clear();
     }
 
     fn load_family(
@@ -307,14 +550,27 @@ impl AppleTextSystemState {
 
         let mut font_ids = SmallVec::new();
         let mut postscript_names_seen = FxHashSet::default();
-        let family = self
-            .memory_source
-            .select_family_by_name(name)
-            .or_else(|_| self.system_source.select_family_by_name(name))?;
+        // Aspen fork: upstream's zed-industries/gpui#477, which tells an added family apart.
+        let (family, added) = match self.memory_source.select_family_by_name(name) {
+            Ok(family) => (family, true),
+            Err(_) => (self.system_source.select_family_by_name(name)?, false),
+        };
+        // Aspen fork: Core Text falls back to the families it can find by name, and
+        // `layout_line` draws from lazy families itself (`face_for`).
+        let cascade = fallbacks.map(|fallbacks| {
+            FontFallbacks::from_fonts(
+                fallbacks
+                    .fallback_list()
+                    .iter()
+                    .filter(|family| !self.lazy.is_lazy(family))
+                    .cloned()
+                    .collect(),
+            )
+        });
         for font in family.fonts() {
             let mut font = font.load()?;
 
-            apply_features_and_fallbacks(&mut font, features, fallbacks)?;
+            apply_features_and_fallbacks(&mut font, features, cascade.as_ref())?;
             // This block contains a precautionary fix to guard against loading fonts
             // that might cause panics due to `.unwrap()`s up the chain.
             {
@@ -345,7 +601,8 @@ impl AppleTextSystemState {
             // We've seen a number of panics in production caused by calling font.properties()
             // which unwraps a downcast to CFNumber. This is an attempt to avoid the panic,
             // and to try and identify the incalcitrant font.
-            let traits = font.native_font().all_traits();
+            let native_font = font.native_font();
+            let traits = native_font.all_traits();
             if unsafe {
                 !(traits
                     .get(kCTFontSymbolicTrait)
@@ -397,22 +654,358 @@ impl AppleTextSystemState {
             }
             let font_id = FontId(self.fonts.len());
             font_ids.push(font_id);
+            // Aspen fork: upstream's zed-industries/gpui#477. Only app-added fonts use CSS weights
+            // as axis coordinates. Installed fonts keep their named instances: SF's Ultralight is
+            // at 31, not 100.
+            let weight_axis = if added {
+                WeightAxis::of(&native_font)
+            } else {
+                None
+            };
+            let data = self.added_data.get(&postscript_name).cloned();
             self.font_ids_by_postscript_name
                 .insert(postscript_name, font_id);
-            self.has_color_glyphs.push(has_color_glyphs(&font));
-            self.fonts.push(font);
+            self.fonts.push(LoadedFont {
+                has_color_glyphs: has_color_glyphs(&font),
+                font,
+                weight_axis,
+                features: features.clone(),
+                fallbacks: fallbacks.cloned(),
+                lazy: None,
+                data,
+            });
         }
         Ok(font_ids)
     }
 
+    /// Aspen fork: upstream's zed-industries/gpui#477, the font that draws `font_id` at `weight`,
+    /// which is `font_id` itself unless it has a weight axis that reaches another coordinate.
+    fn instance_for_weight(&mut self, font_id: FontId, weight: FontWeight) -> FontId {
+        let Some(axis) = self.fonts[font_id.0]
+            .weight_axis
+            .and_then(|axis| axis.at_weight(weight))
+        else {
+            return font_id;
+        };
+        *self
+            .variations
+            .entry((font_id, axis.current.to_bits()))
+            .or_insert_with(|| {
+                let id = FontId(self.fonts.len());
+                let source = &self.fonts[font_id.0];
+                self.fonts.push(LoadedFont {
+                    font: axis.apply(&source.font),
+                    has_color_glyphs: source.has_color_glyphs,
+                    weight_axis: Some(axis),
+                    features: source.features.clone(),
+                    fallbacks: source.fallbacks.clone(),
+                    lazy: source.lazy,
+                    data: source.data.clone(),
+                });
+                id
+            })
+    }
+
+    /// Aspen fork: the weight `font_id` draws at, which the faces it falls back to are drawn at.
+    fn drawn_weight(&self, font_id: FontId) -> FontWeight {
+        let loaded = &self.fonts[font_id.0];
+        match loaded.weight_axis {
+            Some(axis) => FontWeight(axis.current as f32),
+            None => FontWeight(loaded.font.properties().weight.0),
+        }
+    }
+
+    /// Aspen fork: lazy face `ix`, read the first time it is asked for. `None` where its bytes
+    /// cannot be read or are no font, which is logged once.
+    fn lazy_face(&mut self, ix: usize) -> Option<FontId> {
+        match self.lazy.faces[ix].read {
+            LazyRead::Read(font_id) => return Some(font_id),
+            LazyRead::Failed => return None,
+            LazyRead::Unread => {}
+        }
+        let lazy = &self.lazy.faces[ix].font;
+        let read = (lazy.load)().and_then(|bytes| {
+            let bytes = Arc::new(Cow::Owned(bytes));
+            // A variable face is one font per named instance, each with every coordinate of its
+            // axes; `instance_for_weight` sets the one drawn.
+            let font = fonts_in_data(&bytes)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow!("no font in the face's bytes"))?;
+            Ok((font, bytes))
+        });
+        let (font, bytes) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                log::error!("could not read a face of {}: {error:#}", lazy.family);
+                self.lazy.faces[ix].read = LazyRead::Failed;
+                return None;
+            }
+        };
+        let font_id = FontId(self.fonts.len());
+        self.fonts.push(LoadedFont {
+            has_color_glyphs: has_color_glyphs(&font),
+            weight_axis: WeightAxis::of(&font.native_font()),
+            features: FontFeatures::default(),
+            fallbacks: None,
+            lazy: Some(ix),
+            data: Some(FaceData { bytes, index: 0 }),
+            font,
+        });
+        self.lazy.faces[ix].read = LazyRead::Read(font_id);
+        Some(font_id)
+    }
+
+    /// Aspen fork: whether `font_id` draws `character`: has a glyph for it, and, for a lazy face,
+    /// holds it in its ranges.
+    fn covers(&self, font_id: FontId, character: char) -> bool {
+        let loaded = &self.fonts[font_id.0];
+        loaded
+            .lazy
+            .is_none_or(|ix| self.lazy.holds(ix, character))
+            && loaded.font.glyph_for_char(character).is_some()
+    }
+
+    fn draws(&self, font_id: FontId, grapheme: &str) -> bool {
+        cosmic_text::face_draws(
+            grapheme,
+            |character| self.covers(font_id, character),
+            self.fonts[font_id.0].has_color_glyphs,
+        )
+    }
+
+    /// Aspen fork: reads the lazy faces `grapheme` needs in `primary`'s fallback families, as the
+    /// wgpu fork's `read_lazy_faces` does: each character is looked for along the families, as a
+    /// browser walks `font-family`, up to the first family with a face that has it, reading the
+    /// unread members of each lazy family on the way whose ranges hold it, of the primary's
+    /// slant, or upright where the family has none of that slant. A member, read so, that lacks
+    /// it after all is passed, as a browser passes a slice whose `unicode-range` holds a
+    /// character its `cmap` lacks.
+    fn read_lazy_faces(&mut self, primary: FontId, families: &[String], grapheme: &str) {
+        let italic = self.fonts[primary.0].font.properties().style != FontkitStyle::Normal;
+        for character in grapheme.chars() {
+            let holding: SmallVec<[usize; 2]> = self.lazy.holding(character).into();
+            for family in families {
+                if !self.lazy.is_lazy(family) {
+                    if self
+                        .fallback_face(primary, family)
+                        .is_some_and(|font_id| self.covers(font_id, character))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                // The last given first, as CSS tries a family's `@font-face` rules.
+                let members: SmallVec<[usize; 2]> = holding
+                    .iter()
+                    .rev()
+                    .copied()
+                    .filter(|&ix| *self.lazy.faces[ix].font.family == **family)
+                    .collect();
+                let has_slant = members
+                    .iter()
+                    .any(|&ix| self.lazy.faces[ix].font.italic == italic);
+                let found = members.into_iter().any(|ix| {
+                    (!has_slant || self.lazy.faces[ix].font.italic == italic)
+                        && self
+                            .lazy_face(ix)
+                            .is_some_and(|font_id| self.covers(font_id, character))
+                });
+                if found {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Aspen fork: the face a family that is not lazy gives a fallback chain: its first, with
+    /// `primary`'s features and no fallbacks of its own, so it cannot pull in another chain.
+    /// `None` for a family no face has, which is passed over, so a typo in settings still lets
+    /// the primary family load.
+    fn fallback_face(&mut self, primary: FontId, family: &str) -> Option<FontId> {
+        if self.missing_families.contains(family) {
+            return None;
+        }
+        let font_key = FontKey {
+            font_family: SharedString::from(family.to_owned()),
+            font_features: self.fonts[primary.0].features.clone(),
+            font_fallbacks: None,
+        };
+        if let Some(font_ids) = self.font_ids_by_font_key.get(&font_key) {
+            return font_ids.first().copied();
+        }
+        match self.load_family(family, &font_key.font_features, None) {
+            Ok(font_ids) => {
+                let first = font_ids.first().copied();
+                self.font_ids_by_font_key.insert(font_key, font_ids);
+                first
+            }
+            Err(error) => {
+                log::warn!("fallback family {family:?} was not found: {error:#}");
+                self.missing_families.insert(SharedString::from(family.to_owned()));
+                None
+            }
+        }
+    }
+
+    /// Aspen fork: the faces `primary`'s text falls back to, in order, as the wgpu fork resolves
+    /// a chain: every face read of a lazy family, the last given first, as CSS tries the last
+    /// `@font-face` rule of a family first where several rules' ranges hold a character, and the
+    /// first face of any other family.
+    fn chain(&mut self, primary: FontId, families: &[String]) -> SmallVec<[FontId; 8]> {
+        let mut chain = SmallVec::new();
+        for family in families {
+            if let Some(members) = self.lazy.by_family.get(family.as_str()) {
+                chain.extend(members.iter().rev().filter_map(|&ix| {
+                    match self.lazy.faces[ix].read {
+                        LazyRead::Read(font_id) => Some(font_id),
+                        LazyRead::Unread | LazyRead::Failed => None,
+                    }
+                }));
+            } else if let Some(font_id) = self.fallback_face(primary, family) {
+                chain.push(font_id);
+            }
+        }
+        chain
+    }
+
+    /// Aspen fork: the face of `chain` that draws `grapheme`, as the wgpu fork's
+    /// `pick_covering_slot` chooses it: the whole grapheme, not its first character alone, in a
+    /// colour face where it asks for an emoji and in another where it asks for text
+    /// (`cosmic_text::face_draws`). The primary face is tried first, then the face the grapheme
+    /// before it took, then the chain in order; `None` where the primary draws it, and where none
+    /// does, which leaves the system's faces to Core Text's cascade list.
+    fn face_for(
+        &self,
+        grapheme: &str,
+        current: Option<FontId>,
+        primary: FontId,
+        chain: &[FontId],
+    ) -> Option<FontId> {
+        if grapheme.len() == 1 && grapheme.is_ascii() {
+            return None;
+        }
+        if self.draws(primary, grapheme) {
+            return None;
+        }
+        if let Some(current) = current
+            && self.draws(current, grapheme)
+        {
+            return Some(current);
+        }
+        if let Some(&font_id) = chain.iter().find(|&&font_id| self.draws(font_id, grapheme)) {
+            return Some(font_id);
+        }
+        // A grapheme that asks for an emoji or for text no face of the chain draws so is left to
+        // the system's faces, as Chromium leaves it, rather than drawn in a face of the other
+        // kind.
+        if cosmic_text::Presentation::of(grapheme) != cosmic_text::Presentation::Either {
+            return None;
+        }
+        // Where no face has all of it, the first that has its first character.
+        let first = grapheme.chars().next()?;
+        if self.covers(primary, first) {
+            return None;
+        }
+        chain
+            .iter()
+            .copied()
+            .find(|&font_id| self.covers(font_id, first))
+    }
+
+    /// Aspen fork: `font_runs` with each run that falls back to a lazy family cut where the face
+    /// drawing its graphemes changes (`face_for`), each part in the face that draws it, and runs
+    /// of one font joined first: GPUI splits a run where only its colour changes (a selection),
+    /// and a selection must never change which face draws what, nor how it is shaped. A part in
+    /// a fallback face is drawn at the weight its run's font draws at.
+    fn faces_of_runs(&mut self, text: &str, font_runs: &[FontRun]) -> SmallVec<[FontRun; 4]> {
+        let mut joined = SmallVec::<[FontRun; 4]>::with_capacity(font_runs.len());
+        for run in font_runs.iter().filter(|run| run.len > 0) {
+            match joined.last_mut() {
+                Some(last) if last.font_id == run.font_id => last.len += run.len,
+                _ => joined.push(*run),
+            }
+        }
+        if self.lazy.faces.is_empty() {
+            return joined;
+        }
+        let mut parts = SmallVec::<[FontRun; 4]>::with_capacity(joined.len());
+        let mut offset = 0;
+        for run in joined {
+            let range = offset..offset + run.len;
+            offset += run.len;
+            let primary = run.font_id;
+            let families = match &self.fonts[primary.0].fallbacks {
+                Some(fallbacks)
+                    if fallbacks
+                        .fallback_list()
+                        .iter()
+                        .any(|family| self.lazy.is_lazy(family)) =>
+                {
+                    fallbacks.clone()
+                }
+                _ => {
+                    parts.push(run);
+                    continue;
+                }
+            };
+            let families = families.fallback_list();
+            let weight = self.drawn_weight(primary);
+            let mut chain = self.chain(primary, families);
+            let mut current = None;
+            let mut start = range.start;
+            for (grapheme_start, grapheme) in text[range.clone()].grapheme_indices(true) {
+                let grapheme_start = range.start + grapheme_start;
+                if !(grapheme.len() == 1 && grapheme.is_ascii()) && !self.draws(primary, grapheme)
+                {
+                    let read = self.fonts.len();
+                    self.read_lazy_faces(primary, families, grapheme);
+                    if self.fonts.len() != read {
+                        chain = self.chain(primary, families);
+                    }
+                }
+                let face = self.face_for(grapheme, current, primary, &chain);
+                if face != current {
+                    if grapheme_start > start {
+                        let font_id = current.map_or(primary, |face| {
+                            self.instance_for_weight(face, weight)
+                        });
+                        parts.push(FontRun {
+                            font_id,
+                            len: grapheme_start - start,
+                        });
+                    }
+                    start = grapheme_start;
+                    current = face;
+                }
+            }
+            if range.end > start {
+                let font_id =
+                    current.map_or(primary, |face| self.instance_for_weight(face, weight));
+                parts.push(FontRun {
+                    font_id,
+                    len: range.end - start,
+                });
+            }
+        }
+        parts
+    }
+
+    /// Aspen fork: how much larger than its text a face is drawn (`LazyFont::size_adjust`).
+    fn size_adjust(&self, font_id: FontId) -> f32 {
+        self.fonts[font_id.0]
+            .lazy
+            .map_or(1., |ix| self.lazy.faces[ix].font.size_adjust)
+    }
+
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
         Ok(size_from_vector2f(
-            self.fonts[font_id.0].advance(glyph_id.0)?,
+            self.fonts[font_id.0].font.advance(glyph_id.0)?,
         ))
     }
 
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
-        self.fonts[font_id.0].glyph_for_char(ch).map(GlyphId)
+        self.fonts[font_id.0].font.glyph_for_char(ch).map(GlyphId)
     }
 
     fn id_for_native_font(&mut self, requested_font: CTFont) -> FontId {
@@ -425,25 +1018,32 @@ impl AppleTextSystemState {
                 .insert(postscript_name, font_id);
             let font =
                 font_kit::font::Font::from_core_graphics_font(requested_font.copy_to_CGFont());
-            self.has_color_glyphs.push(has_color_glyphs(&font));
-            self.fonts.push(font);
+            self.fonts.push(LoadedFont {
+                has_color_glyphs: has_color_glyphs(&font),
+                font,
+                weight_axis: None,
+                features: FontFeatures::default(),
+                fallbacks: None,
+                lazy: None,
+                data: None,
+            });
             font_id
         }
     }
 
     fn is_emoji(&self, font_id: FontId) -> bool {
-        self.has_color_glyphs
+        self.fonts
             .get(font_id.0)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|loaded| loaded.has_color_glyphs)
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let font = &self.fonts[params.font_id.0];
+        let font = &self.fonts[params.font_id.0].font;
         let scale = Transform2F::from_scale(params.scale_factor);
         let bounds: Bounds<DevicePixels> = bounds_from_rect_i(font.raster_bounds(
             params.glyph_id.0,
-            params.font_size.into(),
+            // Aspen fork: drawn at the size it was shaped at (`LazyFont::size_adjust`).
+            f32::from(params.font_size) * self.size_adjust(params.font_id),
             scale,
             HintingOptions::None,
             font_kit::canvas::RasterizationOptions::GrayscaleAa,
@@ -452,6 +1052,7 @@ impl AppleTextSystemState {
         // Expand the bounds by 1 pixel on each side to give CG room for anti-aliasing.
         Ok(bounds.dilate(DevicePixels(1)))
     }
+
 
     fn rasterize_glyph(
         &self,
@@ -527,8 +1128,12 @@ impl AppleTextSystemState {
                 cx.set_gray_fill_color(0.0, 1.0);
             }
             self.fonts[params.font_id.0]
+                .font
                 .native_font()
-                .clone_with_font_size(f32::from(params.font_size) as CGFloat)
+                // Aspen fork: drawn at the size it was shaped at (`LazyFont::size_adjust`).
+                .clone_with_font_size(
+                    (f32::from(params.font_size) * self.size_adjust(params.font_id)) as CGFloat,
+                )
                 .draw_glyphs(
                     &[params.glyph_id.0 as CGGlyph],
                     &[CGPoint::new(
@@ -558,6 +1163,7 @@ impl AppleTextSystemState {
             self.sized_fonts.clear();
         }
         let font = self.fonts[font_id.0]
+            .font
             .native_font()
             .clone_with_font_size(size.into());
         self.sized_fonts.insert(key, font.clone());
@@ -565,10 +1171,26 @@ impl AppleTextSystemState {
     }
 
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        // Aspen fork: runs of one font joined, and the faces each part of a run is drawn in.
+        let asked_runs = font_runs;
+        let parts = self.faces_of_runs(text, font_runs);
+        let font_runs = &parts[..];
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
+        // Aspen fork: upstream's zed-industries/gpui#477. Where each run ends, in UTF-16, and the
+        // font it was set in.
+        let mut requested_fonts = SmallVec::<[(CFIndex, CTFont); 4]>::new();
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
+
+        // Aspen fork: a line's ascent and descent are those of the fonts its runs ask for, never
+        // of a face drawing part of it, as the wgpu fork's `asked_extent` gives them.
+        for run in asked_runs.iter().filter(|run| run.len > 0) {
+            let font_metrics = self.fonts[run.font_id.0].font.metrics();
+            let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
+            max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
+            max_descent = max_descent.max(-font_metrics.descent * font_scale);
+        }
 
         {
             let mut text = text;
@@ -589,38 +1211,33 @@ impl AppleTextSystemState {
 
                 let length = utf16_end - utf16_start;
                 let cf_range = CFRange::init(utf16_start, length);
-                let font = &self.fonts[run.font_id.0];
 
-                let font_metrics = font.metrics();
-                let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
-                max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
-                max_descent = max_descent.max(-font_metrics.descent * font_scale);
-
+                // Aspen fork: a face drawn larger than its text is shaped at its own size
+                // (`LazyFont::size_adjust`).
+                let font_size = px(f32::from(font_size) * self.size_adjust(run.font_id));
                 let font_size = if break_ligature {
                     px(f32::from(font_size).next_up())
                 } else {
                     font_size
                 };
+                let sized_font = self.sized_font(run.font_id, font_size);
                 unsafe {
-                    string.set_attribute(
-                        cf_range,
-                        kCTFontAttributeName,
-                        &self.sized_font(run.font_id, font_size),
-                    );
+                    string.set_attribute(cf_range, kCTFontAttributeName, &sized_font);
                 }
+                requested_fonts.push((utf16_end, sized_font));
                 if length > 0 {
                     break_ligature = !break_ligature;
                 }
             }
         }
-        if let Some(first_run) = font_runs.first() {
+        if let Some(first_run) = asked_runs.first() {
             let paragraph_style = self
                 .tab_paragraph_styles
                 .entry((first_run.font_id, font_size))
                 .or_insert_with(|| {
                     let mut space = CFMutableAttributedString::new();
                     space.replace_str(&CFString::new(" "), CFRange::init(0, 0));
-                    let font = &self.fonts[first_run.font_id.0];
+                    let font = &self.fonts[first_run.font_id.0].font;
                     unsafe {
                         space.set_attribute(
                             CFRange::init(0, 1),
@@ -663,7 +1280,11 @@ impl AppleTextSystemState {
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
         let line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
         let glyph_runs = line.glyph_runs();
-        let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
+        // Aspen fork: each glyph's metrics beside it (`GlyphMetrics`), which GPUI lays lines out
+        // from.
+        let mut runs = Vec::<(FontId, Vec<ShapedGlyph>, Vec<GlyphMetrics>)>::with_capacity(
+            glyph_runs.len() as usize,
+        );
         let mut ix_converter = StringIndexConverter::new(text);
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
@@ -673,25 +1294,48 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
-            let font_id = self.id_for_native_font(font);
+            // Aspen fork: upstream's zed-industries/gpui#477. PostScript names don't distinguish
+            // feature and fallback configurations, nor a variable face's weights, nor the slices
+            // of a family cut by Unicode range. Use the source run's ID unless Core Text
+            // substituted a different font.
+            let indices = run.string_indices();
+            let Some(&first) = indices.first() else {
+                continue;
+            };
+            let source = requested_fonts.partition_point(|(end, _)| *end <= first);
+            let font_id = if requested_fonts
+                .get(source)
+                .is_some_and(|(_, requested)| *requested == font)
+            {
+                font_runs[source].font_id
+            } else {
+                self.id_for_native_font(font)
+            };
+            let is_emoji = self.is_emoji(font_id);
 
-            let glyphs = match runs.last_mut() {
-                Some(run) if run.font_id == font_id => &mut run.glyphs,
+            let (glyphs, metrics) = match runs.last_mut() {
+                Some((run_font_id, glyphs, metrics)) if *run_font_id == font_id => {
+                    (glyphs, metrics)
+                }
                 _ => {
-                    runs.push(ShapedRun {
+                    let capacity = run.glyph_count().try_into().unwrap_or(0);
+                    runs.push((
                         font_id,
-                        glyphs: ShapedGlyphs::with_capacity(
-                            run.glyph_count().try_into().unwrap_or(0),
-                        ),
-                    });
-                    &mut runs.last_mut().unwrap().glyphs
+                        Vec::with_capacity(capacity),
+                        Vec::with_capacity(capacity),
+                    ));
+                    let (_, glyphs, metrics) = runs.last_mut().unwrap();
+                    (glyphs, metrics)
                 }
             };
-            for ((&glyph_id, position), &glyph_utf16_ix) in run
+            let positions = run.positions();
+            let pens = pens(&run, &positions);
+            for (((&glyph_id, position), &glyph_utf16_ix), metric) in run
                 .glyphs()
                 .iter()
-                .zip(run.positions().iter())
-                .zip(run.string_indices().iter())
+                .zip(positions.iter())
+                .zip(indices.iter())
+                .zip(pens)
             {
                 let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
                 if ix_converter.utf16_ix > glyph_utf16_ix {
@@ -703,10 +1347,18 @@ impl AppleTextSystemState {
                     id: GlyphId(glyph_id as u32),
                     position: point(position.x as f32, position.y as f32).map(px),
                     index: ix_converter.utf8_ix,
-                    is_emoji: self.is_emoji(font_id),
+                    is_emoji,
                 });
+                metrics.push(metric);
             }
         }
+        let runs = runs
+            .into_iter()
+            .map(|(font_id, glyphs, metrics)| ShapedRun {
+                font_id,
+                glyphs: ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+            })
+            .collect();
         let typographic_bounds = line.get_typographic_bounds();
         LineLayout {
             runs,
@@ -717,6 +1369,59 @@ impl AppleTextSystemState {
             len: text.len(),
         }
     }
+}
+
+/// Aspen fork: where Core Text put each glyph's pen in `run` and how far the glyph moved it
+/// (`GlyphMetrics`), in the order of the run's glyphs. A glyph's position is its pen and its
+/// offset from it together; the pens are the run's advances laid end to end from where its first
+/// glyph that advances sits, taken as a glyph with no offset, as a base is set.
+fn pens(run: &CTRun, positions: &[CGPoint]) -> Vec<GlyphMetrics> {
+    unsafe extern "C" {
+        fn CTRunGetAdvances(run: CTRunRef, range: CFRange, buffer: *mut CGSize);
+    }
+    let count = positions.len();
+    let mut advances = vec![CGSize::new(0., 0.); count];
+    // SAFETY: `advances` has room for every glyph of the run, which a range of length 0 asks for.
+    unsafe {
+        CTRunGetAdvances(
+            run.as_concrete_TypeRef(),
+            CFRange::init(0, 0),
+            advances.as_mut_ptr(),
+        )
+    };
+    let advancing = |ix: &usize| advances[*ix].width != 0.;
+    // The glyphs from left to right, which a right-to-left run may hold the other way round.
+    let leftward = {
+        let mut moving = (0..count).filter(advancing);
+        match (moving.next(), moving.next_back()) {
+            (Some(first), Some(last)) => positions[last].x < positions[first].x,
+            _ => false,
+        }
+    };
+    let order: Vec<usize> = if leftward {
+        (0..count).rev().collect()
+    } else {
+        (0..count).collect()
+    };
+    let mut before = 0.;
+    let mut origin = None;
+    for &ix in &order {
+        if advancing(&ix) {
+            origin = Some(positions[ix].x - before);
+            break;
+        }
+        before += advances[ix].width;
+    }
+    let mut pen = origin.unwrap_or_else(|| positions.first().map_or(0., |position| position.x));
+    let mut metrics = vec![GlyphMetrics::default(); count];
+    for ix in order {
+        metrics[ix] = GlyphMetrics {
+            pen_x: px(pen as f32),
+            advance: px(advances[ix].width as f32),
+        };
+        pen += advances[ix].width;
+    }
+    metrics
 }
 
 #[derive(Debug, Clone)]
@@ -935,6 +1640,7 @@ mod tests {
         let with_bom = format!("{bom}{text}");
         for size in [11., 17., 22.] {
             let exact = fonts.0.read().fonts[font_id.0]
+                .font
                 .native_font()
                 .clone_with_font_size(size as f64);
             let mut string = CFMutableAttributedString::new();
@@ -1124,17 +1830,17 @@ mod tests {
 
         let lilex = fonts.font_id(&font("Lilex")).unwrap();
         let gt = glyphs(">", &[(lilex, 1)])[0];
-        assert_ne!(glyphs(">>>", &[(lilex, 3)]), vec![gt; 3], ">>> as one run");
-        assert_eq!(
-            glyphs(">>>", &[(lilex, 1), (lilex, 1), (lilex, 1)]),
-            vec![gt; 3]
-        );
-        let mut split = glyphs(">>", &[(lilex, 2)]);
-        split.push(gt);
-        assert_eq!(glyphs(">>>", &[(lilex, 2), (lilex, 1)]), split);
-        let mut split = vec![gt];
-        split.extend(glyphs(">>", &[(lilex, 2)]));
-        assert_eq!(glyphs(">>>", &[(lilex, 1), (lilex, 2)]), split);
+        let joined = glyphs(">>>", &[(lilex, 3)]);
+        assert_ne!(joined, vec![gt; 3], ">>> as one run");
+        // Aspen fork: runs of one font are shaped as one (`faces_of_runs`), as GPUI splits a run
+        // where only its colour changes.
+        for runs in [
+            &[(lilex, 1), (lilex, 1), (lilex, 1)][..],
+            &[(lilex, 2), (lilex, 1)],
+            &[(lilex, 1), (lilex, 2)],
+        ] {
+            assert_eq!(glyphs(">>>", runs), joined, "{runs:?}");
+        }
 
         // Distinct font ids that resolve to the same font.
         let zed_mono = fonts.font_id(&font(".ZedMono")).unwrap();
@@ -1149,7 +1855,7 @@ mod tests {
             );
         }
 
-        // Empty runs between two runs of one font.
+        // Empty runs between two runs of one font. Aspen fork: which are one run.
         let times = fonts.font_id(&font("Times")).unwrap();
         let helvetica = fonts.font_id(&font("Helvetica")).unwrap();
         let system = fonts.font_id(&font(".SystemUIFont")).unwrap();
@@ -1158,7 +1864,7 @@ mod tests {
         assert_ne!(glyphs("fi", &[(times, 2)]), split, "fi as one run");
         assert_eq!(
             glyphs("fi", &[(times, 1), (helvetica, 0), (system, 0), (times, 1)]),
-            split
+            glyphs("fi", &[(times, 2)])
         );
 
         // Runs of different fonts that both fall back to Geeza Pro for Arabic.
@@ -1169,8 +1875,16 @@ mod tests {
     #[test]
     fn test_layout_line_reuses_sized_fonts() {
         let fonts = AppleTextSystem::new();
+        // Aspen fork: two fonts, as runs of one font are shaped as one.
         let font_id = fonts.font_id(&font("Helvetica")).unwrap();
-        let runs = [FontRun { font_id, len: 2 }, FontRun { font_id, len: 3 }];
+        let other = fonts.font_id(&font("Times")).unwrap();
+        let runs = [
+            FontRun { font_id, len: 2 },
+            FontRun {
+                font_id: other,
+                len: 3,
+            },
+        ];
         fonts.layout_line("fi fl", px(16.), &runs);
         let first = fonts.0.read().sized_fonts.clone();
         fonts.layout_line("fi fl", px(16.), &runs);

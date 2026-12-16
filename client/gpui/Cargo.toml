@@ -73,6 +73,13 @@ gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
 # (`PlatformWindow::set_shown`) so the app keeps running in the tray: 0.3.0 can only close a window,
 # which ends everything drawn in it.
 gpui_platform_linux = { path = "forks/gpui_platform_linux" }
+# GPUI's macOS and iOS text system, made to draw a variable font added from bytes at the weight
+# asked for (upstream's fixes after 0.3.0, which draws each weight at the face's default), to draw
+# what a font lacks from the faces the TypeScript client ships, read lazily and chosen grapheme by
+# grapheme as the cosmic-text text system chooses them, where 0.3.0 can only fall back to the
+# system's faces, to shape runs of one font as one, so a selection never changes how text is
+# shaped, and to hand GPUI each glyph's pen position and advance.
+gpui_platform_apple = { path = "forks/gpui_platform_apple" }
 # gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
 # cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
 # keys follow the paragraph as Chromium's do, and the window's text selection holds the text between

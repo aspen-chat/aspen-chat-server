@@ -22,6 +22,9 @@ use objc2::MainThreadMarker;
 pub use dispatcher::{AppleActivity, AppleDispatcher};
 #[cfg(feature = "font-kit")]
 pub use text_system::AppleTextSystem;
+// Aspen fork: what a face is drawn from, for checks that shape it with other software.
+#[cfg(feature = "font-kit")]
+pub use text_system::FaceSource;
 
 #[inline]
 pub fn main_thread_marker() -> Option<MainThreadMarker> {
