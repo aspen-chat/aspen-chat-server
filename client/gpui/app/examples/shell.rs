@@ -276,13 +276,13 @@ fn main() {
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::settings::zoom()).is_some()
     });
-    let percent = |percent| aspen_client_core::i18n::percent(percent);
+    // The zoom's slider steps through `zoom::STEPS` by its keys, from its start (50%) to 125%.
     reveal_in_settings(&mut cx, window, &tr::settings::zoom());
     click_label(&mut cx, window, &tr::settings::zoom());
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&percent(125)).is_some()
-    });
-    click_label(&mut cx, window, &percent(125));
+    support::drive::press(&mut cx, window, "home");
+    for _ in 0..7 {
+        support::drive::press(&mut cx, window, "right");
+    }
     settle(&mut cx, window, |window| window.zoom() == 1.25);
     reveal_in_settings(&mut cx, window, &tr::settings::zoom());
     linger(&mut cx, window, Duration::from_millis(300));
