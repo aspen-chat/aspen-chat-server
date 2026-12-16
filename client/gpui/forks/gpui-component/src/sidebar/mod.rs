@@ -12,6 +12,7 @@ use gpui::{
     px,
 };
 use gpui_base::LogicalStyledExt as _;
+use rust_i18n::t;
 use std::{rc::Rc, time::Duration};
 
 use crate::animation::{EffectTransition, ease_in_out_cubic};
@@ -351,8 +352,8 @@ impl SidebarToggleButton {
 
     /// Set the accessibility label of the toggle button.
     ///
-    /// The default toggle is icon-only; without an explicit label it has no
-    /// accessible name.
+    /// The default toggle is icon-only and named by its tooltip, Collapse or
+    /// Expand; a label names it in place of that.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.btn = self.btn.accessibility_label(label);
         self
@@ -390,6 +391,11 @@ impl RenderOnce for SidebarToggleButton {
 
         self.btn
             .aria_expanded(!collapsed)
+            // Aspen fork: an icon-only button is named by its tooltip.
+            .tooltip(match collapsed {
+                true => t!("Dock.Expand"),
+                false => t!("Dock.Collapse"),
+            })
             .when_some(on_click, |this, on_click| {
                 this.on_click(move |ev, window, cx| {
                     on_click(ev, window, cx);

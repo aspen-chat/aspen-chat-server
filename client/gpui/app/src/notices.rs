@@ -10,6 +10,7 @@ use crate::person_chip::{name_in, person_chip};
 use crate::profile_card::Place;
 use crate::replies::OnJump;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::i18n::{self, Key, Part, Value, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::notices::{call_record, growth_text};
@@ -20,7 +21,6 @@ use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, PollId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Icon as KitIcon, h_flex};
 use gpui_kit::*;
 
@@ -155,10 +155,8 @@ fn poll_closed(poll: PollId, sync: &Sync, on_jump: &OnJump, cx: &App) -> AnyElem
             return div().child(tr::poll::unavailable()).into_any_element();
         }
         sync.ensure_poll(poll);
-        return Skeleton::new()
-            .h(px(14.))
-            .w(relative(0.6))
-            .mt_0p5()
+        return waiting::loading(SharedString::from(format!("poll-closed-loading-{poll}")))
+            .child(waiting::skeleton().h(px(14.)).w(relative(0.6)).mt_0p5())
             .into_any_element();
     };
     let said = format!(

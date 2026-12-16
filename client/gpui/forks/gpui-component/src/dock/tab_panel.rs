@@ -428,6 +428,8 @@ impl TabGroupSkin {
                             .xsmall()
                             .ghost()
                             .tab_stop(false)
+                            // Aspen fork: an icon-only button is named by its tooltip.
+                            .tooltip(t!("DropdownButton.more_options"))
                             .debug_selector(|| MENU_BUTTON_SELECTOR.to_string())
                             .dropdown_menu(move |menu, window, cx| {
                                 panel_menu(

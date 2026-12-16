@@ -15,6 +15,7 @@ use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     DeploymentProfile, DeploymentProfileUpdateRequest, DeploymentSettings,
     DeploymentSettingsUpdateRequest, DocumentKind, Icon,
@@ -27,7 +28,6 @@ use aspen_client_io::Io;
 use aspen_wire::IconId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -297,7 +297,12 @@ impl Profile {
         let side = px(ICON_SIDE);
         let address = media_url(&icon.download_url, LOOPBACK_PLAIN_TEXT)?;
         match Media::global(cx).picture(&address, Fit::square(side), cx) {
-            Seen::Reading => Some(Skeleton::new().size(side).rounded_full().into_any_element()),
+            Seen::Reading => Some(
+                waiting::skeleton()
+                    .size(side)
+                    .rounded_full()
+                    .into_any_element(),
+            ),
             Seen::Ready(image) => Some(
                 img(image)
                     .size(side)
@@ -1256,7 +1261,10 @@ impl Render for Policies {
         }
         let Some(draft) = self.draft else {
             if self.read_error.is_none() {
-                shown = shown.child(Skeleton::new().h(px(160.)).rounded_md());
+                shown = shown.child(
+                    waiting::loading("admin-settings-loading")
+                        .child(waiting::skeleton().h(px(160.)).rounded_md()),
+                );
             }
             return shown;
         };

@@ -19,6 +19,7 @@ use crate::icons::{Icon, Weight};
 use crate::person_chip::name_in;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::WriteInRequestLabel;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::polls::{self, Choice};
@@ -31,7 +32,6 @@ use futures::FutureExt as _;
 use gpui_kit::base::{A11yDisabledExt as _, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -482,8 +482,9 @@ impl Render for PollCard {
                 .id("poll-loading")
                 .role(Role::ProgressIndicator)
                 .aria_label(tr::loading())
-                .child(Skeleton::new().h(px(16.)).w(relative(0.66)))
-                .children((0..3).map(|_| Skeleton::new().h(px(36.)).w_full()))
+                .aria_busy(true)
+                .child(waiting::skeleton().h(px(16.)).w(relative(0.66)))
+                .children((0..3).map(|_| waiting::skeleton().h(px(36.)).w_full()))
                 .into_any_element();
         };
         let now = self.sync.client().server_now_ms();
@@ -814,7 +815,7 @@ impl Render for VotersDialog {
             })
             .when(loading, |list| {
                 let count = if self.voters.is_empty() { 5 } else { 2 };
-                list.children((0..count).map(|_| Skeleton::new().h(px(24.)).w_full()))
+                list.children((0..count).map(|_| waiting::skeleton().h(px(24.)).w_full()))
             })
             .children(self.error.clone().map(|error| {
                 div()

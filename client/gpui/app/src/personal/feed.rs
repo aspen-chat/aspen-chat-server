@@ -1055,6 +1055,7 @@ fn feed_skeleton() -> Stateful<Div> {
         .id("activity-loading")
         .role(Role::Status)
         .aria_label(tr::activity::loading())
+        .aria_busy(true)
         .gap_1()
         .children((0..4).map(listed::row_skeleton))
 }
@@ -1064,6 +1065,7 @@ fn entry_skeleton(label: String, cx: &App) -> AnyElement {
         .id(SharedString::from(format!("loading-{label}")))
         .role(Role::Status)
         .aria_label(label)
+        .aria_busy(true)
         .gap_1()
         .ms(px(8.), cx)
         .border_s(px(2.), cx)

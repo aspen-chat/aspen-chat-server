@@ -10,12 +10,12 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::listed::{self, Listed, RowAction};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::SavedMessage;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::place::channel_place;
 use aspen_client_core::sync::SAVED_PAGE;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -216,7 +216,10 @@ impl Personal {
             .gap_3()
             .children(problems)
             .when(reading, |page| {
-                page.child(Skeleton::new().h(px(48.)).w_full())
+                page.child(
+                    waiting::waiting("saved-loading", tr::saved::loading())
+                        .child(waiting::skeleton().h(px(48.)).w_full()),
+                )
             })
             .child(
                 v_flex()

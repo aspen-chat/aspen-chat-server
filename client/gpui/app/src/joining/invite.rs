@@ -8,13 +8,13 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::ProblemCode;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::Destination;
 use aspen_client_core::sync::{InviteLookup, Sync};
 use aspen_wire::CommunityId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
 
@@ -138,13 +138,14 @@ impl InviteScreen {
             .test_support()
             .role(Role::Status)
             .aria_label(label)
+            .aria_busy(true)
             .w_full()
             .items_center()
             .gap_4()
-            .child(Skeleton::new().size(px(48.)).rounded_full())
-            .child(Skeleton::new().w(px(192.)).h(px(24.)))
-            .child(Skeleton::new().w(px(144.)).h(px(16.)))
-            .child(Skeleton::new().w_full().h(px(40.)))
+            .child(waiting::skeleton().size(px(48.)).rounded_full())
+            .child(waiting::skeleton().w(px(192.)).h(px(24.)))
+            .child(waiting::skeleton().w(px(144.)).h(px(16.)))
+            .child(waiting::skeleton().w_full().h(px(40.)))
     }
 
     fn found(&self, found: &InviteLookup, cx: &mut Context<Self>) -> Vec<AnyElement> {

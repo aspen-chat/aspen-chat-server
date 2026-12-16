@@ -18,6 +18,7 @@ use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
 use crate::message_text::MessageText;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -27,7 +28,6 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -271,15 +271,16 @@ fn quick_buttons(
         drop(sync.load_frequent_emoji(community));
     }
     let Some(frequent) = frequent else {
-        return (0..QUICK_REACTIONS)
-            .map(|_| {
-                Skeleton::new()
-                    .size(px(28.))
-                    .flex_none()
-                    .rounded_full()
-                    .into_any_element()
-            })
-            .collect();
+        return vec![
+            waiting::loading("quick-reactions-loading")
+                .flex_row()
+                .gap_0p5()
+                .children(
+                    (0..QUICK_REACTIONS)
+                        .map(|_| waiting::skeleton().size(px(28.)).flex_none().rounded_full()),
+                )
+                .into_any_element(),
+        ];
     };
     let usable: HashSet<CustomEmojiId> = community
         .map(|community| {
@@ -670,7 +671,11 @@ impl Render for ReactionsDialog {
                             .children(rows),
                     )
                     .when(loading, |list| {
-                        list.children((0..2).map(|_| Skeleton::new().h(px(24.)).w_full()))
+                        list.child(
+                            waiting::loading("reactors-loading")
+                                .gap_1()
+                                .children((0..2).map(|_| waiting::skeleton().h(px(24.)).w_full())),
+                        )
                     })
                     .children(error.map(|error| {
                         div()

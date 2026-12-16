@@ -91,6 +91,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
     column heading sorts its table, written into the node as AccessKit's sort direction and into the
     debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
+  - `StatefulInteractiveElement::aria_busy` marks an element busy, as `aria-busy` does, written into
+    the node as AccessKit's busy flag and into the debug tree as `busy`, so a region standing in
+    skeletons says it waits. 0.3.0 has no way to set it.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -578,6 +581,8 @@ cargo test
   - A sorted column heading says which way in its `sort` attribute (`sort_name`: `ascending`,
     `descending`, or `other`), as Chromium says `aria-sort` to AT-SPI. 0.19.1 says nothing of a
     sort, so a reader cannot tell which column a table is sorted by.
+  - A busy node is in AT-SPI's busy state, as a browser says `aria-busy`. 0.19.1 drops AccessKit's
+    busy flag, so a region standing in skeletons cannot say it waits.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -614,9 +619,12 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
-    repeats the name is not said again as the description. 1.0.0 shows no tooltip for a button named
-    alone and says a differing tooltip after the name, so a pointer and a screen reader can be told
-    different things.
+    repeats the name is not said again as the description. An icon-only button with neither name nor
+    tooltip fails a debug assertion, and the kit's own (the dock's menu, the search's case, replace,
+    previous, next, and close, the sidebar's toggle) are named by tooltips, from strings added to
+    `locales/ui.yml`, marked. 1.0.0 shows no tooltip for a button named alone, says a differing
+    tooltip after the name, so a pointer and a screen reader can be told different things, and
+    leaves those buttons unnamed.
   - `set_title_bar_height` says a window's application draws a title bar of that height across its
     top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is
@@ -654,10 +662,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
-  button's name and tooltip one text, starts its overlays below an application's title bar, opens a
-  menu opened from the keyboard on its first item, places and chooses context menus, keeps menus
-  open, keeps a selection through a menu, shows a dialog beside what opened it, and shows its
-  notifications within a region the app draws, as above.
+  button's name and tooltip one text and names every one, starts its overlays below an application's
+  title bar, opens a menu opened from the keyboard on its first item, places and chooses context
+  menus, keeps menus open, keeps a selection through a menu, shows a dialog beside what opened it,
+  and shows its notifications within a region the app draws, as above.
 
 ### Running its tests
 
@@ -673,14 +681,20 @@ cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.r
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/dock/tab_panel.rs <gpui-kit>/crates/component/src/dock/
+cp client/gpui/forks/gpui-component/src/input/search.rs <gpui-kit>/crates/component/src/input/
+cp client/gpui/forks/gpui-component/src/sidebar/mod.rs <gpui-kit>/crates/component/src/sidebar/
+cp client/gpui/forks/gpui-component/locales/ui.yml <gpui-kit>/crates/component/locales/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
 cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs} <gpui-kit>/crates/base/src/
 git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
-(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
+(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```
+
+The whole set runs, since the assertion on unnamed icon-only buttons reaches every test that draws
+one.
 
 ## `gpui_platform_linux`
 

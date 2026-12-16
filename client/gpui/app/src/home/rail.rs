@@ -33,6 +33,7 @@ use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
     trimmed_folder_name,
@@ -57,7 +58,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
@@ -662,8 +662,15 @@ impl Home {
                     .bg(tokens.line),
             )
             .when(loading, |rail| {
-                rail.gap_2().children(
-                    (0..3).map(|_| Skeleton::new().size(px(48.)).flex_none().rounded_full()),
+                rail.gap_2().child(
+                    waiting::loading("rail-loading")
+                        .items_center()
+                        .gap_2()
+                        .children(
+                            (0..3).map(|_| {
+                                waiting::skeleton().size(px(48.)).flex_none().rounded_full()
+                            }),
+                        ),
                 )
             })
             .child(

@@ -576,6 +576,7 @@ impl SearchPanel {
                 .id("search-loading")
                 .role(Role::Status)
                 .aria_label(tr::loading())
+                .aria_busy(true)
                 .gap_1()
                 .children((0..count).map(listed::row_skeleton))
         };

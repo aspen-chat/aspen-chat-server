@@ -37,7 +37,7 @@ use aspen_client_io::{Io, Profile};
 use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::live::CallAudio;
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
-use gpui_kit::test::{TestEventExt, TestQueryExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -106,6 +106,17 @@ fn expect_heard(auditor: &mut atspi::Auditor, step: &str, expected: &[String]) {
 }
 
 /// The dashboard's tabs this client draws, each opened from its rail of tabs and audited.
+/// Right-clicks the middle of `element`, as a person opening its menu does.
+fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: ElementSnapshot) {
+    cx.update_window(window, |_, window, cx| {
+        let at = element.bounds().center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+}
+
 fn dashboard(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -464,6 +475,33 @@ fn main() {
     } else {
         println!("email was not audited: the deployment sends no mail");
     }
+    // Manage bots, which Settings offers once developer mode is on.
+    reveal(&mut cx, window, &tr::bots::developer_mode());
+    cx.update_window(window, |_, window, cx| {
+        let mode =
+            support::drive::find_with_role(window, &tr::bots::developer_mode(), Role::CheckBox);
+        support::drive::click(window, &mode, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window
+            .find_all_by_label(&tr::bots::manage())
+            .iter()
+            .any(|button| button.role() == Some(Role::Button) && button.disabled() != Some(true))
+    });
+    reveal(&mut cx, window, &tr::bots::manage());
+    cx.update_window(window, |_, window, cx| {
+        let manage = support::drive::find_with_role(window, &tr::bots::manage(), Role::Button);
+        support::drive::click(window, &manage, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::bots::make()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "bots", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
 
     // Arrivals are read out only once the reader asks, and then never their own.
     let quiet = "Posted while arrivals are not read out";
@@ -512,6 +550,64 @@ fn main() {
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 
+    // The channel's menu, and the Channel mana dialog it opens.
+    let general = cx
+        .update_window(window, |_, window, _| {
+            window
+                .find_all_by_role(Role::ListBoxOption)
+                .into_iter()
+                .find(|row| {
+                    row.label()
+                        .is_some_and(|label| label == "general" || label.starts_with("general, "))
+                })
+                .expect("the channel list's general")
+        })
+        .unwrap();
+    right_click(&mut cx, window, general);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::channel_actions::mana())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "channel-menu", json!({}));
+    click_label(&mut cx, window, &tr::channel_actions::mana());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::channel_actions::mana_recharge())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "channel-mana", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    // Community settings, each tab of it.
+    click_label(&mut cx, window, &tr::community_settings::open());
+    for (tab, screen) in [
+        (tr::community_settings::overview_tab(), "community-overview"),
+        (tr::channel_layout::tab(), "community-layout"),
+        (tr::community_settings::roles_tab(), "community-roles"),
+        (tr::community_settings::members_tab(), "community-members"),
+        (tr::plugins::tab(), "community-plugins"),
+    ] {
+        settle(&mut cx, window, |window| {
+            window
+                .find_all_by_label(&tab)
+                .iter()
+                .any(|found| found.role() == Some(Role::Tab))
+        });
+        cx.update_window(window, |_, window, cx| {
+            let tab = support::drive::find_with_role(window, &tab, Role::Tab);
+            support::drive::click(window, &tab, cx);
+        })
+        .unwrap();
+        linger(&mut cx, window, Duration::from_secs(1));
+        audit(&mut cx, &mut auditor, screen, json!({}));
+    }
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
     // The other member's menu, opened on their name in the conversation.
     settle(&mut cx, window, |window| {
         !window
@@ -539,6 +635,7 @@ fn main() {
     audit(&mut cx, &mut auditor, "person-menu", json!({}));
     if operator.is_empty() {
         press(&mut cx, window, "escape");
+        linger(&mut cx, window, Duration::from_millis(300));
     } else {
         // Ban from this server, which Ban users offers, opens the dashboard's ban dialog.
         click_label(&mut cx, window, &tr::deployments::ban());
@@ -548,7 +645,26 @@ fn main() {
         linger(&mut cx, window, Duration::from_millis(500));
         audit(&mut cx, &mut auditor, "person-ban-deployment", json!({}));
         press(&mut cx, window, "escape");
+        linger(&mut cx, window, Duration::from_millis(300));
     }
+    // Their card, which a press on their name shows beside it.
+    cx.update_window(window, |_, window, cx| {
+        let name = window
+            .find_all_by_label(&tr::profile::show(&other))
+            .into_iter()
+            .last()
+            .expect("their name");
+        support::drive::click(window, &name, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::profile::card_label(&other))
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "profile-card", json!({}));
+    press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 
     // The community's voice channel's call, joined, with its files; then the dialog offering a

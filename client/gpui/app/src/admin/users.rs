@@ -18,6 +18,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::navigate::Navigate;
 use crate::profile_card::{self, Place, badge};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::UserBanRequestReason;
 use aspen_client_api::{AdminAccess, AdminUserBan, AdminUserEntry, UserBanRequest};
 use aspen_client_core::admin::{NEWEST_FIRST, RoleGiving, USERS_BY_JOINED, USERS_BY_NAME};
@@ -36,7 +37,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -914,16 +914,18 @@ impl Render for UserDms {
             .child(hint(tr::admin::user_dms_hint(), cx))
             .children(links)
             .when(self.log.loading, |list| {
-                list.children(
-                    [160., 112., 192., 128.]
-                        .into_iter()
-                        .take(if self.log.entries.is_empty() { 4 } else { 2 })
-                        .map(|width| {
-                            div()
-                                .px_2()
-                                .py_1()
-                                .child(Skeleton::new().h(px(20.)).w(px(width)))
-                        }),
+                list.child(
+                    waiting::loading("admin-dms-loading").gap_1().children(
+                        [160., 112., 192., 128.]
+                            .into_iter()
+                            .take(if self.log.entries.is_empty() { 4 } else { 2 })
+                            .map(|width| {
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .child(waiting::skeleton().h(px(20.)).w(px(width)))
+                            }),
+                    ),
                 )
             })
             .children(failed("admin-dms-failed", self.log.error.clone(), cx))

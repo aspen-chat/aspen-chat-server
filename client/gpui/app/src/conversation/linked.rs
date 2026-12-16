@@ -12,6 +12,7 @@ use crate::link_cards::{self, CardDrawing};
 use crate::markdown::{self, Drawing};
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::LinkedState;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::route::Destination;
@@ -19,7 +20,6 @@ use aspen_client_core::store::{Missing, RecordStore};
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -267,12 +267,14 @@ fn notice(link: MessageId, text: String, cx: &App) -> AnyElement {
 fn skeleton(link: MessageId, cx: &App) -> AnyElement {
     frame(
         inner()
-            .child(Skeleton::new().h(px(14.)).w(relative(1. / 3.)))
-            .child(Skeleton::new().h(px(14.)).w(relative(0.75))),
+            .child(waiting::skeleton().h(px(14.)).w(relative(1. / 3.)))
+            .child(waiting::skeleton().h(px(14.)).w(relative(0.75))),
         cx,
     )
     .id(SharedString::from(format!("linked-loading-{link}")))
+    .role(Role::Status)
     .aria_label(tr::reports::embed_loading())
+    .aria_busy(true)
     .into_any_element()
 }
 

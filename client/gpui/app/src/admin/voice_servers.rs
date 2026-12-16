@@ -10,6 +10,7 @@ use super::parts::{
 use crate::failure::failure_text;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::VoiceServer;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
@@ -18,7 +19,6 @@ use aspen_wire::message_enum::request::{VoiceServerCreateRequest, VoiceServerUpd
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -525,10 +525,10 @@ impl Render for VoiceServers {
         let servers = self.read.data.clone();
         let list = match servers {
             None if self.read.error.is_none() => Some(
-                v_flex()
+                waiting::loading("admin-voice-servers-loading")
                     .gap_2()
-                    .child(Skeleton::new().h(px(56.)).w_full())
-                    .child(Skeleton::new().h(px(56.)).w_full())
+                    .child(waiting::skeleton().h(px(56.)).w_full())
+                    .child(waiting::skeleton().h(px(56.)).w_full())
                     .into_any_element(),
             ),
             None => None,

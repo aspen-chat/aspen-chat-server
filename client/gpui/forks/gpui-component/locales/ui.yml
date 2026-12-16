@@ -716,6 +716,17 @@ Input:
     zh-CN: 全部替换
     zh-HK: 全部替換
     zh-TW: 全部取代
+  # Aspen fork: Match Case, Previous Match, and Next Match name the search's
+  # icon-only buttons.
+  Match Case:
+    en: Match Case
+    es: "Coincidir mayúsculas y minúsculas"
+  Previous Match:
+    en: Previous Match
+    es: "Coincidencia anterior"
+  Next Match:
+    en: Next Match
+    es: "Coincidencia siguiente"
   Whole Word:
     en: Whole Word
     zh-CN: 全字匹配

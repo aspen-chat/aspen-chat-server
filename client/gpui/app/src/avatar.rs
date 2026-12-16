@@ -7,12 +7,12 @@
 use crate::media::{Fit, Media, Seen};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::initials::initials;
 use aspen_client_core::signed_out::media_url;
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Sync;
 use aspen_wire::IconId;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::*;
 
 /// How large a picture is drawn, as the TypeScript client's `Avatar` sizes them.
@@ -83,7 +83,7 @@ pub fn avatar(
         }
     };
     match picture {
-        Some(Seen::Reading) => Skeleton::new()
+        Some(Seen::Reading) => waiting::skeleton()
             .size(size)
             .flex_none()
             .rounded_full()

@@ -11,6 +11,7 @@ use crate::icons::Icon;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{ContactOutcome, FederatedDeployment, FederationOverview, Gate};
 use aspen_client_core::deployment_admin::{
     Gates, SETTABLE_GATES, Who, gate_name, list_hint, list_name,
@@ -22,7 +23,6 @@ use aspen_wire::federation::{FederationList, Origin};
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1284,11 +1284,11 @@ impl Render for Federation {
             None => {
                 if self.read_error.is_none() {
                     shown = shown.child(
-                        v_flex()
+                        waiting::loading("federation-loading")
                             .gap_2()
-                            .child(Skeleton::new().h(px(14.)).w(px(240.)))
-                            .child(Skeleton::new().h(px(14.)).w(px(320.)))
-                            .child(Skeleton::new().h(px(96.)).w_full()),
+                            .child(waiting::skeleton().h(px(14.)).w(px(240.)))
+                            .child(waiting::skeleton().h(px(14.)).w(px(320.)))
+                            .child(waiting::skeleton().h(px(96.)).w_full()),
                     );
                 }
             }

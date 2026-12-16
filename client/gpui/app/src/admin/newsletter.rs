@@ -12,6 +12,7 @@ use crate::embed::BrowserView;
 use crate::failure::failure_text;
 use crate::manage::{Send, failed, open_confirm_then};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::NewsletterPost;
 use aspen_client_core::i18n::{figures, tr};
 use aspen_client_core::sync::Sync;
@@ -21,7 +22,6 @@ use aspen_wire::message_enum::request::{NewsletterPostCreateRequest, NewsletterP
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -388,7 +388,9 @@ impl Newsletter {
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(posts) = &self.posts else {
-            return Skeleton::new().h(px(56.)).w_full().into_any_element();
+            return waiting::loading(SharedString::from(format!("{ID}-loading")))
+                .child(waiting::skeleton().h(px(56.)).w_full())
+                .into_any_element();
         };
         if posts.is_empty() {
             return super::parts::note(format!("{ID}-none"), tr::email::no_posts(), cx);

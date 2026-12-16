@@ -21,6 +21,7 @@ use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::Picture;
 use aspen_client_core::route::Destination;
@@ -36,7 +37,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -531,7 +531,7 @@ pub fn row(
     let blocked = author.is_some_and(|author| store.silenced(author));
     let picture = match listed.message {
         Some(_) => avatar(&name, icon, AvatarSize::Sm, sync, cx),
-        None => Skeleton::new()
+        None => waiting::skeleton()
             .size(px(24.))
             .flex_none()
             .rounded_full()
@@ -549,10 +549,10 @@ pub fn row(
         Some(message) => bodies
             .read(cx)
             .body(message, listed.community, listed.column, &store, cx),
-        None => v_flex()
+        None => waiting::loading(SharedString::from(format!("listed-loading-{id}")))
             .gap_1()
-            .child(Skeleton::new().h(px(14.)).w(relative(0.9)))
-            .child(Skeleton::new().h(px(14.)).w(relative(0.5)))
+            .child(waiting::skeleton().h(px(14.)).w(relative(0.9)))
+            .child(waiting::skeleton().h(px(14.)).w(relative(0.5)))
             .into_any_element(),
     };
     drop(store);
@@ -691,23 +691,24 @@ pub fn row(
         .into_any_element()
 }
 
-/// What stands in for a listed message while it is read, sized like one.
+/// What stands in for a listed message while it is read, sized like one, inside a
+/// [`waiting::waiting`] region.
 pub fn row_skeleton(at: usize) -> AnyElement {
     h_flex()
         .gap_2()
         .px_2()
         .py_1p5()
-        .child(Skeleton::new().size(px(24.)).flex_none().rounded_full())
+        .child(waiting::skeleton().size(px(24.)).flex_none().rounded_full())
         .child(
             v_flex()
                 .flex_1()
                 .gap_1p5()
-                .child(Skeleton::new().h(px(14.)).w(px(if at.is_multiple_of(2) {
-                    96.
-                } else {
-                    64.
-                })))
-                .child(Skeleton::new().h(px(14.)).w(relative(0.8))),
+                .child(
+                    waiting::skeleton()
+                        .h(px(14.))
+                        .w(px(if at.is_multiple_of(2) { 96. } else { 64. })),
+                )
+                .child(waiting::skeleton().h(px(14.)).w(relative(0.8))),
         )
         .into_any_element()
 }

@@ -135,6 +135,7 @@ impl Render for Pins {
                     .id("pins-loading")
                     .role(Role::Status)
                     .aria_label(tr::pins::loading())
+                    .aria_busy(true)
                     .gap_1()
                     .children((0..3).map(listed::row_skeleton))
                     .into_any_element()

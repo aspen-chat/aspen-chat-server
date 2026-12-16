@@ -27,6 +27,7 @@ use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
+use crate::waiting;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
@@ -52,7 +53,6 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1863,6 +1863,25 @@ impl Conversation {
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
                 && editing.is_none();
         let menu = self.this.clone();
+        // A row whose actions are not drawn keeps one unseen button in their place, which hands
+        // focus to the row and so draws them (`ActionsStandIn`): a screen reader moving through
+        // the messages without moving focus comes upon it in every row. It is no Tab stop, since
+        // the row itself is one, and the pointer never meets it, as hovering draws the actions.
+        let stand_in = (!shows_actions && editing.is_none())
+            .then(|| self.row_focus_of(id, starter).cloned())
+            .flatten()
+            .map(|focus| {
+                div()
+                    .id(SharedString::from(format!("actions-stand-in-{id}")))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(tr::show_message_actions())
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .size(px(1.))
+                    .on_click(move |_, window, cx| focus.focus(window, cx))
+            });
         let row = self
             .row_frame(id, starter, cx)
             // A row continuing its author's group shows neither, so it says them.
@@ -1874,6 +1893,7 @@ impl Conversation {
             .on_hover(self.on_pointer(Under::Row, id))
             .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
+            .children(stand_in)
             .when(shows_actions, |row| {
                 let on_menu = move |open: &bool, _: &mut Window, cx: &mut App| {
                     let open = *open;
@@ -1958,11 +1978,11 @@ impl Conversation {
                     .into_any_element();
             }
             self.ask_for(reply, cx);
-            return v_flex()
+            return waiting::loading(SharedString::from(format!("reply-loading-{reply}")))
                 .gap_1p5()
                 .py_0p5()
-                .child(Skeleton::new().h(px(14.)).w(relative(0.75)))
-                .child(Skeleton::new().h(px(12.)).w(px(80.)))
+                .child(waiting::skeleton().h(px(14.)).w(relative(0.75)))
+                .child(waiting::skeleton().h(px(12.)).w(px(80.)))
                 .into_any_element();
         };
         let drawing = Drawing {

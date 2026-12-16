@@ -23,6 +23,7 @@ use crate::people_picker::{self, Choosing, Host};
 use crate::person_menu;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::channel_list::{ChannelRow, PlaceMarks, RailMarks, dm_row, place_label};
 use aspen_client_core::dms::{dm_title_of, merge_dms, other_recipients};
 use aspen_client_core::i18n::tr;
@@ -36,7 +37,6 @@ use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
@@ -358,7 +358,11 @@ impl Home {
             .gap(px(2.))
             .overflow_y_scroll()
             .when(loading, |list| {
-                list.children((0..6).map(|_| Skeleton::new().h(px(40.)).w_full().rounded_md()))
+                list.child(
+                    waiting::loading("dms-loading").gap(px(2.)).children(
+                        (0..6).map(|_| waiting::skeleton().h(px(40.)).w_full().rounded_md()),
+                    ),
+                )
             })
             .child(
                 v_flex()

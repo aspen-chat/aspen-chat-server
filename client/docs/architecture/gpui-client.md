@@ -266,13 +266,16 @@ and holds the view by the row at its top and an offset into it. It does what the
   itself Up and Down move to the row before and after, and Home and End to the first and last the
   window holds; the last brought into view leaves the list at its end, following what arrives, as
   scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
-  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu; a message
-  being edited offers none, and a system notice, a row like the rest, has neither actions nor menu.
-  Each row is an article, and a row continuing its author's group is labelled with the author and
-  time it does not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s
-  keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
-  is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
-  move it a screen at a time.
+  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row whose
+  actions are not drawn holds an unseen button, "Show message actions", that focuses the row and so
+  draws them, as `ActionsStandIn` does, so a screen reader moving through the messages without
+  moving focus finds them in every row; it is no Tab stop, the row being one. A message being edited
+  offers none, and a system notice, a row like the rest, has neither actions nor menu. Each row is
+  an article, and a row continuing its author's group is labelled with the author and time it does
+  not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
+  Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
+  view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
+  screen at a time.
 - **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
   [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
   messages waiting to send under them, and the message box are drawn at. At the normal size a body
@@ -1615,7 +1618,8 @@ client's axe audit holds by construction where it can:
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
   as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
-  differ; a hint is its `accessibility_description`, as the thread's follow button's is.
+  differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
+  button's is.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are; `app/clippy.toml` refuses `overflow_x_scroll` and
   `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches itself, marked `#[expect]`.
@@ -1629,6 +1633,13 @@ client's axe audit holds by construction where it can:
   whose arrival the store stamped within the last ten seconds (`RecordStore::arrived_within`), as
   its author's name and its text as a notification words it, leaving out the reader's own and
   blocked people's.
+- **What is on its way** stands in skeletons inside a region that says it is busy and names what it
+  waits for (`waiting::waiting`, "Loading…" where nothing is more particular), as `Skeleton` and
+  `LoadingLabel` do for the web client: the region is a status, marked busy through the `gpui`
+  fork's `aria_busy`, which the `accesskit_atspi_common` fork says to AT-SPI. Skeletons make no node
+  of their own, and are made only through `waiting::skeleton` (`app/clippy.toml` refuses gpui-kit's
+  `Skeleton::new`), within such a region or as part of something whose own name says what it waits
+  for: a person's picture, a card, a table marked busy.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
   fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at
@@ -1654,28 +1665,28 @@ Eleven crates are built from copies under `client/gpui/forks/`. Ten are put in p
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
-order (see Text), what its accessibility tree says of pressed controls and labels, Click pressing an
-element wherever it is, a test window that says its title, which way a sorted column heading sorts
-(`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`), and a window hidden
-and shown again in place (`Window::set_shown`); `gpui_platform_linux`, whose Wayland and X11 windows
-can be hidden and shown again, keeping their title, size, and state; `gpui_renderer_wgpu`, whose
-text system draws a variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a
-face by the whole grapheme and its presentation, and places a line's baseline by the font asked for;
-`cosmic-text`, which shapes a line whole and each grapheme in the face that draws it; `harfrust`,
-which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its
-selection by cluster, whose popovers can be named and leave a menu to be the menu, and which tells a
-context menu a control's own right click and a selection beneath it; `markdown` (markdown-rs), which
-reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
-Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
-AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, and which nodes are in a live region; and `gpui-component`, whose Close buttons are named in
-the app's language, whose icon-only buttons' tooltips are their names, whose overlays start below
-the title bar the app draws, whose context menus open where and as a browser's do, whose dialogs can
-show beside what opened them, and whose toasts show in a region the app draws. The eleventh,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+order (see Text), what its accessibility tree says of pressed controls, labels, and busy regions,
+Click pressing an element wherever it is, a test window that says its title, which way a sorted
+column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
+and a window hidden and shown again in place (`Window::set_shown`); `gpui_platform_linux`, whose
+Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
+`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
+colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
+baseline by the font asked for; `cosmic-text`, which shapes a line whole and each grapheme in the
+face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
+input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
+the menu, and which tells a context menu a control's own right click and a selection beneath it;
+`markdown` (markdown-rs), which reads `*` and `_` written against each other as micromark does;
+`accesskit_android`, which sends Android no accessibility event while accessibility is off;
+`accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
+disabled, which way a sorted heading sorts, which nodes are in a live region, and which are busy;
+and `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, whose overlays start below the title bar the app draws, whose context
+menus open where and as a browser's do, whose dialogs can show beside what opened them, and whose
+toasts show in a region the app draws. The eleventh, `gpui_platform_android`, is GPUI's Android
+platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
+each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Android
 
