@@ -28,10 +28,13 @@ impl Home {
             let name = shown_name(&me).to_owned();
             let status = me.online_status;
             let line = me.status.as_ref().map(status_line);
-            let (sync, io) = (self.home_sync.clone(), self.io.clone());
+            let (sync, io, sources) = (
+                self.home_sync.clone(),
+                self.io.clone(),
+                self.sources.clone(),
+            );
             let menu_name = tr::presence::change(status_name(status));
-            let menu_sync = sync.clone();
-            let menu_io = io.clone();
+            let (menu_sync, menu_io, menu_sources) = (sync.clone(), io.clone(), sources.clone());
             let trigger = Button::new("presence-menu")
                 .ghost()
                 .flex_1()
@@ -77,7 +80,7 @@ impl Home {
                         ),
                 )
                 .named_menu(menu_name.clone(), move |popup, window, cx| {
-                    presence::menu(popup, &menu_sync, &menu_io, window, cx)
+                    presence::menu(popup, &menu_sync, &menu_sources, &menu_io, window, cx)
                 })
                 .anchor(Anchor::BottomLeft);
             // A right click on the caller's own name opens the same menu.
@@ -87,7 +90,7 @@ impl Home {
                 .min_w_0()
                 .child(trigger)
                 .named_context_menu(menu_name, move |popup, window, cx| {
-                    presence::menu(popup, &sync, &io, window, cx)
+                    presence::menu(popup, &sync, &sources, &io, window, cx)
                 })
         });
         let (edit_sync, edit_io) = (self.home_sync.clone(), self.io.clone());

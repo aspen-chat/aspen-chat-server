@@ -34,7 +34,8 @@ use crate::personal::{Page, Personal};
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
-use abroad::everywhere;
+pub(crate) use abroad::{Source, Sources};
+use abroad::{everywhere, sources_of};
 pub(crate) use accounts::{AccountSummary, acting_as, switcher};
 use aspen_client_core::admin::AdminTab;
 use aspen_client_core::channel_list::landing_channel;
@@ -114,6 +115,8 @@ pub struct Home {
     /// Whether this account is the one the window shows ([`Home::set_front`]).
     in_front: Rc<Cell<bool>>,
     /// Every deployment the account is signed in to, the home first.
+    sources: Sources,
+    /// The syncs of `sources`.
     everywhere: crate::activity::Syncs,
     io: Io,
     /// What the caller wrote in each channel's box and did not send, kept on this device.
@@ -282,7 +285,8 @@ impl Home {
         let starting = deployments.clone();
         spawn(Box::pin(async move { starting.start().await }));
         let in_front = Rc::new(Cell::new(false));
-        let everywhere = everywhere(&sync, &deployments);
+        let sources = sources_of(&sync, &deployments);
+        let everywhere = everywhere(&sources);
         // An account behind reports no activity, so it shows as away and its phones may be woken.
         let attended: crate::activity::Syncs = {
             let (in_front, everywhere) = (in_front.clone(), everywhere.clone());
@@ -321,6 +325,7 @@ impl Home {
             _deployments: deployments_changed,
             accounts,
             in_front,
+            sources,
             everywhere,
             io,
             drafts: Drafts::new(storage),
@@ -477,15 +482,9 @@ impl Home {
     /// and as a ring runs out: the rings of every deployment the account is signed in to, the
     /// home's first.
     pub(crate) fn follow_rings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let domains = std::iter::once(None).chain(
-            self.deployments
-                .list()
-                .into_iter()
-                .map(|deployment| Some(deployment.domain)),
-        );
-        let sources: Vec<crate::calls::rings::RingSource> = domains
-            .filter_map(|domain| {
-                let sync = self.sync_at(domain.as_deref())?;
+        let sources: Vec<crate::calls::rings::RingSource> = (self.sources)()
+            .into_iter()
+            .map(|Source { domain, sync }| {
                 #[cfg(calls)]
                 let calls = self
                     .every_call
@@ -497,13 +496,13 @@ impl Home {
                 #[cfg(not(calls))]
                 let joined = None;
                 let open_dm = self.channel.filter(|_| self.dms && self.shown == domain);
-                Some(crate::calls::rings::RingSource {
+                crate::calls::rings::RingSource {
                     channels: open_dm.into_iter().chain(joined).collect(),
                     domain,
                     sync,
                     #[cfg(calls)]
                     calls,
-                })
+                }
             })
             .collect();
         let quiet = self.home_sync.store().do_not_disturb();

@@ -1044,10 +1044,11 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
 - **Presence** (`app::presence`) is drawn as a shape as well as a colour: a disc online, a crescent
   away, a barred disc for do not disturb, and a ring offline or invisible. The user bar's menu
-  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`. The
-  window reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a
-  key, and the window gaining focus; it stops attending when the window loses focus. GPUI has no
-  signal for a window hidden or shown, so only focus says so.
+  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`, set
+  on every deployment the account is signed in to, each that refuses named in a toast. The window
+  reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a key, and
+  the window gaining focus; it stops attending when the window loses focus. GPUI has no signal for a
+  window hidden or shown, so only focus says so.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 
@@ -1159,7 +1160,8 @@ other deployment, switching back, signing it out, and turning several accounts o
 audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
 against the same pair, what an open app shows on one deployment of a change made on the other: a
 block made at home marking the person on their own deployment's card, and one made there marking
-them on the home's, and a call in a DM there ringing the app as it shows the home, accepted.
+them on the home's, a call in a DM there ringing the app as it shows the home, accepted, and a
+status chosen in the user bar set on both.
 
 ## The shell around the app
 

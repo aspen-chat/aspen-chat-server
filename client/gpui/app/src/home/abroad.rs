@@ -12,18 +12,45 @@ use aspen_wire::{ChannelId, CommunityId};
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// Every deployment the account is signed in to, the home first: what counts as using the app
-/// is told to each (`activity`).
-pub(super) fn everywhere(home: &Sync, deployments: &Deployments<Sync>) -> crate::activity::Syncs {
+/// One deployment the account is signed in to (`Source` in `everywhere.ts`).
+#[derive(Clone)]
+pub(crate) struct Source {
+    /// Its domain; `None` for the home.
+    pub domain: Option<String>,
+    pub sync: Sync,
+}
+
+/// Every deployment the account is signed in to, the home first, as they are when called
+/// (`useSources`).
+pub(crate) type Sources = Rc<dyn Fn() -> Vec<Source>>;
+
+/// [`Sources`] of the account whose home is `home`.
+pub(super) fn sources_of(home: &Sync, deployments: &Deployments<Sync>) -> Sources {
     let (home, deployments) = (home.clone(), deployments.clone());
     Rc::new(move || {
         let abroad = deployments.list().into_iter().filter_map(|deployment| {
-            deployment
+            let sync = deployment
                 .sync
-                .filter(|_| deployment.status == DeploymentStatus::Ready)
+                .filter(|_| deployment.status == DeploymentStatus::Ready)?;
+            Some(Source {
+                domain: Some(deployment.domain),
+                sync,
+            })
         });
-        std::iter::once(home.clone()).chain(abroad).collect()
+        std::iter::once(Source {
+            domain: None,
+            sync: home.clone(),
+        })
+        .chain(abroad)
+        .collect()
     })
+}
+
+/// Every deployment the account is signed in to, the home first: what counts as using the app
+/// is told to each (`activity`).
+pub(super) fn everywhere(sources: &Sources) -> crate::activity::Syncs {
+    let sources = sources.clone();
+    Rc::new(move || sources().into_iter().map(|source| source.sync).collect())
 }
 
 impl Home {

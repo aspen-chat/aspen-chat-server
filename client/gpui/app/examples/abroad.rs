@@ -12,6 +12,8 @@
 //!   someone blocked there is marked blocked on the home's; lifting each takes the mark away.
 //! - **Rings**: a call in a DM on the other deployment rings the app while it shows the home;
 //!   accepting shows that deployment's DM and joins its call there.
+//! - **Status**: what the user chooses to show from the user bar's menu is set on both
+//!   deployments, and so is going back to online.
 //!
 //! Both deployments must allow registration without an invite, let their users sign in at each
 //! other (`aspen-ul settings set --users-emigration open --users-immigration open`), and be
@@ -28,10 +30,12 @@ mod support;
 use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
+use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
 use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::engine::CallEngine;
 use aspen_wire::message_enum::Community;
+use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
 use aspen_wire::{ChannelId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
@@ -40,7 +44,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use support::drive::{click, press, save, sign_in, within};
+use support::drive::{click, linger, press, save, sign_in, within};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
 
@@ -100,6 +104,28 @@ fn press_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
         click(window, &found, cx);
     })
     .unwrap();
+}
+
+/// Runs the app, real time passing, until what `read` reads holds, as `holds` judges it.
+fn until_held<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut read: impl FnMut() -> T,
+    holds: impl Fn(&T) -> bool,
+) -> T {
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(200));
+        let value = read();
+        if holds(&value) {
+            return value;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            panic!("the deployments never held {what}");
+        }
+    }
 }
 
 /// The host and port of `origin`, as deployments name each other.
@@ -298,6 +324,52 @@ fn main() {
         &mut cx, window, &directory, &io, &host_far, &host, me_far_id, &home_name,
     );
     println!("rings: every step held");
+
+    status(&mut cx, window, &directory, &me_home, &me_far);
+    println!("status: every step held");
+}
+
+/// What the user chooses to show is set on both deployments.
+fn status(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    me_home: &Client,
+    me_far: &Client,
+) {
+    let chosen = |client: &Client| {
+        block_on(client.call(operations::read_presence_override()))
+            .expect("reading the presence override")
+            .presence_override
+    };
+    let both = |cx: &mut HeadlessAppContext, what: &str, wanted: Option<PresenceOverride>| {
+        until_held(
+            cx,
+            window,
+            what,
+            || (chosen(me_home), chosen(me_far)),
+            |held| *held == (wanted, wanted),
+        );
+    };
+    let hour = DURATIONS[2];
+    press_label(
+        cx,
+        window,
+        &tr::presence::change(status_name(UserOnlineStatus::Online)),
+    );
+    press_label(cx, window, &status_name(UserOnlineStatus::DoNotDisturb));
+    press_label(cx, window, &duration_name(hour));
+    both(
+        cx,
+        "do not disturb on both deployments",
+        Some(PresenceOverride::DoNotDisturb),
+    );
+    let change = tr::presence::change(status_name(UserOnlineStatus::DoNotDisturb));
+    wait_for(cx, window, &change);
+    save(cx, window, directory, "status-dnd-everywhere");
+    press_label(cx, window, &change);
+    press_label(cx, window, &status_name(UserOnlineStatus::Online));
+    both(cx, "online on both deployments", None);
 }
 
 /// A call in a DM on the other deployment rings the app showing the home, and accepting it
