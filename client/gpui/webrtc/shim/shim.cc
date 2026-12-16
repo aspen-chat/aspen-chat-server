@@ -229,48 +229,93 @@ class Meter {
   int elapsed_ms_ = 0;
 };
 
+// How a factory's speakers wake and sleep for its cues (`awr_factory_create`'s `AwrSpeaker`),
+// as the TypeScript client's speakers do (`speakers.ts`).
+struct SpeakerTiming {
+  std::chrono::milliseconds wake;
+  std::chrono::milliseconds keep_awake;
+  std::chrono::milliseconds start_limit;
+  std::chrono::milliseconds end_grace;
+};
+
 // The cues being played (`awr_factory_play`): each the samples of a sound, mono at 48 kHz, once
 // or over and over until stopped, mixed into what the call plays by `CueMixer`, or by `CallAdm`
 // while no call plays. No more than `kMaxPlayingPerSound` of one sound play at once, as the
 // TypeScript client's `MAX_PLAYING_PER_SOUND` has it, so a burst of joins cannot pile up a din.
 // What is mixed is told to `played`, where a tone factory has one.
+//
+// An output device that sleeps while idle (PipeWire suspends one after five seconds, a codec
+// powers down, a wireless headset stops sending) drops what it is given while it wakes, so after
+// a stretch in which the device took nothing (its first output, a playout started anew, or one
+// the system suspended) the cues wait for it to have taken `wake` of output, counted in what it
+// pulls, before they start. A cue whose output has not started within `start_limit` of being
+// given is dropped rather than heard late, and one `end_grace` past its length without ending
+// (an output that stalled) counts as ended, so it holds no place and keeps no playout open.
 class Cues {
  public:
   static constexpr size_t kMaxPlayingPerSound = 2;
 
-  explicit Cues(void* played) : meter_(played) {}
+  Cues(void* played, SpeakerTiming timing) : meter_(played), timing_(timing) {}
 
   // Starts `samples` as `sound`; answers its id, or 0 when as many of that sound play already.
   uint64_t Add(int32_t sound, std::vector<int16_t> samples, bool looped) {
     std::lock_guard<std::mutex> held(mutex_);
+    const auto now = Clock::now();
+    Prune(now);
     const auto playing = std::count_if(playing_.begin(), playing_.end(),
                                        [sound](const Cue& cue) { return cue.sound == sound; });
     if (samples.empty() || static_cast<size_t>(playing) >= kMaxPlayingPerSound) {
       return 0;
     }
     const uint64_t id = ++last_id_;
-    playing_.push_back(Cue{id, sound, std::move(samples), looped, 0});
+    playing_.push_back(Cue{id, sound, std::move(samples), looped, 0, now, std::nullopt});
+    idle_since_.reset();
     return id;
   }
 
   void Stop(uint64_t id) {
     std::lock_guard<std::mutex> held(mutex_);
     std::erase_if(playing_, [id](const Cue& cue) { return cue.id == id; });
+    NoteIdle(Clock::now());
   }
 
   bool Idle() {
     std::lock_guard<std::mutex> held(mutex_);
+    Prune(Clock::now());
     return playing_.empty();
   }
 
+  // Whether no cue has played for `keep_awake`, after which a playout kept for the cues alone
+  // may stop and its device sleep.
+  bool AsleepEnough() {
+    std::lock_guard<std::mutex> held(mutex_);
+    const auto now = Clock::now();
+    Prune(now);
+    return playing_.empty() && idle_since_.has_value() &&
+           now - *idle_since_ >= timing_.keep_awake;
+  }
+
   // Adds the cues' next stretch to `frame`, at its rate and in each of its channels; adds
-  // nothing while no cue plays.
+  // nothing while no cue plays, or while the device is still waking.
   void MixInto(webrtc::AudioFrame* frame) {
     std::lock_guard<std::mutex> held(mutex_);
+    const auto now = Clock::now();
     const size_t frames = frame->samples_per_channel();
     const int ms = frame->sample_rate_hz() > 0
                        ? static_cast<int>(frames * 1000 / frame->sample_rate_hz())
                        : 10;
+    // The device took nothing for a while (a playout begun, or one suspended under us): it
+    // wakes again before a cue starts.
+    if (!last_pulled_.has_value() || now - *last_pulled_ > kAsleepAfter) {
+      waking_ = timing_.wake;
+    }
+    last_pulled_ = now;
+    Prune(now);
+    if (waking_ > std::chrono::milliseconds::zero()) {
+      waking_ -= std::chrono::milliseconds(ms);
+      meter_.Add(0, frames, ms);
+      return;
+    }
     if (playing_.empty() || frame->sample_rate_hz() <= 0) {
       meter_.Add(0, frames, ms);
       return;
@@ -278,6 +323,11 @@ class Cues {
     const size_t channels = frame->num_channels();
     const double step = static_cast<double>(kRate) / frame->sample_rate_hz();
     int16_t* samples = frame->mutable_data();
+    for (Cue& cue : playing_) {
+      if (!cue.started.has_value()) {
+        cue.started = now;
+      }
+    }
     double level = 0;
     for (size_t at = 0; at < frames; ++at) {
       double sum = 0;
@@ -302,11 +352,17 @@ class Cues {
     }
     std::erase_if(playing_,
                   [](const Cue& cue) { return !cue.looped && cue.position >= cue.samples.size(); });
+    NoteIdle(now);
     meter_.Add(level, frames, ms);
   }
 
  private:
+  using Clock = std::chrono::steady_clock;
   static constexpr int kRate = 48000;
+  // A gap this long in what the device pulls (it pulls every ten milliseconds while it plays)
+  // means it stopped taking output, and is woken again before the next cue.
+  static constexpr std::chrono::milliseconds kAsleepAfter{200};
+
   struct Cue {
     uint64_t id;
     int32_t sound;
@@ -314,11 +370,45 @@ class Cues {
     bool looped;
     // Where it is, in its own samples.
     double position;
+    Clock::time_point given;
+    // When its output began, once it has.
+    std::optional<Clock::time_point> started;
   };
+
+  // Drops the cues the device never started within the start limit, and those that ran past
+  // their length by the end grace without ending; under `mutex_`.
+  void Prune(Clock::time_point now) {
+    std::erase_if(playing_, [&](const Cue& cue) {
+      if (!cue.started.has_value()) {
+        return now - cue.given > timing_.start_limit;
+      }
+      if (cue.looped) {
+        return false;
+      }
+      const auto length = std::chrono::microseconds(
+          static_cast<int64_t>(cue.samples.size()) * 1'000'000 / kRate);
+      return now - *cue.started > length + timing_.end_grace;
+    });
+    NoteIdle(now);
+  }
+
+  // Marks when the cues fell idle; under `mutex_`.
+  void NoteIdle(Clock::time_point now) {
+    if (playing_.empty() && !idle_since_.has_value()) {
+      idle_since_ = now;
+    }
+  }
+
   std::mutex mutex_;
   std::vector<Cue> playing_;
   uint64_t last_id_ = 0;
   Meter meter_;
+  const SpeakerTiming timing_;
+  // When the device last pulled output, and how much more it must take before a cue starts.
+  std::optional<Clock::time_point> last_pulled_;
+  std::chrono::milliseconds waking_{0};
+  // Since when no cue has played; unset while one plays, and before the first.
+  std::optional<Clock::time_point> idle_since_;
 };
 
 // WebRTC's own mixer of what the call receives, with the cues added to its mix. The echo
@@ -1266,7 +1356,11 @@ struct AwrSink {
 
 extern "C" {
 
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played) {
+AwrFactory* awr_factory_create(int32_t audio,
+                               double tone_hz,
+                               void* played,
+                               void* cues_played,
+                               AwrSpeaker speaker) {
   static std::once_flag initialized;
   std::call_once(initialized, [] {
     webrtc::LoggingConfig logging;
@@ -1288,7 +1382,11 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void
     return nullptr;
   }
   webrtc::Environment env = webrtc::CreateEnvironment();
-  made->cues = std::make_shared<Cues>(cues_played);
+  made->cues = std::make_shared<Cues>(
+      cues_played, SpeakerTiming{std::chrono::milliseconds(speaker.wake_ms),
+                                 std::chrono::milliseconds(speaker.keep_awake_ms),
+                                 std::chrono::milliseconds(speaker.start_limit_ms),
+                                 std::chrono::milliseconds(speaker.end_grace_ms)});
   // The audio device module is made on the thread that drives it, the worker's, which is the
   // network thread.
   made->adm = made->network->BlockingCall([&]() -> webrtc::scoped_refptr<CallAdm> {
@@ -1352,18 +1450,17 @@ void awr_factory_destroy(AwrFactory* factory) {
 
 namespace {
 
-// Stops the playout kept for the cues once none has played for a quarter of a second, long
-// enough for the device to have played out what it was given; checks again a quarter second
-// later until then.
-void StopCuesWhenDone(AwrFactory* factory, bool idle_before) {
-  const bool idle = factory->cues->Idle();
-  if (idle && idle_before) {
+// Stops the playout kept for the cues once none has played for the speaker's `keep_awake`, so
+// the device stays awake, playing silence, for the sounds that follow one soon after; checks
+// again a quarter second later until then.
+void StopCuesWhenDone(AwrFactory* factory) {
+  if (factory->cues->AsleepEnough()) {
     factory->adm->CuesDone();
     factory->cue_playout = false;
     return;
   }
   factory->network->PostDelayedTask(
-      webrtc::SafeTask(factory->cue_alive, [factory, idle] { StopCuesWhenDone(factory, idle); }),
+      webrtc::SafeTask(factory->cue_alive, [factory] { StopCuesWhenDone(factory); }),
       webrtc::TimeDelta::Millis(250));
 }
 
@@ -1377,16 +1474,20 @@ uint64_t awr_factory_play(AwrFactory* factory,
   return factory->network->BlockingCall([&]() -> uint64_t {
     const uint64_t id =
         factory->cues->Add(sound, std::vector<int16_t>(samples, samples + count), looped != 0);
-    if (id == 0 || factory->cue_playout) {
-      return id;
+    if (id == 0) {
+      return 0;
     }
+    // Asked each time, not only when the cues' playout is not yet kept: the call may have
+    // stopped it under a playout kept for the cues once they fell idle.
     if (!factory->adm->PlayForCues()) {
       RTC_LOG(LS_WARNING) << "the call's cues could not start playing";
       factory->cues->Stop(id);
       return 0;
     }
-    factory->cue_playout = true;
-    StopCuesWhenDone(factory, false);
+    if (!factory->cue_playout) {
+      factory->cue_playout = true;
+      StopCuesWhenDone(factory);
+    }
     return id;
   });
 }

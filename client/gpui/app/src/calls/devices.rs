@@ -1,6 +1,7 @@
-//! Choosing the microphone, the speaker, and the camera, and how loud the microphone is sent and
-//! the call plays (`DeviceSelect.tsx`, `VolumeSlider.tsx`, `DeviceArrows.tsx`): in Settings'
-//! Audio and video, and behind the arrow at the end of the call bar's mute, deafen, and camera.
+//! Choosing the microphone, the speaker, the speaker notification sounds play through, and the
+//! camera, and how loud the microphone is sent and the call plays (`DeviceSelect.tsx`,
+//! `VolumeSlider.tsx`, `DeviceArrows.tsx`): in Settings' Audio and video, and behind the arrow at
+//! the end of the call bar's mute, deafen, and camera.
 //! Each choice is a device preference under the TypeScript client's key, kept by id and label
 //! (`DeviceChoice`), and the call follows it at once (`Calls::preferences_changed`). A device
 //! remembered but not connected stays chosen, shown as such, so the choice is not lost.
@@ -12,7 +13,7 @@ use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
     AUDIO_INPUT, AUDIO_OUTPUT, DeviceChoice, DevicePreference, INPUT_VOLUME, MAX_USER_VOLUME,
-    OUTPUT_VOLUME, VIDEO_INPUT,
+    NOTIFICATION_OUTPUT, NotificationChoice, OUTPUT_VOLUME, VIDEO_INPUT,
 };
 use aspen_client_core::sync::Sync;
 use aspen_client_webrtc::Device;
@@ -30,15 +31,58 @@ const STEP: f32 = 5.;
 pub enum Kind {
     Microphone,
     Speaker,
+    /// The speaker notification sounds play through, which may follow the voice chat's.
+    NotificationSpeaker,
     Camera,
 }
 
 impl Kind {
-    fn preference(self) -> DevicePreference<DeviceChoice> {
+    /// The device preference of a kind kept as a device alone; `None` for the notification
+    /// speaker, kept as `NOTIFICATION_OUTPUT`.
+    fn preference(self) -> Option<DevicePreference<DeviceChoice>> {
         match self {
-            Kind::Microphone => AUDIO_INPUT,
-            Kind::Speaker => AUDIO_OUTPUT,
-            Kind::Camera => VIDEO_INPUT,
+            Kind::Microphone => Some(AUDIO_INPUT),
+            Kind::Speaker => Some(AUDIO_OUTPUT),
+            Kind::NotificationSpeaker => None,
+            Kind::Camera => Some(VIDEO_INPUT),
+        }
+    }
+
+    fn held(self, sync: &Sync) -> NotificationChoice {
+        let preferences = sync.preferences();
+        match self.preference() {
+            Some(preference) => NotificationChoice::Device(preferences.device(&preference)),
+            None => preferences.device(&NOTIFICATION_OUTPUT),
+        }
+    }
+
+    /// Keeps `choice`, one [`Kind::defaults`] or the devices offered.
+    fn keep(self, choice: &NotificationChoice, sync: &Sync) {
+        match (self.preference(), choice) {
+            (None, choice) => sync.set_device_preference(&NOTIFICATION_OUTPUT, choice),
+            (Some(preference), NotificationChoice::Device(device)) => {
+                sync.set_device_preference(&preference, device)
+            }
+            // Offered for the notification speaker alone.
+            (Some(_), NotificationChoice::SameAsVoice) => {}
+        }
+    }
+
+    /// The choices offered before the devices.
+    fn defaults(self) -> Vec<(NotificationChoice, String)> {
+        let system = (
+            NotificationChoice::Device(DeviceChoice::Default),
+            tr::settings::system_default(),
+        );
+        match self {
+            Kind::NotificationSpeaker => vec![
+                (
+                    NotificationChoice::SameAsVoice,
+                    tr::settings::same_as_voice(),
+                ),
+                system,
+            ],
+            Kind::Microphone | Kind::Speaker | Kind::Camera => vec![system],
         }
     }
 
@@ -46,6 +90,7 @@ impl Kind {
         match self {
             Kind::Microphone => tr::settings::microphone(),
             Kind::Speaker => tr::settings::speaker(),
+            Kind::NotificationSpeaker => tr::settings::notification_output(),
             Kind::Camera => tr::settings::camera(),
         }
     }
@@ -55,7 +100,7 @@ impl Kind {
         let place = (place + 1).to_string();
         match self {
             Kind::Microphone => tr::settings::unnamed_microphone(place),
-            Kind::Speaker => tr::settings::unnamed_speaker(place),
+            Kind::Speaker | Kind::NotificationSpeaker => tr::settings::unnamed_speaker(place),
             Kind::Camera => tr::settings::unnamed_camera(place),
         }
     }
@@ -64,7 +109,7 @@ impl Kind {
         let devices = calls.devices();
         match self {
             Kind::Microphone => &devices.microphones,
-            Kind::Speaker => &devices.speakers,
+            Kind::Speaker | Kind::NotificationSpeaker => &devices.speakers,
             Kind::Camera => &devices.cameras,
         }
     }
@@ -73,6 +118,7 @@ impl Kind {
         match self {
             Kind::Microphone => "microphone",
             Kind::Speaker => "speaker",
+            Kind::NotificationSpeaker => "notification-speaker",
             Kind::Camera => "camera",
         }
     }
@@ -80,21 +126,32 @@ impl Kind {
 
 /// A choice offered for a kind of device, and whether it is the one chosen.
 struct Choice {
-    choice: DeviceChoice,
+    choice: NotificationChoice,
     label: String,
     selected: bool,
 }
 
-/// The system's default, each device listed, and the device chosen while it is not connected.
+/// The kind's [`Kind::defaults`], each device listed, and the device chosen while it is not
+/// connected.
 fn choices(kind: Kind, sync: &Sync, calls: &Calls) -> Vec<Choice> {
-    let held = sync.preferences().device(&kind.preference());
+    let held = kind.held(sync);
     let devices = kind.devices(calls);
-    let found = chosen(&held, devices).map(|device| device.id.clone());
-    let mut offered = vec![Choice {
-        choice: DeviceChoice::Default,
-        label: tr::settings::system_default(),
-        selected: held == DeviceChoice::Default,
-    }];
+    let device = match &held {
+        NotificationChoice::Device(device) => Some(device),
+        NotificationChoice::SameAsVoice => None,
+    };
+    let found = device
+        .and_then(|device| chosen(device, devices))
+        .map(|device| device.id.clone());
+    let mut offered: Vec<Choice> = kind
+        .defaults()
+        .into_iter()
+        .map(|(choice, label)| Choice {
+            selected: choice == held,
+            choice,
+            label,
+        })
+        .collect();
     offered.extend(devices.iter().enumerate().map(|(place, device)| {
         let label = if device.name.trim().is_empty() {
             kind.unnamed(place)
@@ -102,15 +159,15 @@ fn choices(kind: Kind, sync: &Sync, calls: &Calls) -> Vec<Choice> {
             device.name.clone()
         };
         Choice {
-            choice: DeviceChoice::Named {
+            choice: NotificationChoice::Device(DeviceChoice::Named {
                 id: device.id.clone(),
                 label: device.name.clone(),
-            },
+            }),
             label,
             selected: found.as_deref() == Some(device.id.as_str()),
         }
     }));
-    if held != DeviceChoice::Default && found.is_none() {
+    if device.is_some_and(|device| *device != DeviceChoice::Default) && found.is_none() {
         offered.push(Choice {
             choice: held,
             label: tr::settings::missing_device(),
@@ -120,8 +177,14 @@ fn choices(kind: Kind, sync: &Sync, calls: &Calls) -> Vec<Choice> {
     offered
 }
 
-fn choose(kind: Kind, choice: &DeviceChoice, sync: &Sync, calls: &Entity<Calls>, cx: &mut App) {
-    sync.set_device_preference(&kind.preference(), choice);
+fn choose(
+    kind: Kind,
+    choice: &NotificationChoice,
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    cx: &mut App,
+) {
+    kind.keep(choice, sync);
     calls.update(cx, |calls, cx| calls.preferences_changed(cx));
 }
 
@@ -233,7 +296,7 @@ pub fn volume(label: String, slider: &Entity<SliderState>, cx: &App) -> AnyEleme
 pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
     let label = match kind {
         Kind::Microphone => tr::voice::microphone_options(),
-        Kind::Speaker => tr::voice::speaker_options(),
+        Kind::Speaker | Kind::NotificationSpeaker => tr::voice::speaker_options(),
         Kind::Camera => tr::voice::camera_options(),
     };
     let (sync, calls) = (sync.clone(), calls.clone());
@@ -256,7 +319,7 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
             let volume_of = match kind {
                 Kind::Microphone => Some((INPUT_VOLUME, tr::voice::input_volume())),
                 Kind::Speaker => Some((OUTPUT_VOLUME, tr::voice::output_volume())),
-                Kind::Camera => None,
+                Kind::NotificationSpeaker | Kind::Camera => None,
             };
             match volume_of {
                 Some((preference, name)) => {

@@ -835,6 +835,7 @@ dependencies = [
  "image",
  "indexmap",
  "jiff 1.1.1",
+ "js-sys",
  "log",
  "mime_guess",
  "resvg",
@@ -850,6 +851,9 @@ dependencies = [
  "uuid",
  "voice_client",
  "voice_protocol",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wuff",
 ]
 

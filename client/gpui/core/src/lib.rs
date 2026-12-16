@@ -31,6 +31,7 @@ pub mod name_colors;
 pub mod net;
 pub mod new_messages;
 pub mod notices;
+pub mod notifications;
 pub mod notify_rules;
 pub mod paging;
 pub mod place;
@@ -51,6 +52,7 @@ pub mod safe_url;
 pub mod search;
 pub mod settings_search;
 pub mod signed_out;
+pub mod sounds;
 pub mod store;
 pub mod sync;
 #[cfg(test)]

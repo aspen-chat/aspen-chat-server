@@ -6,9 +6,12 @@
 //! everything here is called on the UI thread, where the account's `Client` lives.
 
 use aspen_client_core::net::Client;
+use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
-use aspen_client_webrtc::{Audio, CameraChoice, CameraError, ScreenChoice, ShareEvents, WebRtc};
+use aspen_client_webrtc::{
+    Audio, CameraChoice, CameraError, ScreenChoice, ShareEvents, Speaker, WebRtc,
+};
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
 use std::cell::RefCell;
@@ -18,6 +21,17 @@ use voice_client::engine::Engine;
 use voice_client::peer_connection::TrackId;
 use voice_client::state::{CallObserver, CallState};
 use voice_protocol::signal::MediaSource;
+
+/// How a factory's speakers wake and sleep for the sounds it plays, as the TypeScript client's
+/// do: the values both clients share.
+pub fn speaker() -> Speaker {
+    Speaker {
+        wake: WAKE,
+        keep_awake: KEEP_AWAKE,
+        start_limit: START_LIMIT,
+        end_grace: END_GRACE,
+    }
+}
 
 pub struct CallEngine {
     engine: Engine,
@@ -59,7 +73,7 @@ impl CallEngine {
         audio: Audio,
         observer: Arc<dyn CallObserver>,
     ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
-        CallEngine::start_with(io, client, WebRtc::new(audio)?, observer)
+        CallEngine::start_with(io, client, WebRtc::new(audio, speaker())?, observer)
     }
 
     /// Starts an engine as `start` does, on a WebRTC made already, which the account's device

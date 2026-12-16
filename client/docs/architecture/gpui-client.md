@@ -172,6 +172,7 @@ the other's files or both run the same vectors.
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                           | `packages/protocol/test/plugins.test.ts`                                                              |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                      | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                            |
+  | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`   | `packages/app/src/features/notifications/notificationVectors.test.ts`                                 |
 
 ## Text
 
@@ -1234,6 +1235,49 @@ drives running in the background through a shell of its own: closing, the first 
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
 
+## Notifications and sounds
+
+What `NotifyOnMessages.tsx` and `PlaySounds.tsx` do, each account's `Home` does for every deployment
+it uses (`home::telling`), from what each sync tells: a message that arrived live and `notifies`
+(the store's notification rules), and a plugin's notice (`SyncListener::plugin_notice`, live and
+made since the sync began, judged by its UUIDv7 id; the TypeScript client also tells of notices
+replayed on connecting). Nothing is told in do not disturb (the home's), nor of the channel or
+thread open in the window in front while this account is in front and that deployment shown;
+otherwise the chime plays (`NOTIFICATION_SOUNDS`) and, where notifications are on
+(`DESKTOP_NOTIFICATIONS`) and allowed, the system's notification shows: titled with who and where
+(`announce::notification`, `describe.ts`'s wording), and with several accounts on, which account;
+its body the deployment's own wording (`Sync::notification_text`), read once it is known it will
+show, within each deployment's `ReadBudget`, for at most `SERVER_TEXT_WAIT`, and shown after a wait
+only if the message is still there and it would still show. Clicking it shows the window, hidden or
+not (`background::reveal`), brings the account to the front, and opens the message, its thread, or
+the notice's channel. Each deployment's event stream lost past `DISCONNECTED_GRACE` plays the lost
+sound, and its return the back sound (`ConnectionSounds`). `spec/notification_vectors.json` holds
+the waits, budgets, and sounds to the TypeScript client's.
+
+- **Notifications** (`notify`): on the desktops GPUI's system notification, posted through the
+  window's notification list (`NotificationDelivery::System`), since gpui-component holds the one
+  handler of their clicks; on Linux the freedesktop notification service over D-Bus (`notify-rust`
+  in `gpui_platform_linux`), named by the app's identity. On the web the browser's `Notification`
+  (`web-sys`), allowed when the user turns notifications on in Settings, which then says whether the
+  browser blocks them or has none. The phones show none: push wakes them.
+- **Sounds** (`sounds`): the TypeScript client's recordings (`Sound::file`), read once, each at most
+  once within its repeat gap however it is asked for, the call's cues included, so a call and its
+  deployment dropping together are heard once. They play through the speaker Settings' Notification
+  sounds chooses (`NOTIFICATION_OUTPUT`, the voice chat's unless another is chosen): on the desktops
+  through the joined call's WebRTC while it plays to that speaker, so its echo canceller hears them,
+  and otherwise through a factory kept for them alone, whose playout runs only while they play; on
+  the web through Web Audio to the default speaker, waking and sleeping as `speakers.ts` does. The
+  phones' builds play none yet.
+
+`--example notify` drives this against a deployment, the notifications recorded by the test platform
+and the sounds measured from a tone (`CallAudio`), with the app reaching the deployment through a
+gate the driver shuts: the channel in view told of by nothing, another by the chime and a
+notification with its title and body, a click bringing the window forward at its channel, do not
+disturb, a blip within the grace unheard and a longer loss heard lost and back, and the account
+named with several accounts on. What the test platform records stops at GPUI; the rest of the way on
+Linux, to a notification service and a click back, is `gpui_platform_linux`'s `delivery_tests`,
+against a recording service on a D-Bus daemon of the test's own (`client/gpui/forks/README.md`).
+
 ## Calls
 
 Calls run the same engine the phones do, `voice_client`, which owns the call's signalling,
@@ -1261,22 +1305,25 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
   played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
   which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
-  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC mixes them into what
-  the call plays (`WebRtc::play`), after the others' voices, through the mixer the echo canceller
-  takes its reference from, so the microphone's pickup of a cue is taken out of what is sent as the
-  voices are; at most two of one sound play at once, as the TypeScript client's
-  `MAX_PLAYING_PER_SOUND` allows. The audio device module is set up for as long as the factory lives
-  (the shim's `CallAdm`), not only while a call's peer connections are, so its devices are listed
-  and chosen before a call, and its playout runs while the call or a sound needs it: a sound given
-  with no call, or as the call ends, is heard whole, played alone. A tone factory measures its cues
-  apart from its call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice;
-  `Audio::Room` also hears in its microphone half of what it plays, a fiftieth of a second later, as
-  a microphone beside the speakers does, and the loopback test requires a looped sound of every
-  frequency played there to reach the other side at a tenth of its level or less on average (it
-  reaches it at about a hundredth; with the sound kept out of the canceller's reference, at about a
-  third). The microphone itself opens only while a call sends it (`WebRtc::recording`): the engine
-  is given its track before it reads whether the user may speak, which opens nothing, and someone
-  joining to listen never opens it.
+  TypeScript client plays for it, read with `hound` (`sounds`, which the app's other sounds play
+  from too; see Notifications and sounds). WebRTC mixes them into what the call plays
+  (`WebRtc::play`), after the others' voices, through the mixer the echo canceller takes its
+  reference from, so the microphone's pickup of a cue is taken out of what is sent as the voices
+  are; at most two of one sound play at once, as the TypeScript client's `MAX_PLAYING_PER_SOUND`
+  allows, and a speaker that slept wakes as the TypeScript client's `speakers.ts` has it (`Speaker`:
+  silence before the first sound, playout kept awake after the last, a sound not started in time
+  dropped, and one past its length counted as ended, from `aspen_client_core::sounds`). The audio
+  device module is set up for as long as the factory lives (the shim's `CallAdm`), not only while a
+  call's peer connections are, so its devices are listed and chosen before a call, and its playout
+  runs while the call or a sound needs it: a sound given with no call, or as the call ends, is heard
+  whole, played alone. A tone factory measures its cues apart from its call (`Audio::Tone`'s
+  `cues`), so a check can tell a cue from a voice; `Audio::Room` also hears in its microphone half
+  of what it plays, a fiftieth of a second later, as a microphone beside the speakers does, and the
+  loopback test requires a looped sound of every frequency played there to reach the other side at a
+  tenth of its level or less on average (it reaches it at about a hundredth; with the sound kept out
+  of the canceller's reference, at about a third). The microphone itself opens only while a call
+  sends it (`WebRtc::recording`): the engine is given its track before it reads whether the user may
+  speak, which opens nothing, and someone joining to listen never opens it.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
@@ -1345,12 +1392,13 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   ring of the user still in force opens a dialog naming the caller and where from, with Decline
   (Escape too) and Accept, which opens the DM and joins its call, and no close button; nothing rings
   in do not disturb. While it shows, the ringtone loops, unless the DM is muted; while the user is
-  connected to a call that rings someone else, the dial tone loops under it. Both play through the
-  call's sounds (`WebRtc::play`), so the echo canceller hears them. `Home` follows the rings again
-  whenever the store or the call changes, and wakes when the next ring runs out, since a ring ends
-  with no event. `--example dm_calls` drives this against a deployment with a caller ringing the app
-  from an engine of their own: declining, a ring left to run out, accepting, and the app ringing
-  them, checking the ringtone and dial tone by what the app plays.
+  connected to a call that rings someone else, the dial tone loops under it. The dial tone plays
+  through the call's sounds (`WebRtc::play`), so the echo canceller hears it; the ringtone through
+  the speaker notification sounds play through (see Notifications and sounds). `Home` follows the
+  rings again whenever the store or the call changes, and wakes when the next ring runs out, since a
+  ring ends with no event. `--example dm_calls` drives this against a deployment with a caller
+  ringing the app from an engine of their own: declining, a ring left to run out, accepting, and the
+  app ringing them, checking the ringtone and dial tone by what the app plays.
 
   The engine hears of the call from the event stream as well as from its voice server:
   `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which

@@ -238,6 +238,21 @@ pub(crate) fn toggle(
     )
 }
 
+/// Asks the browser to allow notifications, and keeps them on where it does.
+#[cfg(target_family = "wasm")]
+fn ask_to_notify(keep: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
+    crate::notify::ask(
+        move |allowed, cx| keep(allowed == crate::notify::Allowed::Yes, cx),
+        cx,
+    );
+}
+
+/// Only a browser asks: elsewhere notifications are allowed, or not shown at all.
+#[cfg(not(target_family = "wasm"))]
+fn ask_to_notify(keep: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
+    keep(false, cx);
+}
+
 /// A checkbox with a hint beneath it (`ChoiceCheckbox`), which takes no press while `disabled`.
 pub(crate) fn choice(
     id: &'static str,
@@ -529,6 +544,11 @@ impl Settings {
                 cx,
             ))
             .child(anchor(
+                Setting::UserAudioNotificationOutput,
+                device_select(Kind::NotificationSpeaker, &self.sync, calls, cx),
+                cx,
+            ))
+            .child(anchor(
                 Setting::UserAudioCamera,
                 device_select(Kind::Camera, &self.sync, calls, cx),
                 cx,
@@ -536,29 +556,62 @@ impl Settings {
             .into_any_element()
     }
 
+    /// How this install tells the user of what their notification settings ask for
+    /// (`NotificationsSection`): the system's notifications, which the browser must allow and
+    /// the phones do not show, and a sound.
     fn notifications(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::notify::{Allowed, OFFERED, allowed};
         let preferences = self.sync.preferences();
         let (desktop, sounds) = (
             preferences.device(&DESKTOP_NOTIFICATIONS),
             preferences.device(&NOTIFICATION_SOUNDS),
         );
         drop(preferences);
+        let allowed = allowed();
+        let (supported, denied) = (allowed != Allowed::Unsupported, allowed == Allowed::Denied);
+        let hint = if !supported {
+            tr::notifications::desktop_unsupported()
+        } else if denied {
+            tr::notifications::desktop_denied()
+        } else {
+            tr::notifications::desktop_hint()
+        };
         let view = cx.entity().downgrade();
         let sounds_view = view.clone();
         section("settings-notifications", tr::notifications::settings(), cx)
-            .child(toggle(
-                "settings-desktop-notifications",
-                Setting::UserNotificationsSystem,
-                tr::notifications::desktop(),
-                tr::notifications::desktop_hint(),
-                desktop,
-                move |checked, _, cx| {
-                    let _ = view.update(cx, |settings: &mut Settings, cx| {
-                        settings.set_device(&DESKTOP_NOTIFICATIONS, &checked, cx)
-                    });
-                },
-                cx,
-            ))
+            .when(OFFERED, |section| {
+                section.child(anchor(
+                    Setting::UserNotificationsSystem,
+                    choice(
+                        "settings-desktop-notifications",
+                        tr::notifications::desktop(),
+                        hint,
+                        desktop && supported && !denied,
+                        !supported,
+                        move |checked, _, cx| {
+                            let view = view.clone();
+                            let keep = move |on: bool, cx: &mut App| {
+                                let _ = view.update(cx, |settings: &mut Settings, cx| {
+                                    settings.set_device(&DESKTOP_NOTIFICATIONS, &on, cx)
+                                });
+                            };
+                            match (checked, crate::notify::allowed()) {
+                                (false, _) => keep(false, cx),
+                                (true, Allowed::Yes) => keep(true, cx),
+                                (true, Allowed::Denied | Allowed::Unsupported) => {
+                                    // The browser decided; its answer shows beneath.
+                                    keep(false, cx)
+                                }
+                                // The browser asks the user once; its answer decides whether
+                                // this can be on.
+                                (true, Allowed::NotAsked) => ask_to_notify(keep, cx),
+                            }
+                        },
+                        cx,
+                    ),
+                    cx,
+                ))
+            })
             .child(toggle(
                 "settings-notification-sounds",
                 Setting::UserNotificationsSounds,
@@ -1210,6 +1263,7 @@ impl Render for Settings {
                 calls: cfg!(calls),
                 other_servers: self.other_servers.read(cx).any(),
                 title_bar: crate::title_bar::CHOOSABLE,
+                system_notifications: crate::notify::OFFERED,
                 desktop: crate::background::offered(cx),
                 home: !self
                     .sync

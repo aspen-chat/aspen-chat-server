@@ -94,6 +94,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
+  - `HeadlessAppContext::shown_system_notifications` and `simulate_system_notification_response`
+    read the system notifications an app has shown and answer one as a click would, as
+    `TestAppContext` already can, so the client's `notify` driver checks what it posts without a
+    notification service. 0.3.0's `HeadlessAppContext` keeps no handle on its test platform.
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
@@ -672,6 +676,12 @@ cp ../../Cargo.lock .   # ignored
 cargo update -p windows-capture --precise 1.4.4
 cargo test --features test-support
 ```
+
+Aspen's own test, `delivery_tests` in `src/linux/system_notifications.rs`, shows a system
+notification to a recording notification service on a D-Bus daemon of its own and clicks it there,
+checking what the service was asked to show and the response the app receives. It needs
+`dbus-daemon`, as upstream's power profile test does, and shares that test's `TestBus` and the
+display mode tests' `run_scenario_in` (made visible to the crate, each marked).
 
 Hiding and showing need a compositor, which no unit test has: run the desktop app in a nested
 `kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its

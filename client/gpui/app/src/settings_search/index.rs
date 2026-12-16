@@ -54,6 +54,8 @@ pub enum Setting {
     UserAudioSpeaker,
     #[strum(serialize = "user.audio.outputVolume")]
     UserAudioOutputVolume,
+    #[strum(serialize = "user.audio.notificationOutput")]
+    UserAudioNotificationOutput,
     #[strum(serialize = "user.audio.camera")]
     UserAudioCamera,
     #[strum(serialize = "user.notifications")]
@@ -151,6 +153,9 @@ pub struct UserContext {
     pub other_servers: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
     pub title_bar: bool,
+    /// A build that shows the system's notifications (`notify`), which the phones', woken by
+    /// push instead, do not.
+    pub system_notifications: bool,
     pub desktop: Desktop,
     /// The account is of this deployment rather than of another, whose home keeps its password,
     /// its identity providers, its sign-ins, and the account itself.
@@ -206,6 +211,10 @@ fn appearance() -> Vec<String> {
 
 fn with_calls(context: &UserContext) -> super::Availability {
     offered_if(context.calls)
+}
+
+fn with_system_notifications(context: &UserContext) -> super::Availability {
+    offered_if(context.system_notifications)
 }
 
 fn with_title_bar(context: &UserContext) -> super::Availability {
@@ -368,6 +377,14 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     },
     Entry {
         availability: Some(with_calls),
+        ..user(
+            Setting::UserAudioNotificationOutput,
+            tr::settings::notification_output,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_calls),
         ..user(Setting::UserAudioCamera, tr::settings::camera, audio)
     },
     user(
@@ -377,6 +394,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     ),
     Entry {
         hint: Some(tr::notifications::desktop_hint),
+        availability: Some(with_system_notifications),
         ..user(
             Setting::UserNotificationsSystem,
             tr::notifications::desktop,

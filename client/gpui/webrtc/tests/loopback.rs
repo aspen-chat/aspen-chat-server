@@ -7,7 +7,8 @@
 #![cfg(webrtc_linked)]
 
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ShareState, VideoFrame, WebRtc,
+    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ShareState, Speaker, VideoFrame,
+    WebRtc,
 };
 use futures::executor::block_on;
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,15 @@ use voice_client::peer_connection::{
     Configuration, ConnectionState, DataChannel, DataChannelObserver, DescriptionKind, Direction,
     IceCandidate, MediaKind, PeerConnection, PeerConnectionFactory, PeerConnectionKind,
     PeerConnectionObserver, SessionDescription, StatsOf, TrackId, TransceiverId,
+};
+
+/// The speakers' timing in these checks: the app's wake and limits, with a playout kept awake
+/// for a second after the last sound rather than ten, so a check of its end is short.
+const SPEAKER: Speaker = Speaker {
+    wake: Duration::from_millis(150),
+    keep_awake: Duration::from_secs(1),
+    start_limit: Duration::from_secs(2),
+    end_grace: Duration::from_secs(1),
 };
 
 #[derive(Default)]
@@ -181,11 +191,14 @@ impl Linked {
 }
 
 fn tone(hz: f64, played: PlayedLevel) -> Arc<WebRtc> {
-    WebRtc::new(Audio::Tone {
-        hz,
-        played,
-        cues: Arc::new(|_| {}),
-    })
+    WebRtc::new(
+        Audio::Tone {
+            hz,
+            played,
+            cues: Arc::new(|_| {}),
+        },
+        SPEAKER,
+    )
     .expect("WebRTC starts")
 }
 
@@ -480,11 +493,14 @@ fn a_watch_with_a_bound_gets_frames_within_it_of_the_same_shape() {
 fn a_cue_is_played_without_a_call_and_its_playout_ends() {
     let (_, played) = level();
     let (heard_level, cues) = level();
-    let factory = WebRtc::new(Audio::Tone {
-        hz: 0.0,
-        played,
-        cues,
-    })
+    let factory = WebRtc::new(
+        Audio::Tone {
+            hz: 0.0,
+            played,
+            cues,
+        },
+        SPEAKER,
+    )
     .expect("WebRTC starts");
     // Half a second of 1 kHz at a quarter of full scale, whose root mean square is about 0.18.
     let cue: Vec<i16> = (0..24_000)
@@ -504,12 +520,56 @@ fn a_cue_is_played_without_a_call_and_its_playout_ends() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Past its end, and the quarter seconds its playout is let run after, nothing more plays.
+    // Past its end, nothing more plays.
     std::thread::sleep(Duration::from_millis(1500));
     *heard_level.lock().unwrap() = 0.0;
     std::thread::sleep(Duration::from_millis(500));
     let after = *heard_level.lock().unwrap();
     assert!(after < 0.01, "{after} played after the cue ended");
+}
+
+/// A cue given to a device that has taken no output waits for it to wake, and the playout kept
+/// for it runs on in silence for the speaker's `keep_awake` after it ends, then stops.
+#[test]
+fn a_cue_waits_for_the_device_to_wake_and_its_playout_stays_awake() {
+    let (_, played) = level();
+    let (told, cues) = levels();
+    let factory = WebRtc::new(
+        Audio::Tone {
+            hz: 0.0,
+            played,
+            cues,
+        },
+        Speaker {
+            wake: Duration::from_millis(500),
+            ..SPEAKER
+        },
+    )
+    .expect("WebRTC starts");
+    // Three tenths of a second: it ends at eight tenths, once the device has woken.
+    factory
+        .play(0, &cue(440.0, 0.3), false)
+        .expect("the cue is played");
+    std::thread::sleep(Duration::from_millis(1500));
+    let heard = std::mem::take(&mut *told.lock().unwrap());
+    let first = heard
+        .iter()
+        .position(|level| *level > 0.1)
+        .unwrap_or_else(|| panic!("the cue was not played: {heard:?}"));
+    assert!(
+        first >= 4,
+        "the cue was heard {first} tenths in, before the device woke: {heard:?}"
+    );
+    // Its playout stays awake for a second past its end, until about two seconds in, then stops.
+    std::thread::sleep(Duration::from_millis(3000));
+    let awake = std::mem::take(&mut *told.lock().unwrap());
+    assert!(
+        !awake.is_empty() && awake.iter().all(|level| *level < 0.01),
+        "the playout was not kept awake in silence: {awake:?}"
+    );
+    std::thread::sleep(Duration::from_millis(1000));
+    let asleep = told.lock().unwrap().len();
+    assert_eq!(asleep, 0, "the playout ran on past its keep-awake");
 }
 
 /// At most two of one sound play at once, a looped one among them, as the TypeScript client's
@@ -519,11 +579,14 @@ fn a_cue_is_played_without_a_call_and_its_playout_ends() {
 fn two_of_one_sound_play_at_once_and_a_loop_until_stopped() {
     let (_, played) = level();
     let (heard_level, cues) = level();
-    let factory = WebRtc::new(Audio::Tone {
-        hz: 0.0,
-        played,
-        cues,
-    })
+    let factory = WebRtc::new(
+        Audio::Tone {
+            hz: 0.0,
+            played,
+            cues,
+        },
+        SPEAKER,
+    )
     .expect("WebRTC starts");
     let ring = cue(440.0, 0.5);
     let looped = factory.play(0, &ring, true).expect("the first is played");
@@ -586,11 +649,14 @@ fn what_one_side_plays_is_not_sent_to_the_other() {
     let (sent_back, other_played) = levels();
     let (played_here, here_played) = level();
     let (cues_here, here_cues) = levels();
-    let here = WebRtc::new(Audio::Room {
-        hz: 0.0,
-        played: here_played,
-        cues: here_cues,
-    })
+    let here = WebRtc::new(
+        Audio::Room {
+            hz: 0.0,
+            played: here_played,
+            cues: here_cues,
+        },
+        SPEAKER,
+    )
     .expect("WebRTC starts");
     let other = tone(440.0, other_played);
     block_on(async {

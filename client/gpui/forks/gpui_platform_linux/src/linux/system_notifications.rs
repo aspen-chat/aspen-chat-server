@@ -152,3 +152,193 @@ mod tests {
         assert_eq!(response_action_id("unknown", &action_ids), None);
     }
 }
+
+/// Aspen fork: a notification shown, and its body clicked, through a notification service on a
+/// session bus of the test's own.
+#[cfg(test)]
+mod delivery_tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    use ashpd::zbus;
+    use futures::StreamExt as _;
+    use futures::channel::mpsc as async_mpsc;
+    use gpui::{SystemNotification, SystemNotificationResponse, WindowingModes};
+
+    use crate::linux::platform::display_mode_tests::{SCENARIO_ENV, run_scenario_in};
+    use crate::linux::power::tests::TestBus;
+
+    const APP_NAME: &str = "Aspen notification test";
+    const TAG: &str = "account/domain/channel/message";
+    const TITLE: &str = "Mira in #general";
+    const BODY: &str = "Did the build pass?";
+    const OBJECT_PATH: &str = "/org/freedesktop/Notifications";
+    const INTERFACE: &str = "org.freedesktop.Notifications";
+    const NOTIFICATION_ID: u32 = 7;
+
+    /// What the service was asked to show.
+    #[derive(Debug, PartialEq)]
+    struct Shown {
+        app_name: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+    }
+
+    /// A notification service that records each notification and shows nothing.
+    struct Service(mpsc::Sender<Shown>);
+
+    #[zbus::interface(name = "org.freedesktop.Notifications", crate = "ashpd::zbus")]
+    impl Service {
+        #[expect(clippy::too_many_arguments, reason = "the interface's Notify method")]
+        fn notify(
+            &self,
+            app_name: String,
+            _replaces_id: u32,
+            _app_icon: String,
+            summary: String,
+            body: String,
+            actions: Vec<String>,
+            _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+            _expire_timeout: i32,
+        ) -> u32 {
+            self.0
+                .send(Shown {
+                    app_name,
+                    summary,
+                    body,
+                    actions,
+                })
+                .ok();
+            NOTIFICATION_ID
+        }
+
+        fn get_capabilities(&self) -> Vec<String> {
+            vec!["actions".to_owned(), "body".to_owned()]
+        }
+
+        fn get_server_information(&self) -> (String, String, String, String) {
+            (
+                "recorder".to_owned(),
+                "aspen".to_owned(),
+                "0".to_owned(),
+                "1.2".to_owned(),
+            )
+        }
+
+        fn close_notification(&self, _id: u32) {}
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the service answers on threads of its own, timed by the wall clock"
+    )]
+    fn a_shown_notification_reaches_the_service_and_its_click_comes_back() {
+        const NAME: &str = "a_shown_notification_reaches_the_service_and_its_click_comes_back";
+        // The parent runs the bus and the service; the child, `delivered_and_clicked`, shows the
+        // notification on that bus, which its environment names.
+        if std::env::var_os(SCENARIO_ENV).is_some() {
+            run_scenario_in(
+                module_path!(),
+                NAME,
+                WindowingModes::HEADLESS,
+                &[],
+                delivered_and_clicked,
+            );
+            return;
+        }
+        let (_bus, address) = TestBus::start().expect("start a private D-Bus daemon");
+        let (shown_sender, shown) = mpsc::channel();
+        let service = smol::block_on(async {
+            zbus::connection::Builder::address(address.as_str())?
+                .name(INTERFACE)?
+                .serve_at(OBJECT_PATH, Service(shown_sender))?
+                .build()
+                .await
+        })
+        .expect("serve the notification service");
+        let service = Arc::new(service);
+        let (clicked_sender, clicked) = mpsc::channel::<()>();
+        // The child subscribes to ActionInvoked only once Notify has answered, so the click is
+        // sent again until the child has gone.
+        let clicker = std::thread::spawn({
+            let service = service.clone();
+            move || {
+                let first = shown.recv_timeout(Duration::from_secs(30));
+                if first.is_ok() {
+                    while let Err(mpsc::RecvTimeoutError::Timeout) =
+                        clicked.recv_timeout(Duration::from_millis(100))
+                    {
+                        smol::block_on(service.emit_signal(
+                            None::<()>,
+                            OBJECT_PATH,
+                            INTERFACE,
+                            "ActionInvoked",
+                            &(NOTIFICATION_ID, "default"),
+                        ))
+                        .ok();
+                    }
+                }
+                first
+            }
+        });
+
+        run_scenario_in(
+            module_path!(),
+            NAME,
+            WindowingModes::HEADLESS,
+            &[("DBUS_SESSION_BUS_ADDRESS", address.as_str())],
+            delivered_and_clicked,
+        );
+        drop(clicked_sender);
+
+        let shown = clicker
+            .join()
+            .expect("the clicker thread")
+            .expect("the service was asked to show a notification");
+        assert_eq!(
+            shown,
+            Shown {
+                app_name: APP_NAME.to_owned(),
+                summary: TITLE.to_owned(),
+                body: BODY.to_owned(),
+                actions: vec![
+                    super::DEFAULT_ACTION.to_owned(),
+                    super::DEFAULT_ACTION.to_owned()
+                ],
+            }
+        );
+    }
+
+    fn delivered_and_clicked(cx: &mut gpui::AsyncApp) -> futures::future::LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            let (responses, mut responded) = async_mpsc::unbounded();
+            cx.update(|cx| {
+                cx.set_app_identity("com.aspen_chat.NotificationTest", APP_NAME);
+                cx.on_system_notification_response(move |response, _| {
+                    responses.unbounded_send(response).ok();
+                });
+                cx.show_system_notification(SystemNotification {
+                    tag: TAG.into(),
+                    title: TITLE.into(),
+                    body: BODY.into(),
+                    actions: Vec::new(),
+                });
+            });
+            let timeout = cx.background_executor().timer(Duration::from_secs(30));
+            let response = futures::future::select(responded.next(), timeout).await;
+            let futures::future::Either::Left((Some(response), _)) = response else {
+                panic!("no response to the notification's click");
+            };
+            assert_eq!(
+                response,
+                SystemNotificationResponse {
+                    tag: TAG.into(),
+                    action_id: None,
+                }
+            );
+        })
+    }
+}

@@ -1,0 +1,165 @@
+{
+  "description": "How both clients tell of a message and play their own sounds, which the TypeScript client (src/features/notifications: messageBody.ts, connectionSounds.ts, sounds.ts, speakers.ts) and the GPUI client (aspen_client_core::notifications and aspen_client_core::sounds) both pass. A system notification's body waits at most `serverTextWaitMs` for the deployment's wording of its message; each deployment's readings of that wording are budgeted, `textReadsAtOnce` at once and one more each `textReadEveryMs`. Each case of `readBudget` takes readings from a fresh budget at the times given, in milliseconds, and says whether each was allowed; a case with `everyMs` instead takes one every `everyMs` from 0 while the time is under `untilMs`, and says how many were allowed in all. A deployment's event stream down for `disconnectedGraceMs` is heard as lost, and as back once it is live again. Each case of `connectionSounds` starts at `live` and moves a deployment's sync to each status of `steps` at its time, and lists each sound it asks to play, with when (before the sound's repeat gap, which the player applies); the statuses are the sync's (`stopped`, `bootstrapping`, `connecting`, `live`, `reconnecting`, `resyncing`, `failed`). `sounds` is each sound the app plays of its own, the recording under `src/features/notifications/sounds/` it plays, and how soon after it played it may play again (`repeatGapMs`). At most `maxPlayingPerSound` of one sound play at once. A speaker that took no output for a while plays `wakeMs` of silence before its first sound, stays awake for `keepAwakeMs` after its last, drops a sound its output did not start within `startLimitMs`, and counts a sound `endGraceMs` past its length as ended.",
+  "serverTextWaitMs": 1500,
+  "textReadsAtOnce": 5,
+  "textReadEveryMs": 3000,
+  "readBudget": [
+    {
+      "name": "lets a burst read and then one more each interval",
+      "takes": [
+        [1000, true],
+        [1001, true],
+        [1002, true],
+        [1003, true],
+        [1004, true],
+        [1005, false],
+        [3999, false],
+        [4000, true],
+        [4001, false]
+      ]
+    },
+    {
+      "name": "never holds more than a burst, however long it rests",
+      "takes": [
+        [0, true],
+        [600000, true],
+        [600001, true],
+        [600002, true],
+        [600003, true],
+        [600004, true],
+        [600005, false]
+      ]
+    },
+    {
+      "name": "counts a full budget's next reading from when it was spent",
+      "takes": [
+        [0, true],
+        [10000, true],
+        [10001, true],
+        [10002, true],
+        [10003, true],
+        [10004, true],
+        [10005, false],
+        [12999, false],
+        [13000, true]
+      ]
+    },
+    {
+      "name": "keeps a steady stream of messages to one read each interval",
+      "everyMs": 50,
+      "untilMs": 60000,
+      "taken": 24
+    }
+  ],
+  "disconnectedGraceMs": 5000,
+  "connectionSounds": [
+    {
+      "name": "a stream down past the grace is heard lost, and back once live",
+      "steps": [
+        { "at": 1000, "status": "reconnecting" },
+        { "at": 9000, "status": "resyncing" },
+        { "at": 9500, "status": "live" }
+      ],
+      "played": [
+        { "at": 6000, "sound": "disconnected" },
+        { "at": 9500, "sound": "reconnected" }
+      ]
+    },
+    {
+      "name": "a blip within the grace makes no sound either way",
+      "steps": [
+        { "at": 1000, "status": "reconnecting" },
+        { "at": 3000, "status": "resyncing" },
+        { "at": 3500, "status": "live" },
+        { "at": 4000, "status": "reconnecting" },
+        { "at": 8999, "status": "live" }
+      ],
+      "played": []
+    },
+    {
+      "name": "stopping calls a loss off, and a stream stopped after it was heard plays no return",
+      "steps": [
+        { "at": 1000, "status": "reconnecting" },
+        { "at": 2000, "status": "stopped" },
+        { "at": 20000, "status": "bootstrapping" },
+        { "at": 20500, "status": "connecting" },
+        { "at": 21000, "status": "live" },
+        { "at": 22000, "status": "reconnecting" },
+        { "at": 30000, "status": "stopped" },
+        { "at": 31000, "status": "bootstrapping" },
+        { "at": 31500, "status": "connecting" },
+        { "at": 32000, "status": "live" }
+      ],
+      "played": [{ "at": 27000, "sound": "disconnected" }]
+    },
+    {
+      "name": "only a drop from live counts as lost",
+      "steps": [
+        { "at": 0, "status": "stopped" },
+        { "at": 100, "status": "bootstrapping" },
+        { "at": 200, "status": "failed" },
+        { "at": 300, "status": "bootstrapping" },
+        { "at": 400, "status": "connecting" },
+        { "at": 500, "status": "reconnecting" },
+        { "at": 20000, "status": "live" }
+      ],
+      "played": []
+    },
+    {
+      "name": "a loss heard twice is heard each time it lasts",
+      "steps": [
+        { "at": 0, "status": "reconnecting" },
+        { "at": 6000, "status": "live" },
+        { "at": 7000, "status": "reconnecting" },
+        { "at": 13000, "status": "live" }
+      ],
+      "played": [
+        { "at": 5000, "sound": "disconnected" },
+        { "at": 6000, "sound": "reconnected" },
+        { "at": 12000, "sound": "disconnected" },
+        { "at": 13000, "sound": "reconnected" }
+      ]
+    }
+  ],
+  "sounds": [
+    { "sound": "chime", "file": "aspen-sound-effects-pack/chime.wav", "repeatGapMs": 0 },
+    { "sound": "ringtone", "file": "ringtone.wav", "repeatGapMs": 0 },
+    { "sound": "dialTone", "file": "dial-tone.wav", "repeatGapMs": 0 },
+    {
+      "sound": "callJoined",
+      "file": "aspen-sound-effects-pack/call-joined.wav",
+      "repeatGapMs": 250
+    },
+    { "sound": "callLeft", "file": "aspen-sound-effects-pack/call-left.wav", "repeatGapMs": 250 },
+    {
+      "sound": "disconnected",
+      "file": "aspen-sound-effects-pack/disconnected.wav",
+      "repeatGapMs": 30000
+    },
+    {
+      "sound": "reconnected",
+      "file": "aspen-sound-effects-pack/reconnected.wav",
+      "repeatGapMs": 30000
+    },
+    {
+      "sound": "streamStarted",
+      "file": "aspen-sound-effects-pack/stream-started.wav",
+      "repeatGapMs": 0
+    },
+    {
+      "sound": "transferAccepted",
+      "file": "aspen-sound-effects-pack/transfer-accepted.wav",
+      "repeatGapMs": 250
+    },
+    {
+      "sound": "transferComplete",
+      "file": "aspen-sound-effects-pack/transfer-complete.wav",
+      "repeatGapMs": 250
+    }
+  ],
+  "maxPlayingPerSound": 2,
+  "wakeMs": 150,
+  "keepAwakeMs": 10000,
+  "startLimitMs": 2000,
+  "endGraceMs": 1000
+}

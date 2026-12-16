@@ -11,8 +11,9 @@
 use crate::{
     AnyView, AnyWindowHandle, App, AppCell, AppContext, AssetSource, BackgroundExecutor, Bounds,
     Context, Entity, EntityId, ForegroundExecutor, Global, Pixels, PlatformHeadlessRenderer,
-    PlatformTextSystem, Render, Reservation, Size, Task, TestDispatcher, TestPlatform, TextSystem,
-    Window, WindowBounds, WindowHandle, WindowOptions,
+    PlatformTextSystem, Render, Reservation, Size, SystemNotification, SystemNotificationResponse,
+    Task, TestDispatcher, TestPlatform, TextSystem, Window, WindowBounds, WindowHandle,
+    WindowOptions,
     app::{GpuiBorrow, GpuiMode, test_context::test_window},
 };
 use anyhow::Result;
@@ -44,6 +45,8 @@ pub struct HeadlessAppContext {
     pub foreground_executor: ForegroundExecutor,
     dispatcher: TestDispatcher,
     text_system: Arc<TextSystem>,
+    /// Aspen fork: the platform, whose system notifications a test reads and answers.
+    test_platform: Rc<TestPlatform>,
 }
 
 impl HeadlessAppContext {
@@ -88,7 +91,7 @@ impl HeadlessAppContext {
 
         let text_system = Arc::new(TextSystem::new(platform_text_system));
         let http_client = http_client::FakeHttpClient::with_404_response();
-        let app = App::new_app(platform, asset_source, http_client);
+        let app = App::new_app(platform.clone(), asset_source, http_client);
         app.borrow_mut().mode = GpuiMode::test();
 
         Self {
@@ -97,7 +100,20 @@ impl HeadlessAppContext {
             foreground_executor,
             dispatcher,
             text_system,
+            test_platform: platform,
         }
+    }
+
+    /// Aspen fork: every system notification shown so far, in order, as `TestAppContext` has
+    /// them. The test platform shows none until the app has an identity (`set_app_identity`).
+    pub fn shown_system_notifications(&self) -> Vec<SystemNotification> {
+        self.test_platform.shown_system_notifications()
+    }
+
+    /// Aspen fork: answers a system notification as the user clicking it would.
+    pub fn simulate_system_notification_response(&self, response: SystemNotificationResponse) {
+        self.test_platform
+            .simulate_system_notification_response(response);
     }
 
     /// Opens a window for headless rendering.

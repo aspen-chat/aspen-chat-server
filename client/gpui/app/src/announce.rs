@@ -110,6 +110,28 @@ impl Arrivals {
     }
 }
 
+/// What a notification of `message` says (`describe.ts`): who wrote it, and where, as its title,
+/// and as its body what [`described`] says it says.
+pub(crate) fn notification(message: &Message, store: &RecordStore) -> (String, String) {
+    let held = store.channel(message.channel_id);
+    let place = match held.and_then(|held| held.parent_channel) {
+        Some(parent) => store.channel(parent),
+        None => held,
+    };
+    let community = place.and_then(|place| place.community);
+    let (name, body) = described(message, community, store);
+    let title = match (
+        place,
+        community.and_then(|community| store.community(community)),
+    ) {
+        (Some(place), Some(held)) => {
+            tr::notifications::title_in_channel(&name, &place.name, &held.name)
+        }
+        _ => name,
+    };
+    (title, body)
+}
+
 /// Who wrote `message`, as they go by in `community`, and what it says: its text with spoilers
 /// hidden and tags and emoji as names, or for a message with no text of its own what it records,
 /// as a notification words it (`describe.ts`).

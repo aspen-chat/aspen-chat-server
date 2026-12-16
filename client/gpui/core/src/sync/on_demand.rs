@@ -65,6 +65,31 @@ impl Sync {
 }
 
 impl Sync {
+    /// The deployment's wording of `message` for a notification (`included.notificationTexts`,
+    /// `spec/push.md`): its text with its tags and emoji as names and each spoiler as a word for
+    /// one, or what a message with no text records, in the reader's language. `None` from a
+    /// deployment of a version that writes none. Read for a notification that will be shown
+    /// alone, since each is a request of the user's on that deployment.
+    pub async fn notification_text(&self, message: MessageId) -> Result<Option<String>, Error> {
+        let query = GetMessageQuery {
+            include: Some(vec![MessageInclude::NotificationTexts]),
+        };
+        let read = self
+            .0
+            .client
+            .call(ops::get_message(&message, &query))
+            .await?;
+        Ok(read
+            .included
+            .notification_texts
+            .unwrap_or_default()
+            .into_iter()
+            .find(|text| text.message == message)
+            .map(|text| text.text))
+    }
+}
+
+impl Sync {
     /// Reads what the links in `message` find when the store lacks it, once at a time: for a
     /// message that arrived by event or was edited, whose links no read has brought
     /// (`AspenSync.loadLinks`). A link the read does not answer, or every link of a message gone

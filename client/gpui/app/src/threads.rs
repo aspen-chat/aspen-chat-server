@@ -248,6 +248,14 @@ impl ThreadPanel {
         self.starter
     }
 
+    /// The thread shown, once the starter names one.
+    pub fn thread(&self) -> Option<ChannelId> {
+        match &self.body {
+            Body::Thread { thread, .. } => Some(*thread),
+            Body::New { .. } => None,
+        }
+    }
+
     /// The thread's conversation, once the starter names a thread.
     pub fn conversation(&self) -> Option<&Entity<Conversation>> {
         match &self.body {

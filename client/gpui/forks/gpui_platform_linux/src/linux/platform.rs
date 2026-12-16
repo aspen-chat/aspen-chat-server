@@ -2029,7 +2029,9 @@ mod tests {
 }
 
 #[cfg(test)]
-mod display_mode_tests {
+// Aspen fork: visible to the crate, whose system notification test runs a scenario with
+// `run_scenario_in`.
+pub(crate) mod display_mode_tests {
     use std::{cell::Cell, process::Command};
 
     #[cfg(feature = "wayland")]
@@ -2039,7 +2041,9 @@ mod display_mode_tests {
     use super::*;
 
     /// Set in the child process that runs a scenario, naming the scenario to run.
-    const SCENARIO_ENV: &str = "GPUI_LINUX_DISPLAY_MODE_SCENARIO";
+    // Aspen fork: visible to the crate, whose system notification test sets up its parent's
+    // side only outside the child.
+    pub(crate) const SCENARIO_ENV: &str = "GPUI_LINUX_DISPLAY_MODE_SCENARIO";
     const MISSING_WAYLAND_DISPLAY: &str = "/gpui-test/wayland-display-does-not-exist";
 
     #[cfg(feature = "wayland")]
@@ -2162,11 +2166,23 @@ mod display_mode_tests {
         }
     }
 
-    type Scenario = fn(&mut AsyncApp) -> futures::future::LocalBoxFuture<'_, ()>;
+    pub(crate) type Scenario = fn(&mut AsyncApp) -> futures::future::LocalBoxFuture<'_, ()>;
 
     /// Runs `scenario` on a headless platform in a child process, where `WAYLAND_DISPLAY` names a
     /// socket that doesn't exist.
     fn run_scenario(name: &str, modes: WindowingModes, scenario: Scenario) {
+        run_scenario_in(module_path!(), name, modes, &[], scenario);
+    }
+
+    /// Aspen fork: [`run_scenario`] for a test named `name` in `module` (its `module_path!()`),
+    /// with `env` set in the child process too.
+    pub(crate) fn run_scenario_in(
+        module: &str,
+        name: &str,
+        modes: WindowingModes,
+        env: &[(&str, &str)],
+        scenario: Scenario,
+    ) {
         if std::env::var(SCENARIO_ENV).as_deref() == Ok(name) {
             let platform = Rc::new(LinuxPlatform::new(modes));
             platform.set_initial_windowing(WindowingRequest::Headless);
@@ -2189,9 +2205,7 @@ mod display_mode_tests {
         }
 
         // Test names don't include the crate's name.
-        let module = module_path!()
-            .split_once("::")
-            .map_or(module_path!(), |(_, module)| module);
+        let module = module.split_once("::").map_or(module, |(_, module)| module);
         let test_name = format!("{module}::{name}");
         #[allow(
             clippy::disallowed_methods,
@@ -2202,6 +2216,7 @@ mod display_mode_tests {
             .env(SCENARIO_ENV, name)
             .env("WAYLAND_DISPLAY", MISSING_WAYLAND_DISPLAY)
             .env_remove("DISPLAY")
+            .envs(env.iter().copied())
             .output()
             .expect("run the scenario in a child process");
         let stdout = String::from_utf8_lossy(&output.stdout);

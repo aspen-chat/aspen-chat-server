@@ -69,6 +69,13 @@ describe("the preferences both clients keep", () => {
     expect(protocol.AUDIO_INPUT.parse(raw) ?? null).toEqual(parsed);
   });
 
+  it.each(vectors.notificationChoices)(
+    "reads the notification speaker's choice $raw",
+    ({ raw, parsed }) => {
+      expect(protocol.NOTIFICATION_OUTPUT.parse(raw) ?? null).toEqual(parsed);
+    },
+  );
+
   it.each(vectors.deviceResolution)(
     "resolves $choice among the devices",
     ({ choice, devices, resolved }) => {
