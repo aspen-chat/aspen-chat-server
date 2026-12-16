@@ -127,6 +127,8 @@ pub fn press_within(
             .find(|element| within(element, container))
     };
     settle(cx, window, label, |window| inside(window).is_some());
+    // What an earlier press said drops in over the top of the pane, where the next control may be.
+    super::drive::clear_toasts(cx, window);
     reveal_where(cx, window, label, inside, content_scroller);
     cx.update_window(window, |_, window, cx| {
         let element = inside(window).unwrap();

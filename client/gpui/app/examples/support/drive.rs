@@ -6,6 +6,7 @@ use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
 use futures::future::LocalBoxFuture;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -565,6 +566,45 @@ pub fn message_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> Option<Elem
 pub fn is_message_box(element: &ElementSnapshot) -> bool {
     element.role() == Some(Role::MultilineTextInput)
         && element.label() == Some(tr::message_label().as_str())
+}
+
+/// Closes every toast showing, as a person closes one lying over what they press next: a toast
+/// drops in over the top of the pane it shows in. Its timeout and its closing run on the
+/// executor's clock, which stands still here, so the clock is moved past the closing, until when
+/// the closing toast still takes presses.
+pub fn clear_toasts(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| window.clear_notifications(cx))
+        .unwrap();
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+}
+
+/// The menu item named `name`, said alone or followed by what it is set to, as a submenu with a
+/// detail is ("Notifications, All messages"), while one shows.
+pub fn menu_item(window: &Window, name: &str) -> Option<ElementSnapshot> {
+    let detailed = format!("{name}, ");
+    window.elements().into_iter().find(|element| {
+        matches!(
+            element.role(),
+            Some(Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio)
+        ) && element
+            .label()
+            .is_some_and(|label| label == name || label.starts_with(&detailed))
+    })
+}
+
+/// Waits for the menu item named `name` ([`menu_item`]), then clicks it.
+pub fn click_menu_item(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    settle_on(cx, window, &format!("the menu item {name}"), |window| {
+        menu_item(window, name).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let item = menu_item(window, name).expect("the menu item");
+        click(window, &item, cx);
+    })
+    .unwrap();
 }
 
 /// The tab of community settings labelled `label`, while the settings show. The member pane and

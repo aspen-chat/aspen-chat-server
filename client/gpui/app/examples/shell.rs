@@ -332,17 +332,22 @@ fn main() {
     }
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "zoomed-200");
-    // The empty home is taller than its pane at this size, and scrolls to its join form.
+    // The empty home is taller than its pane at this size, and scrolls to its end, Sign out.
     let continues = |cx: &mut HeadlessAppContext| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let pane = window.find("no-communities").bounds();
-            let join = window.find_by_label(&tr::invite_input_label()).bounds();
-            pane.contains(&join.center())
+            let end = support::drive::in_scope(window, "no-communities", &tr::sign_out())
+                .expect("the empty home's Sign out")
+                .bounds();
+            pane.contains(&end.center())
         })
         .unwrap()
     };
-    assert!(!continues(&mut cx), "the join form starts below the fold");
+    assert!(
+        !continues(&mut cx),
+        "the empty home's end starts below the fold"
+    );
     cx.update_window(window, |_, window, cx| {
         let pane = window.find("no-communities").bounds();
         window.dispatch_event(
@@ -358,7 +363,7 @@ fn main() {
     })
     .unwrap();
     settle(&mut cx, window, |_| true);
-    assert!(continues(&mut cx), "the join form scrolls into view");
+    assert!(continues(&mut cx), "the empty home scrolls to its end");
     save(&mut cx, window, &directory, "zoomed-200-scrolled");
     for expected in [2.5, 3., 3.] {
         zoom_key(&mut cx, window, "=", expected);

@@ -352,6 +352,11 @@ fn main() {
         &member_name,
         size(px(700.), px(720.)),
     );
+    // A window this narrow opens on the community's channels, one pane at a time.
+    settle(&mut cx, narrow, |window| {
+        window.try_find_by_label("general").is_some()
+    });
+    click_label(&mut cx, narrow, "general");
     settle(&mut cx, narrow, |window| {
         window.try_find_by_label(&tr::composer_more()).is_some()
     });

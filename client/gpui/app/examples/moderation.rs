@@ -35,8 +35,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click, click_community_tab, click_label, hover_newest, linger, reveal_in, save, shows_box,
-    sign_in, type_into,
+    click, click_community_tab, click_label, click_menu_item, hover_newest, linger, reveal_in,
+    save, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -750,7 +750,7 @@ fn channel_menu(
     shows(cx, window, &tr::muted_label("lounge"));
 
     press_label(cx, window, &tr::mute::options("lounge"));
-    press_label(cx, window, &tr::notifications::menu());
+    click_menu_item(cx, window, &tr::notifications::menu());
     press_label(cx, window, &tr::notifications::levels::nothing());
     until_held(
         cx,

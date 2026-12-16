@@ -495,7 +495,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   it, whose arrows follow the reading direction.
 - **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
   is its channel list and the DMs' their list, a channel or a DM shows alone, and its header leads
-  with the way back. At medium and wider, opening a community opens a channel (`home::landing_in`).
+  with the way back. The rail stays beside everything but an open channel (`RootLayout`), so the
+  empty home, an invite, or a missing place still reaches the DMs and other communities. At medium
+  and wider, opening a community opens a channel (`home::landing_in`).
 - **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
   `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
   channel's head ends with the members button.

@@ -34,7 +34,7 @@ use image::ImageFormat;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use support::drive::{click_box, linger, press, save, settle, shows_box, sign_in};
+use support::drive::{click_box, in_scope, linger, press, save, settle, shows_box, sign_in};
 
 /// How many messages the channel holds: past the store's window of 300, so reading back to the
 /// first drops the newest and reading down again must read them anew.
@@ -515,7 +515,7 @@ fn right_to_left(
     while cx
         .update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            window.try_find_by_label(&notice).is_none()
+            in_scope(window, "messages", &notice).is_none()
                 || window.try_find_by_label(&delete).is_none()
         })
         .unwrap()
@@ -541,7 +541,7 @@ fn right_to_left(
                     .is_some_and(|label| label.starts_with(&replying))
             })
             .expect("the reply's line");
-        let notice = window.find_by_label(&notice);
+        let notice = in_scope(window, "messages", &notice).expect("the newcomer's notice");
         let delete = window.find_all_by_label(&delete);
         assert!(!delete.is_empty(), "the waiting message's Delete");
         for (what, element) in [

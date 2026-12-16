@@ -37,7 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_label, input, linger, press, save, shows_box, sign_in, type_into,
+    click, click_label, click_within, in_scope, input, linger, press, save, shows_box, sign_in,
+    type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -233,10 +234,13 @@ fn notices(
     assert_eq!(grew.growth.as_ref().map(|growth| growth.members), Some(2));
     // The joiner is named as a chip that opens their card.
     let chip = tr::profile::show(&pal.name);
-    settle(cx, window, |window| shows(window, &chip));
+    // The member list names them too; the chip is the one among the messages.
+    settle(cx, window, |window| {
+        in_scope(window, "messages", &chip).is_some()
+    });
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "notices");
-    click_label(cx, window, &chip);
+    click_within(cx, window, "messages", &chip);
     let card = tr::profile::card_label(&pal.name);
     settle(cx, window, |window| shows(window, &card));
     linger(cx, window, Duration::from_millis(300));

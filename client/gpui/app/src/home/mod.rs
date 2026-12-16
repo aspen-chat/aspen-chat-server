@@ -1364,6 +1364,9 @@ impl Render for Home {
             (true, true) => (true, false),
             (true, false) => (false, true),
         };
+        // The rail stays beside whatever is open but a channel (`RootLayout`), so the empty home,
+        // an invite, or a missing place still reaches the DMs, the activity, and other communities.
+        let show_rail = !one_pane || self.channel.is_none();
         // Widened at a community's index, the window opens where the community lands.
         if !one_pane && at_index && !self.dms && personal.is_none() && self.lands() {
             cx.defer_in(window, |home, window, cx| home.settle(window, cx));
@@ -1390,7 +1393,7 @@ impl Render for Home {
                 cx.notify();
             }))
             .child(crate::activity::listener(&self.everywhere))
-            .when(show_list, |row| row.child(rail))
+            .when(show_rail, |row| row.child(rail))
             .when(show_list, |row| {
                 row.child(
                     v_flex()

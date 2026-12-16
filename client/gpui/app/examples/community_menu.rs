@@ -30,7 +30,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, save, sign_in};
+use support::drive::{click, click_label, click_menu_item, linger, save, sign_in};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -278,7 +278,7 @@ fn main() {
 
     // The Menu key opens it too; its Notifications submenu sets the community's level.
     press(&mut cx, window, "menu");
-    press_label(&mut cx, window, &tr::notifications::menu());
+    click_menu_item(&mut cx, window, &tr::notifications::menu());
     press_label(&mut cx, window, &tr::notifications::levels::tags());
     until_held(
         &mut cx,
