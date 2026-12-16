@@ -76,6 +76,12 @@ fn main() {
     let name = format!("signin{}", fastrand::u32(..));
     let address = format!("{name}@example.test");
     let first = signed_out_window(&mut cx, &io, &origin);
+    // The child safety notice ends the sign-in form and the create-account form alike.
+    wait(&mut cx, first, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::child_safety())
+            .is_some()
+    });
     save(&mut cx, first, &directory, "sign-in");
 
     // Creating the account.
@@ -104,6 +110,11 @@ fn main() {
         &tr::confirm_password_label(),
         support::PASSWORD,
     );
+    wait(&mut cx, first, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::child_safety())
+            .is_some()
+    });
     save(&mut cx, first, &directory, "register");
     click_button(&mut cx, first, &tr::register());
 
