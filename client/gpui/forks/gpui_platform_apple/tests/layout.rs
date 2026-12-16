@@ -26,7 +26,8 @@ fn lay_out(system: &AppleTextSystem, text: &str, runs: &[(FontId, usize)]) -> Li
 }
 
 /// Each line's text, in Inclusive Sans and whatever Core Text falls back to for the rest:
-/// kerned Latin, Hebrew with points, Arabic with marks and ligatures, both directions in one.
+/// kerned Latin, Hebrew with points, Arabic with marks and ligatures (in Geeza Pro, which draws a
+/// cluster over the one before it), both directions in one, and combining marks.
 const LINES: [&str; 5] = [
     "AVATAR Wafer office",
     "שָׁלוֹם עוֹלָם",
@@ -35,36 +36,60 @@ const LINES: [&str; 5] = [
     "e\u{301} n\u{303}o",
 ];
 
+/// Each glyph's pen, its advance, and its position, in the order the line gives them.
+fn glyphs(line: &LineLayout) -> Vec<(f32, f32, f32)> {
+    line.runs
+        .iter()
+        .flat_map(|run| {
+            let metrics = run.glyphs.metrics().expect("Core Text gives glyph metrics");
+            run.glyphs.iter().zip(metrics).map(|(glyph, metrics)| {
+                (
+                    f32::from(metrics.pen_x),
+                    f32::from(metrics.advance),
+                    f32::from(glyph.position.x),
+                )
+            })
+        })
+        .collect()
+}
+
 #[test]
-fn each_glyph_is_where_its_pen_and_offset_put_it() {
+fn pens_are_laid_end_to_end_across_the_line() {
     let (system, id) = text_system();
     for text in LINES {
         let line = lay_out(&system, text, &[(id, text.len())]);
-        let mut total = 0.;
-        for run in &line.runs {
-            let metrics = run
-                .glyphs
-                .metrics()
-                .unwrap_or_else(|| panic!("{text:?}: a run without metrics"));
-            for (glyph, metrics) in run.glyphs.iter().zip(metrics) {
-                total += f32::from(metrics.advance);
-                // A glyph that advances the pen is a base, set at its pen.
-                if metrics.advance > px(0.) {
-                    let offset = f32::from(glyph.position.x - metrics.pen_x);
-                    assert!(
-                        offset.abs() < 0.01,
-                        "{text:?}: glyph {:?} of byte {} is {offset} from its pen",
-                        glyph.id,
-                        glyph.index
-                    );
-                }
-            }
+        let mut pen = 0.;
+        for (ix, (glyph_pen, advance, _)) in glyphs(&line).into_iter().enumerate() {
+            assert!(
+                (glyph_pen - pen).abs() < 0.01 && advance >= 0.,
+                "{text:?}: glyph {ix}'s pen is {glyph_pen} and it advances {advance}, after a pen \
+                 at {pen}: {:?}",
+                glyphs(&line)
+            );
+            pen = glyph_pen + advance;
         }
         assert!(
-            (total - f32::from(line.width)).abs() < 0.01,
-            "{text:?}: the advances come to {total}, the line is {:?}",
+            (pen - f32::from(line.width)).abs() < 0.01,
+            "{text:?}: the advances come to {pen}, the line is {:?}",
             line.width
         );
+    }
+}
+
+/// Where a font draws no cluster over another, each glyph that advances the pen is a base, set at
+/// its pen.
+#[test]
+fn a_base_is_set_at_its_pen() {
+    let (system, id) = text_system();
+    for text in [LINES[0], LINES[1], LINES[4]] {
+        let line = lay_out(&system, text, &[(id, text.len())]);
+        for (ix, (pen, advance, x)) in glyphs(&line).into_iter().enumerate() {
+            assert!(
+                advance == 0. || (x - pen).abs() < 0.01,
+                "{text:?}: glyph {ix} is {} from its pen",
+                x - pen
+            );
+        }
     }
 }
 

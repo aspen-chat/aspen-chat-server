@@ -128,6 +128,10 @@ wuff = "0.2.10"
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast", "settings"] }
 
+# Core Text's text system, which the text checks run over on macOS (`tests/text/platform.rs`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
+
 # The adapter GPUI's Linux windows hand their accessibility tree to, which the `a11y` example
 # hands its headless window's to, to read it back through AT-SPI (MIT OR Apache-2.0). The
 # version GPUI's own Linux platform takes.

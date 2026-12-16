@@ -1,7 +1,7 @@
 //! The GPUI client's text, checked by machine against references that share none of its code,
 //! over every case of `spec/text/corpus.json`, in the faces the app draws with: its own two and
-//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as Linux's text system
-//! (cosmic-text) finds them. Each check gathers every failure before it fails, and names the
+//! the fallback chain `aspen_gpui::fonts` sets, then the system's faces as the platform's text
+//! system (`platform`: Core Text on macOS, cosmic-text elsewhere) finds them. Each check gathers every failure before it fails, and names the
 //! case, what differs, and both answers.
 //!
 //! What a check finds that is not fixed yet is in `known.rs`, with its reason, so it fails when a
@@ -10,6 +10,7 @@
 mod carets;
 mod corpus;
 mod known;
+mod platform;
 mod reference;
 
 use aspen_gpui::fonts;
@@ -17,7 +18,7 @@ use corpus::{Case, Feature};
 use gpui_kit::{
     FontId, LineLayout, ShapedLine, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px,
 };
-use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
+use platform::{FaceSource, Platform};
 use icu_properties::CodePointSetData;
 use known::Check;
 use std::cell::RefCell;
@@ -37,19 +38,18 @@ const POSITION_TOLERANCE: f32 = 0.02;
 /// a thread panel's, and a wide one.
 const WRAP_WIDTHS: [f32; 3] = [96., 160., 240.];
 
-/// The app's text as Linux draws it: GPUI's text system over cosmic-text with the system's fonts,
-/// Aspen's faces added, and text in Aspen's text face with the fallback chain behind it.
+/// The app's text as this platform draws it: GPUI's text system over the platform's with the
+/// system's fonts, Aspen's faces added, and text in Aspen's text face with the fallback chain
+/// behind it.
 struct Stack {
-    platform: Arc<CosmicTextSystem>,
+    platform: Arc<Platform>,
     text: WindowTextSystem,
     faces: RefCell<BTreeMap<usize, FaceSource>>,
 }
 
 impl Stack {
     fn new() -> Self {
-        // The family GPUI's Linux platform falls back to when one is missing; the app never asks
-        // for one that is.
-        let platform = Arc::new(CosmicTextSystem::new("IBM Plex Sans"));
+        let platform = platform::new();
         let text_system = Arc::new(TextSystem::new(platform.clone()));
         text_system.add_fonts(fonts::faces()).unwrap();
         fonts::add_bundled(|faces| text_system.add_lazy_fonts(faces))

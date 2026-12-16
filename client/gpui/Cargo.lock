@@ -829,6 +829,7 @@ dependencies = [
  "fastrand",
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "gpui_renderer_wgpu",
  "harfbuzz_rs_now",
  "hound",
