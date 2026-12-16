@@ -615,7 +615,18 @@ fn dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, a
             .iter()
             .any(|choice| choice.checked() == Some(true))
     });
-    press_label(cx, window, &tr::dms::start());
+    // "Message" in English also labels the far DM's message box, open behind the picker.
+    let start = tr::dms::start();
+    cx.update_window(window, |_, window, cx| {
+        let found = window
+            .find_all_by_label(&start)
+            .into_iter()
+            .filter(|found| found.role() == Some(Role::Button))
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "{} buttons labelled {start}", found.len());
+        click(window, &found[0], cx);
+    })
+    .unwrap();
     settle(cx, window, "the home's DM open", |window| {
         dm_rows(window, at.host, at.other_domain) == [(false, true), (true, false)]
             && shows_box(window, BoxOf::Dm(at.host))

@@ -550,6 +550,13 @@ pub fn message_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> Option<Elem
         .find(|field| field.placeholder() == Some(placeholder.as_str()))
 }
 
+/// Whether `element` is a message box. Its label, "Message" in English, is also the label of the
+/// buttons and menu items that start a DM, so a driver looking for those passes over the boxes.
+pub fn is_message_box(element: &ElementSnapshot) -> bool {
+    element.role() == Some(Role::MultilineTextInput)
+        && element.label() == Some(tr::message_label().as_str())
+}
+
 /// Whether the message box `of` names shows.
 pub fn shows_box<'a>(window: &Window, of: impl Into<BoxOf<'a>>) -> bool {
     message_box(window, of).is_some()

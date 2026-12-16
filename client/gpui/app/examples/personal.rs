@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Screen, click, linger, no_close_only_buttons, press, save, shows_box, sign_in, type_into,
+    BoxOf, Screen, click, is_message_box, linger, no_close_only_buttons, press, save, shows_box,
+    sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -533,7 +534,11 @@ fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, 
         tr::reports::report_profile(),
     ] {
         cx.update_window(window, |_, window, _| {
-            assert!(shows(window, &offered), "their menu offers no {offered}");
+            let shown = window
+                .find_all_by_label(&offered)
+                .iter()
+                .any(|found| !is_message_box(found));
+            assert!(shown, "their menu offers no {offered}");
         })
         .unwrap();
     }

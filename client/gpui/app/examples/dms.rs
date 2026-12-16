@@ -282,7 +282,10 @@ fn pick_people(
         });
     }
     save(cx, window, directory, screen);
-    click_label(cx, window, confirm);
+    // "Message" in English also labels the message box of a DM open behind the picker.
+    click_where(cx, window, confirm, |found| {
+        found.role() == Some(Role::Button)
+    });
     settle(cx, window, |window| !shows(window, &tr::dms::search()));
 }
 
