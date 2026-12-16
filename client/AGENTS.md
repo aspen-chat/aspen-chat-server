@@ -465,7 +465,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   does not own the community, with the owner typing from a session of its own, and checks what the
   deployment holds after each send. `--example composer2 -- <origin> <directory>` drives its emoji
   (colon completion, the emoji keyboard, and the picker in a popover) and scheduling, checking the
-  emoji sent and what the deployment holds scheduled. Drivers find a message box through
+  emoji sent and what the deployment holds scheduled. `--example editor -- <origin> <directory>`
+  drives editing a message (its tags and custom emoji read back, emoticons, the emoji keyboard, the
+  length limit), the box's name and placeholder, the suggestion list's active descendant, Reply's
+  focus, tags drawn as chips only where they count, a message held for a file the app closed on
+  taken back into the box, the draft kept as the app quits, and the community settings' Emoji tab,
+  checking what the deployment holds after each. Drivers find a message box through
   `support::drive::message_box` and its helpers, by the conversation it belongs to, never by its
   placeholder; `app/tests/drivers.rs` refuses such a lookup.
   `--example moderation -- <origin> <directory>` drives managing a community (channels, settings,

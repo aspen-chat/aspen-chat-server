@@ -2,7 +2,7 @@
 //! by their accessible labels, and the pointer and keys are sent as the platform would.
 
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{MemoryStorage, VaultBackend, VaultRead};
+use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
 use futures::future::LocalBoxFuture;
@@ -64,8 +64,28 @@ pub fn sign_in_at(
     name: &str,
     window_size: Size<Pixels>,
 ) -> AnyWindowHandle {
+    sign_in_over(
+        cx,
+        io,
+        origin,
+        name,
+        Rc::new(MemoryStorage::default()),
+        window_size,
+    )
+}
+
+/// [`sign_in_at`] on a device whose storage is `storage`, which the driver may have written
+/// before and read afterwards.
+pub fn sign_in_over(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    storage: Rc<dyn Storage>,
+    window_size: Size<Pixels>,
+) -> AnyWindowHandle {
     let profile = Profile {
-        storage: Rc::new(MemoryStorage::default()),
+        storage,
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };

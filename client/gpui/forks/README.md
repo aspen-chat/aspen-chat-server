@@ -110,6 +110,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `HeadlessAppContext::opened_url` answers the page the app last opened in the system browser, as
     the test platform records it, so a driver sees where a link led. 0.3.0 keeps the record on a
     platform the headless context does not hand out.
+  - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
+    app is waiting on the system's file picker and answer it as the reader choosing files would, so
+    the client's `editor` driver adds a custom emoji from a picture on disk. 0.3.0 has both on the
+    test platform alone, which the headless context does not hand out.
   - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
     `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
     and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray
