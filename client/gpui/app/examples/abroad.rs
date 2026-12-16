@@ -10,6 +10,8 @@
 //!
 //! - **Blocks**: someone blocked at home is marked blocked on their own deployment's card, and
 //!   someone blocked there is marked blocked on the home's; lifting each takes the mark away.
+//! - **Rings**: a call in a DM on the other deployment rings the app while it shows the home;
+//!   accepting shows that deployment's DM and joins its call there.
 //!
 //! Both deployments must allow registration without an invite, let their users sign in at each
 //! other (`aspen-ul settings set --users-emigration open --users-immigration open`), and be
@@ -27,6 +29,8 @@ use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
+use aspen_client_webrtc::Audio;
+use aspen_gpui::calls::engine::CallEngine;
 use aspen_wire::message_enum::Community;
 use aspen_wire::{ChannelId, UserId};
 use futures::executor::block_on;
@@ -34,9 +38,11 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use support::drive::{click, press, save, sign_in, within};
+use voice_client::sounds::SoundCue;
+use voice_client::state::{CallObserver, CallState};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -263,7 +269,7 @@ fn main() {
         support::default_channel(&far_community),
         "Welcome to the far side",
     );
-    let (me_far, _) = signed_in_abroad(&io, &me_home, &other_origin);
+    let (me_far, me_far_id) = signed_in_abroad(&io, &me_home, &other_origin);
     join(&me_far, &far_community, &far_invite);
 
     let mut cx = support::drive::app();
@@ -287,6 +293,72 @@ fn main() {
         },
     );
     println!("blocks: every step held");
+
+    rings(
+        &mut cx, window, &directory, &io, &host_far, &host, me_far_id, &home_name,
+    );
+    println!("rings: every step held");
+}
+
+/// A call in a DM on the other deployment rings the app showing the home, and accepting it
+/// joins the call there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window, and who calls whom on which deployment"
+)]
+fn rings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    io: &Io,
+    host_far: &Client,
+    host: &str,
+    me_far_id: UserId,
+    home_name: &str,
+) {
+    choose(cx, window, home_name);
+    let dm: ChannelId = block_on(host_far.call(operations::open_dm(&request(json!({
+        "recipients": [me_far_id],
+    })))))
+    .expect("opening the DM")
+    .id;
+    let (engine, answering) = CallEngine::start(
+        io,
+        host_far,
+        Audio::Tone {
+            hz: 660.,
+            played: Arc::new(|_| {}),
+            cues: Arc::new(|_| {}),
+        },
+        Arc::new(Unwatched),
+    )
+    .expect("the host's call engine starts");
+    cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
+    engine.join(dm);
+    let calling = tr::voice::incoming_call(host);
+    wait_for(cx, window, &calling);
+    save(cx, window, directory, "ring-from-abroad");
+    press_label(cx, window, &tr::voice::accept());
+    settle(cx, window, "the call joined abroad", |window| {
+        !shows(window, &calling)
+            && shows(window, &tr::voice::connected())
+            && shows(window, &tr::voice::dm_call_label())
+    });
+    save(cx, window, directory, "ring-accepted-abroad");
+    press_label(cx, window, &tr::voice::leave());
+    settle(cx, window, "the call left", |window| {
+        !shows(window, &tr::voice::call_bar_label())
+    });
+    engine.leave();
+}
+
+/// The host's call, which the driver does not watch.
+struct Unwatched;
+
+impl CallObserver for Unwatched {
+    fn state_changed(&self, _: &CallState) {}
+
+    fn play_sound(&self, _: SoundCue) {}
 }
 
 /// What the blocks step needs: the account at home and abroad, and the host, by their name and

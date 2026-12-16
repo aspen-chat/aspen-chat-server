@@ -1112,11 +1112,11 @@ where this one does it.
   shares a protocol version with this client (`core::protocol`), and gets a sync of its own
   (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
   `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, DMs,
-  the feed, saved messages, rings), and the sync shown: choosing another deployment's community on
-  the rail shows that deployment (`home::abroad`), and a link, the DMs, the feed, or the saved page
-  shows the home again first. The rail holds every deployment's communities in the account's order,
-  another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
-  last option (`servers::OtherServerForm`), offered only where the home takes part in federation
+  the feed, saved messages), and the sync shown: choosing another deployment's community on the rail
+  shows that deployment (`home::abroad`), and a link, the DMs, the feed, or the saved page shows the
+  home again first. The rail holds every deployment's communities in the account's order, another
+  deployment's marked with a globe and named "{community} at {domain}". The add dialog's last option
+  (`servers::OtherServerForm`), offered only where the home takes part in federation
   (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
@@ -1144,13 +1144,14 @@ where this one does it.
   sessions at home and everywhere from there and lets go of it, the window moving to the next. Only
   the account in front reports activity, follows its own language, and opens profile cards
   (`Home::set_front`); the message box says which account it posts as while several are held
-  (`home::acting_as`). An account behind still rings: answering brings it to the front, and its
-  call's bar shows over the account in front, following it bringing its account forward.
+  (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
+  rings: answering brings it to the front, and its call's bar shows over the account in front,
+  following it bringing its account forward.
 - **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, DM lists
   mixing deployments, the feed, saved messages, and search across deployments, a foreign
   registration invite in the join form opening the add-a-server form, each window remembering its
-  own account in front and each account its last route, a ring naming its account, and a call of an
-  account behind drawn full screen.
+  own account in front and each account its last route, and a call of an account behind drawn full
+  screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
@@ -1158,7 +1159,7 @@ other deployment, switching back, signing it out, and turning several accounts o
 audits Settings' accounts, the add dialog, and the switcher's menu. `app/examples/abroad.rs` drives,
 against the same pair, what an open app shows on one deployment of a change made on the other: a
 block made at home marking the person on their own deployment's card, and one made there marking
-them on the home's.
+them on the home's, and a call in a DM there ringing the app as it shows the home, accepted.
 
 ## The shell around the app
 
@@ -1355,16 +1356,18 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
   under way, and the call bar names a DM's people. A call in a DM rings its other people
   (`calls::rings`, the TypeScript client's `IncomingCall` and `DmCall`) until each joins or
-  declines, the call ends, or the ring's `until` passes, judged by the deployment's clock: the first
-  ring of the user still in force opens a dialog naming the caller and where from, with Decline
-  (Escape too) and Accept, which opens the DM and joins its call, and no close button; nothing rings
-  in do not disturb. While it shows, the ringtone loops, unless the DM is muted; while the user is
-  connected to a call that rings someone else, the dial tone loops under it. Both play through the
-  call's sounds (`WebRtc::play`), so the echo canceller hears them. `Home` follows the rings again
-  whenever the store or the call changes, and wakes when the next ring runs out, since a ring ends
-  with no event. `--example dm_calls` drives this against a deployment with a caller ringing the app
-  from an engine of their own: declining, a ring left to run out, accepting, and the app ringing
-  them, checking the ringtone and dial tone by what the app plays.
+  declines, the call ends, or the ring's `until` passes, judged by the clock of the deployment that
+  set it: the first ring of the user still in force, on any deployment the account is signed in to
+  (the home's first), opens a dialog naming the caller and where from, read from that deployment,
+  with Decline (Escape too) and Accept, which shows that deployment's DM and joins its call there,
+  and no close button; nothing rings in the home's do not disturb. While it shows, the ringtone
+  loops, unless the DM is muted; while the user is connected to a call that rings someone else, the
+  dial tone loops under it. Both play through the call's sounds (`WebRtc::play`), so the echo
+  canceller hears them. `Home` follows the rings again whenever the store or the call changes, and
+  wakes when the next ring runs out, since a ring ends with no event. `--example dm_calls` drives
+  this against a deployment with a caller ringing the app from an engine of their own: declining, a
+  ring left to run out, accepting, and the app ringing them, checking the ringtone and dial tone by
+  what the app plays.
 
   The engine hears of the call from the event stream as well as from its voice server:
   `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which
