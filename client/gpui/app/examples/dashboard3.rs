@@ -29,7 +29,7 @@ use aspen_client_api::{FederatedDeployment, NewsletterPost};
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
 use futures::executor::block_on;
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{ElementSnapshot, TestQueryExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -489,19 +489,41 @@ fn identity_providers(
     retype(cx, window, &a::client_secret(), FORM, "drive secret");
     save(cx, window, directory, "identity-provider-add");
     press_within(cx, window, &a::add(), FORM);
-    settle(cx, window, "the refusal", |window| {
-        window
-            .find_all_by_role(Role::Alert)
-            .iter()
-            .any(|alert| within(alert, "idp-add-failed"))
+    let refusal = settle_for_label(cx, window, "the refusal", |alert| {
+        alert.role() == Some(Role::Alert) && within(alert, "idp-add-failed")
     });
     save(cx, window, directory, "identity-provider-refused");
+    // The deployment's detail says why, naming the issuer, and the form shows it, not a word
+    // that only says something failed.
+    assert!(
+        refusal.contains("https://idp.invalid"),
+        "the refusal does not name the issuer: {refusal}"
+    );
     let after = read();
     assert_eq!(
         after.providers.len(),
         before.providers.len(),
         "a provider that cannot be reached is not added"
     );
+}
+
+/// Runs the app until an element `matches` is drawn with a label, and returns the label.
+fn settle_for_label(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    matches: impl Fn(&ElementSnapshot) -> bool,
+) -> String {
+    let mut label = None;
+    settle(cx, window, what, |window| {
+        label = window
+            .elements()
+            .into_iter()
+            .find(|element| matches(element))
+            .and_then(|element| element.label().map(str::to_owned));
+        label.is_some()
+    });
+    label.expect("settled on it")
 }
 
 fn main() {
