@@ -135,14 +135,17 @@ the other's files or both run the same vectors.
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
   `monospace` on Linux and FreeBSD (read with `font-kit`, so whatever the desktop configures, Noto
-  Sans Mono or DejaVu Sans Mono on most), SF Mono and Menlo on macOS, Consolas on Windows, and Droid
-  Sans Mono on Android. `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in
-  the text checks, holds it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono,
-  Menlo, and Consolas before Noto Sans, none of which a Linux browser has, so there it draws what
-  Intel One Mono lacks in Noto Sans. A family the app adds hides the system's faces of the same
-  name, as an `@font-face` rule hides a browser's, so an Intel One Mono the system has installed, of
-  another release, never draws in place of the bundled one (see `gpui_renderer_wgpu` in
-  `client/gpui/forks/README.md`).
+  Sans Mono or DejaVu Sans Mono on most), the system's monospaced face and Menlo on macOS, Consolas
+  on Windows, and Droid Sans Mono on Android. The system's monospaced face is SF Mono, named as the
+  family `.AppleSystemUIFontMonospaced` (what `NSFont.monospacedSystemFont` gives, and what a
+  browser draws `ui-monospace` in), since SF Mono is installed under its own name only beside Xcode
+  or Terminal; Core Text names no file of it, so `face_source` writes one from its tables.
+  `code_falls_back_to_the_systems_monospace_faces_before_the_noto_faces`, in the text checks, holds
+  it. The TypeScript client's `--font-mono` names `ui-monospace`, SF Mono, Menlo, and Consolas
+  before Noto Sans, none of which a Linux browser has, so there it draws what Intel One Mono lacks
+  in Noto Sans. A family the app adds hides the system's faces of the same name, as an `@font-face`
+  rule hides a browser's, so an Intel One Mono the system has installed, of another release, never
+  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux and FreeBSD, where
   GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the font
@@ -289,10 +292,11 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole; and punctuation two
   scripts share, which GPUI draws in the face of the run around it where the TypeScript client's
   stack draws it in the first face that has it (Japanese `、` and `。` in Noto Sans Mongolian, the
-  Arabic `؟` in Noto Sans Adlam). The sweep of spaces and format characters knows the control
-  characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a system
-  face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws as boxes
-  outside Duployan.
+  Arabic `؟` in Noto Sans Adlam). On Linux the sweep of spaces and format characters knows the
+  control characters U+000B, U+000C, and U+0085, which are drawn visibly (as `.notdef`, or as a
+  system face's dingbat), and Duployan's shorthand format controls, which Noto Sans Duployan draws
+  as boxes outside Duployan; on macOS it knows what Core Text draws (below), each in exactly the
+  contexts it draws it in.
 
   On macOS the checks run over Core Text (`tests/text/platform.rs` picks `AppleTextSystem`), which
   numbers each glyph by its own character where HarfBuzz gives a base and its marks, or a syllable,
@@ -303,7 +307,16 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   folded into where its glyph is drawn, so a selection starts there, up to a pixel from HarfBuzz's
   pen; no dotted circle goes under a mark after a space; a few glyphs sit up to a pixel apart; and
   where a joiner after a space goes to another face, the Arabic letter after it loses its joining,
-  as Core Text shapes each face's run with no context.
+  as Core Text shapes each face's run with no context. Core Text gives no glyph to a directional
+  mark or a format character the face lacks, so the checks read it as part of the cluster before it
+  (the order GPUI draws is still UAX #9's); it takes a zero width joiner the face lacks, with the
+  letters on both sides, to a system face that has it (Helvetica, or SF Mono in code), and a zero
+  width non-joiner in Han to Monaco, whose glyph for it encloses nothing; it draws the Mongolian
+  free variation selectors and vowel separator, and the tag digits, as boxes that advance the text
+  (Noto Sans Mongolian's dotted boxes, Last Resort's), where Chromium draws nothing; and it draws
+  the Hangul choseong filler U+115F from Apple SD Gothic Neo, a dotted box of no width over the
+  syllable after it. In code, polytonic Greek's plain letters stay in Menlo after a letter with
+  breathings that SF Mono lacks, as the face the grapheme before took comes before the chain.
 
 - **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
   `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,

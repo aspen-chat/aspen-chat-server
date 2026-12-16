@@ -139,3 +139,27 @@ fn a_stacked_mark_is_raised() {
         );
     }
 }
+
+/// A face Core Text names no file of, as the system's monospaced face (SF Mono, the family
+/// `.AppleSystemUIFontMonospaced`) is, is read from its own tables into a font file that maps
+/// each character to the glyph Core Text draws for it.
+#[test]
+fn a_face_with_no_file_is_read_from_its_tables() {
+    let system = AppleTextSystem::new();
+    let id = system
+        .font_id(&font(".AppleSystemUIFontMonospaced"))
+        .unwrap();
+    let source = system
+        .face_source(id)
+        .expect("the system's monospaced face is read from its tables");
+    assert_eq!(source.path, None);
+    let face = ttf_parser::Face::parse((*source.data).as_ref(), source.index)
+        .expect("the tables are written as a font file");
+    for character in "Aspen {0}".chars() {
+        assert_eq!(
+            face.glyph_index(character).map(|glyph| u32::from(glyph.0)),
+            system.glyph_for_char(id, character).map(|glyph| glyph.0),
+            "{character:?}"
+        );
+    }
+}

@@ -357,6 +357,10 @@ pub fn emoji_family() -> &'static str {
 /// as the TypeScript client's `ui-monospace, SFMono-Regular, Menlo, Consolas` do where a browser
 /// knows them. On Linux and FreeBSD, the family fontconfig resolves `monospace` to, as the
 /// desktop's settings choose it; elsewhere the platform's own, which a system without passes over.
+/// On Apple's systems that is SF Mono as the system's monospaced face, the family
+/// `.AppleSystemUIFontMonospaced` (what `NSFont.monospacedSystemFont` gives, and what a browser
+/// draws `ui-monospace` in), since SF Mono is installed under its own name only beside Xcode or
+/// Terminal, and then Menlo.
 pub fn system_monospace() -> &'static [String] {
     static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FAMILIES.get_or_init(|| {
@@ -366,7 +370,10 @@ pub fn system_monospace() -> &'static [String] {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            vec!["SF Mono".to_owned(), "Menlo".to_owned()]
+            vec![
+                ".AppleSystemUIFontMonospaced".to_owned(),
+                "Menlo".to_owned(),
+            ]
         }
         #[cfg(target_os = "windows")]
         {

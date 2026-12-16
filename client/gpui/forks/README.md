@@ -367,9 +367,11 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     (`read_lazy_faces`); a face that cannot be read is logged and never asked again. A member draws
     only what its ranges hold, at the weight its run's font is drawn at, and at its size adjustment
     (`LazyFont::size_adjust`) in shaping and rasterizing, and the line's ascent and descent are
-    those of the fonts its runs ask for. Core Text's cascade list never names a lazy family. 0.3.0
-    has no lazy faces (`add_lazy_fonts` answers false), so macOS drew what Aspen's faces lack from
-    the system's faces, which have no Noto.
+    those of the fonts its runs ask for. A narrow no-break space stays in the face the grapheme
+    before it took where that face has it, as the cosmic-text text system's rule has it, so
+    Mongolian's suffixes stay in one face with their words. Core Text's cascade list never names a
+    lazy family. 0.3.0 has no lazy faces (`add_lazy_fonts` answers false), so macOS drew what
+    Aspen's faces lack from the system's faces, which have no Noto.
   - Runs of one font are shaped as one (`faces_of_runs`), as GPUI splits a run where only its colour
     changes and a selection must never change shaping. 0.3.0 sets every other run a hair larger to
     keep a ligature from forming across runs, so selecting part of `ffi` or `>>=` redrew it; the
@@ -390,7 +392,8 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     (Arabic's harakat stacked over a shadda, a second accent over a first) by as much instead.
   - `AppleTextSystem::face_source` gives the bytes, index, family, and weight a `FontId` is drawn
     from (`FaceSource`, as the `gpui_renderer_wgpu` fork's), which the client's text checks shape
-    again with HarfBuzz on macOS.
+    again with HarfBuzz on macOS. A face Core Text names no file of, as the system's monospaced face
+    (SF Mono) is, is given as a font file written from its own tables (`font_from_tables`).
 
   Its manifest is the published one with a `[workspace]` table, a `[patch.crates-io]` naming the
   `gpui`, `cosmic-text`, and `harfrust` forks by path for its own tests, the `cosmic-text` (for

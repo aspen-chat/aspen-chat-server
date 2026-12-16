@@ -48,16 +48,21 @@ enum Reason {
     /// question mark (U+061F) in Noto Sans Adlam, since Fontsource's slices of those faces hold
     /// them and both come before the faces of the text around them. Keeping the run's face draws
     /// a sentence's punctuation in its own script's design; the TypeScript client would agree if
-    /// `fallbackFonts.ts` left those characters out of the faces of other scripts.
+    /// `fallbackFonts.ts` left those characters out of the faces of other scripts. So too a
+    /// letter both of two fallback faces have, after one only the second has: in code on macOS,
+    /// polytonic Greek's plain letters stay in Menlo after a letter with breathings, which the
+    /// system's monospaced face (SF Mono) lacks, where the stack draws them in SF Mono.
     KeepsTheRunsFace,
     /// A control character no face has a glyph for, which the text system draws as the text
     /// face's .notdef box (U+000B, U+000C) or from a system face that maps it to a picture
     /// (U+0085, which D050000L draws as a dingbat). Chromium, given the TypeScript client's
     /// stylesheets, draws U+000B and U+0085 so too and U+000C as nothing.
+    #[cfg(not(target_os = "macos"))]
     ControlCharacter,
     /// A format control one script's shaping reads, drawn alone, outside that script, as the
     /// face of that script draws it there: Noto Sans Duployan, a system face, draws its shorthand
     /// format controls (U+1BCA0–U+1BCA3) as dotted boxes, as Chromium does.
+    #[cfg(not(target_os = "macos"))]
     ScriptsOwnFormatControl,
     /// No face Aspen ships has these characters, so on macOS Core Text draws them from Apple's
     /// faces (Helvetica, Lucida Grande, Bradley Hand, Menlo, Zapf Dingbats, Apple Symbols, STIX
@@ -67,9 +72,12 @@ enum Reason {
     /// TypeScript client also draws from whatever its platform has.
     #[cfg(target_os = "macos")]
     CoreTextDrawsTheSystemsFaces,
-    /// Core Text gives a variation selector, an ideographic variation selector, or a joiner it
-    /// does not draw no glyph at all, where HarfBuzz gives it a blank one of no width; nothing
-    /// drawn differs.
+    /// Core Text gives a variation selector, an ideographic variation selector, a joiner, a
+    /// directional mark, or another format character it does not draw no glyph at all, where
+    /// HarfBuzz gives it a blank one of no width; nothing drawn differs. The checks find clusters
+    /// by glyphs, so they read such a character as part of the cluster before it, and where the
+    /// direction changes there (a right-to-left mark after a digit) read that cluster as text of
+    /// two directions and its item as one direction; the order GPUI draws is UAX #9's.
     #[cfg(target_os = "macos")]
     CoreTextDropsIgnorables,
     /// Core Text folds a cursive attachment's offset (Arabic's, Syriac's) into where a glyph is
@@ -84,6 +92,28 @@ enum Reason {
     /// isolated or initial form, not its final or medial one.
     #[cfg(target_os = "macos")]
     CoreTextCutsJoiningAtAFace,
+    /// Where the face a zero width joiner or non-joiner is set in lacks it, Core Text draws it,
+    /// and the letters joined to it, from a face of the system's that has them all, rather than
+    /// hiding it as HarfBuzz does: `n\u{200D}j` in Helvetica (in code, in the system's
+    /// monospaced face) among Inclusive Sans, so a reader sees those two letters in another
+    /// design. (Between Han characters a non-joiner goes to Monaco, whose glyph for it is an
+    /// outline enclosing nothing.)
+    #[cfg(target_os = "macos")]
+    CoreTextTakesAJoinerToAnotherFace,
+    /// Core Text draws a format character HarfBuzz hides from a glyph of its own, from the face
+    /// the run is in or from a face its cascade falls back to: Mongolian's free variation
+    /// selectors (U+180B to U+180D, U+180F) and vowel separator (U+180E) as Noto Sans
+    /// Mongolian's dotted boxes, advancing the text, and the tag digits (U+E0030 to U+E0039) as
+    /// Last Resort's box. A reader sees a box where nothing should be. Chromium, through
+    /// HarfBuzz, draws none of them.
+    #[cfg(target_os = "macos")]
+    CoreTextDrawsFormatCharacters,
+    /// No face Aspen ships has the Hangul choseong filler (U+115F), so Core Text draws it, with
+    /// the syllable it forms one grapheme with, from Apple SD Gothic Neo, whose glyph for it is a
+    /// dotted box reading "HCF" of no width, over that syllable. HarfBuzz does not hide the
+    /// filler either, so a browser on macOS falling back to Apple SD Gothic Neo draws the same.
+    #[cfg(target_os = "macos")]
+    CoreTextDrawsTheHangulFiller,
     /// Core Text puts no dotted circle under a mark that follows a space, where HarfBuzz does, so
     /// the mark (U+1CDA, from macOS's Noto Sans Kannada) is drawn after the space with nothing
     /// under it.
@@ -213,6 +243,36 @@ const CORE_TEXT: &[(Check, &str, Reason)] = &[
         "devanagari-zwj-zwnj",
         Reason::CoreTextSpacesApart,
     ),
+    (
+        Check::Shaping,
+        "arabic-dates-and-numbers",
+        Reason::CoreTextDropsIgnorables,
+    ),
+    (
+        Check::Shaping,
+        "format-characters",
+        Reason::CoreTextDropsIgnorables,
+    ),
+    (
+        Check::BidiOrder,
+        "arabic-dates-and-numbers",
+        Reason::CoreTextDropsIgnorables,
+    ),
+    (
+        Check::Faces,
+        "format-characters",
+        Reason::CoreTextTakesAJoinerToAnotherFace,
+    ),
+    (
+        Check::CodeFaces,
+        "format-characters",
+        Reason::CoreTextTakesAJoinerToAnotherFace,
+    ),
+    (
+        Check::CodeFaces,
+        "greek-polytonic",
+        Reason::KeepsTheRunsFace,
+    ),
 ];
 
 /// The cases `check` is known to fail on.
@@ -251,17 +311,90 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// Which of the sweep's contexts (`INK_CONTEXTS`, named by their two letters) a known inked
+/// character draws ink in.
+#[derive(Debug, Clone, Copy)]
+pub enum Contexts {
+    /// One or more of them.
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "Core Text's inked characters are scoped exactly")
+    )]
+    Some,
+    /// Every one.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only Core Text's inked characters are scoped so")
+    )]
+    Every,
+    /// Each of these.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only Core Text's inked characters are scoped so")
+    )]
+    Only(&'static [&'static str]),
+}
+
 /// The characters the sweep of every space and format character
-/// (`no_space_or_format_character_draws_ink_in_any_script`) knows draw ink.
-pub fn inked_characters() -> BTreeSet<char> {
-    let known: &[(char, Reason)] = &[
-        ('\u{B}', Reason::ControlCharacter),
-        ('\u{C}', Reason::ControlCharacter),
-        ('\u{85}', Reason::ControlCharacter),
-        ('\u{1BCA0}', Reason::ScriptsOwnFormatControl),
-        ('\u{1BCA1}', Reason::ScriptsOwnFormatControl),
-        ('\u{1BCA2}', Reason::ScriptsOwnFormatControl),
-        ('\u{1BCA3}', Reason::ScriptsOwnFormatControl),
+/// (`no_space_or_format_character_draws_ink_in_any_script`) knows draw ink, and where.
+pub fn inked_characters() -> Vec<(char, Contexts)> {
+    #[cfg(not(target_os = "macos"))]
+    let known: &[(char, Contexts, Reason)] = &[
+        ('\u{B}', Contexts::Some, Reason::ControlCharacter),
+        ('\u{C}', Contexts::Some, Reason::ControlCharacter),
+        ('\u{85}', Contexts::Some, Reason::ControlCharacter),
+        ('\u{1BCA0}', Contexts::Some, Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA1}', Contexts::Some, Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA2}', Contexts::Some, Reason::ScriptsOwnFormatControl),
+        ('\u{1BCA3}', Contexts::Some, Reason::ScriptsOwnFormatControl),
     ];
-    known.iter().map(|(character, _)| *character).collect()
+    #[cfg(target_os = "macos")]
+    let known: &[(char, Contexts, Reason)] = &[
+        (
+            '\u{115F}',
+            Contexts::Only(&["한국"]),
+            Reason::CoreTextDrawsTheHangulFiller,
+        ),
+        (
+            '\u{180B}',
+            Contexts::Every,
+            Reason::CoreTextDrawsFormatCharacters,
+        ),
+        (
+            '\u{180C}',
+            Contexts::Every,
+            Reason::CoreTextDrawsFormatCharacters,
+        ),
+        (
+            '\u{180D}',
+            Contexts::Every,
+            Reason::CoreTextDrawsFormatCharacters,
+        ),
+        (
+            '\u{180E}',
+            Contexts::Every,
+            Reason::CoreTextDrawsFormatCharacters,
+        ),
+        (
+            '\u{180F}',
+            Contexts::Every,
+            Reason::CoreTextDrawsFormatCharacters,
+        ),
+        (
+            '\u{200C}',
+            Contexts::Only(&["漢字"]),
+            Reason::CoreTextTakesAJoinerToAnotherFace,
+        ),
+    ];
+    #[cfg(target_os = "macos")]
+    let tags = ('\u{E0030}'..='\u{E0039}')
+        .map(|tag| (tag, Contexts::Every, Reason::CoreTextDrawsFormatCharacters));
+    #[cfg(not(target_os = "macos"))]
+    let tags = std::iter::empty();
+    known
+        .iter()
+        .copied()
+        .chain(tags)
+        .map(|(character, contexts, _)| (character, contexts))
+        .collect()
 }

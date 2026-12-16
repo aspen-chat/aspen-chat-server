@@ -107,7 +107,8 @@ pub struct FaceSource {
     /// The face's index in a collection; 0 in a file of one face.
     pub index: u32,
     /// The file it was read from, or `None` for a face added from memory (`add_fonts`,
-    /// `add_lazy_fonts`).
+    /// `add_lazy_fonts`) or one Core Text names no file of, whose `data` is a file written from
+    /// its tables.
     pub path: Option<PathBuf>,
     /// The family a lazy face was given as (`LazyFont::family`), or the one any other face names.
     pub family: String,
@@ -286,12 +287,14 @@ impl AppleTextSystem {
         let (data, index, path): (Arc<dyn AsRef<[u8]> + Send + Sync>, u32, Option<PathBuf>) =
             match &loaded.data {
                 Some(data) => (data.bytes.clone(), data.index, None),
-                None => {
-                    let path = native_font.url()?.to_path()?;
-                    let bytes = std::fs::read(&path).ok()?;
-                    let index = face_index(&bytes, &native_font.postscript_name());
-                    (Arc::new(bytes), index, Some(path))
-                }
+                None => match native_font.url().and_then(|url| url.to_path()) {
+                    Some(path) => {
+                        let bytes = std::fs::read(&path).ok()?;
+                        let index = face_index(&bytes, &native_font.postscript_name());
+                        (Arc::new(bytes), index, Some(path))
+                    }
+                    None => (Arc::new(font_from_tables(&native_font)?), 0, None),
+                },
             };
         let family = match loaded.lazy {
             Some(ix) => state.lazy.faces[ix].font.family.to_string(),
@@ -311,6 +314,55 @@ impl AppleTextSystem {
             has_weight_axis: axis.is_some(),
         })
     }
+}
+
+/// Aspen fork: a font file of `font`'s own tables, for a face Core Text names no file of: the
+/// system's monospaced face (`.AppleSystemUIFontMonospaced`, SF Mono) is one. The tables are
+/// those Core Text draws from, without the ones it synthesizes; their checksums are left zero,
+/// which no reader of a face checks. `None` for a face with no tables.
+fn font_from_tables(font: &CTFont) -> Option<Vec<u8>> {
+    let mut tables: Vec<(u32, core_foundation::data::CFData)> = font
+        .get_available_font_tables()?
+        .iter()
+        .filter_map(|tag| Some((*tag, font.get_font_table(*tag)?)))
+        .collect();
+    if tables.is_empty() {
+        return None;
+    }
+    tables.sort_by_key(|(tag, _)| *tag);
+    let count = u16::try_from(tables.len()).ok()?;
+    // The binary search fields of the table directory, as the OpenType specification defines
+    // them.
+    let selector = 15 - count.leading_zeros() as u16;
+    let search_range = (1u16 << selector) * 16;
+    let range_shift = count.checked_mul(16)? - search_range;
+    let version: u32 = if tables
+        .iter()
+        .any(|(tag, _)| [*b"CFF ", *b"CFF2"].contains(&tag.to_be_bytes()))
+    {
+        u32::from_be_bytes(*b"OTTO")
+    } else {
+        0x0001_0000
+    };
+    let mut file = Vec::new();
+    file.extend(version.to_be_bytes());
+    for field in [count, search_range, selector, range_shift] {
+        file.extend(field.to_be_bytes());
+    }
+    let mut offset = 12 + 16 * tables.len();
+    for (tag, data) in &tables {
+        let length = data.len() as usize;
+        file.extend(tag.to_be_bytes());
+        file.extend(0u32.to_be_bytes());
+        file.extend(u32::try_from(offset).ok()?.to_be_bytes());
+        file.extend(u32::try_from(length).ok()?.to_be_bytes());
+        offset += length.next_multiple_of(4);
+    }
+    for (_, data) in &tables {
+        file.extend(data.bytes());
+        file.resize(file.len().next_multiple_of(4), 0);
+    }
+    Some(file)
 }
 
 /// Aspen fork: the index in `data`, a font file or collection, of the face named
@@ -870,9 +922,10 @@ impl AppleTextSystemState {
     /// Aspen fork: the face of `chain` that draws `grapheme`, as the wgpu fork's
     /// `pick_covering_slot` chooses it: the whole grapheme, not its first character alone, in a
     /// colour face where it asks for an emoji and in another where it asks for text
-    /// (`cosmic_text::face_draws`). The primary face is tried first, then the face the grapheme
-    /// before it took, then the chain in order; `None` where the primary draws it, and where none
-    /// does, which leaves the system's faces to Core Text's cascade list.
+    /// (`cosmic_text::face_draws`). The primary face is tried first (but for a narrow no-break
+    /// space the face the grapheme before it took has), then the face the grapheme before it
+    /// took, then the chain in order; `None` where the primary draws it, and where none does,
+    /// which leaves the system's faces to Core Text's cascade list.
     fn face_for(
         &self,
         grapheme: &str,
@@ -882,6 +935,16 @@ impl AppleTextSystemState {
     ) -> Option<FontId> {
         if grapheme.len() == 1 && grapheme.is_ascii() {
             return None;
+        }
+        // A narrow no-break space stays in the face of the text before it where that face has one
+        // of its own: Mongolian writes it between a word and its suffix and shapes the suffix by
+        // it, which the primary face drawing it from its own space (`cosmic_text::face_has`) would
+        // cut off.
+        if grapheme == "\u{202F}"
+            && let Some(current) = current
+            && self.covers(current, '\u{202F}')
+        {
+            return Some(current);
         }
         if self.draws(primary, grapheme) {
             return None;
