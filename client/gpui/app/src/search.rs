@@ -1,17 +1,20 @@
 //! Message search (`SearchDialog.tsx`): the channel and DM headers' search control and the
 //! dialog it opens, searching the messages the reader may read in the channel or DM it was opened
-//! from, its community, or this server, by words, what they hold, whom they tag, and, within a
+//! from, its community, this server, or, while the account uses several, every deployment it
+//! uses, each through its own sync, by words, what they hold, whom they tag, and, within a
 //! community, who wrote them.
 //!
 //! A deployment reads only so far back in one request, so a search that has found nothing is
 //! asked again from where it read to (`Sync::search_until_found`), the wait saying how far back
 //! it has got and offering to stop. Each result is a plain-text preview, its tags read as names
 //! and each spoiler as a word for one, since nothing in a result can be revealed, linking to the
-//! message where it was said. The client signs in to one deployment, so there is no searching
-//! every deployment; merging several is `aspen_client_core::search::merge`'s.
+//! message where it was said, on its own deployment. Several deployments' results are put in one
+//! list by `aspen_client_core::search::merge`, which shows nothing older than where a deployment
+//! with more to give has read to.
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::home::{Source, Sources};
 use crate::icons::Icon;
 use crate::listed;
 use crate::manage::picker::MemberPicker;
@@ -20,7 +23,8 @@ use crate::theme::ActiveTokens as _;
 use aspen_client_api::MessageHolding;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::place::channel_place;
-use aspen_client_core::search::position_time;
+use aspen_client_core::route::Destination;
+use aspen_client_core::search::{SourceResults, merge, position_time};
 use aspen_client_core::sync::{GiveUp, MessageSearch, Sync};
 use aspen_client_io::Io;
 use aspen_client_markup::mask_spoilers;
@@ -39,12 +43,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// Where a search looks: the channel it was opened from, its community, or this server.
+/// Where a search looks: the channel it was opened from, its community, this server, or every
+/// deployment the account uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Channel,
     Community,
     Server,
+    Everywhere,
 }
 
 const HOLDINGS: [MessageHolding; 3] = [
@@ -67,15 +73,18 @@ pub struct Opened {
     pub community: Option<CommunityId>,
 }
 
-/// The header's search control, opening the search of `opened`.
+/// The header's search control, opening the search of `opened`, made on the deployment `sync` is
+/// of, or on every one of `sources`.
 pub fn button(
     sync: &Sync,
+    sources: &Sources,
     io: &Io,
     navigate: &Navigate,
     opened: Opened,
 ) -> impl IntoElement + use<> {
     let label: SharedString = tr::search::open().into();
-    let (sync, io, navigate) = (sync.clone(), io.clone(), navigate.clone());
+    let (sync, sources, io, navigate) =
+        (sync.clone(), sources.clone(), io.clone(), navigate.clone());
     Button::new("search-open")
         .ghost()
         .small()
@@ -86,6 +95,7 @@ pub fn button(
             let panel = cx.new(|cx| {
                 SearchPanel::new(
                     sync.clone(),
+                    sources.clone(),
                     io.clone(),
                     navigate.clone(),
                     opened.clone(),
@@ -103,8 +113,12 @@ pub fn button(
         })
 }
 
-/// What the search has found, and what asking it said when it failed.
+/// What one deployment's search has found, and what asking it said when it failed.
 struct Searched {
+    /// The deployment searched, by domain; `None` for the one the dialog was opened on, outside a
+    /// search of every deployment, and for the home within one.
+    domain: Option<String>,
+    sync: Sync,
     messages: Vec<Message>,
     /// Whether it has nothing older to give.
     exhausted: bool,
@@ -115,6 +129,7 @@ struct Searched {
 
 struct SearchPanel {
     sync: Sync,
+    sources: Sources,
     io: Io,
     navigate: Navigate,
     opened: Opened,
@@ -125,7 +140,10 @@ struct SearchPanel {
     author: Option<UserId>,
     /// Who wrote a message is asked only within a community, where there are members to pick.
     picker: Option<Entity<MemberPicker>>,
-    searched: Option<Searched>,
+    /// Each deployment searched, in the order of `sources`; `None` before a search.
+    searched: Option<Vec<Searched>>,
+    /// Whether `searched` is of every deployment.
+    searched_everywhere: bool,
     /// The search under way, given up by a new one, by stopping, or by closing.
     pending: Option<(GiveUp, Task<()>)>,
     /// How far back the search under way has read, once a round of it found nothing.
@@ -136,6 +154,7 @@ struct SearchPanel {
 impl SearchPanel {
     fn new(
         sync: Sync,
+        sources: Sources,
         io: Io,
         navigate: Navigate,
         opened: Opened,
@@ -176,6 +195,7 @@ impl SearchPanel {
                 Scope::Channel
             },
             sync,
+            sources,
             io,
             navigate,
             opened,
@@ -185,6 +205,7 @@ impl SearchPanel {
             author: None,
             picker,
             searched: None,
+            searched_everywhere: false,
             pending: None,
             reading: None,
             _words: subscription,
@@ -207,16 +228,15 @@ impl SearchPanel {
             || (self.by_author() && self.author.is_some())
     }
 
-    fn query(&self, cx: &App) -> MessageSearch {
+    /// What is asked of the deployment `sync` is of: whom tagging the reader names is the
+    /// reader's account there.
+    fn query(&self, sync: &Sync, cx: &App) -> MessageSearch {
         let text = self.text(cx);
         MessageSearch {
             text: (!text.is_empty()).then_some(text),
             holding: self.holding.clone(),
             author: self.author.filter(|_| self.by_author()),
-            mentions: self
-                .tagging_me
-                .then(|| self.sync.store().my_user_id())
-                .flatten(),
+            mentions: self.tagging_me.then(|| sync.store().my_user_id()).flatten(),
             community: self
                 .opened
                 .community
@@ -226,8 +246,9 @@ impl SearchPanel {
     }
 
     /// Searches afresh, or, with `more`, for what is older than what was found, in place of any
-    /// search under way. A search given up or failed part way keeps where it had read to, so it
-    /// goes on from there when asked for more.
+    /// search under way: every deployment at once for a search of them all, each but those with
+    /// nothing older to give when asked for more. A search given up or failed part way keeps where
+    /// it had read to, so it goes on from there when asked for more.
     fn search(&mut self, more: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) {
             return;
@@ -235,50 +256,59 @@ impl SearchPanel {
         if let Some((give_up, _)) = self.pending.take() {
             give_up.give_up();
         }
-        let (before, earlier) = match (&self.searched, more) {
-            (Some(searched), true) => (searched.searched_to, searched.messages.clone()),
-            _ => (None, Vec::new()),
+        let everywhere = self.scope == Scope::Everywhere;
+        let searched: Vec<Searched> = match self.searched.take() {
+            Some(searched) if more && self.searched_everywhere == everywhere => searched,
+            _ if everywhere => (self.sources)()
+                .into_iter()
+                .map(|Source { domain, sync }| Searched::new(domain, sync))
+                .collect(),
+            _ => vec![Searched::new(None, self.sync.clone())],
         };
-        let search = self.query(cx);
-        let sync = self.sync.clone();
+        self.searched_everywhere = everywhere;
+        let asked: Vec<(usize, MessageSearch, Sync, Option<MessageId>)> = searched
+            .iter()
+            .enumerate()
+            .filter(|(_, searched)| !searched.exhausted)
+            .map(|(at, searched)| {
+                let search = self.query(&searched.sync, cx);
+                (at, search, searched.sync.clone(), searched.searched_to)
+            })
+            .collect();
+        self.searched = Some(searched);
         let give_up = GiveUp::default();
         let given_up = give_up.clone();
         self.reading = None;
         let task = cx.spawn_in(window, async move |panel, cx| {
-            let rounds = panel.clone();
-            let mut round_cx = cx.clone();
-            let found = sync
-                .search_until_found(
-                    &search,
-                    before,
-                    move |searched_to| {
-                        let _ = rounds.update(&mut round_cx, |panel, cx| {
-                            panel.reading = Some(searched_to);
-                            cx.notify();
-                        });
-                    },
-                    &given_up,
-                )
-                .await;
+            let finds = asked.into_iter().map(|(at, search, sync, before)| {
+                let (rounds, given_up) = (panel.clone(), given_up.clone());
+                let mut round_cx = cx.clone();
+                async move {
+                    let found = sync
+                        .search_until_found(
+                            &search,
+                            before,
+                            move |searched_to| {
+                                let _ = rounds.update(&mut round_cx, |panel, cx| {
+                                    panel.reading = Some(searched_to);
+                                    cx.notify();
+                                });
+                            },
+                            &given_up,
+                        )
+                        .await;
+                    (at, found)
+                }
+            });
+            let found = futures::future::join_all(finds).await;
             let _ = panel.update(cx, |panel, cx| {
-                panel.searched = Some(match found {
-                    Ok(page) => {
-                        let mut messages = earlier;
-                        messages.extend(page.messages);
-                        Searched {
-                            messages,
-                            exhausted: !page.more,
-                            searched_to: page.searched_to,
-                            problem: None,
+                if let Some(searched) = &mut panel.searched {
+                    for (at, found) in found {
+                        if let Some(searched) = searched.get_mut(at) {
+                            searched.took(found);
                         }
                     }
-                    Err((error, reached)) => Searched {
-                        messages: earlier,
-                        exhausted: reached.is_none(),
-                        searched_to: reached,
-                        problem: Some(failure_text(&error, panel.sync.client().base_url())),
-                    },
-                });
+                }
                 panel.pending = None;
                 panel.reading = None;
                 cx.notify();
@@ -313,6 +343,9 @@ impl SearchPanel {
             scopes.push((Scope::Community, tr::search::scope_community(name)));
         }
         scopes.push((Scope::Server, tr::search::scope_server()));
+        if (self.sources)().len() > 1 {
+            scopes.push((Scope::Everywhere, tr::search::scope_everywhere()));
+        }
         scopes
     }
 
@@ -424,12 +457,15 @@ impl SearchPanel {
             )
     }
 
-    /// One message found: who wrote it and when, where, and its text with its tags as names and
-    /// each spoiler as a word for one, going to it in place (in its thread, for a reply).
-    fn result(&self, message: &Message, cx: &App) -> AnyElement {
+    /// One message found on the deployment `searched` is of: who wrote it and when, where (on
+    /// which deployment, for another than the home), and its text with its tags as names and each
+    /// spoiler as a word for one, going to it in place (in its thread, for a reply) on its
+    /// deployment.
+    fn result(&self, searched: &Searched, message: &Message, cx: &App) -> AnyElement {
         let tokens = cx.tokens();
-        let store = self.sync.store();
-        let place = channel_place(&store, message.channel_id, None);
+        let sync = &searched.sync;
+        let store = sync.store();
+        let place = channel_place(&store, message.channel_id, searched.domain.as_deref());
         let author = crate::replies::person_name(message.author, place.community, &store)
             .unwrap_or_else(tr::unknown_user);
         // Spoilers first: a name may hold what would read as a marker.
@@ -449,10 +485,10 @@ impl SearchPanel {
             },
         );
         let name_color =
-            crate::manage::colors::name_color(&self.sync, message.author, place.community, cx);
+            crate::manage::colors::name_color(sync, message.author, place.community, cx);
         drop(store);
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
-        let destination = place.destination_of(message);
+        let destination = self.destination_of(searched, place.destination_of(message));
         let navigate = self.navigate.clone();
         let attachments = message.attachments.len();
         div()
@@ -515,6 +551,23 @@ impl SearchPanel {
             .into_any_element()
     }
 
+    /// Where `to`, a route of the deployment `searched` is of, leads from the deployment shown:
+    /// in a search of every deployment, the home's results go to the home by its name among
+    /// deployments, since another may be shown.
+    fn destination_of(&self, searched: &Searched, to: Destination) -> Destination {
+        match (&searched.domain, self.searched_everywhere) {
+            (Some(domain), _) => to.at(Some(domain)),
+            (None, true) => {
+                let home = (self.sources)()
+                    .into_iter()
+                    .find(|source| source.domain.is_none())
+                    .and_then(|home| home.sync.federation_domain());
+                to.at(home.as_deref())
+            }
+            (None, false) => to,
+        }
+    }
+
     fn results(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tokens = cx.tokens();
         let pending = self.pending.is_some();
@@ -526,30 +579,68 @@ impl SearchPanel {
                 .gap_1()
                 .children((0..count).map(listed::row_skeleton))
         };
-        let Some(searched) = &self.searched else {
+        let Some(all) = &self.searched else {
             return pending.then(|| skeleton(4).into_any_element());
         };
-        let failure = searched.problem.clone().map(|problem| {
-            div()
-                .id("search-failed")
-                .role(Role::Alert)
-                .aria_label(tr::search::failed_on(tr::search::scope_server(), &problem))
-                .rounded_md()
-                .bg(tokens.danger_soft)
-                .px_3()
-                .py_2()
-                .text_sm()
-                .text_color(tokens.danger)
-                .child(tr::search::failed_on(tr::search::scope_server(), &problem))
+        let failures = all.iter().filter_map(|searched| {
+            let problem = searched.problem.clone()?;
+            let failed = tr::search::failed_on(
+                searched
+                    .domain
+                    .clone()
+                    .unwrap_or_else(tr::search::scope_server),
+                &problem,
+            );
+            Some(
+                div()
+                    .id(SharedString::from(format!(
+                        "search-failed-{}",
+                        searched.domain.as_deref().unwrap_or("here")
+                    )))
+                    .role(Role::Alert)
+                    .aria_label(failed.clone())
+                    .rounded_md()
+                    .bg(tokens.danger_soft)
+                    .px_3()
+                    .py_2()
+                    .text_sm()
+                    .text_color(tokens.danger)
+                    .child(failed),
+            )
         });
-        let list = if searched.messages.is_empty() {
-            let nothing = match searched.searched_to.filter(|_| !searched.exhausted) {
+        let keys: Vec<String> = all
+            .iter()
+            .map(|searched| searched.domain.clone().unwrap_or_default())
+            .collect();
+        let shown = merge(
+            &all.iter()
+                .zip(&keys)
+                .map(|(searched, key)| SourceResults {
+                    key,
+                    messages: &searched.messages,
+                    exhausted: searched.exhausted,
+                    read_to: searched
+                        .searched_to
+                        .filter(|_| !searched.exhausted)
+                        .map(position_time),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let exhausted = all.iter().all(|searched| searched.exhausted);
+        let failed = all.iter().any(|searched| searched.problem.is_some());
+        let list = if shown.is_empty() {
+            // How far back it read, where one deployment was searched.
+            let back_to = match all.as_slice() {
+                [searched] => searched.searched_to.filter(|_| !searched.exhausted),
+                _ => None,
+            };
+            let nothing = match back_to {
                 Some(back_to) => {
                     tr::search::none_back_to(i18n::date(self.io.local_time(position_time(back_to))))
                 }
                 None => tr::search::none(),
             };
-            (searched.problem.is_none()).then(|| {
+            (!failed).then(|| {
                 div()
                     .id("search-none")
                     .test_support()
@@ -567,16 +658,16 @@ impl SearchPanel {
                     .role(Role::List)
                     .aria_label(tr::search::results())
                     .gap_1()
-                    .children(
-                        searched
-                            .messages
-                            .iter()
-                            .map(|message| self.result(message, cx)),
-                    )
+                    .children(shown.into_iter().filter_map(|(key, message)| {
+                        let searched = all.iter().find(|searched| {
+                            searched.domain.as_deref().unwrap_or_default() == key
+                        })?;
+                        Some(self.result(searched, message, cx))
+                    }))
                     .into_any_element(),
             )
         };
-        let more = (!searched.exhausted).then(|| {
+        let more = (!exhausted).then(|| {
             Button::new("search-more")
                 .ghost()
                 .small()
@@ -587,12 +678,49 @@ impl SearchPanel {
         Some(
             v_flex()
                 .gap_2()
-                .children(failure)
+                .children(failures)
                 .children(list)
                 .when(pending, |results| results.child(skeleton(2)))
                 .children(more.map(|more| h_flex().justify_center().child(more)))
                 .into_any_element(),
         )
+    }
+}
+
+impl Searched {
+    fn new(domain: Option<String>, sync: Sync) -> Searched {
+        Searched {
+            domain,
+            sync,
+            messages: Vec::new(),
+            exhausted: false,
+            searched_to: None,
+            problem: None,
+        }
+    }
+
+    /// Takes what a search of this deployment found, after what it had found before; one that
+    /// failed keeps where it had read to.
+    fn took(
+        &mut self,
+        found: Result<
+            aspen_client_core::sync::SearchPage,
+            (aspen_client_core::net::Error, Option<MessageId>),
+        >,
+    ) {
+        match found {
+            Ok(page) => {
+                self.messages.extend(page.messages);
+                self.exhausted = !page.more;
+                self.searched_to = page.searched_to;
+                self.problem = None;
+            }
+            Err((error, reached)) => {
+                self.exhausted = reached.is_none();
+                self.searched_to = reached;
+                self.problem = Some(failure_text(&error, self.sync.client().base_url()));
+            }
+        }
     }
 }
 

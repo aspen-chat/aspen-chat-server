@@ -59,19 +59,26 @@ pub enum Destination {
     },
 }
 
+impl Destination {
+    /// This route on the deployment named `domain`; itself for `None`, the deployment whose
+    /// route it already is.
+    pub fn at(self, domain: Option<&str>) -> Destination {
+        match domain {
+            None => self,
+            Some(domain) => Destination::At {
+                domain: domain.to_owned(),
+                to: Box::new(self),
+            },
+        }
+    }
+}
+
 /// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
 /// `None` for a route it has no screen for (the dashboard), and for the attributions, a page the
 /// app shows in place of its screen (`aspen_gpui::pages`): those but the home's attributions
 /// open in the system's browser. Another deployment's route is [`Destination::At`] it.
 pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
-    let here = route_destination(&target.route)?;
-    Some(match &target.domain {
-        None => here,
-        Some(domain) => Destination::At {
-            domain: domain.clone(),
-            to: Box::new(here),
-        },
-    })
+    Some(route_destination(&target.route)?.at(target.domain.as_deref()))
 }
 
 fn route_destination(route: &SelfRoute) -> Option<Destination> {

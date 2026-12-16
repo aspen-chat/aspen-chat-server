@@ -234,6 +234,7 @@ impl Home {
                         .child(div().flex_1())
                         .child(crate::search::button(
                             &self.sync,
+                            &self.sources,
                             &self.io,
                             &self.navigate,
                             crate::search::Opened {

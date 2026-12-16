@@ -1,14 +1,16 @@
-//! Saved messages (`SavedScreen.tsx`): every message the reader saved, newest save first,
-//! `SAVED_PAGE` at a time with Show more, each with a way to go to it and to remove it. The saves
-//! are held whole from the start (`RecordStore::saves`); their messages are read a page at a
-//! time, by the deployment's cursor, as far as the saves shown. A message the reader may no
-//! longer read leaves the list.
+//! Saved messages (`SavedScreen.tsx`): every message the reader saved on every deployment they
+//! use, newest save first, `SAVED_PAGE` at a time with Show more, each with a way to go to it and
+//! to remove it. The saves are held whole from the start (`RecordStore::saves`); their messages
+//! are read a page at a time per deployment, by its cursor, as far as its saves among those
+//! shown. A message the reader may no longer read leaves the list. Another deployment's are
+//! drawn through it, placed "on {domain}", and go there.
 
 use super::Personal;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::listed::{self, Listed, RowAction};
 use crate::theme::ActiveTokens as _;
+use aspen_client_api::SavedMessage;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::place::channel_place;
 use aspen_client_core::sync::SAVED_PAGE;
@@ -17,12 +19,29 @@ use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-/// How far the deployment's saved messages have been read.
+/// How far the saved messages are shown, and how far each deployment's are read.
 pub(super) struct SavedState {
     /// How many saves, newest first, are shown.
     shown: usize,
+    /// Each deployment's read, by domain (`None` for the home).
+    reads: HashMap<Option<String>, SavedRead>,
+}
+
+impl Default for SavedState {
+    fn default() -> SavedState {
+        SavedState {
+            shown: SAVED_PAGE as usize,
+            reads: HashMap::new(),
+        }
+    }
+}
+
+/// How far one deployment's saved messages have been read.
+#[derive(Default)]
+struct SavedRead {
     /// How many of its saves, newest first, have had their messages read.
     count: usize,
     /// The cursor the last page gave for the one after it.
@@ -33,69 +52,99 @@ pub(super) struct SavedState {
     reading: Option<Task<()>>,
 }
 
-impl Default for SavedState {
-    fn default() -> SavedState {
-        SavedState {
-            shown: SAVED_PAGE as usize,
-            count: 0,
-            cursor: None,
-            exhausted: false,
-            problem: None,
-            reading: None,
-        }
-    }
-}
-
 impl Personal {
-    /// Reads the next page of saved messages while fewer have been read than are shown.
+    /// Every deployment's saves, newest save first, each with its deployment's domain. Save ids
+    /// are UUIDv7s, ordered by time, so ids from different deployments compare.
+    fn saves(&self) -> Vec<(Option<String>, SavedMessage)> {
+        let mut saves: Vec<(Option<String>, SavedMessage)> = self
+            .scopes()
+            .into_iter()
+            .flat_map(|scope| {
+                let domain = scope.domain.map(str::to_owned);
+                scope
+                    .sync
+                    .store()
+                    .saves()
+                    .into_iter()
+                    .map(move |save| (domain.clone(), save))
+            })
+            .collect();
+        saves.sort_by_key(|(_, save)| std::cmp::Reverse(save.id));
+        saves
+    }
+
+    /// Reads the next page of each deployment's saved messages while fewer of its saves have had
+    /// their messages read than are shown.
     pub(super) fn follow_saved(&mut self, cx: &mut Context<Self>) {
-        let saves = self.sync.store().saves().len();
-        let state = &self.saved;
-        if saves.min(state.shown) <= state.count || state.exhausted || state.reading.is_some() {
-            return;
+        let mut needed: HashMap<Option<String>, usize> = HashMap::new();
+        for (domain, _) in self.saves().into_iter().take(self.saved.shown) {
+            *needed.entry(domain).or_default() += 1;
         }
-        let (sync, cursor) = (self.sync.clone(), state.cursor.clone());
-        self.saved.reading = Some(cx.spawn(async move |personal, cx| {
-            let read = sync.load_saved_messages(cursor).await;
-            let _ = personal.update(cx, |personal, cx| {
-                let state = &mut personal.saved;
-                state.reading = None;
-                match read {
-                    Ok(page) => {
-                        state.count += page.messages.len();
-                        state.exhausted = page.next_cursor.is_none();
-                        state.cursor = page.next_cursor;
-                        state.problem = None;
+        for (domain, count) in needed {
+            let Some(sync) = self
+                .scope(domain.as_deref())
+                .map(|scope| scope.sync.clone())
+            else {
+                continue;
+            };
+            let read = self.saved.reads.entry(domain.clone()).or_default();
+            if count <= read.count || read.exhausted || read.reading.is_some() {
+                continue;
+            }
+            let cursor = read.cursor.clone();
+            read.reading = Some(cx.spawn(async move |personal, cx| {
+                let page = sync.load_saved_messages(cursor).await;
+                let _ = personal.update(cx, |personal, cx| {
+                    let read = personal.saved.reads.entry(domain).or_default();
+                    read.reading = None;
+                    match page {
+                        Ok(page) => {
+                            read.count += page.messages.len();
+                            read.exhausted = page.next_cursor.is_none();
+                            read.cursor = page.next_cursor;
+                            read.problem = None;
+                        }
+                        Err(error) => {
+                            read.exhausted = true;
+                            read.problem = Some(failure_text(&error, sync.client().base_url()));
+                        }
                     }
-                    Err(error) => {
-                        state.exhausted = true;
-                        state.problem =
-                            Some(failure_text(&error, personal.sync.client().base_url()));
-                    }
-                }
-                personal.follow_saved(cx);
-                cx.notify();
-            });
-        }));
+                    personal.follow_saved(cx);
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     pub(super) fn saved_page(&mut self, column: f32, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
-        let saves = self.sync.store().saves();
-        let state = &self.saved;
-        let problem = state.problem.clone().map(|problem| {
+        let saves = self.saves();
+        let mut failed: Vec<(Option<String>, String)> = self
+            .saved
+            .reads
+            .iter()
+            .filter_map(|(domain, read)| Some((domain.clone(), read.problem.clone()?)))
+            .collect();
+        failed.sort();
+        let problems = failed.into_iter().map(|(domain, problem)| {
             div()
-                .id("saved-failed")
+                .id(SharedString::from(format!(
+                    "saved-failed-{}",
+                    domain.as_deref().unwrap_or("home")
+                )))
                 .role(Role::Alert)
                 .px_2()
                 .text_sm()
                 .text_color(tokens.danger)
-                .child(tr::saved::failed_on(tr::activity::this_server(), problem))
+                .child(tr::saved::failed_on(
+                    domain.unwrap_or_else(tr::activity::this_server),
+                    problem,
+                ))
         });
         if saves.is_empty() {
             return v_flex()
                 .gap_3()
-                .children(problem)
+                .children(problems)
                 .child(
                     div()
                         .id("saved-none")
@@ -108,60 +157,64 @@ impl Personal {
                 )
                 .into_any_element();
         }
-        let more = saves.len() > state.shown;
-        let rows: Vec<AnyElement> = {
-            let store = self.sync.store();
-            saves
-                .iter()
-                .take(state.shown)
-                .enumerate()
-                .filter_map(|(at, save)| {
-                    // Its message comes with its page, or on its own once the page did not
-                    // bring it.
-                    let paged = at < state.count || state.exhausted;
-                    let message = match store.message(save.message) {
-                        Some(message) => Some(message),
-                        None if !paged => None,
-                        None => self.on_demand.held(&store, save.message, cx).ok()?,
-                    };
-                    let place =
-                        message.map(|message| channel_place(&store, message.channel_id, None));
-                    let (sync, id) = (self.sync.clone(), save.message);
-                    let remove = RowAction {
-                        id: format!("unsave-{}", id.0).into(),
-                        label: tr::saved::remove().into(),
-                        icon: Icon::X,
-                        run: Rc::new(move |window, cx| {
-                            crate::message_actions::set_saved(&sync, id, false, window, cx)
+        let shown = self.saved.shown;
+        let more = saves.len() > shown;
+        // Where each save stands among its deployment's, which says whether its page was read.
+        let mut placed: HashMap<Option<String>, usize> = HashMap::new();
+        let rows: Vec<AnyElement> = saves
+            .iter()
+            .take(shown)
+            .filter_map(|(domain, save)| {
+                let scope = self.scope(domain.as_deref())?;
+                let at = placed.entry(domain.clone()).or_default();
+                let read = self.saved.reads.get(domain);
+                let paged = read.is_some_and(|read| *at < read.count || read.exhausted);
+                *at += 1;
+                let store = scope.sync.store();
+                // Its message comes with its page, or on its own once the page did not bring it.
+                let message = match store.message(save.message) {
+                    Some(message) => Some(message),
+                    None if !paged => None,
+                    None => scope.on_demand.held(&store, save.message, cx).ok()?,
+                };
+                let place = message
+                    .map(|message| channel_place(&store, message.channel_id, domain.as_deref()));
+                let (sync, id) = (scope.sync.clone(), save.message);
+                let remove = RowAction {
+                    id: format!("unsave-{}-{}", domain.as_deref().unwrap_or("home"), id.0).into(),
+                    label: tr::saved::remove().into(),
+                    icon: Icon::X,
+                    run: Rc::new(move |window, cx| {
+                        crate::message_actions::set_saved(&sync, id, false, window, cx)
+                    }),
+                };
+                Some(listed::row(
+                    Listed {
+                        id,
+                        message,
+                        community: place.as_ref().and_then(|place| place.community),
+                        go: message.zip(place.as_ref()).map(|(message, place)| {
+                            place.destination_of(message).at(domain.as_deref())
                         }),
-                    };
-                    Some(listed::row(
-                        Listed {
-                            id,
-                            message,
-                            community: place.as_ref().and_then(|place| place.community),
-                            go: message
-                                .zip(place.as_ref())
-                                .map(|(message, place)| place.destination_of(message)),
-                            place: place.map(|place| place.line),
-                            on_go: None,
-                            actions: vec![remove],
-                            unread: false,
-                            column,
-                        },
-                        &self.bodies,
-                        &self.sync,
-                        &self.io,
-                        &self.navigate,
-                        cx,
-                    ))
-                })
-                .collect()
-        };
-        let reading = state.reading.is_some() && rows.is_empty();
+                        place: place.map(|place| place.line),
+                        on_go: None,
+                        actions: vec![remove],
+                        unread: false,
+                        column,
+                    },
+                    scope.bodies,
+                    scope.sync,
+                    &self.io,
+                    &self.navigate,
+                    cx,
+                ))
+            })
+            .collect();
+        let reading =
+            self.saved.reads.values().any(|read| read.reading.is_some()) && rows.is_empty();
         v_flex()
             .gap_3()
-            .children(problem)
+            .children(problems)
             .when(reading, |page| {
                 page.child(Skeleton::new().h(px(48.)).w_full())
             })

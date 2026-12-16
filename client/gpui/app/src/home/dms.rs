@@ -729,6 +729,7 @@ impl Home {
                 .children(self.dm_call_button(channel, cx))
                 .child(crate::search::button(
                     &self.sync,
+                    &self.sources,
                     &self.io,
                     &self.navigate,
                     crate::search::Opened {

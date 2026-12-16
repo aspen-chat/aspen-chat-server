@@ -65,6 +65,13 @@ impl Home {
         // deployment shown, whose views' links name its routes (`Sync::home_names`), unless it
         // names another deployment.
         let destination = match destination {
+            // The home by its own name among deployments.
+            Destination::At { domain, to }
+                if self.home_sync.federation_domain().as_ref() == Some(&domain) =>
+            {
+                self.show_deployment(None, window, cx);
+                *to
+            }
             Destination::At { domain, to } => {
                 if !self.show_deployment(Some(&domain), window, cx) {
                     // Not signed in there: its own web client shows it.
@@ -135,7 +142,9 @@ impl Home {
         }
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
         let navigate = self.navigate.clone();
-        self.personal = Some(cx.new(|cx| Personal::new(sync, io, drafts, navigate, page, cx)));
+        let sources = self.sources.clone();
+        self.personal =
+            Some(cx.new(|cx| Personal::new(sync, sources, io, drafts, navigate, page, cx)));
         self.close_thread(cx);
         let _ = window;
     }

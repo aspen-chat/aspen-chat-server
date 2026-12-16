@@ -757,34 +757,43 @@ arrivals on). Unread lists the channels and DMs the store holds unread and the f
 read through `load_latest`; Mark read moves one position and Mark all read reports every shown
 position through `Sync::mark_many_read`, as many to a request as the deployment takes, then reads
 the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
-survives the entry moving up. Saved messages are read a page of `SAVED_PAGE` at a time as far as the
-saves shown, each removable from its row; saving and pinning are also in every message's actions,
-the bookmark filled while saved, and a saved message carries a quiet filled bookmark named Saved
-after its header's time, or, grouped under another's header, in the room beside its column where a
-header's picture would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the
-channel's pins, newest first, through the same rows, with Unpin for those who may pin there; going
-to one closes the list. The list is the store's, read the first time it shows and kept by `pin`
-events; a pin of a message the store lacks drops every held list, and the list shown reads its own
-again as it is drawn. The feed and the saves are the home's alone; merging the other deployments'
-in, as the TypeScript client does, would go through `aspen_client_core::search::merge`, which
-`spec/search_vectors.json` holds. `--example personal` drives the feed's tabs, its filters, Mark all
-read, the saved page, the saved mark, the pins list with Unpin and going to a pin, and a thread's
-starter heading its replies, checking what the deployment holds after each; `--example a11y` audits
-the pins, the feed, and the saved page.
+survives the entry moving up. Saved messages are every deployment's the account uses, the newest
+save first (save ids are UUIDv7s, so ids of different deployments compare), each deployment's read a
+page of `SAVED_PAGE` at a time by its own cursor as far as its saves among those shown, drawn and
+read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and going there
+(`Destination::at`) for another deployment, a failed read named by its deployment, each removable
+from its row; saving and pinning are also in every message's actions, the bookmark filled while
+saved, and a saved message carries a quiet filled bookmark named Saved after its header's time, or,
+grouped under another's header, in the room beside its column where a header's picture would be. The
+channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins, newest first,
+through the same rows, with Unpin for those who may pin there; going to one closes the list. The
+list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
+store lacks drops every held list, and the list shown reads its own again as it is drawn. The feed
+is the home's alone; merging the other deployments' in, as the TypeScript client does, would go
+through `aspen_client_core::search::merge`, which `spec/search_vectors.json` holds.
+`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
+mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
+checking what the deployment holds after each; `--example a11y` audits the pins, the feed, and the
+saved page.
 
 ## Message search
 
 The channel and DM headers' search control (`app/src/search.rs`) opens a dialog searching the
-messages the reader may read in the channel or DM, its community, or this server, by words, what
-they hold, whether they tag the reader, and, in a community's channel or the community, who wrote
-them, through the member picker with its Anyone option. Enter in a field searches. A deployment
-reads only so far back in one request, so a round that found nothing is asked again from where it
-read to (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching
-beside it; a search given up or failed part way keeps where it had read to, and Show older goes on
-from there. Each result is a plain-text preview, its spoilers masked before its tags are read as
-names (`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
+messages the reader may read in the channel or DM, its community, this server, or, while the account
+uses several, all servers, each through its own sync, by words, what they hold, whether they tag the
+reader, and, in a community's channel or the community, who wrote them, through the member picker
+with its Anyone option. Enter in a field searches. A deployment reads only so far back in one
+request, so a round that found nothing is asked again from where it read to
+(`Sync::search_until_found`), the wait saying how far back it has got with Stop searching beside it;
+a search given up or failed part way keeps where it had read to, and Show older goes on from there.
+Each result is a plain-text preview, its spoilers masked before its tags are read as names
+(`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
 (`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
-its thread. It searches the deployment shown, not every deployment the account uses.
+its thread. A search of all servers asks each at once (whom tagging the reader names being the
+reader's account on each), puts their results in one list through `core::search::merge`, which shows
+nothing older than where a deployment with more to give has read to, names the deployment of each of
+another's and goes there, the home's by its name among deployments, which `Home::go` takes as the
+home, and says which failed by domain; Show older asks again of each with more to give.
 `--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
 audits the dialog with its results.
 
@@ -1162,9 +1171,9 @@ where this one does it.
   (`home::acting_as`) and the incoming call dialog which account is rung. An account behind still
   rings: answering brings it to the front, and its call's bar shows over the account in front,
   following it bringing its account forward.
-- **Not yet**: the feed, saved messages, and search across deployments, a foreign registration
-  invite in the join form opening the add-a-server form, each window remembering its own account in
-  front and each account its last route, and a call of an account behind drawn full screen.
+- **Not yet**: the feed across deployments, a foreign registration invite in the join form opening
+  the add-a-server form, each window remembering its own account in front and each account its last
+  route, and a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
@@ -1175,7 +1184,9 @@ block made at home marking the person on their own deployment's card, and one ma
 them on the home's, a call in a DM there ringing the app as it shows the home, accepted, a status
 chosen in the user bar set on both, and both deployments' DMs in one list, reordered as either gets
 a message, the other's opened there, a new message started on the home chosen over the one shown,
-and app links under `/at/{domain}` opening the other's channel and DM.
+app links under `/at/{domain}` opening the other's channel and DM, a save made on each joining the
+open saved page and going to the other's, and a search of all servers finding both and going to the
+other's.
 
 ## The shell around the app
 

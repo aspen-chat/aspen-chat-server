@@ -18,6 +18,10 @@
 //!   other deployment's named under its title; a message on either moves its DM to the top.
 //!   Pressing the other deployment's DM shows it there, and a new message started on the home,
 //!   chosen in the picker over the deployment shown, opens the home's.
+//! - **Saved**: a message saved on each deployment, over REST, joins the open saved page, the
+//!   newest save first, the other deployment's placed on it; going to it shows it there.
+//! - **Search**: a search of all servers finds what was said on both, the newest first, and the
+//!   other deployment's result goes there.
 //! - **Routes**: an app link to the other deployment's channel, or to its DM, under
 //!   `/at/{domain}`, opens it there.
 //!
@@ -33,7 +37,7 @@
 )]
 mod support;
 
-use aspen_client_api::operations;
+use aspen_client_api::operations::{self, CreateMessageAnswer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
@@ -42,7 +46,7 @@ use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::engine::CallEngine;
 use aspen_wire::message_enum::Community;
 use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
-use aspen_wire::{ChannelId, UserId};
+use aspen_wire::{ChannelId, MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -50,7 +54,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, open_app_link, press, save, sign_in, within};
+use support::drive::{click, linger, open_app_link, press, save, sign_in, type_into, within};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
 
@@ -167,13 +171,17 @@ fn join(who: &Client, community: &Community, code: &str) {
     .expect("joining");
 }
 
-/// Posts `content` in `channel` as `who`.
-fn post(who: &Client, channel: ChannelId, content: &str) {
-    block_on(who.call(operations::create_message(
+/// Posts `content` in `channel` as `who`; the message's id.
+fn post(who: &Client, channel: ChannelId, content: &str) -> MessageId {
+    match block_on(who.call(operations::create_message(
         &channel,
         &request(json!({ "content": content })),
     )))
-    .expect("posting");
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("a message was held"),
+    }
 }
 
 /// `home`'s user signed in at the deployment at `origin` by an assertion their home signs, as
@@ -360,6 +368,25 @@ fn main() {
         &host,
     );
     println!("routes: every step held");
+
+    let kept = saved(
+        &mut cx,
+        window,
+        &directory,
+        Saved {
+            me_home: &me_home,
+            me_far: &me_far,
+            host_home: &host_home,
+            host_far: &host_far,
+            home_general: support::default_channel(&home_community),
+            far_general: support::default_channel(&far_community),
+            far_row: &far_row,
+        },
+    );
+    println!("saved: every step held");
+
+    search(&mut cx, window, &directory, kept, &home_name, &far_row);
+    println!("search: every step held");
 
     status(&mut cx, window, &directory, &me_home, &me_far);
     println!("status: every step held");
@@ -679,4 +706,116 @@ fn routes(
             && shows(window, &tr::dms::placeholder(host))
     });
     save(cx, window, directory, "route-dm-abroad");
+}
+
+/// What the saved step needs: the account and the host on each deployment, each deployment's
+/// community's first channel, and the other's row on the rail.
+struct Saved<'a> {
+    me_home: &'a Client,
+    me_far: &'a Client,
+    host_home: &'a Client,
+    host_far: &'a Client,
+    home_general: ChannelId,
+    far_general: ChannelId,
+    far_row: &'a str,
+}
+
+/// Where the element `id` is drawn among the window's, if it is.
+fn drawn_at(window: &Window, id: &str) -> Option<usize> {
+    window
+        .elements()
+        .iter()
+        .position(|element| within(element, id))
+}
+
+/// Saves made on either deployment join the open saved page, and going to the other's shows it
+/// there.
+fn saved(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    at: Saved,
+) -> (MessageId, MessageId) {
+    let far = post(at.host_far, at.far_general, "Worth keeping, from far");
+    let home = post(at.host_home, at.home_general, "Worth keeping, at home");
+    press_label(cx, window, &tr::activity::open());
+    press_label(cx, window, &tr::saved::open());
+    wait_for(cx, window, &tr::saved::none());
+    block_on(at.me_far.call(operations::save_message(&far))).expect("saving far");
+    block_on(at.me_home.call(operations::save_message(&home))).expect("saving at home");
+    let (far_row, home_row) = (format!("listed-{far}"), format!("listed-{home}"));
+    settle(cx, window, "both saves, the home's first", |window| {
+        matches!(
+            (drawn_at(window, &home_row), drawn_at(window, &far_row)),
+            (Some(home), Some(far)) if home < far
+        )
+    });
+    save(cx, window, directory, "saved-everywhere");
+    let go = format!("go-{far}");
+    settle(cx, window, "the far save's way to it", |window| {
+        drawn_at(window, &go).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let link = window
+            .elements()
+            .into_iter()
+            .find(|element| within(element, &go))
+            .unwrap();
+        click(window, &link, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the far message shown there", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| names(row, at.far_row) && row.selected() == Some(true))
+    });
+    save(cx, window, directory, "saved-gone-abroad");
+    (far, home)
+}
+
+/// A search of all servers finds the messages said on each, the newest first, and going to the
+/// other deployment's shows it there.
+fn search(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    (far, home): (MessageId, MessageId),
+    home_name: &str,
+    far_row: &str,
+) {
+    choose(cx, window, home_name);
+    press_label(cx, window, &tr::search::open());
+    wait_for(cx, window, &tr::search::text());
+    type_into(cx, window, &tr::search::text(), "Worth keeping");
+    press_label(cx, window, &tr::search::scope_everywhere());
+    press_label(cx, window, &tr::search::submit());
+    let (far_result, home_result) = (format!("result-{}", far.0), format!("result-{}", home.0));
+    settle(
+        cx,
+        window,
+        "both deployments' results, the home's first",
+        |window| {
+            matches!(
+                (drawn_at(window, &home_result), drawn_at(window, &far_result)),
+                (Some(home), Some(far)) if home < far
+            )
+        },
+    );
+    save(cx, window, directory, "search-everywhere");
+    cx.update_window(window, |_, window, cx| {
+        let result = window
+            .elements()
+            .into_iter()
+            .find(|element| within(element, &far_result))
+            .unwrap();
+        click(window, &result, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the far result shown there", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| names(row, far_row) && row.selected() == Some(true))
+    });
 }
