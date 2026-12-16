@@ -345,6 +345,7 @@ impl<T: Interpolate + PartialEq + 'static> TransitionState<T> {
             policy,
             now,
             cx.reduce_motion(),
+            cx.motion_scale(),
             |update| update(state),
         );
         if matches!(
@@ -402,7 +403,8 @@ where
 
     let snapshot = state.read(cx).clone();
     let reduced = cx.reduce_motion();
-    let sampled = sample_transition(&snapshot, target, policy, now, reduced, |update| {
+    let scale = cx.motion_scale();
+    let sampled = sample_transition(&snapshot, target, policy, now, reduced, scale, |update| {
         state.update(cx, |state, _| update(state));
     });
     if matches!(
@@ -420,6 +422,8 @@ fn sample_transition<T>(
     policy: Transition,
     now: Instant,
     reduced_motion: bool,
+    // Aspen fork: `App::motion_scale`, the time the reader's animation speed makes it take.
+    motion_scale: f32,
     mut update: impl FnMut(&mut dyn FnMut(&mut ValueTransition<T>)),
 ) -> MotionValue<T>
 where
@@ -445,7 +449,10 @@ where
         };
     }
 
-    let elapsed = now.saturating_duration_since(snapshot.started_at);
+    // Aspen fork: time runs at the reader's animation speed (`App::motion_scale`).
+    let elapsed = now
+        .saturating_duration_since(snapshot.started_at)
+        .div_f32(motion_scale);
     let (progress, status) = snapshot.policy.progress(elapsed, snapshot.duration);
     let sampled = snapshot
         .from
@@ -536,7 +543,11 @@ where
         };
     }
 
-    let sample = timing.sample(now.saturating_duration_since(started_at));
+    // Aspen fork: time runs at the reader's animation speed (`App::motion_scale`).
+    let sample = timing.sample(
+        now.saturating_duration_since(started_at)
+            .div_f32(cx.motion_scale()),
+    );
     let status = match sample.phase {
         MotionPhase::Before => MotionStatus::Delayed,
         MotionPhase::Active => MotionStatus::Running,
@@ -774,9 +785,11 @@ where
 
     // Advance over the frame that just elapsed, which the previous target
     // governed, before adopting the new one for the frame to come.
+    // Aspen fork: time runs at the reader's animation speed (`App::motion_scale`).
     let elapsed = now
         .saturating_duration_since(snapshot.updated_at)
-        .as_secs_f32();
+        .as_secs_f32()
+        / cx.motion_scale();
     let config = policy.config();
     let stepped = config.step(snapshot.state, snapshot.target, elapsed);
 

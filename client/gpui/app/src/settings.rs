@@ -20,6 +20,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::root::AccountsHandle;
 use crate::settings_search::{Pick, Setting, SettingDialog, Surface, anchor};
 use crate::spoken;
+use crate::step_slider::{StepSlider, Value};
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_api::EmailPolicy;
 use aspen_client_core::accounts::MAX_ACCOUNTS;
@@ -29,8 +30,9 @@ use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::{
     ANNOUNCE_MESSAGES, AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DEVELOPER_MODE,
-    DevicePreference, EMOTICON_EMOJI, ID_WIZARD, LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS,
-    MESSAGE_TEXT_SIZE, MESSAGE_TEXT_SIZES, NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
+    DevicePreference, EMOTICON_EMOJI, ID_WIZARD, LANGUAGE, MAX_MOTION_SPEED, MESSAGE_SPACING,
+    MESSAGE_SPACINGS, MESSAGE_TEXT_SIZE, MESSAGE_TEXT_SIZES, MOTION_SPEED, NAME_COLORS,
+    NOTIFICATION_SOUNDS, TYPING_NOTICES,
 };
 use aspen_client_core::profile::finds;
 use aspen_client_core::sync::Sync;
@@ -80,6 +82,7 @@ pub fn open(
             scroll: ScrollHandle::new(),
             surface: Surface::default(),
             email_policy: None,
+            sliders: Sliders::new(window, cx),
             _searching: searching,
         }
     });
@@ -139,7 +142,73 @@ pub struct Settings {
     surface: Surface,
     /// What the deployment does with email, read as Settings opens; `None` until it answers.
     email_policy: Option<EmailPolicy>,
+    /// Appearance's sliders: the zoom, the message text size, the message spacing, and the
+    /// animation speed.
+    sliders: Sliders,
     _searching: Subscription,
+}
+
+struct Sliders {
+    zoom: StepSlider,
+    text_size: StepSlider,
+    spacing: StepSlider,
+    motion: StepSlider,
+}
+
+impl Sliders {
+    fn new(window: &mut Window, cx: &mut Context<Settings>) -> Self {
+        Self {
+            zoom: StepSlider::steps(
+                crate::zoom::STEPS.len(),
+                |_, at, window, cx| {
+                    crate::zoom::set(crate::zoom::STEPS[at], window, cx);
+                    Task::ready(())
+                },
+                window,
+                cx,
+            ),
+            text_size: StepSlider::steps(
+                MESSAGE_TEXT_SIZES.len(),
+                |settings, at, window, cx| {
+                    settings.write_account(&MESSAGE_TEXT_SIZE, &MESSAGE_TEXT_SIZES[at], window, cx)
+                },
+                window,
+                cx,
+            ),
+            spacing: StepSlider::steps(
+                MESSAGE_SPACINGS.len(),
+                |settings, at, window, cx| {
+                    settings.write_account(&MESSAGE_SPACING, &MESSAGE_SPACINGS[at], window, cx)
+                },
+                window,
+                cx,
+            ),
+            motion: StepSlider::range(
+                0.,
+                MAX_MOTION_SPEED as f32,
+                MOTION_STEP,
+                |settings, speed, window, cx| {
+                    settings.write_account(&MOTION_SPEED, &f64::from(speed), window, cx)
+                },
+                window,
+                cx,
+            ),
+        }
+    }
+}
+
+/// How finely the animation speed is set (`MotionSpeedSlider.tsx`).
+const MOTION_STEP: f32 = 0.25;
+
+/// The animation speed in words: Off, Normal, or a multiple of the normal (`1.5×`).
+fn motion_words(speed: f32) -> String {
+    if speed == 0. {
+        tr::settings::motion_off()
+    } else if speed == 1. {
+        tr::settings::motion_normal()
+    } else {
+        tr::settings::motion_times(i18n::number(speed))
+    }
 }
 
 /// What Audio and video draws from: the account's calls, whose devices are kept current while
@@ -278,9 +347,9 @@ pub(crate) fn choice(
         .child(hint(detail, cx).pl(px(24.)))
 }
 
-/// How large the whole window is drawn (`ZoomSlider.tsx`), chosen from the steps Ctrl + and
-/// Ctrl − move between. Where the app has no zoom of its own, what zooms it instead.
-fn zoom_choice(window: &Window, cx: &App) -> AnyElement {
+/// How large the whole window is drawn (`ZoomSlider.tsx`), stepping through the zoom's steps as
+/// Ctrl + and Ctrl − do. Where the app has no zoom of its own, what zooms it instead.
+fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyElement {
     if !crate::zoom::AVAILABLE {
         let instead = if cfg!(target_os = "ios") {
             tr::settings::zoom_on_ios()
@@ -292,39 +361,23 @@ fn zoom_choice(window: &Window, cx: &App) -> AnyElement {
         return hint(instead, cx).into_any_element();
     }
     let percent = |factor: f32| i18n::percent((factor * 100.).round() as u32);
-    let current = crate::zoom::STEPS[crate::zoom::nearest_step(window.zoom())];
+    let current = crate::zoom::nearest_step(window.zoom());
+    let shown = slider.shown(current as f32).round() as usize;
     let key = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl"
     };
-    v_flex()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(tr::settings::zoom()),
-        )
-        .child(
-            h_flex().child(
-                Button::new("settings-zoom")
-                    .outline()
-                    .label(percent(current))
-                    .icon(KitIcon::new(Icon::CaretDown).xsmall())
-                    .accessibility_label(tr::settings::zoom())
-                    .named_menu(tr::settings::zoom(), move |menu, _, _| {
-                        crate::zoom::STEPS.into_iter().fold(menu, |menu, step| {
-                            menu.item(
-                                PopupMenuItem::new(percent(step))
-                                    .checked(step == current)
-                                    .on_click(move |_, window, cx| {
-                                        crate::zoom::set(step, window, cx)
-                                    }),
-                            )
-                        })
-                    }),
-            ),
+    slider
+        .element(
+            "settings-zoom",
+            tr::settings::zoom(),
+            current as f32,
+            Value::said(percent(
+                crate::zoom::STEPS[shown.min(crate::zoom::STEPS.len() - 1)],
+            )),
+            window,
+            cx,
         )
         .child(hint(tr::settings::zoom_keys_hint(key), cx))
         .into_any_element()
@@ -379,21 +432,30 @@ impl Settings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.write_account(preference, value, window, cx).detach();
+    }
+
+    /// [`Settings::set_account`], done once the deployment has answered.
+    fn write_account<T: Serialize>(
+        &mut self,
+        preference: &AccountPreference<T>,
+        value: &T,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         let values = vec![AccountValue::new(preference, value)];
         let sync = self.sync.clone();
         let settings = cx.entity().downgrade();
-        window
-            .spawn(cx, async move |cx| {
-                let answer = sync.set_account_preferences(&values).await;
-                let _ = cx.update(|window, cx| {
-                    if let Err(error) = answer {
-                        let problem = failure_text(&error, sync.client().base_url());
-                        window.push_notification(problem, cx);
-                    }
-                    let _ = settings.update(cx, |_, cx| cx.notify());
-                });
-            })
-            .detach();
+        window.spawn(cx, async move |cx| {
+            let answer = sync.set_account_preferences(&values).await;
+            let _ = cx.update(|window, cx| {
+                if let Err(error) = answer {
+                    let problem = failure_text(&error, sync.client().base_url());
+                    window.push_notification(problem, cx);
+                }
+                let _ = settings.update(cx, |_, cx| cx.notify());
+            });
+        })
     }
 
     fn choose_look(
@@ -702,16 +764,33 @@ impl Settings {
             .into_any_element()
     }
 
-    fn appearance(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn appearance(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let choices = cx.global::<Look>().choices;
         let preferences = self.sync.preferences();
-        let (size, spacing, name_colors) = (
+        let (size, spacing, speed, name_colors) = (
             preferences.account(&MESSAGE_TEXT_SIZE),
             preferences.account(&MESSAGE_SPACING),
+            preferences.account(&MOTION_SPEED),
             preferences.device(&NAME_COLORS),
         );
         drop(preferences);
-        let text = MessageText::new(size, spacing);
+        let sliders = &self.sliders;
+        let size_at = MESSAGE_TEXT_SIZES
+            .iter()
+            .position(|step| *step == size)
+            .unwrap_or_default();
+        let spacing_at = MESSAGE_SPACINGS
+            .iter()
+            .position(|step| *step == spacing)
+            .unwrap_or_default();
+        // The preview follows the thumb while it moves, as the TypeScript client's does.
+        let size_shown = MESSAGE_TEXT_SIZES[(sliders.text_size.shown(size_at as f32).round()
+            as usize)
+            .min(MESSAGE_TEXT_SIZES.len() - 1)];
+        let spacing_shown = (sliders.spacing.shown(spacing_at as f32).round() as usize)
+            .min(MESSAGE_SPACINGS.len() - 1);
+        let text = MessageText::new(size_shown, MESSAGE_SPACINGS[spacing_shown]);
+        let speed_shown = sliders.motion.shown(speed as f32);
         let view = cx.entity().downgrade();
         let palettes = {
             let view = view.clone();
@@ -751,8 +830,6 @@ impl Settings {
         ];
         let scheme_view = view.clone();
         let contrast_view = view.clone();
-        let size_view = view.clone();
-        let spacing_view = view.clone();
         let colors_view = view.clone();
         let spacing_names = [
             tr::settings::message_spacing_normal(),
@@ -812,61 +889,73 @@ impl Settings {
             .child(hint(tr::contrast_hint(), cx))
             .child(anchor(
                 Setting::UserAppearanceZoom,
-                zoom_choice(window, cx),
+                zoom_choice(&sliders.zoom, window, cx),
                 cx,
             ))
-            .child(radio_choices(
-                "settings-text-size",
+            .child(anchor(
                 Setting::UserAppearanceMessageTextSize,
-                tr::settings::message_text_size(),
-                MESSAGE_TEXT_SIZES
-                    .iter()
-                    .map(|size| tr::settings::message_text_size_value(*size))
-                    .collect(),
-                MESSAGE_TEXT_SIZES.iter().position(|step| *step == size),
-                move |at, window, cx| {
-                    let _ = size_view.update(cx, |settings: &mut Settings, cx| {
-                        settings.set_account(
-                            &MESSAGE_TEXT_SIZE,
-                            &MESSAGE_TEXT_SIZES[at],
-                            window,
-                            cx,
-                        )
-                    });
-                },
+                sliders
+                    .text_size
+                    .element(
+                        "settings-text-size",
+                        tr::settings::message_text_size(),
+                        size_at as f32,
+                        Value::said(tr::settings::message_text_size_value(size_shown)),
+                        window,
+                        cx,
+                    )
+                    .child(
+                        text.scaled(
+                            div()
+                                .text_sm()
+                                .child(tr::settings::message_text_size_sample()),
+                        ),
+                    )
+                    .child(hint(tr::settings::message_text_size_hint(), cx)),
                 cx,
             ))
-            .child(
-                text.scaled(
-                    div()
-                        .text_sm()
-                        .child(tr::settings::message_text_size_sample()),
-                ),
-            )
-            .child(hint(tr::settings::message_text_size_hint(), cx))
-            .child(radio_choices(
-                "settings-spacing",
+            .child(anchor(
                 Setting::UserAppearanceMessageSpacing,
-                tr::settings::message_spacing(),
-                spacing_names.to_vec(),
-                MESSAGE_SPACINGS.iter().position(|step| *step == spacing),
-                move |at, window, cx| {
-                    let _ = spacing_view.update(cx, |settings: &mut Settings, cx| {
-                        settings.set_account(&MESSAGE_SPACING, &MESSAGE_SPACINGS[at], window, cx)
-                    });
-                },
+                sliders
+                    .spacing
+                    .element(
+                        "settings-spacing",
+                        tr::settings::message_spacing(),
+                        spacing_at as f32,
+                        Value::said(spacing_names[spacing_shown].clone()),
+                        window,
+                        cx,
+                    )
+                    .child(
+                        text.scaled(
+                            v_flex()
+                                .text_sm()
+                                .gap(text.paragraph_gap(message_text::BODY))
+                                .child(tr::settings::message_spacing_sample())
+                                .child(tr::settings::message_spacing_sample_paragraph()),
+                        ),
+                    )
+                    .child(hint(tr::settings::message_spacing_hint(), cx)),
                 cx,
             ))
-            .child(
-                text.scaled(
-                    v_flex()
-                        .text_sm()
-                        .gap(text.paragraph_gap(message_text::BODY))
-                        .child(tr::settings::message_spacing_sample())
-                        .child(tr::settings::message_spacing_sample_paragraph()),
-                ),
-            )
-            .child(hint(tr::settings::message_spacing_hint(), cx))
+            .child(anchor(
+                Setting::UserAppearanceMotionSpeed,
+                sliders
+                    .motion
+                    .element(
+                        "settings-motion",
+                        tr::settings::motion_speed(),
+                        speed as f32,
+                        // Read out as a share of the normal speed, 0% for off, as the
+                        // TypeScript client's is.
+                        Value::said(motion_words(speed_shown))
+                            .read_out(i18n::percent((speed_shown * 100.).round() as u32)),
+                        window,
+                        cx,
+                    )
+                    .child(hint(tr::settings::motion_hint(), cx)),
+                cx,
+            ))
             .child(toggle(
                 "settings-name-colors",
                 Setting::UserAppearanceNameColors,

@@ -307,7 +307,8 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
                 updated_at: now,
             });
 
-            let elapsed = now.duration_since(state.updated_at).as_secs_f32();
+            // Aspen fork: the spring's clock runs at the reader's animation speed.
+            let elapsed = now.duration_since(state.updated_at).as_secs_f32() / cx.motion_scale();
             match state.playback {
                 SpringPlayback::Running => {
                     state.spring = state.config.step(state.spring, state.target, elapsed);
@@ -442,7 +443,10 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 // The chain can be shorter than on the render that handed off to this index.
                 state.animation_ix = state.animation_ix.min(self.animations.len() - 1);
                 let animation_ix = state.animation_ix;
-                let duration = self.animations[animation_ix].duration;
+                // Aspen fork: as long as the reader's animation speed makes it.
+                let duration = self.animations[animation_ix]
+                    .duration
+                    .mul_f32(cx.motion_scale());
 
                 let elapsed = if self.animations[animation_ix].synced && !duration.is_zero() {
                     let elapsed = now - cx.synced_animation_epoch;
@@ -1170,6 +1174,24 @@ mod tests {
             .advance_clock(Duration::from_secs(300 * 24 * 60 * 60) + Duration::from_millis(500));
         simulate_next_frame(&window, cx);
         assert_eq!(*first_deltas.borrow().last().unwrap(), 0.25);
+    }
+
+    /// Aspen fork: at a motion scale of 2 a one-second animation is halfway through after a
+    /// second, and at 0.5 it is done.
+    #[gpui::test]
+    fn test_aspen_motion_scale_stretches_every_animation(cx: &mut TestAppContext) {
+        for (scale, after_a_second) in [(2.0, 0.5), (0.5, 1.0)] {
+            cx.update(|cx| cx.set_motion_scale(scale));
+            let (rendered_deltas, window) =
+                open_test_window_with_animations(cx, vec![one_second()]);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            simulate_next_frame(&window, cx);
+            let last = *rendered_deltas.borrow().last().unwrap();
+            assert!(
+                (last - after_a_second).abs() < 0.01,
+                "at a scale of {scale}, {last} of the way after a second"
+            );
+        }
     }
 
     #[gpui::test]

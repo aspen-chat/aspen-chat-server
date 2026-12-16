@@ -121,6 +121,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     lights' positions, the input region, the exclusive zone) is multiplied on its way out. The
     window's own geometry (`bounds`, `resize`, `WindowOptions::window_bounds`) stays in the
     platform's units. 0.3.0 has no zoom: `rem_size` scales what is sized in rems and nothing else.
+  - Every animation runs at the reader's animation speed (`App::motion_scale`,
+    `App::set_motion_scale`): each `Animation`'s duration and each spring's clock are stretched by
+    the scale wherever the animation was written, so the client's own motion and gpui-kit's follow
+    one setting. 0.3.0 runs each animation for the duration written into it; its only switch is
+    `reduce_motion`, which stops them all.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -145,6 +150,8 @@ cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/element
   <gpui>/crates/gpui/src/elements/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
+cp client/gpui/forks/gpui/src/app.rs <gpui>/crates/gpui/src/
+cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/elements/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -398,6 +405,18 @@ rm Cargo.lock
   so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
   dialog, so every menu is read as an unnamed dialog with a menu in it.
 
+  And in its motion: its transitions, presences, keyframes, sequences, and springs (`src/motion.rs`,
+  `src/motion/`) run at the reader's animation speed, GPUI's `App::motion_scale` above. Its reading
+  of the device's reduce-motion setting (`src/reduce_motion.rs`) is reported as the global
+  `SystemReducedMotion` whether or not the application has taken `reduce_motion` over, so the client
+  keeps fades on a device that reduces motion and stops only travel and growth, as the TypeScript
+  client does; upstream reads the setting into `reduce_motion` alone, which stops every animation. A
+  `Slider` says its value to assistive technology in words where the number would mislead
+  (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
+  upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
+  thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
+  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
@@ -419,7 +438,7 @@ are the ones its changes touch:
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider::
 rm Cargo.lock
 ```
 
@@ -618,6 +637,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
     pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
     arrow key moved.
+  - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
+    a press on its thumb focuses it (gpui-base's change above).
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -629,8 +650,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's changed sources, and gpui-base's popover they call, laid
-over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
+not compile here. Run them with the fork's changed sources, and gpui-base's popover and slider they
+call, laid over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
@@ -640,9 +661,10 @@ cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/compo
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-component/src/slider.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-base/src/{popover.rs,slider.rs} <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border:: slider::)
 ```
 
 ## `gpui_platform_linux`

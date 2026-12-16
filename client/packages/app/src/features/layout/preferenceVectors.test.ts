@@ -51,6 +51,10 @@ describe("the preferences both clients keep", () => {
     expect(protocol.MAX_USER_VOLUME).toBe(vectors.maxUserVolume);
   });
 
+  it("speeds motion up no further than the vectors", () => {
+    expect(protocol.MAX_MOTION_SPEED).toBe(vectors.maxMotionSpeed);
+  });
+
   it.each(vectors.perUser)("defines $name as $key", ({ name, key, scope, fallback }) => {
     const user = "00000000-0000-7000-8000-000000000001";
     const make = (

@@ -45,6 +45,16 @@ struct SystemReduceMotion {
 
 impl Global for SystemReduceMotion {}
 
+/// Aspen fork: the system's reduced-motion preference as last read, whether or not the
+/// application took [`App::reduce_motion`] over with [`set_reduce_motion_preference`]: absent
+/// until the platform answers, and on a platform that cannot say. Observe it with
+/// `App::observe_global` to follow the system while deciding for itself what reduced motion
+/// means (keeping fades while dropping travel, say), which the flag alone cannot say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemReducedMotion(pub bool);
+
+impl Global for SystemReducedMotion {}
+
 /// Applies the system's reduced-motion preference during `gpui_base::init`.
 pub(crate) fn init(cx: &mut App) {
     apply_system_reduce_motion(cx);
@@ -146,7 +156,13 @@ fn apply_preference(preference: Option<bool>, cx: &mut App) {
     let state = cx.default_global::<SystemReduceMotion>();
     state.system = Some(reduce);
     let applied = state.applied;
-    if state.overridden || cx.reduce_motion() != applied.unwrap_or(false) {
+    let overridden = state.overridden;
+    // Aspen fork: every reading is reported, owned or not, for an application that decides what
+    // a reduced-motion device gets on its own.
+    if cx.try_global::<SystemReducedMotion>() != Some(&SystemReducedMotion(reduce)) {
+        cx.set_global(SystemReducedMotion(reduce));
+    }
+    if overridden || cx.reduce_motion() != applied.unwrap_or(false) {
         return;
     }
     cx.set_reduce_motion(reduce);
@@ -240,7 +256,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::{
-        ReduceMotionPreference, apply_preference, apply_system_reduce_motion,
+        ReduceMotionPreference, SystemReducedMotion, apply_preference, apply_system_reduce_motion,
         set_reduce_motion_preference,
     };
 
@@ -260,6 +276,26 @@ mod tests {
                 apply_preference(Some(!value), cx);
                 assert_eq!(cx.reduce_motion(), value);
             }
+        });
+    }
+
+    /// Aspen fork: a reading is reported whether or not the application owns the flag.
+    #[gpui::test]
+    fn every_reading_is_reported_while_the_application_owns_the_flag(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            set_reduce_motion_preference(ReduceMotionPreference::Allow, cx);
+            assert_eq!(cx.try_global::<SystemReducedMotion>(), None);
+            apply_preference(Some(true), cx);
+            assert_eq!(
+                cx.try_global::<SystemReducedMotion>(),
+                Some(&SystemReducedMotion(true))
+            );
+            assert!(!cx.reduce_motion());
+            apply_preference(Some(false), cx);
+            assert_eq!(
+                cx.try_global::<SystemReducedMotion>(),
+                Some(&SystemReducedMotion(false))
+            );
         });
     }
 

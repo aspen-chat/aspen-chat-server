@@ -160,7 +160,7 @@ where
         }
 
         let snapshot = state.read(cx);
-        let (progress, status) = snapshot.progress(now);
+        let (progress, status) = snapshot.progress(now, cx.motion_scale());
         let retargeted =
             snapshot.step > last_step || self.steps[snapshot.step].target != snapshot.target;
         let handing_over = status == MotionStatus::Finished && snapshot.step < last_step;
@@ -188,7 +188,7 @@ where
             snapshot.hand_over(&self.steps)
         };
         let (value, status) = loop {
-            let (progress, status) = next.progress(now);
+            let (progress, status) = next.progress(now, cx.motion_scale());
             if status == MotionStatus::Finished && next.step < last_step {
                 next = next.hand_over(&self.steps);
                 continue;
@@ -230,9 +230,12 @@ impl<T: Interpolate> SequenceState<T> {
         }
     }
 
-    fn progress(&self, now: Instant) -> (f32, MotionStatus) {
+    /// Aspen fork: `scale` is `App::motion_scale`, the time the reader's animation speed makes
+    /// each step take.
+    fn progress(&self, now: Instant, scale: f32) -> (f32, MotionStatus) {
         self.transition.progress(
-            now.saturating_duration_since(self.started_at),
+            now.saturating_duration_since(self.started_at)
+                .div_f32(scale),
             self.transition.duration,
         )
     }

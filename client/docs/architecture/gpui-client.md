@@ -808,7 +808,7 @@ and pressed, `app::navigate::follow` takes it where it leads:
   (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
   with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
   opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
-  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  tint (held while animations are off) until the reader scrolls. A community the caller is not in, a
   channel they may not see, and a DM not theirs are said in place of the channel, as
   `CommunityScreen` and `ChannelScreen` say them.
 - **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
@@ -1021,18 +1021,39 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
-  language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
-  colours), messages, accessibility, privacy, the people blocked, and developer mode, with About and
-  Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and
-  contrast on the install (`theme::Choices`), the device's preferences with the device, and the
-  account's with the account. Contrast: System follows the system's contrast
+  language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
+  animation speed, name colours), messages, accessibility, privacy, the people blocked, and
+  developer mode, with About and Sign out at its foot. Each is kept where `preferences.md` keeps it:
+  the palette, scheme, and contrast on the install (`theme::Choices`), the device's preferences with
+  the device, and the account's with the account. Contrast: System follows the system's contrast
   (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
   `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
   that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
   System draws Standard there. Neither client follows the system's text size on a desktop (the
   TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
   of their own, drawn a row at a time as the list scrolls and searched by name or handle without
-  regard to case or accents (`core::profile::finds`).
+  regard to case or accents (`core::profile::finds`). The zoom, the message text size, the line
+  spacing, and the animation speed are sliders (`app::step_slider`, as `StepSlider.tsx` and
+  `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings' uneven steps, the
+  slider's value is the step's position and its words (`200%`, `18px`, Wide) are what a screen
+  reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out as a share of
+  the normal, as the TypeScript client's is. Each is chosen when its thumb is let go, or with each
+  key press, one write at a time, the value chosen while one is unanswered going after it, so a key
+  held down leaves the last value it reached and each press steps from the one before; the slider
+  shows the value chosen until it is written, and what is kept otherwise, which a change from
+  another device moves.
+- **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
+  speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
+  stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,
+  so neither the app's motion nor the kit's needs its own reading of the speed; off is GPUI's
+  `reduce_motion`, under which each draws its last frame at once. The app's own durations are the
+  TypeScript client's tokens (`motion::Token`). The device's reduce-motion setting, which gpui-kit
+  reads on each desktop (macOS's Reduce motion, Windows' Animation effects, the desktop portal's
+  `reduced-motion` on Linux) and reports as `SystemReducedMotion`, keeps fades and drops travel and
+  growth (`Motion::distance`, `zoom`, `pop`, and gpui-kit's distance tokens go to nothing), as the
+  TypeScript client's `prefers-reduced-motion` block does; the app takes GPUI's flag over from
+  gpui-kit, which on its own would stop every animation there. The drivers hold motion still
+  (`motion::hold_still`), since their executor's clock stands still.
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It
   matches as `matchSetting` does (`core::settings_search`, held to it by
@@ -1048,15 +1069,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   lives in (Sign-in and security or Email, `SettingDialog`, each opened through `unsaved::open`, so
   closing either on something half typed asks first), and, once its anchor is drawn (within ten
   seconds, for a tab read from the server), glides its middle to its scroller's middle over `GLIDE`,
-  eased in and out, or puts it there at once where motion is reduced. While the outline is held it
-  keeps the setting there (`Landing`), since a tab whose parts are each read from the server may
-  draw one above it afterwards, until the reader presses a key, clicks, or scrolls, which also stops
-  the glide, so nothing they reach for moves under them. It focuses the first control inside the
-  anchor, or the anchor itself when it holds none, and outlines it in the accent colour for a
-  second, after which the outline fades as the TypeScript client's does, or goes at once where
-  motion is reduced. A newer pick replaces the jump; each surface holds a `Surface`, and once it
-  closes its jump is given up and its outline taken away. The fade has a fixed length, since this
-  client has no animation speed for it to follow.
+  eased in and out, or puts it there at once with animations off or where the device reduces motion.
+  While the outline is held it keeps the setting there (`Landing`), since a tab whose parts are each
+  read from the server may draw one above it afterwards, until the reader presses a key, clicks, or
+  scrolls, which also stops the glide, so nothing they reach for moves under them. It focuses the
+  first control inside the anchor, or the anchor itself when it holds none, and outlines it in the
+  accent colour for a second at any animation speed, after which the outline fades over
+  `--motion-slow` at the reader's speed, as the TypeScript client's does, or goes at once with
+  animations off. A newer pick replaces the jump; each surface holds a `Surface`, and once it closes
+  its jump is given up and its outline taken away.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`,
   `ADMIN_SETTINGS`) of entries named by the TypeScript client's ids, with the context that decides

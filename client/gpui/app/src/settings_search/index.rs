@@ -90,6 +90,8 @@ pub enum Setting {
     UserAppearanceMessageTextSize,
     #[strum(serialize = "user.appearance.messageSpacing")]
     UserAppearanceMessageSpacing,
+    #[strum(serialize = "user.appearance.motionSpeed")]
+    UserAppearanceMotionSpeed,
     #[strum(serialize = "user.appearance.nameColors")]
     UserAppearanceNameColors,
     #[strum(serialize = "user.appearance.titleBar")]
@@ -568,6 +570,14 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         ..user(
             Setting::UserAppearanceMessageSpacing,
             tr::settings::message_spacing,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::motion_hint),
+        ..user(
+            Setting::UserAppearanceMotionSpeed,
+            tr::settings::motion_speed,
             appearance,
         )
     },

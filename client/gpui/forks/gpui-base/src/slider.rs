@@ -709,6 +709,8 @@ pub struct Slider {
     axis: Axis,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    /// Aspen fork: see [`Slider::accessibility_value_text`].
+    accessibility_value_text: Option<SharedString>,
     focus: Option<FocusHandle>,
     base: Div,
     children: Vec<AnyElement>,
@@ -721,6 +723,7 @@ impl Slider {
             axis: Axis::Horizontal,
             disabled: false,
             accessibility_label: None,
+            accessibility_value_text: None, // Aspen fork
             focus: None,
             base: div(),
             children: Vec::new(),
@@ -750,6 +753,14 @@ impl Slider {
     /// Sets the label exposed to accessibility clients.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: the value as assistive technology reads it out, where the number alone says
+    /// the wrong thing: a slider over uneven steps, whose position is not its value, or a value
+    /// named in words ("Normal"). The numeric value is still set, for moving it.
+    pub fn accessibility_value_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.accessibility_value_text = Some(text.into());
         self
     }
 
@@ -785,10 +796,23 @@ impl RenderOnce for Slider {
         self.base
             .id(("slider", entity_id))
             .test_support()
-            .when_some(self.focus, |this, focus| this.track_focus(&focus))
+            .when_some(self.focus, |this, focus| {
+                this.track_focus(&focus)
+                    // Aspen fork: a press on a thumb focuses the slider as one on the track does,
+                    // as a browser's range input is focused by either. The thumb stops the press
+                    // from reaching the track, which would move the value to it, so the slider
+                    // takes it on the way down.
+                    .when(!self.disabled, |this| {
+                        this.capture_any_mouse_down(move |_, window, cx| window.focus(&focus, cx))
+                    })
+            })
             .role(Role::Slider)
             .when_some(self.accessibility_label, |this, label| {
                 this.aria_label(label)
+            })
+            // Aspen fork.
+            .when_some(self.accessibility_value_text, |this, text| {
+                this.aria_value(text)
             })
             .aria_numeric_value(state.value().end() as f64)
             .aria_min_numeric_value(state.min_value() as f64)

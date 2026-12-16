@@ -301,6 +301,22 @@ pub const MESSAGE_SPACING: AccountPreference<f64> = Preference {
     scope: PhantomData,
 };
 
+/// The fastest animations may be made, as a multiple of their normal speed.
+pub const MAX_MOTION_SPEED: f64 = 2.;
+
+/// How fast the app's animations run, as a multiple of their normal speed, at which most take
+/// 200 milliseconds or less; 0 turns them off. It follows the account, so every device moves
+/// alike, while each device's own "reduce motion" setting still keeps movement out of its fades.
+pub const MOTION_SPEED: AccountPreference<f64> = Preference {
+    key: Cow::Borrowed("look.motionSpeed"),
+    fallback: || 1.,
+    parse: |raw| {
+        let speed = raw.as_f64()?;
+        (speed.is_finite() && (0. ..=MAX_MOTION_SPEED).contains(&speed)).then_some(speed)
+    },
+    scope: PhantomData,
+};
+
 /// Whether this install shows the system's notifications for messages the caller's notification
 /// settings ask to be told of. Off until turned on.
 pub const DESKTOP_NOTIFICATIONS: DevicePreference<bool> = Preference {
@@ -949,6 +965,12 @@ mod tests {
         assert_eq!((MESSAGE_TEXT_SIZE.parse)(&json!("20")), None);
         assert_eq!((MESSAGE_SPACING.parse)(&json!(1.4)), Some(1.4));
         assert_eq!((MESSAGE_SPACING.parse)(&json!(1.3)), None);
+        assert_eq!((MOTION_SPEED.parse)(&json!(0)), Some(0.));
+        assert_eq!((MOTION_SPEED.parse)(&json!(1.75)), Some(1.75));
+        assert_eq!((MOTION_SPEED.parse)(&json!(2)), Some(2.));
+        assert_eq!((MOTION_SPEED.parse)(&json!(2.25)), None);
+        assert_eq!((MOTION_SPEED.parse)(&json!(-0.25)), None);
+        assert_eq!((MOTION_SPEED.parse)(&json!("1")), None);
         assert_eq!(
             (LANGUAGE.parse)(&json!("xx-from-a-newer-client")).as_deref(),
             Some("xx-from-a-newer-client")
@@ -1000,6 +1022,7 @@ mod tests {
             ("LANGUAGE", account(&LANGUAGE)),
             ("MESSAGE_TEXT_SIZE", account(&MESSAGE_TEXT_SIZE)),
             ("MESSAGE_SPACING", account(&MESSAGE_SPACING)),
+            ("MOTION_SPEED", account(&MOTION_SPEED)),
             ("DESKTOP_NOTIFICATIONS", device(&DESKTOP_NOTIFICATIONS)),
             ("NOTIFICATION_SOUNDS", device(&NOTIFICATION_SOUNDS)),
             ("OUTPUT_VOLUME", device(&OUTPUT_VOLUME)),
@@ -1034,6 +1057,7 @@ mod tests {
         }
 
         assert_eq!(vectors["maxUserVolume"].as_f64(), Some(MAX_USER_VOLUME));
+        assert_eq!(vectors["maxMotionSpeed"].as_f64(), Some(MAX_MOTION_SPEED));
         let user = UserId(uuid::Uuid::from_u128(1));
         let per_user = [
             ("userVolume", device(&user_volume(user))),

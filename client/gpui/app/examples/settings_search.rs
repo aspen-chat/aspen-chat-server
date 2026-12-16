@@ -287,7 +287,7 @@ fn dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     settle(cx, window, "the Overview", |window| {
         named(window, "admin-overview-heading").is_some()
     });
-    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.update(|cx| aspen_gpui::motion::hold_still(false, cx));
     search(cx, window, &evidence);
     pick(cx, window, "admin.policies.evidenceRetentionDays");
     let mut heights: Vec<Pixels> = Vec::new();
@@ -326,7 +326,7 @@ fn dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
         save(cx, window, directory, "dashboard-gliding");
     }
     outline_gone(cx, window);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update(|cx| aspen_gpui::motion::hold_still(true, cx));
 
     // Picked, and the dashboard closed before the pick's setting is drawn: opened again, nothing
     // is outlined, and the focus is not moved into it.

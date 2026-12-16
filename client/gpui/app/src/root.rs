@@ -157,6 +157,7 @@ impl Root {
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
+        crate::motion::install(cx);
         crate::named_menu::bind_menu_key(cx);
         let this = cx.weak_entity();
         pages::serve(

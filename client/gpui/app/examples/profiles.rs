@@ -23,7 +23,7 @@ use aspen_client_api::operations::{self, ListBlocksQuery, ListDmsQuery};
 use aspen_client_core::i18n::{ACCENTED, MIRRORED, tr};
 use aspen_client_core::net::Client;
 use aspen_client_core::preferences::{
-    EMOTICON_EMOJI, LANGUAGE, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, TYPING_NOTICES,
+    EMOTICON_EMOJI, LANGUAGE, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, MOTION_SPEED, TYPING_NOTICES,
 };
 use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
@@ -142,6 +142,41 @@ fn press_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
     cx.update_window(window, |_, window, cx| window.press(key, cx))
         .unwrap();
+}
+
+/// Moves the slider labelled `label` in Settings to its `steps`th step by its keys, as someone at
+/// a keyboard would: clicking it focuses it, Home takes it to its start, and each Right a step on,
+/// to where its value is `lands_at`.
+fn slide_in_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    steps: usize,
+    lands_at: f64,
+) {
+    press_in_settings(cx, window, label);
+    let focused = cx
+        .update_window(window, |_, window, _| window.find_by_label(label).focused())
+        .unwrap();
+    assert_eq!(
+        focused,
+        Some(true),
+        "clicking the {label} slider focuses it"
+    );
+    press(cx, window, "home");
+    for _ in 0..steps {
+        press(cx, window, "right");
+    }
+    let at = cx
+        .update_window(window, |_, window, _| {
+            window.find_by_label(label).numeric_value()
+        })
+        .unwrap();
+    assert_eq!(
+        at,
+        Some(lands_at),
+        "each key stepped on from the last, not from the value kept before it"
+    );
 }
 
 /// Replaces what the input labelled `label` holds with `text`.
@@ -766,7 +801,8 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
     settle(cx, window, "dark", |_| true);
     assert_eq!(look(cx).contrast, ContrastChoice::Standard);
 
-    press_in_settings(cx, window, &tr::settings::message_text_size_value(20));
+    // 20px, the fourth of the sizes.
+    slide_in_settings(cx, window, &tr::settings::message_text_size(), 3, 3.);
     until_held(
         cx,
         window,
@@ -774,7 +810,7 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
         || me.preference(&MESSAGE_TEXT_SIZE.key),
         |held| held.as_ref() == Some(&json!(20)),
     );
-    press_in_settings(cx, window, &tr::settings::message_spacing_wide());
+    slide_in_settings(cx, window, &tr::settings::message_spacing(), 1, 1.);
     until_held(
         cx,
         window,
@@ -782,6 +818,28 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
         || me.preference(&MESSAGE_SPACING.key),
         |held| held.as_ref() == Some(&json!(1.2)),
     );
+    // One and a half times the normal speed, six quarters from off.
+    slide_in_settings(cx, window, &tr::settings::motion_speed(), 6, 1.5);
+    until_held(
+        cx,
+        window,
+        "the animation speed",
+        || me.preference(&MOTION_SPEED.key),
+        |held| held.as_ref() == Some(&json!(1.5)),
+    );
+    // The deployment may hold it before the app has its answer.
+    let started = std::time::Instant::now();
+    loop {
+        let scale = cx.update(|cx| cx.motion_scale());
+        if (scale - 1. / 1.5).abs() < 1e-6 {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the speed chosen stretches every animation by its inverse, not {scale}"
+        );
+        linger(cx, window, Duration::from_millis(100));
+    }
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "settings-appearance");
 

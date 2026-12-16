@@ -105,6 +105,8 @@ pub struct Slider {
     style: StyleRefinement,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    /// Aspen fork: see [`Slider::accessibility_value_text`].
+    accessibility_value_text: Option<SharedString>,
     reverse: bool,
     tab_stop: bool,
     tab_index: isize,
@@ -119,6 +121,7 @@ impl Slider {
             style: StyleRefinement::default(),
             disabled: false,
             accessibility_label: None,
+            accessibility_value_text: None, // Aspen fork
             reverse: false,
             tab_stop: true,
             tab_index: 0,
@@ -146,6 +149,13 @@ impl Slider {
     /// Sets the label exposed to accessibility clients.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: the value as assistive technology reads it out, where the number alone says
+    /// the wrong thing (gpui-base's `Slider::accessibility_value_text`).
+    pub fn accessibility_value_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.accessibility_value_text = Some(text.into());
         self
     }
 
@@ -329,6 +339,10 @@ impl RenderOnce for Slider {
             .when_some(self.accessibility_label, |this, label| {
                 this.accessibility_label(label)
             })
+            // Aspen fork.
+            .when_some(self.accessibility_value_text, |this, text| {
+                this.accessibility_value_text(text)
+            })
             .flex()
             .flex_1()
             .items_center()
@@ -477,6 +491,22 @@ mod tests {
         cx.update(|_, cx| assert_eq!(state.read(cx).value(), SliderValue::Single(2.)));
         cx.simulate_keystrokes("end");
         cx.update(|_, cx| assert_eq!(state.read(cx).value(), SliderValue::Single(100.)));
+    }
+
+    /// Aspen fork: a press on the thumb focuses the slider, as one on the track does, so the keys
+    /// move it next.
+    #[gpui::test]
+    fn a_press_on_the_thumb_focuses_the_slider(cx: &mut TestAppContext) {
+        let (cx, state) = harness_at(cx, false, 50.);
+        let thumb = cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &("slider-thumb", 0u32).into())
+                .expect("the end thumb is observed")
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(thumb, Modifiers::default());
+        cx.simulate_keystrokes("right");
+        cx.update(|_, cx| assert_eq!(state.read(cx).value(), SliderValue::Single(51.)));
     }
 
     #[gpui::test]
