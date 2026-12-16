@@ -1405,9 +1405,14 @@ async fn pump(
         }
         let sent = chunk.len() as u64;
         if let Err(e) = channel.send_binary(chunk) {
-            report(TransferEvent::SendFailed(format!(
-                "the data channel refused a chunk: {e}"
-            )));
+            // A channel no longer open is closing under the pump, and its `Closed` waits for
+            // the verdict ([`VERDICT_GRACE`]): the other side's cancel closes it before the
+            // voice server says why.
+            if channel.state() == DataChannelState::Open {
+                report(TransferEvent::SendFailed(format!(
+                    "the data channel refused a chunk: {e}"
+                )));
+            }
             break;
         }
         position += sent;

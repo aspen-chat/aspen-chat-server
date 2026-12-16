@@ -1147,6 +1147,46 @@ async fn a_closed_channel_waits_for_the_verdict_and_fails_without_it() {
     advance(VERDICT_GRACE).await;
     assert_eq!(transfer_of(&w).status, TransferStatus::Cancelled);
 
+    // Mid-send, and the receiver cancelled: the channel stops taking chunks before its close
+    // reaches the engine, and the refused chunk waits for the verdict like the close itself.
+    let bytes_long = pattern(3 * CHUNK_BYTES as usize);
+    let (w, server, _, _) = in_call(bytes_long.clone()).await;
+    let offer = Uuid::now_v7();
+    offer_file(&w, &server, offer, "f.bin", 60).await;
+    server.send(&starting(
+        offer,
+        bob,
+        TransferRole::Sender,
+        TransferMode::RelayOnly,
+        "f.bin",
+        bytes_long.len() as u64,
+    ));
+    settle().await;
+    let pc = w.pcs.latest();
+    let channel = pc.data_channel();
+    channel
+        .buffered
+        .store(BUFFER_HIGH_BYTES + 1, std::sync::atomic::Ordering::SeqCst);
+    pc.report(ConnectionState::Connected);
+    channel.open();
+    settle().await;
+    channel.closing_untold();
+    channel.drained(0);
+    settle().await;
+    assert!(
+        channel.sent.lock().unwrap().is_empty(),
+        "a closing channel takes no chunk"
+    );
+    assert_eq!(transfer_of(&w).status, TransferStatus::Moving);
+    channel.closed_by_peer();
+    settle().await;
+    advance(Duration::from_millis(300)).await;
+    server.send(&ended(offer, bob, TransferEnd::Cancelled));
+    settle().await;
+    let cancelled = transfer_of(&w);
+    assert_eq!(cancelled.status, TransferStatus::Cancelled);
+    assert_eq!(cancelled.ended_by, Some(EndedBy::Peer));
+
     // After the last byte: the verdict may still be on its way; without it, failed.
     let (w, server, _, _) = in_call(bytes.clone()).await;
     let offer = Uuid::now_v7();

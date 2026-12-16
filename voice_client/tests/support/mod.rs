@@ -970,6 +970,12 @@ impl FakeDataChannel {
         self.observer().state_changed(DataChannelState::Closed);
     }
 
+    /// The channel starts closing, and the engine is not told yet: the platform's state moves
+    /// on its own thread ahead of the event saying so.
+    pub fn closing_untold(&self) {
+        *self.state.lock().unwrap() = DataChannelState::Closing;
+    }
+
     /// The other side sent `data`.
     pub fn deliver(&self, data: Vec<u8>) {
         self.observer().binary(data);
