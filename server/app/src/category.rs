@@ -1,4 +1,4 @@
-use crate::channel::Channel;
+use crate::channel::{ByCodePoint, Channel};
 use crate::community::Community;
 use crate::context::GlobalServerContext;
 use crate::permissions::{CommunityAccess, Permissions, in_category, require_member};
@@ -156,7 +156,7 @@ pub async fn read_category(
     Ok(viewed_category(conn.as_mut(), caller, id).await?.0)
 }
 
-/// The live categories of `community` the caller may learn of, by sort index.
+/// The live categories of `community` the caller may learn of, as listed (`listed_order`).
 pub async fn read_community_categories(
     state: &GlobalServerContext,
     caller: UserId,
@@ -171,7 +171,7 @@ pub async fn read_community_categories(
 }
 
 /// Every live category of each of the communities `visible` covers that its user may learn of
-/// (`Visibility::can_view_category`), ordered by community and then sort index.
+/// (`Visibility::can_view_category`), ordered by community and then as listed (`listed_order`).
 pub async fn read_communities_categories(
     state: &GlobalServerContext,
     visible: &Visibility,
@@ -181,20 +181,46 @@ pub async fn read_communities_categories(
         return Ok(Vec::new());
     }
     let mut conn = state.connection_pool.get().await?;
-    let categories: Vec<Category> = category::table
+    Ok(communities_categories(conn.as_mut(), communities)
+        .await?
+        .into_iter()
+        .filter(|category| visible.can_view_category(*category.community.id(), category.id))
+        .collect())
+}
+
+/// The order categories are listed in: by sort index, then by name by code point, then by id,
+/// as channels are (`channel::listed_order`).
+type ListedOrder = (
+    diesel::helper_types::Asc<category::sort_index>,
+    diesel::helper_types::Asc<ByCodePoint<category::name>>,
+    diesel::helper_types::Asc<category::id>,
+);
+
+fn listed_order() -> ListedOrder {
+    (
+        category::sort_index.asc(),
+        ByCodePoint(category::name).asc(),
+        category::id.asc(),
+    )
+}
+
+/// Every live category of `communities`, by community and then as listed. `category_community`
+/// bounds it.
+async fn communities_categories(
+    conn: &mut AsyncPgConnection,
+    communities: &[CommunityId],
+) -> crate::error::Result<Vec<Category>> {
+    Ok(category::table
         .select(Category::as_select())
         .filter(
             category::community
                 .eq_any(communities)
                 .and(category::deleted_at.is_null()),
         )
-        .order_by((category::community.asc(), category::sort_index.asc()))
-        .load(conn.as_mut())
-        .await?;
-    Ok(categories
-        .into_iter()
-        .filter(|category| visible.can_view_category(*category.community.id(), category.id))
-        .collect())
+        .order_by(category::community.asc())
+        .then_order_by(listed_order())
+        .load(conn)
+        .await?)
 }
 
 /// The channels the caller may view in a category they may learn of.
@@ -213,7 +239,7 @@ pub async fn read_category_channels(
                 .eq(category)
                 .and(channel::deleted_at.is_null()),
         )
-        .order_by(channel::sort_index.asc())
+        .order_by(crate::channel::listed_order())
         .load(conn.as_mut())
         .await?;
     Ok(channels
@@ -379,5 +405,58 @@ impl From<Category> for aspen_wire::message_enum::Category {
             sort_index: c.sort_index,
             community: *c.community.id(),
         }
+    }
+}
+
+#[cfg(test)]
+mod database_tests {
+    use super::*;
+    use diesel_async::SimpleAsyncConnection;
+
+    /// Categories of equal sort index read by name, compared by code point, then by id, as
+    /// channels do, whatever order they were made in. Runs against the database `DATABASE_URL`
+    /// names, inside a transaction that is never committed; without one it checks nothing.
+    #[tokio::test]
+    async fn categories_of_equal_sort_index_read_by_name_by_code_point_then_id() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let community = uuid::Uuid::now_v7();
+        let ids: Vec<uuid::Uuid> = (0..5).map(|_| uuid::Uuid::now_v7()).collect();
+        let made = [
+            (ids[4], "á"),
+            (ids[3], "b"),
+            (ids[2], "a"),
+            (ids[1], "a"),
+            (ids[0], "B"),
+        ];
+        let mut setup = format!("INSERT INTO community (id, name) VALUES ('{community}', 'c');");
+        for (id, name) in made {
+            setup.push_str(&format!(
+                "INSERT INTO category (id, community, name, sort_index)
+                     VALUES ('{id}', '{community}', '{name}', 3);"
+            ));
+        }
+        conn.batch_execute(&setup).await.unwrap();
+        let read: Vec<(String, uuid::Uuid)> =
+            communities_categories(&mut conn, &[CommunityId::from(community)])
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|category| (category.name, category.id.0))
+                .collect();
+        let expected: Vec<(String, uuid::Uuid)> = [
+            ("B", ids[0]),
+            ("a", ids[1]),
+            ("a", ids[2]),
+            ("b", ids[3]),
+            ("á", ids[4]),
+        ]
+        .into_iter()
+        .map(|(name, id)| (name.to_owned(), id))
+        .collect();
+        assert_eq!(read, expected);
     }
 }

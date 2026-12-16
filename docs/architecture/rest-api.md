@@ -71,6 +71,15 @@ parameters `sort` (a field name, `-` prefixed for descending) and `filter[<field
 with `#[serde(rename = "filter[name]")]` on the query struct, so every list reads the same way. The
 keyset window parameters (`before`, `after`, `around`, `limit`) stay as they are.
 
+## Orders people chose
+
+A community's channels and categories are listed by `sortIndex`, which people choose and which two
+may share. Every read of them breaks a tie the same way: by name, compared by code point
+(`COLLATE "C"`, `app::channel::ByCodePoint`), then by id (`app::channel::listed_order`,
+`app::category::listed_order`). The `sortIndex` fields' descriptions say so, so a client that orders
+what it holds orders them as the reads do; the GPUI client's store does (`RecordStore::channels`,
+`RecordStore::categories`).
+
 ## Writes
 
 `POST` on a collection creates and returns `201 Created` with a `Location` header (use

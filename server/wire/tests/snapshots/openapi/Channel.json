@@ -105,7 +105,7 @@
     "sortIndex": {
       "type": "integer",
       "format": "int32",
-      "description": "Where it sits in its category or community, lower first."
+      "description": "Where it sits in its category or community, lower first. Channels of equal\n`sortIndex` are listed by name, compared by code point, then by id."
     },
     "starterMessage": {
       "oneOf": [

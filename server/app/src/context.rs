@@ -52,13 +52,9 @@ pub struct GlobalServerContext {
     /// The probes of voice servers this server has out (`app::voice::probe`).
     pub voice_probes: Arc<crate::voice::Probes>,
     /// Where each call recently reported speaking in is, its voice server and channel, which
-    /// never change (`app::voice::sessions`), so speaking changes are checked without a read.
-    pub voice_session_homes: Arc<
-        crate::recent::Recent<
-            crate::VoiceSessionId,
-            Option<(crate::VoiceServerId, crate::ChannelId)>,
-        >,
-    >,
+    /// never change (`app::voice::sessions`), so speaking changes are checked without a read. A
+    /// call not found is not kept: its start may still be on its way in another lane.
+    pub voice_session_homes: Arc<crate::voice::SessionHomes>,
     /// The users this server marked online lately, which it does not mark again yet
     /// (`app::user_status::mark_user_online_id`).
     pub presence_marked: crate::user_status::PresenceMarked,

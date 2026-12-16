@@ -1176,7 +1176,7 @@
       ]
     },
     {
-      "description": "Someone in a call started or stopped speaking. Not stored; the client keeps the last\ntime each participant spoke from these.",
+      "description": "Someone in a call started or stopped speaking: their `voiceParticipant` record's\n`speaking`, whose `update` comes just before it. The client keeps the last time each\nparticipant began speaking from these.",
       "type": "object",
       "properties": {
         "channel": {
@@ -1742,7 +1742,7 @@
           "type": "string"
         },
         "sortIndex": {
-          "description": "Where it sits in the community, lower first.",
+          "description": "Where it sits in the community, lower first. Categories of equal `sortIndex` are\nlisted by name, compared by code point, then by id.",
           "type": "integer",
           "format": "int32"
         }
@@ -1785,7 +1785,7 @@
               ]
             },
             "sortIndex": {
-              "description": "Where it sits in the community, lower first.",
+              "description": "Where it sits in the community, lower first. Categories of equal `sortIndex` are\nlisted by name, compared by code point, then by id.",
               "type": [
                 "integer",
                 "null"
@@ -2029,7 +2029,7 @@
           "format": "int32"
         },
         "sortIndex": {
-          "description": "Where it sits in its category or community, lower first.",
+          "description": "Where it sits in its category or community, lower first. Channels of equal\n`sortIndex` are listed by name, compared by code point, then by id.",
           "type": "integer",
           "format": "int32"
         },
@@ -2145,7 +2145,7 @@
               "format": "int32"
             },
             "sortIndex": {
-              "description": "Where it sits in its category or community, lower first.",
+              "description": "Where it sits in its category or community, lower first. Channels of equal\n`sortIndex` are listed by name, compared by code point, then by id.",
               "type": [
                 "integer",
                 "null"
@@ -5387,7 +5387,7 @@
       ]
     },
     "VoiceParticipant": {
-      "description": "Someone in a call. `muted`, `deafened`, and `held` follow the voice server's reports.",
+      "description": "Someone in a call. `muted`, `deafened`, `held`, and `speaking` follow the voice server's\nreports.",
       "type": "object",
       "properties": {
         "channel": {
@@ -5421,6 +5421,11 @@
         "sharingScreen": {
           "description": "Whether they are sharing a screen, window, or game into the call.",
           "type": "boolean"
+        },
+        "speaking": {
+          "description": "Whether they are speaking now, as their voice server hears them. Its changes come\nas `update` events, each followed by a `voiceSpeaking` event saying the same. Absent\nfrom a deployment that predates it, which tells of speaking by `voiceSpeaking` alone.",
+          "type": "boolean",
+          "default": false
         },
         "user": {
           "description": "Who is in it.",
@@ -5484,6 +5489,13 @@
             },
             "sharingScreen": {
               "description": "Whether they are sharing a screen, window, or game into the call.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "speaking": {
+              "description": "Whether they are speaking now, as their voice server hears them. Its changes come\nas `update` events, each followed by a `voiceSpeaking` event saying the same. Absent\nfrom a deployment that predates it, which tells of speaking by `voiceSpeaking` alone.",
               "type": [
                 "boolean",
                 "null"

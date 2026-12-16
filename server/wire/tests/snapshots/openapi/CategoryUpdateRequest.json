@@ -8,7 +8,7 @@
     "sortIndex": {
       "type": "integer",
       "format": "int32",
-      "description": "Where it sits in the community, lower first."
+      "description": "Where it sits in the community, lower first. Categories of equal `sortIndex` are\nlisted by name, compared by code point, then by id."
     }
   }
 }

@@ -152,3 +152,4 @@ pub mod m20261213_225148_foreign_key_indexes;
 pub mod m20261213_225522_user_foreign_deployment_refused;
 pub mod m20261213_230109_voice_server_lost;
 pub mod m20261214_000712_voice_session_alone_since_index;
+pub mod m20261216_102845_voice_participant_speaking;

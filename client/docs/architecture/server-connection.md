@@ -155,8 +155,11 @@ update payload.
 
 Ids are ordered with `compareIds` and instants with `compareInstants`
 (`packages/protocol/src/order.ts`), never `localeCompare`, whose order depends on the reader's
-language. Names are compared the way the server compares the same names, never by a collator. A bot
-command's name is the same as another when their `toLowerCase` forms are (`sameName`), as the
+language. Names are compared the way the server compares the same names, never by a collator. One
+place does not yet: the store breaks a tie of `sortIndex` between channels or between categories
+with `localeCompare` (`compareBySortIndex`), where the server's reads order them by name by code
+point and then by id ([The REST API](../../../docs/architecture/rest-api.md#orders-people-chose)). A
+bot command's name is the same as another when their `toLowerCase` forms are (`sameName`), as the
 server's Rust `to_lowercase` folds them (`app::bot_command`); both apply Unicode's default case
 mapping, whatever the reader's language. Names the database keeps unique by PostgreSQL's `lower`
 (custom emoji in a community, usernames) are the database's to fold, and its folding may keep apart

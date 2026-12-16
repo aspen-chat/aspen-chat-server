@@ -25,11 +25,11 @@ pub use servers::{
     list_servers_in, report_failure, update_server, update_server_in,
 };
 pub(crate) use servers::{offer_silence, reported_since};
-use sessions::reap_idle_sessions;
 pub use sessions::{
     RECHECKS_AT_ONCE, Recheck, kick_everywhere, kick_participant, mute_participant, recheck,
     recheck_all_step, recheck_in,
 };
+use sessions::{clear_early_speaking, reap_idle_sessions};
 
 use crate::context::GlobalServerContext;
 use crate::permissions::channel_access;
@@ -125,6 +125,10 @@ pub async fn spawn_token_key_answerer(state: GlobalServerContext) -> crate::Resu
 /// fleet starting together.
 const REGISTRATION_LOOKUPS: usize = 2;
 
+/// Where each call is, its voice server and channel, as speaking changes are checked against it
+/// (`sessions::reported_by`): only calls found are kept.
+pub type SessionHomes = crate::recent::Recent<VoiceSessionId, (VoiceServerId, ChannelId)>;
+
 /// How often the reaper runs (`reap`).
 pub const REAPER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -215,6 +219,7 @@ struct VoiceParticipant {
     deafened: bool,
     sharing_screen: bool,
     held: bool,
+    speaking: bool,
 }
 
 impl From<&VoiceSession> for message_enum::VoiceSession {
@@ -241,6 +246,7 @@ fn participant_record(
         deafened: row.deafened,
         sharing_screen: row.sharing_screen,
         held: row.held,
+        speaking: row.speaking,
     }
 }
 
@@ -361,11 +367,14 @@ async fn records_of_sessions(
 
 /// How many calls one step of the reaper ends.
 const REAP_BATCH: i64 = 50;
+/// How many speaking changes no join took one step of the reaper deletes, in one statement.
+const EARLY_SPEAKING_BATCH: i64 = 1_000;
 
 /// One step of the reaper (`jobs::JobKind::ReapVoice`, every [`REAPER_INTERVAL`]): ends the calls
 /// of voice servers silent for `session_silence_seconds` and calls alone for
 /// `idle_session_seconds`, [`REAP_BATCH`] of each at a time, each call in a transaction of its
-/// own, and clears the rings that have run out. Carries on while batches come back full.
+/// own, clears the rings that have run out, and deletes [`EARLY_SPEAKING_BATCH`] of the speaking
+/// changes no join took. Carries on while batches come back full.
 pub async fn reap(
     state: &GlobalServerContext,
     _job: &crate::jobs::Claimed,
@@ -373,8 +382,15 @@ pub async fn reap(
     let silent = reap_silent_servers(state, REAP_BATCH).await?;
     let idle = reap_idle_sessions(state, REAP_BATCH).await?;
     clear_spent_rings(state).await?;
+    let early = {
+        let mut conn = state.connection_pool.get().await?;
+        clear_early_speaking(conn.as_mut(), EARLY_SPEAKING_BATCH).await?
+    };
     Ok(
-        if silent as i64 >= REAP_BATCH || idle as i64 >= REAP_BATCH {
+        if silent as i64 >= REAP_BATCH
+            || idle as i64 >= REAP_BATCH
+            || early as i64 >= EARLY_SPEAKING_BATCH
+        {
             crate::jobs::Outcome::Progress(serde_json::Value::Null)
         } else {
             crate::jobs::Outcome::Done

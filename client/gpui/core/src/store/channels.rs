@@ -38,7 +38,8 @@ impl RecordStore {
     }
 
     /// Topic `Channels(community)`: every channel of the community but its threads, which
-    /// belong under their parent channels, by sort index, then name (by code point), then id.
+    /// belong under their parent channels, by sort index, then name (by code point), then id, as
+    /// the server reads them (`app::channel::listed_order`).
     pub fn channels(&self, community: CommunityId) -> Vec<&Channel> {
         let mut list: Vec<&Channel> = self
             .channels
@@ -56,7 +57,8 @@ impl RecordStore {
         list
     }
 
-    /// Topic `Categories(community)`, by sort index, then name (by code point), then id.
+    /// Topic `Categories(community)`, by sort index, then name (by code point), then id, as the
+    /// server reads them (`app::category::listed_order`).
     pub fn categories(&self, community: CommunityId) -> Vec<&Category> {
         let mut list: Vec<&Category> = self
             .categories

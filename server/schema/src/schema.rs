@@ -1050,6 +1050,7 @@ diesel::table! {
         deafened -> Bool,
         sharing_screen -> Bool,
         held -> Bool,
+        speaking -> Bool,
     }
 }
 
@@ -1095,6 +1096,17 @@ diesel::table! {
         alone_since -> Nullable<Timestamptz>,
         started_by -> Nullable<Uuid>,
         had_company -> Bool,
+    }
+}
+
+diesel::table! {
+    voice_speaking_early (session, user) {
+        session -> Uuid,
+        user -> Uuid,
+        voice_server -> Uuid,
+        channel -> Uuid,
+        speaking -> Bool,
+        reported_at -> Timestamptz,
     }
 }
 
@@ -1317,4 +1329,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     voice_server,
     voice_server_failure,
     voice_session,
+    voice_speaking_early,
 );

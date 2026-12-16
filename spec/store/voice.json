@@ -349,6 +349,7 @@
               "user": "11111111-1111-7111-8111-000000000002",
               "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
               "joinedAt": "2026-01-02T00:00:00Z",
+              "speaking": true,
               "serverEvent": "voiceParticipant",
               "type": "create"
             }

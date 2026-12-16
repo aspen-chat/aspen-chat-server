@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "Someone in a call. `muted`, `deafened`, and `held` follow the voice server's reports.",
+  "description": "Someone in a call. `muted`, `deafened`, `held`, and `speaking` follow the voice server's\nreports.",
   "required": [
     "session",
     "user",
@@ -39,6 +39,10 @@
     "sharingScreen": {
       "type": "boolean",
       "description": "Whether they are sharing a screen, window, or game into the call."
+    },
+    "speaking": {
+      "type": "boolean",
+      "description": "Whether they are speaking now, as their voice server hears them. Its changes come\nas `update` events, each followed by a `voiceSpeaking` event saying the same. Absent\nfrom a deployment that predates it, which tells of speaking by `voiceSpeaking` alone."
     },
     "user": {
       "$ref": "#/components/schemas/UserId",

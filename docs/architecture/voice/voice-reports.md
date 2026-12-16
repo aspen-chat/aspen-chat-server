@@ -15,6 +15,8 @@ servers' record of calls follows these reports. How lost reports are repaired is
 | Applying a report                              | `app::voice::sessions::apply_report`                                                      |
 | Sending, on the voice server                   | `Reporter`                                                                                |
 | Where each session is, for speaking changes    | `voice_session_homes`                                                                     |
+| Applying a speaking change                     | `app::voice::sessions::apply_speaking`                                                    |
+| Speaking changes kept for a join               | the `voice_speaking_early` table (`take_early_speaking`, `clear_early_speaking`)          |
 
 ## The stream
 
@@ -118,12 +120,54 @@ replies within it.
 
 ## Speaking changes
 
-A speaking change writes nothing. Once its session is found recorded on its server, it is passed on
-as a `voiceSpeaking` event to the channel it names, without a transaction.
+Whether someone speaks is their participant's `speaking` (`voice_participant.speaking`), so a read
+of a call shows who speaks without waiting for their next change. Each change is applied in a
+transaction of its own (`apply_speaking`):
+
+1. It sets `speaking` on the participant, provided their call is recorded on the server the change
+   came from and in the channel it names, reading what it was (`RETURNING old.speaking`).
+2. When that changed it, it publishes, to the call's channel and before the commit, the
+   participant's `voiceParticipant` `update` carrying `speaking` alone, then `voiceSpeaking` saying
+   the same. Both wait one acknowledgement (`publish_events`). A change delivered again finds
+   `speaking` as it says and publishes nothing.
+3. When it finds no one, it is kept (below).
+
+The record's holders apply the `update`. `voiceSpeaking` is for clients that predate the field, and
+tells every client when each participant began speaking, which clients keep themselves.
+
+### A change before the join it follows
+
+A speaking change travels its own lane, so it can be applied before the `sessionStarted` or
+`participantJoined` it followed on its voice server: someone who starts talking as they join, in a
+call that has just begun, is reported speaking before the API servers have recorded them. Such a
+change is not dropped:
+
+- Finding no one, it is kept in `voice_speaking_early`, keyed by session and user, with the server
+  and channel it came from. A later change for the same person replaces it.
+- A join (`participantJoined`, or a snapshot naming someone not recorded) takes the kept change as
+  it inserts the participant (`take_early_speaking`), and records them speaking if it says so, came
+  from the call's own server and channel, and is younger than a minute (`EARLY_SPEAKING_KEPT`). The
+  `create` it publishes carries that `speaking`.
+- The two meet under one lock, a transaction-scoped advisory lock on the session and user
+  (`lock_seat`). A change that finds no one takes it and looks again before keeping itself; a join
+  takes it before reading what was kept. So either the change finds the committed participant, or
+  the join finds the committed change. A change that finds the participant at once, the common case,
+  takes no lock.
+- A voice server reports someone who leaves mid-word as falling silent. The API servers may apply
+  that after the leave, kept as above, so a rejoin of the same call inside the minute is recorded
+  silent, not speaking from the previous stint.
+- The reaper deletes what no join took once it is a minute old, a thousand a step
+  ([Jobs](../jobs/kinds.md#reapvoice)). The table has no foreign keys: what a change names may not
+  be recorded yet, or ever.
+
+### Where its call is
 
 A session's server and channel never change, so where each session is is remembered for ten seconds
-(`voice_session_homes`, a `Recent`). A lively call's speaking reads the database once per call every
-ten seconds rather than once per change.
+(`voice_session_homes`, a `Recent`), and a lively call's speaking reads the session once per call
+every ten seconds rather than once per change. A change about a session found elsewhere is dropped
+(`reported_by`). A session not found is not remembered (`Recent::get_or_find`): its `sessionStarted`
+may be applied a moment later, so the next change looks again, and one about a session not found yet
+is let through to be kept, counting only for a call on the server and in the channel it came from.
 
 ## Acknowledgement and retries
 

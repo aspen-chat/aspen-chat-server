@@ -24,6 +24,63 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use vecmap::VecMap;
 
+/// `text COLLATE "C"`: text compared by its bytes, which in the database's UTF-8 is by code point
+/// whatever its locale, as Rust compares `str` and as the clients compare names.
+#[derive(Debug, Clone, Copy, diesel::query_builder::QueryId, diesel::expression::ValidGrouping)]
+pub(crate) struct ByCodePoint<T>(pub(crate) T);
+
+impl<T> diesel::Expression for ByCodePoint<T>
+where
+    T: diesel::Expression<SqlType = diesel::sql_types::Text>,
+{
+    type SqlType = diesel::sql_types::Text;
+}
+
+impl<T> diesel::query_builder::QueryFragment<diesel::pg::Pg> for ByCodePoint<T>
+where
+    T: diesel::query_builder::QueryFragment<diesel::pg::Pg>,
+{
+    fn walk_ast<'b>(
+        &'b self,
+        mut out: diesel::query_builder::AstPass<'_, 'b, diesel::pg::Pg>,
+    ) -> diesel::QueryResult<()> {
+        self.0.walk_ast(out.reborrow())?;
+        out.push_sql(" COLLATE \"C\"");
+        Ok(())
+    }
+}
+
+impl<T, QS> diesel::AppearsOnTable<QS> for ByCodePoint<T>
+where
+    T: diesel::AppearsOnTable<QS>,
+    Self: diesel::Expression,
+{
+}
+
+impl<T, QS> diesel::SelectableExpression<QS> for ByCodePoint<T>
+where
+    T: diesel::SelectableExpression<QS>,
+    Self: diesel::AppearsOnTable<QS>,
+{
+}
+
+/// The order channels are listed in, within a community or a category: by sort index, then by
+/// name by code point, then by id, so channels of equal sort index read in one order from every
+/// read, and the clients that order what they hold order them alike.
+pub(crate) type ListedOrder = (
+    diesel::helper_types::Asc<channel::sort_index>,
+    diesel::helper_types::Asc<ByCodePoint<channel::name>>,
+    diesel::helper_types::Asc<channel::id>,
+);
+
+pub(crate) fn listed_order() -> ListedOrder {
+    (
+        channel::sort_index.asc(),
+        ByCodePoint(channel::name).asc(),
+        channel::id.asc(),
+    )
+}
+
 #[derive(Debug, Clone, Selectable, Insertable, Queryable)]
 #[diesel(table_name=channel)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
@@ -319,8 +376,8 @@ pub async fn read_channels(
 }
 
 /// Every live channel the user of `visible` may view in its communities, including those filed
-/// under a category, ordered by community and then sort index. This is the batch a client needs
-/// to render the channel tree of every community it belongs to in one request.
+/// under a category, ordered by community and then as listed (`listed_order`). This is the batch
+/// a client needs to render the channel tree of every community it belongs to in one request.
 pub async fn read_communities_channels(
     state: &GlobalServerContext,
     visible: &crate::visibility::Visibility,
@@ -330,8 +387,21 @@ pub async fn read_communities_channels(
         return Ok(Vec::new());
     }
     let mut conn = state.connection_pool.get().await?;
-    let channels = channel::table
-        .select(crate::channel::Channel::as_select())
+    Ok(communities_channels(conn.as_mut(), communities)
+        .await?
+        .into_iter()
+        .filter(|c| visible.can_view(c.id))
+        .collect())
+}
+
+/// Every live channel of `communities` but their threads, by community and then as listed.
+/// `channel_community_live` bounds it.
+async fn communities_channels(
+    conn: &mut AsyncPgConnection,
+    communities: &[CommunityId],
+) -> crate::error::Result<Vec<Channel>> {
+    Ok(channel::table
+        .select(Channel::as_select())
         .filter(
             channel::community
                 .eq_any(communities)
@@ -339,13 +409,10 @@ pub async fn read_communities_channels(
                 .and(channel::parent_channel.is_null())
                 .and(channel::deleted_at.is_null()),
         )
-        .order_by((channel::community.asc(), channel::sort_index.asc()))
-        .load::<crate::channel::Channel>(conn.as_mut())
-        .await?;
-    Ok(channels
-        .into_iter()
-        .filter(|c| visible.can_view(c.id))
-        .collect())
+        .order_by(channel::community.asc())
+        .then_order_by(listed_order())
+        .load(conn)
+        .await?)
 }
 
 /// The top-level channels of a community the caller may view.
@@ -366,7 +433,7 @@ pub async fn read_community_channels(
                 .and(channel::parent_channel.is_null())
                 .and(channel::deleted_at.is_null()),
         )
-        .order_by(channel::sort_index.asc())
+        .order_by(listed_order())
         .load::<crate::channel::Channel>(conn.as_mut())
         .await?
         .into_iter()
@@ -953,5 +1020,56 @@ mod database_tests {
             read(&mut conn, around(9, 1)).await,
             (vec![8, 9], true, false)
         );
+    }
+
+    /// Channels of equal sort index read by name, compared by code point (capitals before small
+    /// letters, accented letters after both), then by id, whatever order they were made in, and
+    /// a lower sort index first whatever its name. Runs against the database `DATABASE_URL`
+    /// names, inside a transaction that is never committed; without one it checks nothing.
+    #[tokio::test]
+    async fn channels_of_equal_sort_index_read_by_name_by_code_point_then_id() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let community = uuid::Uuid::now_v7();
+        let ids: Vec<uuid::Uuid> = (0..6).map(|_| uuid::Uuid::now_v7()).collect();
+        // Made last first, so the order they were made in is not the one read.
+        let made = [
+            (ids[5], "z", 0),
+            (ids[4], "á", 1),
+            (ids[3], "b", 1),
+            (ids[2], "a", 1),
+            (ids[1], "a", 1),
+            (ids[0], "B", 1),
+        ];
+        let mut setup = format!("INSERT INTO community (id, name) VALUES ('{community}', 'c');");
+        for (id, name, sort_index) in made {
+            setup.push_str(&format!(
+                "INSERT INTO channel (id, community, name, ty, sort_index)
+                     VALUES ('{id}', '{community}', '{name}', 'text', {sort_index});"
+            ));
+        }
+        conn.batch_execute(&setup).await.unwrap();
+        let read: Vec<(String, uuid::Uuid)> =
+            communities_channels(&mut conn, &[CommunityId::from(community)])
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|channel| (channel.name, channel.id.0))
+                .collect();
+        let expected: Vec<(String, uuid::Uuid)> = [
+            ("z", ids[5]),
+            ("B", ids[0]),
+            ("a", ids[1]),
+            ("a", ids[2]),
+            ("b", ids[3]),
+            ("á", ids[4]),
+        ]
+        .into_iter()
+        .map(|(name, id)| (name.to_owned(), id))
+        .collect();
+        assert_eq!(read, expected);
     }
 }
