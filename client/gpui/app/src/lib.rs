@@ -64,6 +64,7 @@ mod plugins;
 mod polls;
 mod presence;
 mod profile_card;
+mod provider_return;
 mod qr;
 mod reactions;
 mod replies;

@@ -5,6 +5,7 @@ pub use accounts::{AccountEntry, AccountsHandle, ActingAs};
 use crate::age_gate;
 use crate::attributions::AttributionsPage;
 use crate::documents::DocumentPage;
+use crate::handoff;
 use crate::home::Home;
 use crate::pages::{self, Page};
 use crate::saved::Saved;
@@ -20,6 +21,7 @@ use aspen_client_core::net::{
 };
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
+use aspen_client_markup::links::{PageRoute, SelfLinkTarget, SelfRoute, page_route};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -49,9 +51,9 @@ pub struct Root {
     /// screen made when it comes to the front.
     behind: Vec<(Account, Option<Screen>)>,
     screen: Screen,
-    /// Links the system handed the app before a deployment was signed in to, opened once one
-    /// is, oldest first.
-    links: Vec<String>,
+    /// Links the system handed the app, and the web build's page address, before a deployment
+    /// was signed in to, opened once one is, oldest first.
+    links: Vec<Held>,
     /// The age gate's dialog's, which takes the keyboard while it shows.
     gate_focus: FocusHandle,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
@@ -61,6 +63,14 @@ pub struct Root {
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
     page: Option<OpenPage>,
+}
+
+/// What is held for the app to open once it can.
+enum Held {
+    /// A link the system handed the app (`aspen://app/…`).
+    App(String),
+    /// The route the web build's page was opened at, or that its address holds once signed in.
+    Page(PageRoute),
 }
 
 /// A page open in place of the screen ([`pages`]).
@@ -188,6 +198,7 @@ impl Root {
             title: String::new(),
             page: None,
         };
+        root.hold_page_address();
         match root.io.ask_age() {
             None => root.pass_gate(AgeSignal::None, window, cx),
             Some(asking) => {
@@ -366,6 +377,9 @@ impl Root {
                 // A sign-in code's dialog may have signed in; nothing of signing in stays open.
                 window.close_all_dialogs(cx);
                 root.signed_in_as(&account, client.clone(), window, cx);
+                // Signing in may have left the page's address where the app is to open, as the
+                // return from an identity provider does.
+                root.hold_page_address();
                 root.open_links(window, cx);
                 cx.notify();
             },
@@ -385,8 +399,29 @@ impl Root {
         if self.links.len() == HELD_LINKS {
             self.links.remove(0);
         }
-        self.links.push(url);
+        self.links.push(Held::App(url));
         self.open_links(window, cx);
+    }
+
+    /// Holds the route the web build's page address names, for the app to open; nothing off the
+    /// web, and nothing for the home screen's own address.
+    fn hold_page_address(&mut self) {
+        let Some(route) = handoff::page_address(&self.io).and_then(|address| page_route(&address))
+        else {
+            return;
+        };
+        let home = PageRoute::Route(SelfLinkTarget {
+            domain: None,
+            route: SelfRoute::Deployment,
+        });
+        if route == home {
+            return;
+        }
+        self.links.retain(|held| !matches!(held, Held::Page(_)));
+        if self.links.len() == HELD_LINKS {
+            self.links.remove(0);
+        }
+        self.links.push(Held::Page(route));
     }
 
     /// Opens the links held: in the app once it shows; while signed out, those the signed-out
@@ -397,14 +432,20 @@ impl Root {
                 shown: Shown::App(home),
                 ..
             } => {
-                for url in std::mem::take(&mut self.links) {
-                    home.update(cx, |home, cx| home.open_app_link(&url, window, cx));
+                for held in std::mem::take(&mut self.links) {
+                    home.update(cx, |home, cx| match held {
+                        Held::App(url) => home.open_app_link(&url, window, cx),
+                        Held::Page(route) => home.open_page(&route, window, cx),
+                    });
                 }
             }
             Screen::SignedOut { signed_out, .. } => {
                 let signed_out = signed_out.clone();
-                self.links.retain(|url| {
-                    !signed_out.update(cx, |signed_out, cx| signed_out.open_link(url, window, cx))
+                self.links.retain(|held| {
+                    !signed_out.update(cx, |signed_out, cx| match held {
+                        Held::App(url) => signed_out.open_link(url, window, cx),
+                        Held::Page(route) => signed_out.open_page(route, window, cx),
+                    })
                 });
             }
             Screen::AgeChecking { .. }

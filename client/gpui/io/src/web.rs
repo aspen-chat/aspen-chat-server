@@ -76,28 +76,258 @@ impl Io {
     }
 }
 
-/// The page's `localStorage`. A refusal to keep something (storage full, blocked) is logged and
+impl Io {
+    /// The address the page was opened at, as the browser holds it now (`location.href`).
+    pub fn page_address(&self) -> Option<String> {
+        window().ok()?.location().href().ok()
+    }
+
+    /// Changes the address the page shows, and that a reload or a bookmark opens, to `path` on
+    /// the page's own origin, without loading it or adding to the tab's history.
+    pub fn replace_page_address(&self, path: &str) {
+        let replaced = window().and_then(|window| {
+            window
+                .history()
+                .and_then(|history| history.replace_state_with_url(&JsValue::NULL, "", Some(path)))
+                .map_err(said)
+        });
+        if let Err(error) = replaced {
+            log::error!("replacing the page's address: {error}");
+        }
+    }
+
+    /// Sends this tab to `url`, leaving the app, as an identity provider's sign-in needs.
+    pub fn leave_page_for(&self, url: &str) {
+        let left = window().and_then(|window| window.location().assign(url).map_err(said));
+        if let Err(error) = left {
+            log::error!("leaving the page: {error}");
+        }
+    }
+
+    /// The tab's own storage (`sessionStorage`), which keeps what only this tab may take back;
+    /// `None` where the browser keeps none.
+    pub fn tab_storage(&self) -> Option<Rc<dyn aspen_client_core::net::TabStorage>> {
+        match window().ok()?.session_storage() {
+            Ok(Some(storage)) => Some(Rc::new(LocalStorage(storage))),
+            Ok(None) => None,
+            Err(error) => {
+                log::error!("sessionStorage: {}", said(error));
+                None
+            }
+        }
+    }
+
+    /// The browser's passkey authenticators, where the browser has WebAuthn.
+    pub fn authenticator(&self) -> Option<Rc<dyn aspen_client_core::net::Authenticator>> {
+        let window = window().ok()?;
+        let has_webauthn = Reflect::has(&window, &"PublicKeyCredential".into()).unwrap_or(false);
+        let hostname = window.location().hostname().ok()?;
+        has_webauthn.then(|| {
+            Rc::new(PageAuthenticator { hostname }) as Rc<dyn aspen_client_core::net::Authenticator>
+        })
+    }
+}
+
+/// The browser's own authenticators, reached through `navigator.credentials` (the TypeScript
+/// client's `runInPage`).
+struct PageAuthenticator {
+    hostname: String,
+}
+
+type Credential = serde_json::Map<String, serde_json::Value>;
+
+impl aspen_client_core::net::Authenticator for PageAuthenticator {
+    fn hostname(&self) -> String {
+        self.hostname.clone()
+    }
+
+    fn run(
+        &self,
+        purpose: aspen_client_api::PasskeyPurpose,
+        public_key: serde_json::Value,
+    ) -> LocalBoxFuture<'static, Result<Option<Credential>, String>> {
+        webauthn(purpose, public_key).boxed_local()
+    }
+}
+
+/// Runs a ceremony with `navigator.credentials`: the deployment's options with their base64url
+/// fields as the bytes WebAuthn takes (`creationOptions`, `requestOptions`), and the credential
+/// it gives as the JSON the deployment reads (`encodeCredential`).
+async fn webauthn(
+    purpose: aspen_client_api::PasskeyPurpose,
+    public_key: serde_json::Value,
+) -> Result<Option<Credential>, String> {
+    use aspen_client_api::PasskeyPurpose;
+    let register = match purpose {
+        PasskeyPurpose::Register => true,
+        PasskeyPurpose::SignIn | PasskeyPurpose::Reauthenticate => false,
+        PasskeyPurpose::Unrecognized => {
+            return Err(
+                "the deployment asked for a passkey ceremony this app does not know".into(),
+            );
+        }
+    };
+    let options = js_sys::JSON::parse(&public_key.to_string()).map_err(said)?;
+    if !options.is_object() {
+        return Err("the deployment's passkey options carry no publicKey".into());
+    }
+    as_bytes(&options, "challenge")?;
+    if register {
+        as_bytes(&property(&options, "user")?, "id")?;
+    }
+    for list in ["excludeCredentials", "allowCredentials"] {
+        let descriptors = property(&options, list)?;
+        if let Some(descriptors) = descriptors.dyn_ref::<js_sys::Array>() {
+            for descriptor in descriptors.iter() {
+                as_bytes(&descriptor, "id")?;
+            }
+        }
+    }
+    let request = js_sys::Object::new();
+    Reflect::set(&request, &"publicKey".into(), &options).map_err(said)?;
+    let credentials = window()?.navigator().credentials();
+    let asked = if register {
+        credentials.create_with_options(request.unchecked_ref())
+    } else {
+        credentials.get_with_options(request.unchecked_ref())
+    }
+    .map_err(said)?;
+    let credential = match JsFuture::from(asked).await {
+        Ok(credential) => credential,
+        Err(refusal) => {
+            let name = property(&refusal, "name")
+                .ok()
+                .and_then(|name| name.as_string())
+                .unwrap_or_default();
+            // The browser reports a dismissed prompt, a timeout, and "no credential here" alike.
+            if name == "NotAllowedError" {
+                return Ok(None);
+            }
+            return Err(format!("{name}: {}", said(refusal)));
+        }
+    };
+    if credential.is_null() || credential.is_undefined() {
+        return Ok(None);
+    }
+    encode_credential(&credential).map(Some)
+}
+
+/// `object[key]`.
+fn property(object: &JsValue, key: &str) -> Result<JsValue, String> {
+    Reflect::get(object, &key.into()).map_err(said)
+}
+
+/// Replaces `object[key]`, a base64url string, with its bytes; leaves anything else.
+fn as_bytes(object: &JsValue, key: &str) -> Result<(), String> {
+    use base64::Engine as _;
+    let Some(text) = property(object, key)?.as_string() else {
+        return Ok(());
+    };
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text.trim_end_matches('='))
+        .map_err(|error| format!("{key} is not base64url: {error}"))?;
+    Reflect::set(object, &key.into(), &Uint8Array::from(bytes.as_slice()))
+        .map(|_| ())
+        .map_err(said)
+}
+
+/// An `ArrayBuffer` property as base64url.
+fn base64url_of(object: &JsValue, key: &str) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let buffer = property(object, key)?;
+    let bytes = Uint8Array::new(&buffer).to_vec();
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(bytes)
+        .into())
+}
+
+/// Calls the method `name` of `object` with no arguments.
+fn call(object: &JsValue, name: &str) -> Result<JsValue, String> {
+    let method: js_sys::Function = property(object, name)?
+        .dyn_into()
+        .map_err(|_| format!("{name} is not a function"))?;
+    method.call0(object).map_err(said)
+}
+
+/// What a JavaScript value is as JSON.
+fn json_of(value: &JsValue) -> Result<serde_json::Value, String> {
+    let text = js_sys::JSON::stringify(value)
+        .map_err(said)?
+        .as_string()
+        .unwrap_or_else(|| "null".to_owned());
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// A credential the browser gave, as the JSON the deployment reads (`encodeCredential`).
+fn encode_credential(credential: &JsValue) -> Result<Credential, String> {
+    let response = property(credential, "response")?;
+    let mut encoded_response = Credential::new();
+    encoded_response.insert(
+        "clientDataJSON".into(),
+        base64url_of(&response, "clientDataJSON")?,
+    );
+    if Reflect::has(&response, &"attestationObject".into()).unwrap_or(false) {
+        encoded_response.insert(
+            "attestationObject".into(),
+            base64url_of(&response, "attestationObject")?,
+        );
+        encoded_response.insert(
+            "transports".into(),
+            json_of(&call(&response, "getTransports")?)?,
+        );
+    } else {
+        encoded_response.insert(
+            "authenticatorData".into(),
+            base64url_of(&response, "authenticatorData")?,
+        );
+        encoded_response.insert("signature".into(), base64url_of(&response, "signature")?);
+        if !property(&response, "userHandle")?.is_null() {
+            encoded_response.insert("userHandle".into(), base64url_of(&response, "userHandle")?);
+        }
+    }
+    let mut encoded = Credential::new();
+    encoded.insert("id".into(), json_of(&property(credential, "id")?)?);
+    encoded.insert("rawId".into(), base64url_of(credential, "rawId")?);
+    encoded.insert("type".into(), json_of(&property(credential, "type")?)?);
+    encoded.insert(
+        "clientExtensionResults".into(),
+        json_of(&call(credential, "getClientExtensionResults")?)?,
+    );
+    encoded.insert("response".into(), encoded_response.into());
+    Ok(encoded)
+}
+
+/// The page's `localStorage`, or the tab's `sessionStorage`. A refusal to keep something (storage full, blocked) is logged and
 /// costs only the remembering.
 struct LocalStorage(web_sys::Storage);
 
 impl aspen_client_core::net::Storage for LocalStorage {
     fn get(&self, key: &str) -> Option<String> {
         self.0.get_item(key).unwrap_or_else(|error| {
-            log::error!("localStorage {key}: {}", said(error));
+            log::error!("page storage {key}: {}", said(error));
             None
         })
     }
 
     fn set(&self, key: &str, value: &str) {
         if let Err(error) = self.0.set_item(key, value) {
-            log::error!("localStorage {key}: {}", said(error));
+            log::error!("page storage {key}: {}", said(error));
         }
     }
 
     fn remove(&self, key: &str) {
         if let Err(error) = self.0.remove_item(key) {
-            log::error!("localStorage {key}: {}", said(error));
+            log::error!("page storage {key}: {}", said(error));
         }
+    }
+}
+
+impl aspen_client_core::net::TabStorage for LocalStorage {
+    fn keys(&self) -> Vec<String> {
+        let length = self.0.length().unwrap_or(0);
+        (0..length)
+            .filter_map(|at| self.0.key(at).ok().flatten())
+            .collect()
     }
 }
 

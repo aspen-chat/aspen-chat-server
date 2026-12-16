@@ -15,7 +15,8 @@
     </style>
   </head>
   <body>
-    <!-- A file, not inline: the page's Content-Security-Policy runs scripts from its origin alone. -->
-    <script type="module" src="./start.js"></script>
+    <!-- A file, not inline: the page's Content-Security-Policy runs scripts from its origin alone.
+         From the root, as the deployment serves this page at every route's address. -->
+    <script type="module" src="/start.js"></script>
   </body>
 </html>

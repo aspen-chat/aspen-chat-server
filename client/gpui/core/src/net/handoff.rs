@@ -124,6 +124,85 @@ pub trait Listening {
 /// Opens a page in the system browser, never the app's own.
 pub type OpenBrowser = std::rc::Rc<dyn Fn(&str)>;
 
+/// The authenticators of the browser a page runs in, for a page served under the relying party
+/// that runs ceremonies itself (the TypeScript client's `runInPage`), as the web build is.
+pub trait Authenticator {
+    /// The host the page is served at, which a relying party must be or be a parent of
+    /// ([`rp_id_fits`]) for the page to run its ceremonies.
+    fn hostname(&self) -> String;
+
+    /// Asks the browser for a credential with the ceremony's `publicKey` options as the
+    /// deployment gave them (every binary field in base64url): `navigator.credentials.create`
+    /// to register, `get` otherwise. The credential as the JSON the deployment reads;
+    /// `Ok(None)` when the person dismissed the prompt or it lapsed, which a browser does not
+    /// tell apart from there being no passkey for the page; `Err` with what the browser said
+    /// for any other refusal.
+    fn run(
+        &self,
+        purpose: aspen_client_api::PasskeyPurpose,
+        public_key: serde_json::Value,
+    ) -> LocalBoxFuture<'static, Result<Option<serde_json::Map<String, serde_json::Value>>, String>>;
+}
+
+/// An identity provider's flow a web build's tab sent itself to, kept in the tab's storage
+/// until the browser comes back to `/sign-in/provider` (the TypeScript client's `StartedFlow`,
+/// in its shape and under its key): the verifier never leaves the tab, and the page the person
+/// was on is where they land.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedFlow {
+    pub verifier: String,
+    pub purpose: aspen_client_api::IdentityProviderPurpose,
+    pub provider_name: String,
+    /// The path, query, and fragment the tab was at when the flow started.
+    pub return_path: String,
+    /// Milliseconds since the epoch, by the device's clock, for dropping flows long abandoned.
+    pub started_at: i64,
+}
+
+/// Where a started flow is kept, by its id after it (`FLOW_KEY`).
+pub const FLOW_KEY: &str = "aspen.identityProviderFlow.";
+
+/// How long a started flow is worth keeping: the server keeps a flow ten minutes, and its
+/// outcome five more for the claim (`FLOW_KEPT_MS`).
+pub const FLOW_KEPT_MS: i64 = 15 * 60 * 1000;
+
+/// A tab's own storage (`sessionStorage`), which also lists what it holds.
+pub trait TabStorage: super::Storage {
+    fn keys(&self) -> Vec<String>;
+}
+
+/// Keeps `flow`, started with the id `id`, for the return page, dropping any this tab
+/// abandoned at their provider long enough ago that the server has forgotten them too
+/// (`keepFlow`). `false` when the storage would not keep it, so the flow could not be claimed on
+/// return.
+pub fn keep_flow(storage: &dyn TabStorage, id: &str, flow: &StartedFlow) -> bool {
+    for key in storage.keys() {
+        if !key.starts_with(FLOW_KEY) {
+            continue;
+        }
+        let kept = storage
+            .get(&key)
+            .and_then(|text| serde_json::from_str::<StartedFlow>(&text).ok());
+        if kept.is_none_or(|kept| flow.started_at - kept.started_at > FLOW_KEPT_MS) {
+            storage.remove(&key);
+        }
+    }
+    let key = format!("{FLOW_KEY}{id}");
+    let text = serde_json::to_string(flow).expect("a flow is written as JSON");
+    storage.set(&key, &text);
+    storage.get(&key).as_deref() == Some(text.as_str())
+}
+
+/// Takes the flow this tab started with the id `id`, once (`takeFlow`): `None` when it started
+/// elsewhere, was taken already, or is unreadable.
+pub fn take_flow(storage: &dyn super::Storage, id: &str) -> Option<StartedFlow> {
+    let key = format!("{FLOW_KEY}{id}");
+    let text = storage.get(&key);
+    storage.remove(&key);
+    serde_json::from_str(&text?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,7 +5,7 @@
 //! system's browser.
 
 use crate::pages::{self, Page};
-use aspen_client_core::route::{Destination, destination, invite_destination};
+use aspen_client_core::route::{Destination, destination, invite_destination, page_path};
 use aspen_client_core::safe_url::{message_link_url, web_page_url};
 use aspen_client_markup::LinkTarget;
 use aspen_client_markup::links::{AspenLink, SelfLinkTarget, SelfRoute};
@@ -95,59 +95,34 @@ pub(crate) fn aspen_link_page(link: &AspenLink) -> Option<String> {
 /// The page `to` names on the web client of the deployment `domain`, for one this client is
 /// not signed in to; `None` for what no deployment's web client serves at its root.
 pub(crate) fn route_page(domain: &str, to: &Destination) -> Option<String> {
-    let id = |id: uuid::Uuid| id.to_string();
-    let segments: Vec<String> = match to {
-        Destination::Home => Vec::new(),
-        Destination::Dms => vec!["dms".to_owned()],
-        Destination::Community(community) => vec!["communities".to_owned(), id(community.0)],
-        Destination::Channel {
-            community,
-            channel,
-            message,
-            thread,
-        } => {
-            let mut segments = match community {
-                Some(community) => vec![
-                    "communities".to_owned(),
-                    id(community.0),
-                    "channels".to_owned(),
-                ],
-                None => vec!["dms".to_owned()],
-            };
-            segments.push(id(channel.0));
-            match (message, thread) {
-                (Some(message), _) => segments.extend(["messages".to_owned(), id(message.0)]),
-                (None, Some(thread)) => segments.extend(["threads".to_owned(), id(thread.0)]),
-                (None, None) => {}
-            }
-            segments
-        }
-        Destination::Invite(code) => vec!["invite".to_owned(), code.clone()],
-        Destination::Admin(tab) => std::iter::once("admin".to_owned())
-            .chain(tab.map(|tab| tab.segment().to_owned()))
-            .collect(),
+    match to {
+        Destination::Home
+        | Destination::Dms
+        | Destination::Community(_)
+        | Destination::Channel { .. }
+        | Destination::StarterThread { .. }
+        | Destination::Invite(_)
+        | Destination::Admin(_) => {}
+        // An account's own pages, and what is reached only through a sign-in there.
         Destination::Activity
         | Destination::Saved
         | Destination::Registration(_)
         | Destination::BotAdd { .. }
         | Destination::At { .. } => return None,
-    };
-    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    deployment_page(domain, &segments, None)
+    }
+    web_page_url(
+        deployment_root(domain)?
+            .join(&page_path(to)?)
+            .ok()?
+            .as_str(),
+    )
 }
 
 /// The page at `segments` (and `query`) on the web client of the deployment `domain`, which
 /// serves every route at its own address; `None` where `domain` is anything more than a host
 /// and port.
 fn deployment_page(domain: &str, segments: &[&str], query: Option<(&str, &str)>) -> Option<String> {
-    let mut url = Url::parse(&format!("https://{domain}")).ok()?;
-    let named = match url.port() {
-        Some(port) => format!("{}:{port}", url.host_str()?),
-        None => url.host_str()?.to_owned(),
-    };
-    if named != domain || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
-        return None;
-    }
+    let mut url = deployment_root(domain)?;
     url.path_segments_mut().ok()?.extend(segments);
     if let Some((name, value)) = query {
         url.query_pairs_mut().append_pair(name, value);
@@ -155,10 +130,52 @@ fn deployment_page(domain: &str, segments: &[&str], query: Option<(&str, &str)>)
     web_page_url(url.as_str())
 }
 
+/// The root of the web client of the deployment `domain`; `None` where `domain` is anything
+/// more than a host and a port.
+fn deployment_root(domain: &str) -> Option<Url> {
+    let url = Url::parse(&format!("https://{domain}")).ok()?;
+    let named = match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str()?),
+        None => url.host_str()?.to_owned(),
+    };
+    if named != domain || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    Some(url)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{aspen_link_page, invite_page};
+    use super::{aspen_link_page, invite_page, route_page};
+    use aspen_client_core::route::Destination;
     use aspen_client_markup::links::aspen_link;
+
+    #[test]
+    fn a_route_of_another_deployment_opens_on_its_web_client() {
+        const ID: &str = "01a0da3e-2ad6-7371-aa93-f00b2c6d541e";
+        let id = ID.parse::<uuid::Uuid>().unwrap();
+        let starter = Destination::StarterThread {
+            community: Some(aspen_client_api::CommunityId(id)),
+            channel: aspen_client_api::ChannelId(id),
+            starter: aspen_client_api::MessageId(id),
+        };
+        assert_eq!(
+            route_page("chat.example:8443", &starter),
+            Some(format!(
+                "https://chat.example:8443/communities/{ID}/channels/{ID}/messages/{ID}/thread"
+            ))
+        );
+        assert_eq!(
+            route_page("chat.example", &Destination::Invite("a b".into())).as_deref(),
+            Some("https://chat.example/invite/a%20b")
+        );
+        assert_eq!(
+            route_page("chat.example", &Destination::Home).as_deref(),
+            Some("https://chat.example/")
+        );
+        assert_eq!(route_page("chat.example", &Destination::Saved), None);
+        assert_eq!(route_page("chat.example/x", &Destination::Home), None);
+    }
 
     #[test]
     fn another_deployments_invite_opens_on_its_web_client() {

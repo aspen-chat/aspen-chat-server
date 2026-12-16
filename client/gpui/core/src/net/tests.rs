@@ -557,3 +557,183 @@ fn backoff_grows_from_its_base_to_its_cap_and_spreads_over_its_window() {
     assert_eq!(super::backoff(base, cap, 1, 0.25), Duration::from_secs(15));
     assert_eq!(super::backoff(base, cap, 1, 0.0), Duration::ZERO);
 }
+
+/// Answers a ceremony as a browser's authenticator would, saying what it was asked.
+struct FakeAuthenticator {
+    asked: RefCell<Vec<(aspen_client_api::PasskeyPurpose, serde_json::Value)>>,
+    answer: Result<Option<serde_json::Map<String, serde_json::Value>>, String>,
+}
+
+impl Authenticator for FakeAuthenticator {
+    fn hostname(&self) -> String {
+        "chat.example.org".into()
+    }
+
+    fn run(
+        &self,
+        purpose: aspen_client_api::PasskeyPurpose,
+        public_key: serde_json::Value,
+    ) -> futures::future::LocalBoxFuture<
+        'static,
+        Result<Option<serde_json::Map<String, serde_json::Value>>, String>,
+    > {
+        self.asked.borrow_mut().push((purpose, public_key));
+        futures::future::ready(self.answer.clone()).boxed_local()
+    }
+}
+
+fn ceremony_deployment(request: &Request) -> Response {
+    match path(request).as_str() {
+        "/api/v1/auth/passkey-ceremonies" => json(
+            200,
+            serde_json::json!({
+                "id": "c1",
+                "purpose": "signIn",
+                "expiresAt": LATER,
+                "options": { "publicKey": { "rpId": "chat.example.org", "challenge": "AAEC" } },
+            }),
+        ),
+        "/api/v1/auth/passkey-ceremonies/c1/credential" => json(
+            200,
+            serde_json::json!({
+                "outcome": "signedIn",
+                "userId": "0190f0a0-0000-7000-8000-000000000001",
+                "refreshToken": "refresh",
+                "sessionToken": "made",
+                "sessionTokenExpires": LATER,
+                "twoFactorEnrollmentRequired": false,
+            }),
+        ),
+        _ => problem(404, "notFound"),
+    }
+}
+
+#[test]
+fn a_ceremony_in_the_page_hands_the_browser_its_options_and_completes_with_its_credential() {
+    let h = harness(None, Rc::new(Solved(None)), ceremony_deployment);
+    let mut credential = serde_json::Map::new();
+    credential.insert("id".into(), "cred".into());
+    let authenticator = FakeAuthenticator {
+        asked: RefCell::default(),
+        answer: Ok(Some(credential)),
+    };
+    let outcome = futures::executor::block_on(
+        h.client
+            .run_passkey_in_page(PasskeyRequest::sign_in(), &authenticator),
+    )
+    .unwrap();
+    assert!(matches!(outcome, Some(PasskeyOutcome::SignedIn)));
+    assert_eq!(
+        authenticator.asked.borrow().as_slice(),
+        &[(
+            aspen_client_api::PasskeyPurpose::SignIn,
+            serde_json::json!({ "rpId": "chat.example.org", "challenge": "AAEC" })
+        )]
+    );
+    assert_eq!(h.client.session().unwrap().session_token, "made");
+    let sent = h.script.sent.borrow();
+    let completed = sent
+        .iter()
+        .find(|request| path(request) == "/api/v1/auth/passkey-ceremonies/c1/credential")
+        .expect("the ceremony was completed");
+    let body: serde_json::Value =
+        serde_json::from_slice(completed.body.as_deref().unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({ "credential": { "id": "cred" } }));
+}
+
+#[test]
+fn a_ceremony_dismissed_in_the_page_completes_nothing_and_a_refusal_says_why() {
+    for (answer, refused) in [
+        (Ok(None), false),
+        (Err("SecurityError: no".to_owned()), true),
+    ] {
+        let h = harness(None, Rc::new(Solved(None)), ceremony_deployment);
+        let authenticator = FakeAuthenticator {
+            asked: RefCell::default(),
+            answer,
+        };
+        let outcome = futures::executor::block_on(
+            h.client
+                .run_passkey_in_page(PasskeyRequest::sign_in(), &authenticator),
+        );
+        match outcome {
+            Ok(None) => assert!(!refused),
+            Err(Error::Browser(said)) => {
+                assert!(refused);
+                assert_eq!(failure_text(&Error::Browser(said.clone()), ORIGIN), said);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(h.client.session().is_none());
+        assert!(
+            !h.script
+                .paths()
+                .iter()
+                .any(|path| path.ends_with("/credential"))
+        );
+    }
+}
+
+/// A tab's storage, listing what it holds.
+#[derive(Default)]
+struct Tab(MemoryStorage, RefCell<Vec<String>>);
+
+impl Storage for Tab {
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        let mut keys = self.1.borrow_mut();
+        if !keys.iter().any(|held| held == key) {
+            keys.push(key.to_owned());
+        }
+        self.0.set(key, value);
+    }
+
+    fn remove(&self, key: &str) {
+        self.1.borrow_mut().retain(|held| held != key);
+        self.0.remove(key);
+    }
+}
+
+impl TabStorage for Tab {
+    fn keys(&self) -> Vec<String> {
+        self.1.borrow().clone()
+    }
+}
+
+#[test]
+fn a_started_flow_is_taken_once_and_one_long_abandoned_is_dropped() {
+    let tab = Tab::default();
+    let flow = |started_at: i64| StartedFlow {
+        verifier: "v".into(),
+        purpose: aspen_client_api::IdentityProviderPurpose::SignIn,
+        provider_name: "Example".into(),
+        return_path: "/invite/abc".into(),
+        started_at,
+    };
+    assert!(keep_flow(&tab, "old", &flow(0)));
+    assert!(keep_flow(&tab, "recent", &flow(FLOW_KEPT_MS)));
+    tab.set(&format!("{FLOW_KEY}broken"), "not json");
+    tab.set("aspen.other", "kept");
+    assert!(keep_flow(&tab, "new", &flow(FLOW_KEPT_MS + 1)));
+    assert_eq!(tab.get(&format!("{FLOW_KEY}old")), None);
+    assert_eq!(tab.get(&format!("{FLOW_KEY}broken")), None);
+    assert_eq!(tab.get("aspen.other").as_deref(), Some("kept"));
+    // Kept as the TypeScript client keeps it.
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&tab.get(&format!("{FLOW_KEY}new")).unwrap())
+            .unwrap(),
+        serde_json::json!({
+            "verifier": "v",
+            "purpose": "signIn",
+            "providerName": "Example",
+            "returnPath": "/invite/abc",
+            "startedAt": FLOW_KEPT_MS + 1,
+        })
+    );
+    assert_eq!(take_flow(&tab, "recent"), Some(flow(FLOW_KEPT_MS)));
+    assert_eq!(take_flow(&tab, "recent"), None);
+    assert_eq!(take_flow(&tab, "elsewhere"), None);
+}

@@ -241,6 +241,9 @@ pub struct Home {
     /// What is told of the messages and notices that arrive, and of each deployment's
     /// connection (`telling`).
     telling: telling::Telling,
+    /// The path last put in the web build's page address, which follows what is shown so that
+    /// a reload, a shared address, and a flow that leaves the page come back to it.
+    page_path: Option<String>,
 }
 
 impl Home {
@@ -353,6 +356,7 @@ impl Home {
             sync: sync.clone(),
             home_sync: sync,
             shown: None,
+            page_path: None,
             deployments,
             _deployments: deployments_changed,
             accounts,
@@ -1073,6 +1077,9 @@ impl Render for DragGhost {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if cfg!(target_family = "wasm") {
+            self.follow_page_address(cx);
+        }
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
         let personal = self.personal.clone();
