@@ -175,6 +175,7 @@ the other's files or both run the same vectors.
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                           | `packages/protocol/test/plugins.test.ts`                                                              |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                      | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                            |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`   | `packages/app/src/features/notifications/notificationVectors.test.ts`                                 |
+  | `spec/blocked_run_vectors.json`                 | `core/src/blocked_runs.rs`                          | `packages/app/src/features/messages/blocked.test.ts`                                                  |
 
 ## Text
 
@@ -273,6 +274,19 @@ and holds the view by the row at its top and an offset into it. It does what the
   keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
   is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
   move it a screen at a time.
+- **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
+  `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
+  as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
+  beside it, and the rest are drawn as nothing, so the list keeps one item per message; open, a line
+  at the run's head says how many with Hide, and its messages follow framed by a rule at the start,
+  each headed. A run breaks the groups either side of it, so the message after it heads a group of
+  its own. Up and Down pass a closed run as one row, the Tab stop and the newest message on screen
+  (which reads the channel to it) stand for a closed run by its newest message, and the New Messages
+  line under a message in a closed run is drawn under the run. A run is known by its oldest message,
+  so a page read above that gains it an older one closes it again, as the TypeScript client's key
+  does. A link or a jump to a message in a closed run opens it once, when the message is in the
+  window; Hide closes it again. A thread whose starter's author is blocked, here or on another
+  deployment, heads its panel with the starter as a closed run of one.
 - **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
   [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
   messages waiting to send under them, and the message box are drawn at. At the normal size a body
@@ -309,7 +323,10 @@ What differs from the TypeScript client:
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
 again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
 the message text size and spacing written from another device, and the rows right to left under
-`ar-XB`.
+`ar-XB`. `app/examples/rows.rs` drives the runs: a block from another device collapsing two runs and
+breaking the groups around them, the Tab stop and Up and Down across them, a run growing at the foot
+and read to its newest, a link into a run opening it, Hide and Show, and a blocked starter at the
+head of its thread.
 
 ## What a message shows besides its text
 

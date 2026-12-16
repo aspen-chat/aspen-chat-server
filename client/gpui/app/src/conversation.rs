@@ -27,6 +27,7 @@ use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
+use aspen_client_core::blocked_runs::Runs;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
@@ -49,6 +50,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
+use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
@@ -119,6 +121,22 @@ pub struct Conversation {
     far_back: bool,
     /// Whether the jump to the latest messages was pressed and the list is on its way there.
     jumping: bool,
+    /// The runs of messages by people the reader blocked in the window (`blocked_runs`).
+    runs: Runs,
+    /// The runs the reader opened, each by its oldest message, as the TypeScript client's
+    /// `BlockedRun` keys its own: a run that gains an older message (a page read above) is
+    /// closed again.
+    open_runs: HashSet<MessageId>,
+    /// The message a link or a jump led to while the window lacks it, until it arrives and opens
+    /// the run it is in, once: closing the run again keeps it closed, as the TypeScript client's
+    /// `BlockedRun` opens for each link followed.
+    unopened_link: Option<MessageId>,
+    /// The thread starters by people the reader blocked that they opened here, to read at the
+    /// head of their threads.
+    open_starters: HashSet<MessageId>,
+    /// How each row was last laid out as far as runs go, so a change to the runs lays out again
+    /// only the rows whose shape it changed.
+    shapes: HashMap<MessageId, Shape>,
     /// The metrics the groups were worked out under; `None` until the list is laid out.
     metrics: Option<ListMetrics>,
     /// The size and spacing the reader chose for messages, which the rows are drawn at.
@@ -368,6 +386,11 @@ impl Conversation {
             watched: Watched::default(),
             far_back: false,
             jumping: false,
+            runs: Runs::default(),
+            open_runs: HashSet::new(),
+            unopened_link: None,
+            open_starters: HashSet::new(),
+            shapes: HashMap::new(),
             metrics: None,
             text,
             decided: HashMap::new(),
@@ -430,6 +453,11 @@ impl Conversation {
         }
         let mut regroup = false;
         let mut foot = false;
+        // A block made or lifted collapses or opens its person's messages.
+        if topics.contains(&Topic::Blocks) {
+            self.reshape();
+            regroup = true;
+        }
         for topic in topics {
             if let Topic::Message(id) | Topic::Reactions(id) | Topic::Annotations(id) = topic
                 && let Some(at) = self.ids.iter().position(|held| held == id)
@@ -603,7 +631,104 @@ impl Conversation {
         }
         self.pointer.retain(|message| held.contains(&message));
         self.row_focus.retain(|id, _| held.contains(id));
+        self.reshape();
         self.regroup();
+        cx.notify();
+    }
+
+    /// Finds the runs of messages by people the reader blocked afresh, opening the one a link
+    /// led into, and lays out again the rows whose shape that changed. Blocks made here alone
+    /// collapse messages (`useBlockedUsers`); one made elsewhere silences its person in calls.
+    fn reshape(&mut self) {
+        self.runs = {
+            let store = self.sync.store();
+            Runs::of(&self.ids, |id| {
+                store
+                    .message(*id)
+                    .is_some_and(|message| store.blocked(message.author))
+            })
+        };
+        let starts: HashSet<MessageId> = self.runs.iter().map(|run| self.ids[run.start]).collect();
+        self.open_runs.retain(|start| starts.contains(start));
+        if let Some(at) = self
+            .unopened_link
+            .and_then(|linked| self.ids.iter().position(|id| *id == linked))
+        {
+            self.unopened_link = None;
+            if let Some(run) = self.runs.run_of(at) {
+                self.open_runs.insert(self.ids[run.start]);
+            }
+        }
+        for (at, id) in self.ids.iter().enumerate() {
+            let shape = self.shape_at(at);
+            if self
+                .shapes
+                .insert(*id, shape)
+                .is_some_and(|was| was != shape)
+            {
+                self.list.remeasure_items(at..at + 1);
+            }
+        }
+        let ids: HashSet<MessageId> = self.ids.iter().copied().collect();
+        self.shapes.retain(|id, _| ids.contains(id));
+    }
+
+    /// What the row at `at` is drawn as, as far as runs of blocked messages go.
+    fn shape_at(&self, at: usize) -> Shape {
+        let Some(run) = self.runs.run_of(at) else {
+            return Shape::Plain;
+        };
+        let count = run.len();
+        if self.open_runs.contains(&self.ids[run.start]) {
+            if at == run.start {
+                Shape::OpenFirst { count }
+            } else {
+                Shape::Open
+            }
+        } else if at + 1 == run.end {
+            Shape::Closed { count }
+        } else {
+            Shape::Folded
+        }
+    }
+
+    /// The indexes of the rows drawn, oldest first: a closed run's newest stands for the run.
+    fn drawn_rows(&self) -> Vec<usize> {
+        self.runs.rows(self.ids.len(), |run| {
+            self.open_runs.contains(&self.ids[run.start])
+        })
+    }
+
+    /// The row standing for the message at `at`: its own, or its closed run's.
+    fn row_standing_for(&self, at: usize) -> usize {
+        match self.shape_at(at) {
+            Shape::Folded => self.runs.run_of(at).map_or(at, |run| run.end - 1),
+            Shape::Plain | Shape::Closed { .. } | Shape::OpenFirst { .. } | Shape::Open => at,
+        }
+    }
+
+    /// Opens or closes the run of blocked messages that begins with `start`, focus going to the
+    /// row the run's control was drawn in as it moves: the run's oldest when it opens, the run's
+    /// own row when it closes.
+    fn toggle_run(&mut self, start: MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self
+            .ids
+            .iter()
+            .position(|id| *id == start)
+            .and_then(|at| self.runs.run_of(at))
+        else {
+            return;
+        };
+        let opening = self.open_runs.insert(start);
+        if !opening {
+            self.open_runs.remove(&start);
+        }
+        self.reshape();
+        self.regroup();
+        let row = if opening { run.start } else { run.end - 1 };
+        if let Some(focus) = self.row_focus.get(&self.ids[row]) {
+            focus.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -763,7 +888,11 @@ impl Conversation {
     /// jump from elsewhere. A read around it replaces any read of the latest still on its way.
     pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.linked = Some(message);
+        self.unopened_link = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
+            // A message in a run of blocked ones opens the run to be shown.
+            self.reshape();
+            self.regroup();
             self.list.scroll_to_center_item(at);
             cx.notify();
             return;
@@ -1067,7 +1196,8 @@ impl Conversation {
     }
 
     /// The index of the newest row with any part on screen, as the list was last laid out: down
-    /// from the row at the top of the view, each laid out, while they begin above its bottom.
+    /// from the row at the top of the view, each laid out, while they begin above its bottom. A
+    /// closed run of blocked messages stands for its newest.
     fn newest_on_screen(&self) -> Option<usize> {
         let count = self.ids.len().min(self.list.item_count());
         let view = self.list.viewport_bounds();
@@ -1080,6 +1210,7 @@ impl Conversation {
                     .map(|_| at)
             })
             .last()
+            .map(|at| self.row_standing_for(at))
     }
 
     /// Notes the newest message the reader can see: the newest on screen, or the row focus is
@@ -1111,6 +1242,7 @@ impl Conversation {
         let chosen = self
             .chosen_row
             .and_then(|chosen| self.ids.iter().position(|id| *id == chosen))
+            .map(|at| self.row_standing_for(at))
             .filter(on_screen);
         self.stop = focus_in.or_else(|| {
             chosen
@@ -1131,10 +1263,14 @@ impl Conversation {
                 .get(id)
                 .is_some_and(|focus| focus.is_focused(window))
         });
+        // A closed run of blocked messages is one row, under its newest.
+        let rows = self.drawn_rows();
         if let Some(at) = on_row
             && !keystroke.modifiers.alt
-            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len())
+            && let Some(place) = rows.iter().position(|row| *row == at)
+            && let Some(RowKey::Focus(to)) = row_key(keystroke, place, rows.len())
         {
+            let to = rows[to];
             if let Some(focus) = self.row_focus.get(&self.ids[to]) {
                 focus.focus(window, cx);
             }
@@ -1226,10 +1362,19 @@ impl Conversation {
                     LineAt::Under(at) => self.ids.get(at + 1),
                 })
                 .copied();
-            self.ids
-                .iter()
-                .filter_map(|id| store.message(*id))
-                .map(|message| Candidate {
+            // A run of blocked messages, open or closed, stands between the messages either
+            // side of it, and its own are never grouped.
+            let mut after_run = false;
+            let mut candidates = Vec::with_capacity(self.ids.len());
+            for (at, id) in self.ids.iter().enumerate() {
+                if self.runs.run_of(at).is_some() {
+                    after_run = true;
+                    continue;
+                }
+                let Some(message) = store.message(*id) else {
+                    continue;
+                };
+                candidates.push(Candidate {
                     id: message.id,
                     author: message.author,
                     at: message.timestamp.timestamp_millis(),
@@ -1240,9 +1385,13 @@ impl Conversation {
                     ),
                     // A reply's line stands above it, between it and the message before, as
                     // the New Messages line does above its row.
-                    break_before: message.reply_to.is_some() || after_line == Some(message.id),
-                })
-                .collect()
+                    break_before: after_run
+                        || message.reply_to.is_some()
+                        || after_line == Some(message.id),
+                });
+                after_run = false;
+            }
+            candidates
         };
         let io = self.io.clone();
         let day = move |at: i64| io.local_time(at).day();
@@ -1539,7 +1688,7 @@ impl Conversation {
     }
 
     fn row(&self, at: usize, cx: &App) -> AnyElement {
-        let message = self.message_row(at, cx);
+        let message = self.shaped_row(at, cx);
         let message = match (at + 1 == self.ids.len() && self.at_latest())
             .then(|| self.unsent_rows(cx))
             .flatten()
@@ -1562,7 +1711,8 @@ impl Conversation {
                 .child(new_messages_line(cx))
                 .child(message)
                 .into_any_element(),
-            Some(LineAt::Under(under)) if under == at => v_flex()
+            // Under a closed run's row, wherever in the run the line falls.
+            Some(LineAt::Under(under)) if self.row_standing_for(under) == at => v_flex()
                 .w_full()
                 .child(message)
                 .child(new_messages_line(cx))
@@ -1575,19 +1725,101 @@ impl Conversation {
         }
     }
 
-    fn message_row(&self, at: usize, cx: &App) -> AnyElement {
-        match self.ids.get(at) {
-            Some(id) => self.message_row_of(*id, false, cx),
-            None => div().into_any_element(),
+    /// The message at `at` as its run, if it is in one, has it drawn: as itself, as nothing in a
+    /// closed run but under its newest, which draws the run's row, or within an open run.
+    fn shaped_row(&self, at: usize, cx: &App) -> AnyElement {
+        let Some(id) = self.ids.get(at).copied() else {
+            return div().into_any_element();
+        };
+        let start = self.runs.run_of(at).map_or(id, |run| self.ids[run.start]);
+        match self.shape_at(at) {
+            Shape::Plain => self.message_row_of(id, false, cx),
+            Shape::Folded => div().into_any_element(),
+            Shape::Closed { count } => self
+                .row_frame(id, false, cx)
+                .aria_label(tr::blocking::blocked_messages(count))
+                .w_full()
+                .child(self.run_line(RunOf::Window(start), count, false, cx))
+                .into_any_element(),
+            Shape::OpenFirst { count } => v_flex()
+                .w_full()
+                .child(in_open_run(
+                    self.run_line(RunOf::Window(start), count, true, cx),
+                    cx,
+                ))
+                .child(in_open_run(self.message_row_of(id, false, cx), cx))
+                .into_any_element(),
+            Shape::Open => in_open_run(self.message_row_of(id, false, cx), cx),
         }
     }
 
     /// `message`, which starts a thread, drawn at the head of the thread's panel as a row of
     /// this, its channel's, conversation: headed, and without its thread's summary or a way to
-    /// open the thread it heads. `None` while the store lacks it.
+    /// open the thread it heads; collapsed as a run of one when its author is blocked, here or
+    /// on another deployment (`ThreadStarter`). `None` while the store lacks it.
     pub fn starter_row(&self, message: MessageId, cx: &App) -> Option<AnyElement> {
-        self.sync.store().message(message)?;
-        Some(self.message_row_of(message, true, cx))
+        let blocked = {
+            let store = self.sync.store();
+            store.silenced(store.message(message)?.author)
+        };
+        if !blocked {
+            return Some(self.message_row_of(message, true, cx));
+        }
+        let open = self.open_starters.contains(&message);
+        let line = self.run_line(RunOf::Starter(message), 1, open, cx);
+        Some(if open {
+            v_flex()
+                .w_full()
+                .child(in_open_run(line, cx))
+                .child(in_open_run(self.message_row_of(message, true, cx), cx))
+                .into_any_element()
+        } else {
+            div().w_full().child(line).into_any_element()
+        })
+    }
+
+    /// The line a run of blocked messages is told by: how many, and the control that opens or
+    /// closes it (`BlockedRun`).
+    fn run_line(&self, run: RunOf, count: usize, open: bool, cx: &App) -> AnyElement {
+        let tokens = cx.tokens();
+        let start = match run {
+            RunOf::Window(start) | RunOf::Starter(start) => start,
+        };
+        let this = self.this.clone();
+        let toggle = Button::new(SharedString::from(format!("blocked-run-{start}")))
+            .link()
+            .small()
+            .label(if open {
+                tr::blocking::hide()
+            } else {
+                tr::blocking::show()
+            })
+            .aria_expanded(open)
+            .on_click(move |_, window, cx| {
+                let _ = this.update(cx, |conversation, cx| match run {
+                    RunOf::Window(start) => conversation.toggle_run(start, window, cx),
+                    RunOf::Starter(starter) => {
+                        if !conversation.open_starters.remove(&starter) {
+                            conversation.open_starters.insert(starter);
+                        }
+                        cx.notify();
+                    }
+                });
+            });
+        h_flex()
+            .flex_row_dir(cx)
+            .w_full()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .when(open, |line| line.py_1())
+            .when(!open, |line| line.py_1p5())
+            .text_sm()
+            .text_color(tokens.ink_faint)
+            .child(KitIcon::new(Icon::Prohibit).size(px(16.)).flex_none())
+            .child(tr::blocking::blocked_messages(count))
+            .child(toggle)
+            .into_any_element()
     }
 
     /// The row of message `id`; `starter` when it is drawn as the head of its thread's panel
@@ -2249,6 +2481,48 @@ fn author_name(
 /// its author nor when it was sent: both, as the row heading a group shows them.
 fn heard_as(author: &str, sent: &str) -> SharedString {
     format!("{author} {sent}").into()
+}
+
+/// What a row is drawn as, as far as runs of messages by blocked people go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A message outside every run.
+    Plain,
+    /// In a closed run, drawn as nothing: the run's newest stands for it.
+    Folded,
+    /// A closed run's newest, drawn as the run's row.
+    Closed { count: usize },
+    /// The oldest of an open run, under the line that closes it.
+    OpenFirst { count: usize },
+    /// Any other of an open run.
+    Open,
+}
+
+/// Which run a run's control opens and closes.
+#[derive(Debug, Clone, Copy)]
+enum RunOf {
+    /// A run of the window, by its oldest message.
+    Window(MessageId),
+    /// A thread's starter, at the head of its panel.
+    Starter(MessageId),
+}
+
+/// Part of an open run of blocked messages, which a rule along its start edge holds together
+/// (`BlockedRun`'s open frame).
+fn in_open_run(row: AnyElement, cx: &App) -> AnyElement {
+    let line = cx.tokens().line;
+    div()
+        .w_full()
+        .ps(rems(1.), cx)
+        .child(
+            div()
+                .w_full()
+                .border_s(px(2.), cx)
+                .border_color(line)
+                .ps(rems(0.5), cx)
+                .child(row),
+        )
+        .into_any_element()
 }
 
 /// A message being rewritten in place of its body.
