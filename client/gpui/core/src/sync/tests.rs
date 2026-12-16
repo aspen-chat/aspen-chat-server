@@ -2868,3 +2868,29 @@ fn the_member_resample_spread_is_the_typescript_clients() {
         "sync.ts no longer declares {declaration}"
     );
 }
+
+#[test]
+fn a_channel_read_on_demand_is_shown_under_way_until_it_ends_even_when_it_fails() {
+    let channel = format!("/api/v1/channels/{CHANNEL}");
+    let answered = channel.clone();
+    let mut h = live(
+        move |request| (path(request) == answered).then(|| problem(500, "internal")),
+        Vec::new(),
+    );
+    h.heard.topics.borrow_mut().clear();
+    h.sync.ensure_channel(channel_id());
+    assert!(h.sync.channel_loading(channel_id()));
+    h.run();
+    assert!(!h.sync.channel_loading(channel_id()));
+    assert_eq!(h.asked(&channel), 1);
+    assert!(
+        h.heard
+            .topics
+            .borrow()
+            .contains(&Topic::Channel(channel_id())),
+        "what showed the read under way is told it ended"
+    );
+    let store = h.sync.store();
+    assert!(store.channel(channel_id()).is_none());
+    assert!(!store.missing(Missing::Channel(channel_id())));
+}

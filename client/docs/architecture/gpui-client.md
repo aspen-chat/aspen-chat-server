@@ -177,6 +177,7 @@ the other's files or both run the same vectors.
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`   | `packages/app/src/features/notifications/notificationVectors.test.ts`                                 |
   | `spec/blocked_run_vectors.json`                 | `core/src/blocked_runs.rs`                          | `packages/app/src/features/messages/blocked.test.ts`                                                  |
   | `spec/member_group_vectors.json`                | `core/src/member_groups.rs`                         | `packages/app/src/features/members/memberGroups.test.ts`                                              |
+  | `spec/code_highlight_vectors.json`              | `core/src/code_highlight/tests.rs`                  | `packages/app/src/features/messages/codeHighlightVectors.test.ts`                                     |
 
 ## Text
 
@@ -233,6 +234,40 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the
   language shown calls for first (`fonts::han_order`), read from the same languages the TypeScript
   client's `:lang()` rules are written from (`packages/app/fallbackFonts.json`, `hanLanguages`).
+
+## How a message's text is drawn
+
+`app::markdown` draws the tree `markup` reads as `Markdown.tsx` and the `.message-body` styles draw
+it (see `message-rendering/markdown.md`):
+
+- **Code** in a fence labelled with a language, and a text or code file's first lines
+  (`core::media::text_language` names its language by type, name, and extension), are highlighted by
+  `core::code_highlight`: syntect (MIT) over the grammars two-face carries (MIT OR Apache-2.0), for
+  the names and aliases highlight.js gives the languages the TypeScript client loads, where a
+  grammar has them (`LANGUAGES`). Each TextMate scope is told as one of highlight.js's classes the
+  TypeScript client colours (`CodeToken`), drawn in the palette's code colours, comments in italics.
+  An unlabelled fence, a language not listed, and a block longer than 4096 UTF-16 code units
+  (`MAX_HIGHLIGHT_LENGTH`) are drawn as written. `spec/code_highlight_vectors.json` holds the names,
+  the cap, and the colours of each case's tokens to what the TypeScript client's highlight.js and
+  styles give them. Highlighting runs off the UI thread, and the last 256 blocks' runs are kept
+  (`app::code_colours`), the block drawn plainly until its runs come.
+- **Tables** draw only the cells a row was written with, each with its own border laid a pixel over
+  its neighbours', as the TypeScript client's collapsed borders are drawn.
+- **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
+  every address, Markdown or bare, is text.
+- **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
+  whose drawing panics is shown as it was written, and a message row whose drawing panics shows its
+  text alone, so one message cannot take the list down. What is contained is the building of the
+  elements; a panic in GPUI's layout or paint, or in a view's `render`, is not, nor is a route's
+  screen, which is a view of its own.
+- **A line of a message outside its body** (a reply's quoted line, a notification, a search result)
+  is written by `markup::mask_spoilers`, and the links a body hides in spoilers by
+  `spoilered_links`; each keeps its answers for the last 256 bodies parsed, as `maskSpoilers.ts` and
+  `spoileredLinks.ts` do.
+
+`app/examples/rows.rs` drives a fence of Rust highlighted, a table with short rows, a covered Rust
+file whose ID is copied over its cover, and a chip's menu opened by a right click and by a long
+press, copying the link.
 
 ## The message list
 
@@ -342,7 +377,11 @@ thread with the `image` crate (formats GPUI's own images take; animation up to a
 first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 256 MiB, the
 least recently drawn given up first and its textures with it. A picture that fails is asked for
 again after 30 seconds. Rows waiting on a picture are laid out again when it arrives
-(`media::Waits`), so a picture of unknown size takes its own room once it is here.
+(`media::Waits`), so a picture of unknown size takes its own room once it is here; the list holds
+the view by the row at its top, so a text card whose lines replace its skeleton moves nothing above
+it. While the ID wizard is on, every file offers to copy its id (`attachments::controls`): beside a
+file's chip, in a text card's head, and over a picture, a poster, or a covered card's cover, where
+it stays usable without revealing what the cover hides.
 
 What differs from the TypeScript client:
 
@@ -873,9 +912,12 @@ A link to a route of a deployment the reader uses is drawn as a chip naming what
 than its address, as `SelfLink` draws it (`core::route::link_names`): the names of the community,
 the channel or the DM's people, and whose message, from the outside in between carets, each a word
 for what it is while the store lacks it, led by the domain where the deployment is not the home. A
-DM the store lacks is read for its name. The address is its tooltip. A row is laid out again when a
-record its chips are named by changes (`route::link_topics`). The chip has no menu of its own (Copy
-link, Open original link); right-clicking it opens the message's.
+DM the store lacks is read for its name, a skeleton standing in for it while it is read
+(`Sync::channel_loading`). The address is its tooltip. A row is laid out again when a record its
+chips are named by changes (`route::link_topics`). A right click or a long press on a chip opens its
+own menu, Copy link and Open original link, ahead of the message's (`markdown::chip_menu`, laid over
+the line): its long press is claimed before the text's tooltip or selection can take it (the
+gpui-component fork's `ContextMenu::claims_long_press`).
 
 A message that links to others shows each beneath it as `LinkedMessages` does
 (`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and

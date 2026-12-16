@@ -148,10 +148,11 @@ impl Conversation {
             sync: Some(&self.sync),
             loopback: self.loopback,
             text: self.text,
+            links: markdown::vouched(store, linked.author),
         };
         let media = attachments::contents(linked, store, Some(&self.sync), self.loopback);
-        let text =
-            (!media.picture_only).then(|| markdown::body(&self.document(linked), &drawing, cx));
+        let text = (!media.picture_only)
+            .then(|| markdown::body(&self.document(linked), &linked.content, &drawing, cx));
         let column = self.metrics.map_or(f32::MAX, |metrics| metrics.embedded);
         let this = self.this.clone();
         let on_media: OnMedia = Rc::new(move |action, window, cx| {
@@ -171,6 +172,7 @@ impl Conversation {
                 on_media,
                 message_menu: no_actions,
                 waits: &self.waits,
+                ids: crate::copy_id::on(&self.sync),
             },
             &media,
             cx,

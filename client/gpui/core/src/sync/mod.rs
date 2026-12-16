@@ -795,9 +795,14 @@ impl Sync {
             let result = write(&mut store);
             (result, store.take_changes())
         };
-        if topics.is_empty() {
-            return result;
+        if !topics.is_empty() {
+            self.tell(&topics);
         }
+        result
+    }
+
+    /// Tells the views `topics` changed.
+    fn tell(&self, topics: &[Topic]) {
         // Whom to watch follows the members shown, the calls, the communities, and the caller.
         if topics.iter().any(|topic| {
             matches!(
@@ -809,7 +814,7 @@ impl Sync {
         }
         let listener = self.0.listener.borrow().clone();
         if let Some(listener) = listener {
-            listener.changed(&topics);
+            listener.changed(topics);
         }
         let watching: Vec<ChangeListener> = self
             .0
@@ -819,9 +824,8 @@ impl Sync {
             .map(|(_, listener)| listener.clone())
             .collect();
         for listener in watching {
-            listener(&topics);
+            listener(topics);
         }
-        result
     }
 
     fn set_status(&self, status: Status) {

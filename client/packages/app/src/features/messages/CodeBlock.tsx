@@ -19,6 +19,15 @@ function loadHighlighter(): Promise<Highlighter> {
 export const MAX_HIGHLIGHT_LENGTH = 4096;
 
 /**
+ * Whether `code` is highlighted: a language named, and the code within
+ * `MAX_HIGHLIGHT_LENGTH`. A language highlight.js does not know stays plain too, which only
+ * loading its grammar tells.
+ */
+export function highlightable(code: string, language: string | null): language is string {
+  return language !== null && code.length <= MAX_HIGHLIGHT_LENGTH;
+}
+
+/**
  * A fenced code block. Renders the code as plain text at once and swaps in highlighted markup
  * once the highlighter, and the block's grammar if it is not in the eager set, have loaded.
  * A fence without a language, with one highlight.js does not know, or longer than
@@ -39,7 +48,7 @@ export function CodeBlock({
   const [made, setMade] = useState<{ code: string; language: string; html: string } | null>(null);
 
   useEffect(() => {
-    if (language === null || code.length > MAX_HIGHLIGHT_LENGTH) {
+    if (!highlightable(code, language)) {
       return;
     }
     let cancelled = false;

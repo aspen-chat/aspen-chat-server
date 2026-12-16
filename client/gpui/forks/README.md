@@ -618,13 +618,19 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the
     pointer highlights nothing. 1.0.0 opens every menu on no item, so Enter chose nothing until an
     arrow key moved.
+  - A context menu may claim a long press where it says (`ContextMenu::claims_long_press`): a
+    claimed press opens the menu as the press is captured, before a tooltip or text selection inside
+    the trigger can take it as it bubbles, so a link drawn inside a message's selectable text opens
+    its own menu on a long press. 1.0.0 opens a context menu on a long press only away from text a
+    press may select, and after whatever inside it took the press.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
   buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
   button's name and tooltip one text, starts its overlays below an application's title bar, and
-  opens a menu opened from the keyboard on its first item.
+  opens a menu opened from the keyboard on its first item, and lets a context menu claim a long
+  press over text.
 
 ### Running its tests
 

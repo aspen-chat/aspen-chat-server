@@ -11,6 +11,7 @@ pub mod bots;
 pub mod call_files;
 pub mod channel_list;
 pub mod chart;
+pub mod code_highlight;
 pub mod community_settings;
 pub mod composer;
 pub mod crop;

@@ -559,9 +559,16 @@ impl Reports {
             sync: Some(&self.sync),
             loopback: self.sync.client().loopback_plain_text(),
             text: MessageText::default(),
+            links: markdown::vouched(&store, message.author),
         };
-        let body = (!message.content.trim().is_empty())
-            .then(|| markdown::body(&aspen_client_markup::parse(&message.content), &drawing, cx));
+        let body = (!message.content.trim().is_empty()).then(|| {
+            markdown::body(
+                &aspen_client_markup::parse(&message.content),
+                &message.content,
+                &drawing,
+                cx,
+            )
+        });
         let files: Vec<AnyElement> = message
             .attachments
             .iter()

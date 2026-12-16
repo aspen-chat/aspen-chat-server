@@ -251,11 +251,17 @@ impl Bodies {
                 sync: Some(&self.sync),
                 loopback: self.loopback,
                 text: MessageText::of(&self.sync),
+                links: markdown::vouched(store, message.author),
             };
             let body = div()
                 .w_full()
                 .text_size(message_text::BODY)
-                .child(markdown::body(&self.document(message), &drawing, cx))
+                .child(markdown::body(
+                    &self.document(message),
+                    &message.content,
+                    &drawing,
+                    cx,
+                ))
                 .into_any_element();
             match message.kind {
                 MessageKind::Warning => {
@@ -302,6 +308,7 @@ impl Bodies {
                 on_media,
                 message_menu: no_actions,
                 waits: &self.waits,
+                ids: crate::copy_id::on(&self.sync),
             },
             &media,
             cx,

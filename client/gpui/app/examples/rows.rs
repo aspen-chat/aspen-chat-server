@@ -4,7 +4,10 @@
 //! keyboard, reading marking a run's newest read, a link into a run opening it, Hide closing it,
 //! and a blocked thread starter collapsed at the head of its thread; then the member list
 //! beside the channel, its groups, its colours and those of tags and reactors, its drawer on a
-//! smaller window, and the one-pane layout of a narrow one. Saves a screen of each state:
+//! smaller window, and the one-pane layout of a narrow one; then how a message's text and files
+//! are drawn: code highlighted in a fence and in a text file, a table's short rows, a link drawn
+//! as a chip offering its address by right click and long press, and a covered file's ID copied
+//! over its cover. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -15,11 +18,13 @@
 )]
 mod support;
 
+use aspen_client_api::UserPreferencesPatch;
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::{AccountValue, DEVELOPER_MODE, PreferenceStore};
 use aspen_client_io::Io;
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -211,6 +216,7 @@ fn main() {
     blocked_runs(&mut cx, window, &cast);
     let tagged = member_list(&mut cx, window, &cast);
     member_list_narrower(&mut cx, &io, &cast, tagged);
+    rendering(&mut cx, &io, window, &cast);
     println!(
         "rows: every step passed; screens in {}",
         directory.display()
@@ -630,5 +636,195 @@ fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newes
     click_label(cx, narrow, &tr::back_to_channels());
     settle(cx, narrow, "back at the index", |window| {
         !shows(window, &composer) && shows(window, "general")
+    });
+}
+
+/// Posts `content` with the files `attachments` as `author`.
+fn post_files(
+    author: &Person,
+    channel: ChannelId,
+    content: &str,
+    attachments: &[AttachmentId],
+) -> MessageId {
+    match block_on(author.client.call(operations::create_message(
+        &channel,
+        &request(json!({ "content": content, "attachments": attachments })),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    }
+}
+
+/// The chip menu's ground over the first line of text in `message`'s row.
+fn chip_ground(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    let row = row_id(message);
+    let ground = ElementId::NamedInteger("chip-menu".into(), 0);
+    window
+        .elements()
+        .into_iter()
+        .find(|element| element.path().contains(&row) && element.path().last() == Some(&ground))
+}
+
+/// A message by `third` whose text leads with a link to the channel, drawn as a chip, over a
+/// fence of Rust and a table whose rows are shorter than its header; then a Rust file covered as
+/// a spoiler. With the ID wizard on, the file's ID is copied over its cover; the chip's menu
+/// opens by right click and by long press, and copies the link.
+fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast: &Cast) {
+    let Cast {
+        origin,
+        me,
+        third,
+        community,
+        channel,
+        ..
+    } = cast;
+    block_on(me.client.call(operations::update_preferences(
+        &"@me".to_owned(),
+        &UserPreferencesPatch(PreferenceStore::patch(&[AccountValue::new(
+            &DEVELOPER_MODE,
+            &true,
+        )])),
+    )))
+    .expect("turning developer mode on");
+    let place = format!(
+        "{origin}/communities/{}/channels/{}",
+        community.0, channel.0
+    );
+    let written = post(
+        third,
+        *channel,
+        &format!(
+            "{place} is where the code goes\n\n```rust\nfn main() {{\n    let greeting = \"hello\";\n    \
+             println!(\"{{greeting}}, world\"); // said once\n}}\n```\n\n| Name | Role | Since |\n\
+             | --- | --- | --- |\n| Ada | Helper |\n| Grace |\n| Edsger | Reviewer | 1972 |"
+        ),
+    );
+    let code = support::upload(
+        &third.client,
+        io,
+        b"use std::fmt;\n\n/// A greeting.\nstruct Hello(u32);\n\nfn main() {\n    let n = 42;\n    \
+          println!(\"{n}\");\n}\n"
+            .to_vec(),
+        "main.rs",
+        "text/x-rust",
+        json!({ "spoiler": true }),
+    );
+    let filed = post_files(third, *channel, "the code, covered", &[code]);
+    let copy_id = tr::bots::copy_id(tr::bots::id_of::attachment());
+    settle(
+        cx,
+        window,
+        "the code, the table, and the covered file",
+        |window| {
+            row_of(window, written).is_some()
+                && in_row(window, filed, &copy_id).is_some()
+                && in_row(window, filed, &tr::reveal_spoiler_card()).is_some()
+        },
+    );
+    linger(cx, window, Duration::from_millis(500));
+    shot(cx, window, "code-and-table");
+
+    click_in_row(cx, window, filed, &copy_id);
+    let copied = tr::bots::copied_id(tr::bots::id_of::attachment());
+    settle(cx, window, "the ID copied over the cover", |window| {
+        in_row(window, filed, &copied).is_some()
+            && in_row(window, filed, &tr::reveal_spoiler_card()).is_some()
+    });
+    let held = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(held, Some(code.0.to_string()), "the file's ID was copied");
+
+    // The chip's line is scrolled back into view, below the channel's header.
+    let composer = tr::message_placeholder("general");
+    for _ in 0..40 {
+        let shown = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                if chip_ground(window, written)
+                    .is_some_and(|ground| ground.bounds().top() > px(120.))
+                {
+                    return true;
+                }
+                let above =
+                    window.find_by_label(&composer).bounds().top_center() - point(px(0.), px(80.));
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: above,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                false
+            })
+            .unwrap();
+        if shown {
+            break;
+        }
+        cx.run_until_parked();
+    }
+    // A right click on the chip offers its address, not the message's actions.
+    let on_chip = cx
+        .update_window(window, |_, window, _| {
+            let ground = chip_ground(window, written).expect("the chip's line");
+            let bounds = ground.bounds();
+            point(bounds.left() + px(12.), bounds.top() + px(10.))
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(on_chip, None, cx);
+        window.pointer_down(on_chip, MouseButton::Right, cx);
+        window.pointer_up(on_chip, MouseButton::Right, cx);
+    })
+    .unwrap();
+    let copy_link = tr::self_links::copy_link();
+    settle(cx, window, "the chip's menu", |window| {
+        let message_menu = tr::message_actions_label();
+        shows(window, &copy_link)
+            && shows(window, &tr::self_links::open_original())
+            && !window.elements().iter().any(|element| {
+                element.role() == Some(Role::Menu) && element.label() == Some(&message_menu)
+            })
+    });
+    shot(cx, window, "chip-menu");
+    click_label(cx, window, &copy_link);
+    settle(cx, window, "the chip's menu closed on copying", |window| {
+        !shows(window, &copy_link)
+    });
+    shot(cx, window, "chip-link-copied");
+    let held = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(held, Some(place.clone()), "the chip's address was copied");
+
+    // A finger held on the chip opens the same menu, ahead of its tooltip and the text's
+    // selection. The finger is where the pointer is, as a touch moves it before it is held.
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(on_chip, None, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::LongPress(LongPressEvent {
+                    phase,
+                    start_position: on_chip,
+                    position: on_chip,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    settle(cx, window, "the chip's menu by a long press", |window| {
+        shows(window, &copy_link)
+    });
+    shot(cx, window, "chip-menu-long-press");
+    press(cx, window, "escape");
+    settle(cx, window, "the chip's menu closed", |window| {
+        !shows(window, &copy_link)
     });
 }

@@ -29,6 +29,8 @@ enum Read {
     Unpublished,
     Published {
         body: Document,
+        /// The body as it was written, shown so if drawing it fails.
+        source: String,
         /// When it was last published, as the reader's calendar writes the day.
         updated: Option<String>,
     },
@@ -61,6 +63,7 @@ impl DocumentPage {
                         ..
                     }) => Read::Published {
                         body: documents::document(&body),
+                        source: body,
                         updated: updated_at.map(|at| {
                             let at = at.timestamp_millis();
                             i18n::long_date(io.local_time(at))
@@ -155,7 +158,11 @@ impl Render for DocumentPage {
                     .child(unpublished(&self.kind))
                     .test_support(),
             ),
-            Read::Published { body, updated } => {
+            Read::Published {
+                body,
+                source,
+                updated,
+            } => {
                 let drawing = Drawing {
                     message: MessageId(uuid::Uuid::nil()),
                     store: &self.store,
@@ -175,6 +182,8 @@ impl Render for DocumentPage {
                     sync: None,
                     loopback: false,
                     text: MessageText::default(),
+                    // The deployment's own words, whose links it vouches for.
+                    links: true,
                 };
                 article
                     .children(updated.as_ref().map(|date| {
@@ -192,7 +201,7 @@ impl Render for DocumentPage {
                             .id("document-body")
                             .w_full()
                             .text_size(message_text::BODY)
-                            .child(markdown::body(body, &drawing, cx))
+                            .child(markdown::body(body, source, &drawing, cx))
                             .test_support(),
                     )
             }

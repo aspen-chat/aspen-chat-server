@@ -11,6 +11,7 @@ mod unsent;
 use crate::announce::Arrivals;
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
+use crate::contained::contained;
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
@@ -1823,8 +1824,32 @@ impl Conversation {
     }
 
     /// The row of message `id`; `starter` when it is drawn as the head of its thread's panel
-    /// ([`Conversation::starter_row`]).
+    /// ([`Conversation::starter_row`]). A message whose row fails to draw shows its text alone,
+    /// as it was written, rather than taking the list down with it (`MessageBody`'s boundary).
     fn message_row_of(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
+        contained(
+            "a message",
+            || self.drawn_message_row(id, starter, cx),
+            || {
+                let content = self
+                    .sync
+                    .store()
+                    .message(id)
+                    .map(|message| message.content.clone())
+                    .unwrap_or_default();
+                self.row_frame(id, starter, cx)
+                    .w_full()
+                    .ps(BESIDE_COLUMN, cx)
+                    .pe(ROW_END, cx)
+                    .py_1p5()
+                    .text_size(message_text::BODY)
+                    .child(content)
+                    .into_any_element()
+            },
+        )
+    }
+
+    fn drawn_message_row(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
         let store = self.sync.store();
         let Some(message) = store.message(id) else {
             return div().into_any_element();
@@ -1923,12 +1948,14 @@ impl Conversation {
                     sync: Some(&self.sync),
                     loopback: self.loopback,
                     text: self.text,
+                    links: markdown::vouched(&store, message.author),
                 };
                 let body = div()
                     .w_full()
                     .text_size(message_text::BODY)
                     .child(markdown::body_after(
                         &self.document(message),
+                        &message.content,
                         &drawing,
                         &after,
                         cx,
@@ -1973,6 +2000,7 @@ impl Conversation {
                 on_media,
                 message_menu,
                 waits: &self.waits,
+                ids: crate::copy_id::on(&self.sync),
             },
             &media,
             cx,
@@ -2196,6 +2224,7 @@ impl Conversation {
             sync: Some(&self.sync),
             loopback: self.loopback,
             text: self.text,
+            links: markdown::vouched(store, held.author),
         };
         let this = self.this.clone();
         v_flex()
@@ -2205,7 +2234,12 @@ impl Conversation {
                 div()
                     .w_full()
                     .text_size(message_text::BODY)
-                    .child(markdown::body(&self.document(held), &drawing, cx)),
+                    .child(markdown::body(
+                        &self.document(held),
+                        &held.content,
+                        &drawing,
+                        cx,
+                    )),
             )
             .children(view_thread_link(
                 held.channel_id,
