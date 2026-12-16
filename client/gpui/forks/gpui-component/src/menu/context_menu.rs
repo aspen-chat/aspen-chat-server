@@ -641,6 +641,11 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
             // a frame reports one focused accessibility node, and the element
             // that held focus may already have claimed it by then.
             menu.focus_handle(cx).focus(window, cx);
+            // Aspen fork: opened from the keyboard (Shift+F10, the Menu key),
+            // the menu opens on its first item.
+            if window.last_input_was_keyboard() {
+                menu.update(cx, |menu, cx| menu.select_first_item(cx));
+            }
 
             // Set up the subscription for dismiss handling.
             // Hold a Weak here, not a strong clone: the closure
@@ -827,6 +832,61 @@ mod tests {
             received.get(),
             "Shift+F10 must open the menu, and its item run"
         );
+    }
+
+    /// Aspen fork: a menu opened from the keyboard opens on its first item,
+    /// so Enter at once does what that item does.
+    #[gpui::test]
+    fn shift_f10_opens_the_menu_on_its_first_item(cx: &mut TestAppContext) {
+        struct TwoItems {
+            field: FocusHandle,
+            ran: Rc<Cell<Option<&'static str>>>,
+        }
+
+        impl Render for TwoItems {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (closed, copied) = (self.ran.clone(), self.ran.clone());
+                div()
+                    .size_full()
+                    .on_action(move |_: &RemoveTab, _, _| closed.set(Some("close")))
+                    .on_action(move |_: &CopyText, _, _| copied.set(Some("copy")))
+                    .child(
+                        div()
+                            .id("tab")
+                            .w(px(100.))
+                            .h(px(30.))
+                            .context_menu(|menu, _, _| {
+                                menu.menu("Close", Box::new(RemoveTab))
+                                    .menu("Copy", Box::new(CopyText))
+                            })
+                            .child(div().id("field").size_full().track_focus(&self.field)),
+                    )
+            }
+        }
+
+        cx.update(|cx| crate::init(cx));
+        let ran = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let ran = ran.clone();
+            move |window, cx| {
+                let field = cx.focus_handle();
+                field.focus(window, cx);
+                TwoItems { field, ran }
+            }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_keystrokes("shift-f10");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        assert_eq!(ran.get(), Some("close"));
     }
 
     const CONTEXT: &str = "context_menu_test";

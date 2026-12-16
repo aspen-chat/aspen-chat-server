@@ -1039,6 +1039,15 @@ impl PopupMenu {
         }
     }
 
+    /// Aspen fork: highlights the first item a press would act on, as a menu
+    /// opened from the keyboard opens on it (WAI-ARIA's menu button pattern).
+    pub(crate) fn select_first_item(&mut self, cx: &mut Context<Self>) {
+        let first = self.clickable_menu_items().next().map(|(ix, _)| ix);
+        if let Some(ix) = first {
+            self.set_selected_index(ix, cx);
+        }
+    }
+
     /// Scroll a scrollable menu once, as it opens, so its checked item is the
     /// first one in view, the way a native picker opens on its current value.
     ///
