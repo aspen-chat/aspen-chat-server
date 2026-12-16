@@ -5,7 +5,6 @@
 //! offers everything, the quick reactions first and deleting last, away from the rest.
 
 use crate::copy_id::IdThing;
-use crate::dialogs::{self, Enter};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::named_menu::NamedDropdownMenu as _;
@@ -15,6 +14,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::message_actions::MessageActions;
 use aspen_client_core::sync::{Echoed, Sync};
 use aspen_wire::{CommunityId, MessageId};
+use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -22,7 +22,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -510,90 +510,22 @@ fn echo(sync: &Sync, message: MessageId, parent: &str, window: &mut Window, cx: 
         .detach();
 }
 
-/// Asks before deleting the message, which cannot be undone (`DeleteMessageDialog.tsx`). The
-/// dialog's X closes it without deleting.
+/// Asks before deleting the message, which cannot be undone (`DeleteMessageDialog.tsx`).
 fn confirm_delete(message: MessageId, sync: &Sync, window: &mut Window, cx: &mut App) {
-    let confirm = cx.new(|_| DeleteConfirm {
-        sync: sync.clone(),
-        message,
-        pending: false,
-        error: None,
-    });
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
-        dialog
-            .title(tr::delete_message_heading())
-            .child(confirm.clone())
-    });
-}
-
-struct DeleteConfirm {
-    sync: Sync,
-    message: MessageId,
-    pending: bool,
-    /// Why the last try failed, shown until the next.
-    error: Option<String>,
-}
-
-impl DeleteConfirm {
-    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        self.pending = true;
-        self.error = None;
-        cx.notify();
-        let (sync, message) = (self.sync.clone(), self.message);
-        cx.spawn_in(window, async move |confirm, cx| {
-            let deleted = sync.delete_message(message).await;
-            let _ = confirm.update_in(cx, |confirm, window, cx| match deleted {
-                Ok(()) => window.close_dialog(cx),
-                Err(error) => {
-                    confirm.pending = false;
-                    confirm.error = Some(crate::failure::failure_text(
-                        &error,
-                        confirm.sync.client().base_url(),
-                    ));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-}
-
-impl Render for DeleteConfirm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(tr::delete_message_hint()),
-            )
-            .children(self.error.clone().map(|error| {
-                div()
-                    .id("delete-failed")
-                    .role(Role::Alert)
-                    .text_sm()
-                    .text_color(theme.danger)
-                    .child(error)
-            }))
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("delete")
-                        .danger()
-                        .disabled(self.pending)
-                        .label(if self.pending {
-                            tr::deleting()
-                        } else {
-                            tr::delete()
-                        })
-                        .on_click(cx.listener(|confirm, _, window, cx| confirm.delete(window, cx))),
-                ),
-            )
-    }
+    let work: crate::manage::Send<()> =
+        Rc::new(move |sync, ()| async move { sync.delete_message(message).await }.boxed_local());
+    crate::confirm::open(
+        tr::delete_message_heading().into(),
+        crate::confirm::Confirm::new(
+            sync,
+            tr::delete_message_hint().into(),
+            tr::delete().into(),
+            Some(tr::deleting().into()),
+            work,
+        ),
+        window,
+        cx,
+    );
 }
 
 #[cfg(test)]
