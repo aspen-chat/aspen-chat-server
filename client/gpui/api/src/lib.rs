@@ -151,6 +151,37 @@ mod tests {
         assert_eq!(read.event_stream_mib, None);
     }
 
+    /// A property the baseline lacks is read from a deployment that predates it as `None`, never
+    /// failing the read, and a nullable one tells that apart from `null`.
+    #[test]
+    fn a_property_an_older_deployment_leaves_out_reads_as_absent() {
+        let mut settings = serde_json::json!({
+            "registrationInviteRequired": false, "requireTwoFactor": false, "botsEnabled": true,
+            "botsMaxPerUser": 5, "largeCommunityMembers": 100, "customEmojiLimit": 1000,
+            "uploadQuotaGib": 10, "manaMaxRecharge": 60, "manaMax": 100,
+            "manaAttachmentCost": 10, "evidenceRetentionDays": 90, "fileTransfers": true,
+            "emailRequired": false, "emailVerificationRequired": false,
+            "newsletterEnabled": false, "emailAvailable": false
+        });
+        let older: crate::DeploymentSettings = serde_json::from_value(settings.clone()).unwrap();
+        assert_eq!(older.event_stream_mib, None);
+        settings["eventStreamMib"] = serde_json::Value::Null;
+        settings["voiceReportStreamMib"] = serde_json::json!(32);
+        let newer: crate::DeploymentSettings = serde_json::from_value(settings).unwrap();
+        assert_eq!(newer.event_stream_mib, Some(None));
+        assert_eq!(newer.voice_report_stream_mib, Some(Some(32)));
+
+        let fleet = serde_json::json!({
+            "apiServers": [], "voiceServers": [], "unregisteredVoiceServers": []
+        });
+        let older: crate::Fleet = serde_json::from_value(fleet.clone()).unwrap();
+        assert!(older.nats_memory.is_none());
+        let mut away = fleet;
+        away["natsMemory"] = serde_json::Value::Null;
+        let away: crate::Fleet = serde_json::from_value(away).unwrap();
+        assert!(matches!(away.nats_memory, Some(None)));
+    }
+
     /// An untagged enum's variants are told apart by their one-valued fields, so each answer
     /// reads as its own variant rather than the first, and a status no variant names is refused.
     #[test]

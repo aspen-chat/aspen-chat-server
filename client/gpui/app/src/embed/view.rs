@@ -2,7 +2,7 @@
 //! image, and the pointer, keys, input method, and focus passed back to it.
 
 use super::helper::{Heard, Link};
-use super::{EmbedEvent, NoticeAction, Port, keys, notice};
+use super::{EmbedEvent, NoticeAction, Port, keys, notice, unavailable};
 use aspen_browser_protocol::{
     Command, Cursor, Event, Ime, Modifiers, Mouse, MouseButton as PageButton, Page, Size, Span,
     ViewId,
@@ -33,8 +33,8 @@ enum State {
     Left,
 }
 
-/// A page the app shows inside itself: a provider's player in a video card, or a plugin's view
-/// of a channel. It is drawn by the browser helper, which starts when the first view opens.
+/// A page the app shows inside itself: a provider's player in a video card, a plugin's view of a
+/// channel, or a mail. It is drawn by the browser helper, which starts when the first view opens.
 pub struct BrowserView {
     page: Page,
     /// The address the system's browser opens when the page cannot be shown here.
@@ -552,7 +552,9 @@ impl BrowserView {
 
     fn title(&self) -> &str {
         match &self.page {
-            Page::Player { title, .. } | Page::PluginView { title, .. } => title,
+            Page::Player { title, .. }
+            | Page::PluginView { title, .. }
+            | Page::Mail { title, .. } => title,
         }
     }
 }
@@ -593,18 +595,7 @@ impl Render for BrowserView {
                     )
                     .into_any_element()
             }
-            State::Unavailable => {
-                let outside = self.outside.clone();
-                notice(
-                    tr::embed::unavailable(),
-                    outside.map(|outside| {
-                        NoticeAction::new(tr::embed::open_in_browser(), move |_, cx| {
-                            cx.open_url(&outside)
-                        })
-                    }),
-                    cx,
-                )
-            }
+            State::Unavailable => unavailable(self.outside.clone(), cx),
             State::Crashed | State::Left => {
                 let (text, again) = match (&self.state, &self.left) {
                     (State::Left, Some(left)) => (left.to_string(), tr::plugins::reload_view()),

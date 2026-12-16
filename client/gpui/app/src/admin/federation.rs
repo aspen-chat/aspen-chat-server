@@ -1047,10 +1047,7 @@ impl ListsDialog {
             federation,
             sync,
             domain: domain.clone(),
-            lists_in_force: lists_in_force
-                .into_iter()
-                .filter(|list| list_name(*list).is_some())
-                .collect(),
+            lists_in_force,
             on: row.lists.iter().copied().collect(),
             error: None,
         });
@@ -1107,11 +1104,8 @@ impl Render for ListsDialog {
                 let list = *list;
                 let dialog = cx.entity().downgrade();
                 choice_checkbox(
-                    SharedString::from(format!(
-                        "federation-list-{}",
-                        list_name(list).unwrap_or_default()
-                    )),
-                    list_name(list).unwrap_or_default(),
+                    SharedString::from(format!("federation-list-{}", list_name(list))),
+                    list_name(list),
                     list_hint(list),
                     self.on.contains(&list),
                     false,

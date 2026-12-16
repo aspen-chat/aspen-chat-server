@@ -833,12 +833,29 @@ impl EmailPanel {
                         .rounded_md()
                         .border_1()
                         .border_color(cx.tokens().line)
+                        .p_1()
                         .children(matches.into_iter().enumerate().map(|(at, zone)| {
                             let view = view.clone();
+                            let chosen = zone == account.digest_time_zone;
+                            // Each name starts at the list's edge, as the TypeScript client's
+                            // options do (`optionClass`), so a column of them reads down.
                             Button::new(("email-zone", at))
                                 .ghost()
-                                .label(zone.clone())
+                                .small()
+                                .role(Role::ListBoxOption)
+                                .aria_selected(chosen)
+                                .accessibility_label(zone.clone())
                                 .disabled(self.changing)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .when(chosen, |name| {
+                                            name.font_weight(FontWeight::MEDIUM)
+                                                .text_color(cx.tokens().accent)
+                                        })
+                                        .child(zone.clone()),
+                                )
                                 .on_click(move |_, _, cx| {
                                     let _ = view
                                         .update(cx, |panel, cx| panel.pick_zone(zone.clone(), cx));
@@ -854,7 +871,7 @@ impl EmailPanel {
             Button::new("email-digest-hour")
                 .outline()
                 .label(hour_name(current))
-                .icon(KitIcon::new(Icon::CaretDown).small())
+                .dropdown_caret(true)
                 .accessibility_label(hour_label.clone())
                 .disabled(self.changing)
                 .named_menu(hour_label, move |menu, _, _| {

@@ -654,14 +654,22 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
         named(window, going).is_some()
     });
     save(cx, window, directory, "settings-search-found");
+    // With motion, the outline holds for a second and then fades, as the TypeScript client's does.
+    cx.update(|cx| cx.set_reduce_motion(false));
     cx.update_window(window, |_, window, cx| {
         let row = named(window, going).expect("the setting found");
         click(window, &row, cx);
     })
     .unwrap();
-    settle(cx, window, "the setting scrolled into view", |window| {
-        scrolled_into_view(window, "settings", &announce)
-    });
+    settle(
+        cx,
+        window,
+        "the setting scrolled into view and outlined",
+        |window| {
+            scrolled_into_view(window, "settings", &announce)
+                && window.try_find("setting-outline").is_some()
+        },
+    );
     cx.update_window(window, |_, window, _| {
         let typed = window
             .find_by_label(&tr::setting_search::label())
@@ -672,6 +680,41 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     })
     .unwrap();
     save(cx, window, directory, "settings-search-revealed");
+    // The outline goes on the executor's clock, which stands still here unless moved, so it is
+    // moved with real time, by which the fade is drawn.
+    let outlined = Instant::now();
+    let mut moved = outlined;
+    let mut fading = false;
+    loop {
+        let now = Instant::now();
+        cx.advance_clock(now - moved);
+        moved = now;
+        cx.run_until_parked();
+        let gone = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("setting-outline").is_none()
+            })
+            .unwrap();
+        if gone {
+            break;
+        }
+        if !fading && outlined.elapsed() >= Duration::from_millis(1150) {
+            save(cx, window, directory, "settings-search-fading");
+            fading = true;
+        }
+        assert!(
+            outlined.elapsed() < Duration::from_secs(10),
+            "the outline never went"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        outlined.elapsed() >= Duration::from_secs(1),
+        "the outline went before its second was up"
+    );
+    assert!(fading, "the outline went before it faded");
+    cx.update(|cx| cx.set_reduce_motion(true));
     press(cx, window, "escape");
     settle(cx, window, "settings closed", |window| {
         !shows(window, &tr::sign_out())

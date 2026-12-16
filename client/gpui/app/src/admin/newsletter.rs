@@ -3,31 +3,27 @@
 //! sent as a test to the sender's own verified address, and sent to every subscriber behind a
 //! confirmation, after which it is fixed.
 //!
-//! The preview draws the saved body's Markdown as a document is drawn, rather than the mail's
-//! HTML the deployment answers (`NewsletterPost.html`), which this client has no way to show.
+//! The preview shows the mail the deployment wrote from the saved body (`NewsletterPost.html`) in
+//! the embedded browser, in a frame that runs nothing (`embed::mail`), as the TypeScript client
+//! shows it in a sandboxed iframe.
 
 use super::parts::{read_failed, section};
+use crate::embed::BrowserView;
 use crate::failure::failure_text;
 use crate::manage::{Send, failed, open_confirm_then};
-use crate::markdown::{self, Clicked, Drawing};
-use crate::message_text::{self, MessageText};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::NewsletterPost;
 use aspen_client_core::i18n::{figures, tr};
-use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
-use aspen_client_markup::links::message_link_url;
-use aspen_client_markup::{Document, KnownHosts, documents};
+use aspen_wire::NewsletterPostId;
 use aspen_wire::message_enum::request::{NewsletterPostCreateRequest, NewsletterPostUpdateRequest};
-use aspen_wire::{MessageId, NewsletterPostId};
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 const ID: &str = "admin-newsletter";
@@ -48,8 +44,8 @@ struct Editor {
     pending: Option<Pending>,
     error: Option<String>,
     status: Option<String>,
-    /// The saved body, parsed for the preview, with the text it was parsed from.
-    preview: Option<(String, Document)>,
+    /// The preview of the saved post's mail, with the HTML it shows.
+    preview: Option<(String, Entity<BrowserView>)>,
     _fields: [Subscription; 2],
 }
 
@@ -75,17 +71,14 @@ impl Editor {
             .is_none_or(|post| post.subject != subject || post.body != body)
     }
 
-    /// The saved body's Markdown, parsed once for each text it holds.
-    fn preview(&mut self) -> Option<&Document> {
-        let body = &self.post.as_ref()?.body;
-        if self
-            .preview
-            .as_ref()
-            .is_none_or(|(parsed, _)| parsed != body)
-        {
-            self.preview = Some((body.clone(), documents::document(body)));
+    /// The preview of the saved post's mail, made again only when the deployment wrote it anew.
+    fn preview(&mut self, cx: &mut App) -> Option<Entity<BrowserView>> {
+        let html = &self.post.as_ref()?.html;
+        if self.preview.as_ref().is_none_or(|(shown, _)| shown != html) {
+            let view = crate::embed::mail(html.clone(), tr::email::preview(), cx);
+            self.preview = Some((html.clone(), view));
         }
-        self.preview.as_ref().map(|(_, document)| document)
+        self.preview.as_ref().map(|(_, view)| view.clone())
     }
 }
 
@@ -97,11 +90,6 @@ pub struct Newsletter {
     /// Why deleting a draft failed, said over the list.
     list_error: Option<String>,
     editor: Option<Editor>,
-    /// What drawing the preview needs beyond its text, none of which a post uses: it names no
-    /// one, and holds no spoilers.
-    store: RecordStore,
-    hosts: KnownHosts,
-    revealed: HashSet<markdown::SpoilerKey>,
     _reading: Option<Task<()>>,
 }
 
@@ -114,9 +102,6 @@ impl Newsletter {
             read_error: None,
             list_error: None,
             editor: None,
-            store: RecordStore::new(Rc::new(|| 0)),
-            hosts: KnownHosts::default(),
-            revealed: HashSet::new(),
             _reading: None,
         };
         newsletter.reload(cx);
@@ -595,26 +580,7 @@ impl Newsletter {
             .children(save_first);
         if !unsaved {
             let editor = self.editor.as_mut().expect("the editor is open");
-            if let Some(document) = editor.preview() {
-                let drawing = Drawing {
-                    message: MessageId(uuid::Uuid::nil()),
-                    store: &self.store,
-                    community: None,
-                    hosts: &self.hosts,
-                    revealed: &self.revealed,
-                    on_click: Rc::new(|clicked, _, cx| match clicked {
-                        Clicked::Open { href, .. } => {
-                            if let Some(url) = message_link_url(&href) {
-                                cx.open_url(&url);
-                            }
-                        }
-                        // A post's text is drawn without spoilers.
-                        Clicked::Reveal(_) => {}
-                    }),
-                    sync: None,
-                    loopback: false,
-                    text: MessageText::default(),
-                };
+            if let Some(mail) = editor.preview(cx) {
                 shown = shown.child(
                     v_flex()
                         .id(SharedString::from(format!("{ID}-preview")))
@@ -627,15 +593,18 @@ impl Newsletter {
                             tr::email::preview(),
                             cx,
                         ))
+                        // A mail is drawn on white, whatever the app's theme, as a reader's mail
+                        // program draws it (`bg-white`).
                         .child(
                             div()
-                                .p_4()
+                                .h(px(320.))
+                                .w_full()
                                 .rounded_md()
+                                .overflow_hidden()
                                 .border_1()
                                 .border_color(tokens.line)
-                                .bg(tokens.surface)
-                                .text_size(message_text::BODY)
-                                .child(markdown::body(document, &drawing, cx)),
+                                .bg(white())
+                                .child(mail),
                         ),
                 );
             }

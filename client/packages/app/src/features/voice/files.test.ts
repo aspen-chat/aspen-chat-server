@@ -9,6 +9,7 @@ import {
   safeFileName,
   VALIDITY_CHOICES,
 } from "./files";
+import sizeVectors from "../../../../../../spec/size_vectors.json";
 
 const offer = (allowDirect: boolean): OfferState => ({
   id: "o",
@@ -30,6 +31,13 @@ describe("files", () => {
     expect(formatSize(512, "en")).toBe("512B");
     expect(formatSize(1_500, "en")).toBe("1.5 kB");
     expect(formatSize(2_000_000_000, "en")).toBe("2 GB");
+  });
+
+  it("formats sizes as the vectors the GPUI client passes say", () => {
+    expect(sizeVectors.vectors.length).toBeGreaterThan(0);
+    for (const { locale, bytes, written } of sizeVectors.vectors) {
+      expect(formatSize(bytes, locale), `${locale} ${String(bytes)}`).toBe(written);
+    }
   });
 
   it("counts time left down to the second", () => {

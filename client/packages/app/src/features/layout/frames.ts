@@ -39,3 +39,14 @@ function attributes(read: { sandbox: string; allow?: string; referrerPolicy: str
  */
 export const PLAYER_FRAME = attributes(frames.player);
 export const PLUGIN_VIEW_FRAME = attributes(frames.pluginView);
+
+/**
+ * The frame of a mail the deployment wrote (the newsletter's preview), which runs nothing and
+ * reaches nothing of this page, as `spec/embed_frames.json` holds it for both clients.
+ */
+export const MAIL_FRAME = attributes(frames.mail);
+
+/** The document a mail's `html` is written into its frame as (`mailDocument`). */
+export function mailDocument(html: string): string {
+  return frames.mailDocument.replace("{html}", () => html);
+}

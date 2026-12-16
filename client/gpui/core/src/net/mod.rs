@@ -40,7 +40,7 @@ pub use handoff::{
     handoff_page_url, parse_handoff_return, pkce_challenge, pkce_pair, rp_id_fits,
 };
 pub use problem::{Code, Error, Problem, failure_text};
-pub use security::me;
+pub use security::{has_password, linked_identities, me, offered_providers};
 pub use session::{MemorySessionStore, Session, SessionStore};
 pub use storage::{
     MemoryStorage, SERVER_URL_KEY, Storage, StorageClockOffsetStore, StorageDeviceCredentialStore,

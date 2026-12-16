@@ -12,7 +12,9 @@ use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::route::{Destination, app_link, aspen_link, aspen_link_destination};
+use aspen_client_core::route::{
+    Destination, app_bot_add_destination, app_link, aspen_link, aspen_link_destination,
+};
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Status;
 use aspen_client_markup::links::AspenLink;
@@ -272,7 +274,10 @@ impl Home {
         self.show_deployment(None, window, cx);
         let homes = self.sync.home_names();
         let Some(link) = aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT) else {
-            return self.show_missing(Absent::Route, window, cx);
+            return match app_bot_add_destination(url) {
+                Some(destination) => self.go(destination, window, cx),
+                None => self.show_missing(Absent::Route, window, cx),
+            };
         };
         if let Some(destination) = aspen_link_destination(&link, &homes) {
             return self.go(destination, window, cx);

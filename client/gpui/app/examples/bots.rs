@@ -7,9 +7,11 @@
 //!
 //! Registers an owner, who makes a community, turns developer mode on, and makes a bot: its
 //! token is shown once and copied, then a new one issued after asking, the bot made public, and
-//! the link that adds it, suggesting Send messages, copied and posted in the community. Following
-//! the link opens the add screen, which adds the bot with that permission on a role of its own.
-//! Then the bot is deleted after asking, and the community with it. Bots and communities an
+//! its display name, pronouns, status, and bio edited from its profile, the note offering it to
+//! someone gives shown, and the link that adds it, suggesting Send messages, copied and posted in
+//! the community. Following the link opens the add screen, which adds the bot with that
+//! permission on a role of its own; the same link handed to the app as an `aspen://app` link
+//! opens the add screen too. Then the bot is deleted after asking, and the community with it. Bots and communities an
 //! earlier run left, known by their names, are deleted first, signed in as the owners their
 //! names carry; the operator command gives the owner the deployment's top role, which reads the
 //! user directory they are found in. The deployment must allow registration without an invite.
@@ -30,13 +32,15 @@ use aspen_wire::CommunityId;
 use aspen_wire::message_enum::User;
 use aspen_wire::permissions::Permission;
 use futures::executor::block_on;
-use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{Person, SCREENS, operator, press_role, request, settle, shows};
-use support::drive::{click, input, linger, reveal, reveal_in_settings, save, sign_in};
+use support::drive::{
+    click, input, linger, open_app_link, reveal, reveal_in_settings, save, sign_in, within,
+};
 
 /// What the bots this driver makes are named after: this, then the owner's name.
 const BOT_PREFIX: &str = "drive";
@@ -214,6 +218,52 @@ fn open_bots(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     shows(cx, window, &tr::bots::make());
 }
 
+/// The one element labelled `label` inside the element `id` names that takes `role`.
+fn found_in(window: &Window, id: &str, label: &str, role: Role) -> Option<ElementSnapshot> {
+    let mut found: Vec<ElementSnapshot> = window
+        .find_all_by_label(label)
+        .into_iter()
+        .filter(|element| within(element, id) && element.role() == Some(role))
+        .collect();
+    assert!(found.len() <= 1, "{} of {label:?} in {id}", found.len());
+    found.pop()
+}
+
+/// Clicks the element labelled `label` inside the element `id` names that takes `role`.
+fn press_in(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    id: &str,
+    label: &str,
+    role: Role,
+) {
+    settle(cx, window, label, |window| {
+        found_in(window, id, label, role).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let element = found_in(window, id, label, role).unwrap();
+        click(window, &element, cx);
+    })
+    .unwrap();
+}
+
+/// Replaces what the profile editor's field labelled `label` holds with `text`.
+fn retype(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    role: Role,
+    text: &str,
+) {
+    press_in(cx, window, "edit-profile", label, role);
+    cx.update_window(window, |_, window, cx| {
+        window.press("ctrl-a", cx);
+        window.press("backspace", cx);
+    })
+    .unwrap();
+    input(cx, window, text);
+}
+
 /// Closes the dialogs over the window.
 fn close_dialogs(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     cx.update_window(window, |_, window, cx| {
@@ -328,6 +378,92 @@ fn main() {
         |bots| bots.iter().any(|bot| bot.id == made.id && bot.bot_public),
     );
 
+    // Its profile edited: a display name, pronouns, a status, and a bio.
+    press_in(
+        &mut cx,
+        window,
+        "bot-editor",
+        &tr::profile::edit(),
+        Role::Button,
+    );
+    shows(&mut cx, window, &tr::profile::heading());
+    save(&mut cx, window, &directory, "bots-profile");
+    let shown_name = format!("Edited {}", owner.name);
+    retype(
+        &mut cx,
+        window,
+        &tr::profile::display_name(),
+        Role::TextInput,
+        &shown_name,
+    );
+    retype(
+        &mut cx,
+        window,
+        &tr::profile::pronouns(),
+        Role::TextInput,
+        "it/its",
+    );
+    retype(
+        &mut cx,
+        window,
+        &tr::profile::status(),
+        Role::TextInput,
+        "Answering",
+    );
+    retype(
+        &mut cx,
+        window,
+        &tr::profile::bio(),
+        Role::MultilineTextInput,
+        "Made by the bots driver.",
+    );
+    save(&mut cx, window, &directory, "bots-profile-filled");
+    press(&mut cx, window, &tr::save(), Role::Button);
+    let edited = until(
+        &mut cx,
+        window,
+        "the bot's profile saved",
+        || bots_of(&owner),
+        |bots| {
+            bots.iter()
+                .any(|bot| bot.id == made.id && bot.display_name.as_deref() == Some(&shown_name))
+        },
+    )
+    .into_iter()
+    .find(|bot| bot.id == made.id)
+    .unwrap();
+    assert_eq!(edited.pronouns.as_deref(), Some("it/its"));
+    assert_eq!(
+        edited.status.as_ref().map(|status| status.text.as_str()),
+        Some("Answering")
+    );
+    assert_eq!(edited.bio.as_deref(), Some("Made by the bots driver."));
+    settle(
+        &mut cx,
+        window,
+        "the editor closed and the bot renamed",
+        |window| {
+            window.find_all_by_label(&tr::profile::heading()).is_empty()
+                && !window.find_all_by_label(&shown_name).is_empty()
+        },
+    );
+    save(&mut cx, window, &directory, "bots-profile-saved");
+
+    // Offering it to someone says what that does.
+    reveal(&mut cx, window, &tr::bots::transfer());
+    press_in(
+        &mut cx,
+        window,
+        "bot-editor",
+        &tr::bots::transfer(),
+        Role::Button,
+    );
+    shows(&mut cx, window, &tr::bots::transfer_hint());
+    save(&mut cx, window, &directory, "bots-transfer");
+    close_dialogs(&mut cx, window);
+    open_bots(&mut cx, window, &directory);
+    shows(&mut cx, window, &shown_name);
+
     // Its link, suggesting Send messages.
     press(&mut cx, window, &tr::bots::add_link_hint(), Role::Button);
     let send = permission_name(Permission::SendMessages);
@@ -383,6 +519,29 @@ fn main() {
     // The community opens.
     shows(&mut cx, window, &box_label);
     save(&mut cx, window, &directory, "bots-added");
+
+    // The link as one the app shares where the deployment names no web client opens the add
+    // screen too.
+    open_app_link(
+        &mut cx,
+        window,
+        &format!(
+            "aspen://app/bots/{}/add?permissions=sendMessages",
+            made.id.0
+        ),
+    );
+    shows(&mut cx, window, &heading);
+    settle(
+        &mut cx,
+        window,
+        "Send messages offered by the app link",
+        |window| {
+            window.find_all_by_label(&send).iter().any(|element| {
+                element.role() == Some(Role::CheckBox) && element.checked() == Some(true)
+            })
+        },
+    );
+    save(&mut cx, window, &directory, "bots-app-link");
 
     // Deleted, after asking.
     open_bots(&mut cx, window, &directory);

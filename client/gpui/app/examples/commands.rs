@@ -23,7 +23,7 @@ use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, UserId};
 use futures::executor::block_on;
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
@@ -143,13 +143,18 @@ fn main() {
     });
 
     // The last parameter takes the rest of the line; sending invokes the command, which the
-    // channel shows as the member's message of kind `command`, sent to the bot.
+    // channel shows as the member's message of kind `command`, sent to the bot. The answer
+    // installs nothing: the row is drawn once the message's event arrives.
     input(&mut cx, window, " for luck");
     save(&mut cx, window, &directory, "commands-filled");
     press(&mut cx, window, "enter");
     screen.wait_empty(&mut cx, window);
     let rolled = newest();
     assert_invoked(&rolled, dice.bot.id, r#"/roll 2d6 "for luck""#);
+    let row = SharedString::from(format!("message-{}", rolled.id));
+    settle(&mut cx, window, |window| {
+        window.try_find(row.clone()).is_some()
+    });
 
     // A name two bots answer is offered once for each, with its bot's tag; a person is picked by
     // name and sent as their id.

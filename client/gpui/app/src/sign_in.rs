@@ -8,7 +8,9 @@ use aspen_client_api::{
     SecondFactorMethod, TypedSecondFactor,
 };
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, Error, LoginOutcome, PasskeyRequest, ProviderOutcome};
+use aspen_client_core::net::{
+    Client, Error, LoginOutcome, PasskeyRequest, ProviderOutcome, offered_providers,
+};
 use aspen_client_io::Io;
 use aspen_wire::IdentityProviderId;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -130,7 +132,7 @@ impl SignIn {
                 let _ = this.update(cx, |this, cx| {
                     if offers_handoff {
                         this.passkeys = methods.passkeys.is_some();
-                        this.providers = methods.identity_providers;
+                        this.providers = offered_providers(&methods).to_vec();
                     }
                     cx.notify();
                 });

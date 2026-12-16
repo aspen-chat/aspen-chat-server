@@ -4,6 +4,7 @@
 //! invites the deployment lists the caller's own alone, and without Create invites nothing new
 //! is offered. Links and codes show once the deployment has said where its web client is.
 
+use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
@@ -430,7 +431,14 @@ impl InviteManager {
                     .children(change)
                     .child(copy)
                     .child(toggle)
-                    .children(revoke),
+                    .children(revoke)
+                    .when(crate::copy_id::on(&self.sync), |actions| {
+                        actions.child(CopyIdButton::code(
+                            ("invite-id", at),
+                            &owned,
+                            IdThing::Invite,
+                        ))
+                    }),
             )
             .children(failed(
                 ("invite-row-failed", at),

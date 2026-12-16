@@ -50,6 +50,16 @@ pub enum Page {
     /// A plugin's view of a channel at `src`, framed as the plugin channel frames it ([`frames`]'s
     /// `pluginView`), with the bridge of `spec/plugins.md`.
     PluginView { src: String, title: String },
+    /// A mail's `html` as the deployment wrote it (a newsletter's preview), framed as the
+    /// TypeScript client frames it ([`frames`]'s `mail`): written into the frame with
+    /// [`mail_document`], where it runs nothing and has an origin of its own.
+    Mail { html: String, title: String },
+}
+
+/// The document a mail's `html` is shown in: `spec/embed_frames.json`'s `mailDocument`, which the
+/// TypeScript client's preview writes too, with the mail's own markup in place of `{html}`.
+pub fn mail_document(html: &str) -> String {
+    frames().mail_document.replacen("{html}", html, 1)
 }
 
 /// The attributes of the iframe a page is put in, as `spec/embed_frames.json` gives them.
@@ -68,6 +78,9 @@ pub struct FrameAttributes {
 pub struct Frames {
     pub player: FrameAttributes,
     pub plugin_view: FrameAttributes,
+    pub mail: FrameAttributes,
+    /// The document a mail is written into its frame as, with `{html}` where its markup goes.
+    pub mail_document: String,
 }
 
 /// The frames both clients put pages in, read once from `spec/embed_frames.json`.
@@ -85,6 +98,7 @@ impl Page {
         match self {
             Page::Player { .. } => &frames().player,
             Page::PluginView { .. } => &frames().plugin_view,
+            Page::Mail { .. } => &frames().mail,
         }
     }
 }
@@ -151,6 +165,8 @@ impl ToShell {
 struct Config<'a> {
     kind: &'static str,
     src: &'a str,
+    /// The frame's document, written into it (`srcdoc`) in place of loading `src`.
+    srcdoc: Option<String>,
     title: &'a str,
     sandbox: &'a str,
     allow: Option<&'a str>,
@@ -171,13 +187,21 @@ pub fn page(page: &Page, context: Option<&serde_json::Value>, transport: &str) -
         "a transport script cannot be put in the page whole"
     );
     let frame = page.frame();
-    let (kind, src, title, context) = match page {
-        Page::Player { src, title } => ("player", src, title, None),
-        Page::PluginView { src, title } => ("pluginView", src, title, context),
+    let (kind, src, srcdoc, title, context) = match page {
+        Page::Player { src, title } => ("player", src.as_str(), None, title, None),
+        Page::PluginView { src, title } => ("pluginView", src.as_str(), None, title, context),
+        Page::Mail { html, title } => ("mail", "", Some(mail_document(html)), title, None),
+    };
+    // A written frame keeps the policy of the page that wrote it, as the TypeScript client's does
+    // the web client's: a mail's pictures load from wherever it names them.
+    let images = match page {
+        Page::Mail { .. } => " img-src https: http: data:;",
+        Page::Player { .. } | Page::PluginView { .. } => "",
     };
     let config = Config {
         kind,
         src,
+        srcdoc,
         title,
         sandbox: &frame.sandbox,
         allow: frame.allow.as_deref(),
@@ -207,7 +231,7 @@ pub fn page(page: &Page, context: Option<&serde_json::Value>, transport: &str) -
         "<!doctype html>\
          <html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
-         script-src{hashes}; style-src 'unsafe-inline'; connect-src 'self'; \
+         script-src{hashes}; style-src 'unsafe-inline'; connect-src 'self';{images} \
          frame-src https: http: data:\">\
          <style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}}\
          iframe{{display:block;border:0;width:100%;height:100%}}</style>\
@@ -285,6 +309,41 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
         assert_eq!(config["context"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_mail_is_written_into_a_frame_that_runs_nothing() {
+        let mail = Page::Mail {
+            html: "<p>News</p><script>alert(1)</script>".into(),
+            title: "Preview".into(),
+        };
+        assert_eq!(mail.frame().sandbox, "");
+        let html = page(&mail, Some(&json!({ "channel": "c" })), TRANSPORT);
+        let config: serde_json::Value =
+            serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
+        assert_eq!(config["kind"], "mail");
+        assert_eq!(config["src"], "");
+        assert_eq!(config["context"], serde_json::Value::Null);
+        let written = config["srcdoc"].as_str().unwrap();
+        assert!(written.starts_with("<!doctype html>"), "{written}");
+        assert!(
+            written.contains("<body style=\"font-family:system-ui"),
+            "{written}"
+        );
+        assert!(
+            written.ends_with("<p>News</p><script>alert(1)</script></body>"),
+            "{written}"
+        );
+        assert!(html.contains("img-src https: http: data:;"));
+        let player = page(
+            &Page::Player {
+                src: "https://example.com/".into(),
+                title: "Video".into(),
+            },
+            None,
+            TRANSPORT,
+        );
+        assert!(!player.contains("img-src"));
     }
 
     #[test]

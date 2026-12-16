@@ -1,7 +1,7 @@
 //! Drives a page in the desktop's browser view headlessly and saves what it shows: the page's
 //! frames arrive and are painted, a click, typing, and a key reach it, the view draws at a new
-//! size, the helper ends once the last view has been closed a while, and a missing helper is
-//! said to be missing:
+//! size, a mail is drawn without running its script, the helper ends once the last view has been
+//! closed a while, and a missing helper is said to be missing:
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example browser -- <directory>`.
 //! The helper is `ASPEN_BROWSER`, or the one cargo built beside this example's directory. Linux
 //! only, since it finds the helper's process in `/proc`.
@@ -41,6 +41,10 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') document.body.style.background = 'blue';
 });
 </script>";
+
+/// A mail filling its frame in magenta, with a script that would turn it red if it ran.
+const MAIL: &str = "<div id=mail style=\"position:fixed;inset:0;background:#f0f\"></div>\
+<script>document.getElementById('mail').style.background = 'red';</script>";
 
 /// Where the view sits in the window.
 const AT: Pixels = px(20.);
@@ -153,6 +157,32 @@ fn main() {
         "the old, larger frame is not drawn past the view"
     );
     save(&mut cx, window, &directory, "browser-resized");
+
+    // A mail is written into a frame that runs nothing: its markup is drawn, and its script,
+    // which would turn it red, never runs.
+    cx.update(|cx| {
+        let mail = embed::mail(MAIL.into(), "A mail".into(), cx);
+        harness.update(cx, |harness, cx| {
+            harness.view = Some(mail);
+            cx.notify();
+        })
+    });
+    wait_for(
+        &mut cx,
+        window,
+        centre(second),
+        [255, 0, 255],
+        "the mail drawn",
+    );
+    linger(&mut cx, window, Duration::from_millis(500));
+    let image = cx.capture_screenshot(window).unwrap();
+    let at = centre(second);
+    assert_eq!(
+        image.get_pixel(at.x, at.y).0[..3],
+        [255, 0, 255],
+        "the mail's script ran"
+    );
+    save(&mut cx, window, &directory, "browser-mail");
 
     assert!(helper_running(), "the helper runs while a view is open");
     cx.update(|cx| {

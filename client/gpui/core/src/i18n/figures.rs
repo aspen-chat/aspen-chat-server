@@ -214,6 +214,30 @@ pub fn bytes(n: u64) -> String {
     format!("{} {}", rate(value), UNITS[unit])
 }
 
+/// A size in bytes in the largest of B, kB, MB, GB, and TB (powers of 1000) that keeps it at one
+/// or more, bytes whole and the rest to one place after the point rounded half away from zero, as
+/// the TypeScript client's `formatSize` writes it through `Intl.NumberFormat`
+/// (`spec/size_vectors.json`). Rounding may reach 1000 of a unit (999,960 bytes is `1,000 kB`),
+/// as there. ICU4X's compiled data has no units of digital size, so the units are written here as
+/// CLDR writes them in every language the app has, which a test holds.
+pub fn size(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", " kB", " MB", " GB", " TB"];
+    #[allow(clippy::cast_precision_loss)]
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1000. && unit < UNITS.len() - 1 {
+        value /= 1000.;
+        unit += 1;
+    }
+    let mut written = decimal(value);
+    written.round_with_mode(
+        if unit == 0 { 0 } else { -1 },
+        SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
+    );
+    written.trim_end();
+    format!("{}{}", current().numbers.format(&written), UNITS[unit])
+}
+
 /// `part` of `whole` as a whole percentage; none of nothing is 0%.
 pub fn share(part: f64, whole: f64) -> String {
     let ratio = if whole > 0. { part / whole } else { 0. };

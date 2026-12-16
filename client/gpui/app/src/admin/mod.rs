@@ -218,7 +218,7 @@ impl Dashboard {
                 self.reports = Some(reports.downgrade());
                 reports.into()
             }
-            AdminTab::Fleet => cx.new(|cx| fleet::Fleet::new(sync, io, cx)).into(),
+            AdminTab::Fleet => cx.new(|cx| fleet::Fleet::new(sync, io, window, cx)).into(),
             AdminTab::Settings => cx
                 .new(|cx| settings::Settings::new(sync, io, window, cx))
                 .into(),
@@ -245,7 +245,7 @@ impl Dashboard {
             AdminTab::Transfers => cx
                 .new(|cx| transfers::Transfers::new(sync, io, window, cx))
                 .into(),
-            AdminTab::Jobs => cx.new(|cx| jobs::Jobs::new(sync, io, cx)).into(),
+            AdminTab::Jobs => cx.new(|cx| jobs::Jobs::new(sync, io, window, cx)).into(),
         };
         self.shown = Some((tab, view.clone()));
         view

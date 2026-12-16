@@ -1,6 +1,6 @@
-//! Editing the caller's own profile (`EditProfileDialog.tsx`): their picture, display name,
-//! pronouns, status with its emoji, and bio, saved together as one merge patch of what changed
-//! ([`ProfileForm::patch`]). A picture is chosen from the device and cut to a circle first
+//! Editing the caller's own profile, or a bot's they own (`EditProfileDialog.tsx`): the picture,
+//! display name, pronouns, status with its emoji, and bio, saved together as one merge patch of
+//! what changed ([`ProfileForm::patch`]). A picture is chosen from the device and cut to a circle first
 //! (`CropDialog.tsx`, [`crop`]), then uploaded as an icon the patch names.
 
 use crate::avatar::{AvatarSize, avatar};
@@ -15,7 +15,8 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::profile::{ProfileForm, patch_is_empty};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
-use aspen_wire::IconId;
+use aspen_wire::message_enum::User;
+use aspen_wire::{IconId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -30,11 +31,30 @@ use std::sync::Arc;
 
 /// Opens the editor on the caller's profile as held now.
 pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
-    let Some(me) = sync.store().me().cloned() else {
+    open_on(sync, io, None, window, cx);
+}
+
+/// Opens the editor on the profile of `bot`, a bot the caller owns, as held now; saving goes
+/// through `update_bot_profile`.
+pub fn open_bot(sync: &Sync, io: &Io, bot: UserId, window: &mut Window, cx: &mut App) {
+    open_on(sync, io, Some(bot), window, cx);
+}
+
+fn open_on(sync: &Sync, io: &Io, bot: Option<UserId>, window: &mut Window, cx: &mut App) {
+    let Some(user) = edited(sync, bot) else {
         return;
     };
-    let editor =
-        cx.new(|cx| EditProfile::new(sync.clone(), io.clone(), ProfileForm::of(&me), window, cx));
+    let editor = cx.new(|cx| {
+        EditProfile::new(
+            sync.clone(),
+            io.clone(),
+            bot,
+            ProfileForm::of(&user),
+            &user.name,
+            window,
+            cx,
+        )
+    });
     let form = editor.clone();
     let enter = Enter::submits(&editor, EditProfile::save);
     crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
@@ -43,6 +63,15 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
             .title(tr::profile::heading())
             .child(editor.clone())
     });
+}
+
+/// The profile the editor changes, as the store holds it now: the caller's, or `bot`'s.
+fn edited(sync: &Sync, bot: Option<UserId>) -> Option<User> {
+    let store = sync.store();
+    match bot {
+        None => store.me().cloned(),
+        Some(bot) => store.user(bot).cloned(),
+    }
 }
 
 /// Cuts `text` to at most `max` characters, as a field's `maxLength` would.
@@ -55,6 +84,8 @@ pub struct EditProfile {
     sync: Sync,
     /// What the browser's file chooser is opened through on the web.
     io: Io,
+    /// The bot whose profile this is; `None` for the caller's own.
+    bot: Option<UserId>,
     /// The picture, held here as the form is and saved with the rest.
     icon: Option<IconId>,
     status_emoji: Option<String>,
@@ -72,10 +103,8 @@ pub struct EditProfile {
 
 impl crate::unsaved::Unsaved for EditProfile {
     fn unsaved(&self, cx: &App) -> bool {
-        self.sync
-            .store()
-            .me()
-            .is_some_and(|me| !patch_is_empty(&self.form(cx).patch(me)))
+        edited(&self.sync, self.bot)
+            .is_some_and(|user| !patch_is_empty(&self.form(cx).patch(&user)))
     }
 }
 
@@ -83,7 +112,9 @@ impl EditProfile {
     fn new(
         sync: Sync,
         io: Io,
+        bot: Option<UserId>,
         form: ProfileForm,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -102,7 +133,7 @@ impl EditProfile {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
             input
         };
-        let display_name = field(form.display_name.clone(), None, window, cx);
+        let display_name = field(form.display_name.clone(), Some(name.to_owned()), window, cx);
         let pronouns = field(
             form.pronouns.clone(),
             Some(tr::profile::pronouns_placeholder()),
@@ -169,6 +200,7 @@ impl EditProfile {
         EditProfile {
             sync,
             io,
+            bot,
             icon: form.icon,
             status_emoji: form.status_emoji,
             display_name,
@@ -196,19 +228,22 @@ impl EditProfile {
 
     /// Sends what changed, and closes once the deployment took it; nothing changed closes at once.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(me) = self.sync.store().me().cloned() else {
+        let Some(user) = edited(&self.sync, self.bot) else {
             return;
         };
-        let patch = self.form(cx).patch(&me);
+        let patch = self.form(cx).patch(&user);
         if patch_is_empty(&patch) {
             window.close_dialog(cx);
             return;
         }
         self.saving = true;
         self.error = None;
-        let sync = self.sync.clone();
+        let (sync, bot) = (self.sync.clone(), self.bot);
         cx.spawn_in(window, async move |editor, cx| {
-            let answer = sync.update_profile(&patch).await;
+            let answer = match bot {
+                Some(bot) => sync.update_bot_profile(bot, &patch).await,
+                None => sync.update_profile(&patch).await.map(drop),
+            };
             let _ = editor.update_in(cx, |editor, window, cx| {
                 editor.saving = false;
                 match answer {
@@ -333,10 +368,8 @@ impl Render for EditProfile {
         let shown_name = {
             let typed = self.display_name.read(cx).value().trim().to_owned();
             if typed.is_empty() {
-                self.sync
-                    .store()
-                    .me()
-                    .map(|me| me.name.clone())
+                edited(&self.sync, self.bot)
+                    .map(|user| user.name)
                     .unwrap_or_default()
             } else {
                 typed

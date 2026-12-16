@@ -2148,6 +2148,7 @@
   },
   "embed": {
     "unavailable": "Esto no se puede mostrar dentro de Aspen porque su navegador integrado falta o no pudo iniciarse. Puedes abrirlo en tu navegador web.",
+    "unavailableHere": "Esto no se puede mostrar porque el navegador integrado de Aspen falta o no pudo iniciarse. Reinicia Aspen para iniciarlo de nuevo, o vuelve a instalar Aspen si falta.",
     "openInBrowser": "Abrir en tu navegador",
     "crashed": "Esto dejó de funcionar dentro de Aspen. Cárgalo de nuevo para continuar.",
     "reload": "Cargar de nuevo"

@@ -134,6 +134,16 @@ pub fn aspen_link(
     }
 }
 
+/// Where an `aspen://app/bots/{bot}/add?permissions=…` link opens: the home's add screen for the
+/// bot, suggesting the permissions it names. Such a link is what this client shares for a bot
+/// where the deployment names no web client ([`crate::invite_links::share_base`]).
+pub fn app_bot_add_destination(text: &str) -> Option<Destination> {
+    destination(&SelfLinkTarget {
+        domain: None,
+        route: aspen_client_markup::links::app_bot_add(text)?,
+    })
+}
+
 /// Where `link` opens in this client: the home's invite, registration, channel, and DM
 /// screens. `None` for a link to another deployment, which this client does not sign in to,
 /// and for a sign-in code, which it has no screen to approve. `home_hosts` are the home's
@@ -705,6 +715,38 @@ mod tests {
             })
             .collect();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_bots_app_link_opens_its_add_screen() {
+        assert_eq!(
+            app_bot_add_destination(&format!(
+                "aspen://app/bots/{MESSAGE}/add?permissions=sendMessages,nonsense"
+            )),
+            Some(Destination::BotAdd {
+                bot: uuid(MESSAGE),
+                permissions: vec![Permission::SendMessages],
+            })
+        );
+        assert_eq!(
+            app_bot_add_destination(&format!("aspen://app/bots/{MESSAGE}/add")),
+            Some(Destination::BotAdd {
+                bot: uuid(MESSAGE),
+                permissions: Vec::new(),
+            })
+        );
+        assert_eq!(
+            app_bot_add_destination("aspen://app/bots/not-an-id/add"),
+            None
+        );
+        assert_eq!(
+            app_bot_add_destination(&format!("aspen://app/bots/{MESSAGE}/add/more")),
+            None
+        );
+        assert_eq!(
+            app_bot_add_destination(&format!("https://chat.example/bots/{MESSAGE}/add")),
+            None
+        );
     }
 
     #[test]

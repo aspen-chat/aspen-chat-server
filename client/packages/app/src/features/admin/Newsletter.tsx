@@ -36,6 +36,7 @@ import {
   secondaryButtonClass,
 } from "@/features/invites/dialog";
 import { DialogHeading } from "@/features/layout/DialogHeading";
+import { MAIL_FRAME, mailDocument } from "@/features/layout/frames";
 import { LoadingLabel } from "@/features/layout/Skeleton";
 import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
@@ -344,8 +345,9 @@ function PostEditor({
               page, so even a mistake in it cannot act here. */}
           <iframe
             title={m.email.preview}
-            sandbox=""
-            srcDoc={`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;margin:16px;line-height:1.5">${post.html}</body>`}
+            sandbox={MAIL_FRAME.sandbox}
+            referrerPolicy={MAIL_FRAME.referrerPolicy}
+            srcDoc={mailDocument(post.html)}
             className="h-80 w-full rounded-md border border-line bg-white"
           />
         </section>

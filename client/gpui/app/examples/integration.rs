@@ -396,10 +396,10 @@ fn email(
         window
             .find_all_by_label("Asia/Tokyo")
             .iter()
-            .any(|element| element.role() == Some(Role::Button))
+            .any(|element| element.role() == Some(Role::ListBoxOption))
     });
     save(cx, window, directory, "email-zones");
-    press_shown(cx, window, "Asia/Tokyo", Role::Button);
+    press_shown(cx, window, "Asia/Tokyo", Role::ListBoxOption);
     until_held(
         cx,
         window,

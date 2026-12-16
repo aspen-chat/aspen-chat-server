@@ -13,8 +13,9 @@
 )]
 mod support;
 
-use aspen_client_api::operations;
+use aspen_client_api::{UserPreferencesPatch, operations};
 use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::{AccountValue, DEVELOPER_MODE, PreferenceStore};
 use aspen_client_io::Io;
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -315,6 +316,31 @@ fn main() {
         .expect("reading the invite changed")
         .data;
     assert_eq!(held.expires_at, None, "changed to never end");
+
+    // With the ID wizard on, written from another device, each invite offers Copy invite ID,
+    // which copies its code, as the TypeScript client's does.
+    block_on(mine.call(operations::update_preferences(
+        &"@me".to_owned(),
+        &UserPreferencesPatch(PreferenceStore::patch(&[AccountValue::new(
+            &DEVELOPER_MODE,
+            &true,
+        )])),
+    )))
+    .expect("turning developer mode on");
+    let copy_id = tr::bots::copy_id(tr::bots::id_of::invite());
+    settle(&mut cx, window, |window| shows(window, &copy_id));
+    save(&mut cx, window, &directory, "invite-copy-id");
+    click_first(&mut cx, window, &copy_id);
+    settle(&mut cx, window, |window| {
+        shows(window, &tr::bots::copied_id(tr::bots::id_of::invite()))
+    });
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some(code.as_str()),
+        "Copy invite ID copied its code"
+    );
+
     let rows = cx
         .update_window(window, |_, window, _| {
             window.find_all_by_label(&tr::revoke()).len()

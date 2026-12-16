@@ -64,8 +64,24 @@ the other's files or both run the same vectors.
   (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a role's
   permissions and an override's allow and deny are replaced whole on save:
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
-  it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
-  name and fails on one whose type refuses or rewrites a value it does not know.
+  it does. `FederationList` keeps its name too, so a list only a newer deployment knows is shown and
+  sent by it. `api`'s `open_enums` test walks every string enum `openapi.yaml` and
+  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know.
+- **Properties an older deployment leaves out.** A client may be newer than its deployment, so a
+  property a schema requires now may be one an older deployment never sends, which the TypeScript
+  client reads as `undefined`. `api/baseline.json` holds the properties each schema requires as the
+  oldest deployment this client reads writes them, and `api`'s build script makes every property a
+  schema it generates requires beyond that one that may be absent: `Option<T>`, or
+  `Option<Option<T>>` where `null` says something else (`Fleet.natsMemory`: absent from a deployment
+  that predates the figures, `null` while NATS is away). So a read from an older deployment never
+  fails for want of one, and code that reads one says what its absence shows, as the TypeScript
+  client does where it reads the same property (the stream sizes and the NATS figures hidden, a
+  password assumed, no identity providers). A property the server adds later is absent-able here
+  without anyone remembering to make it so; the build fails on a property the baseline names that
+  the document no longer requires, and on a schema it names that the document lacks.
+  `api/baseline.py <openapi.yaml>` writes the baseline, moved forward only once no deployment older
+  than that document is read, with `--late` for a property the document requires that one still read
+  leaves out. `aspen_wire`'s records are the server's to mark (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -110,11 +126,12 @@ the other's files or both run the same vectors.
   defines, its storage prefix, the folder tints, and the channel list's sizing are in
   `spec/preference_vectors.json`, which each client's definitions are tested against.
 - **The frames and the plugin bridge.** `spec/embed_frames.json` holds the attributes of the iframe
-  a provider's player and a plugin's view are put in (`VideoCard.tsx`, `PluginChannel.tsx`, through
-  `features/layout/frames.ts`), which `aspen_embed_shell` gives its frame too, and
-  `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most people it may ask
-  after, and where the view fonts are served, which `PluginChannel.tsx` and `viewFonts.ts` read and
-  `aspen_client_core::plugin_view`'s tests hold its constants to.
+  a provider's player, a plugin's view, and the newsletter's preview of a mail are put in
+  (`VideoCard.tsx`, `PluginChannel.tsx`, `Newsletter.tsx`, through `features/layout/frames.ts`), and
+  the document a mail is written into its frame as (`mailDocument`), which `aspen_embed_shell` gives
+  its frame too, and `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most
+  people it may ask after, and where the view fonts are served, which `PluginChannel.tsx` and
+  `viewFonts.ts` read and `aspen_client_core::plugin_view`'s tests hold its constants to.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
@@ -149,6 +166,8 @@ the other's files or both run the same vectors.
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
+  | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/commandLine.test.ts`                                              |
+  | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                            | `packages/app/src/features/voice/files.test.ts`                                                       |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                           | `packages/protocol/test/plugins.test.ts`                                                              |
@@ -341,11 +360,15 @@ What differs from the TypeScript client:
   command's form above the box, its parameter at the caret marked, and people, roles, channels, and
   communities by name, each remembered as a pick. Sending reads the line again with its files
   (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
-  it as a message. A `regex` parameter's pattern is compiled as the server compiles a published one
-  (`compile_pattern`), with the same engine, so the client never rewrites it; which patterns may be
-  published is the server's to decide, and the vectors' refused patterns are its alone. The form is
-  a group read whole, since the box (gpui-component's `Textarea`) names no description, and a
-  deployment's domain is typed whole, the box having no list of the other deployments.
+  it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
+  it, the answer installing nothing; one held waits above the box. A command's and a parameter's
+  description is the reader's language's (`describe`), which `spec/command_description_vectors.json`
+  holds to the TypeScript client's choice. A `regex` parameter's pattern is compiled as the server
+  compiles a published one (`compile_pattern`), with the same engine, so the client never rewrites
+  it; which patterns may be published is the server's to decide, and the vectors' refused patterns
+  are its alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names
+  no description, and a deployment's domain is typed whole, the box having no list of the other
+  deployments.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -459,16 +482,20 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   counts, and the growth of users and communities over a chosen range as two line charts.
 - **The server fleet** (`admin::fleet`): the voice servers (`admin::voice_servers`) added, changed,
   told to take no new calls, and removed, each with the id and NATS user it must be given; and the
-  fleet's health, read again every 10 seconds: the API servers, the voice servers' reports, those
-  reporting under an id no one registered, the database's latency charted by percentile and read
-  again every minute, and the memory NATS keeps the streams in.
-- **Jobs** (`admin::jobs`), read again every 5 seconds, and **file transfers** (`admin::transfers`),
-  paged by cursor and narrowed to one person by `admin::user_picker`, which searches the user
-  directory.
+  fleet's health, read again every 10 seconds while the window shows (`admin::parts::every`, which
+  reads nothing on a tick while the window is hidden in the background): the API servers, the voice
+  servers' reports, those reporting under an id no one registered, the database's latency charted by
+  percentile and read again every minute, and the memory NATS keeps the streams in, which a
+  deployment that predates the figures leaves out.
+- **Jobs** (`admin::jobs`), read again every 5 seconds while the window shows and until a read
+  fails, then again on Retry, and **file transfers** (`admin::transfers`), paged by cursor and
+  narrowed to one person by `admin::user_picker`, which searches the user directory, each file's
+  size in powers of 1000 (`figures::size`, which `spec/size_vectors.json` holds to the TypeScript
+  client's `formatSize`).
 - **Settings** (`admin::settings`): the deployment's display name and icon (picked and cropped as a
   profile picture is), its Privacy Policy and Terms of Use published or withdrawn, and its policies,
   of which a save sends only what changed. An empty display name or stream size is sent as `null`,
-  which clears it.
+  which clears it; a deployment that predates the stream sizes is offered none.
 - **Registration invites** (`admin::invites`): one made with its uses, expiry, note, and, for a dual
   invite, the community it also joins; its link (`invite_links::registration_path`) shown with a QR
   code once made; and the invites with the first of revoked, used up, expired, or usable that holds
@@ -481,14 +508,17 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   this build does not know, and a delete asks first.
 - **Newsletter** (`admin::newsletter`): the posts, drafts first, each draft opened in an editor that
   saves it, mails it to the administrator alone (saving it first), or sends it to every subscriber
-  after asking, and deleted; a sent post opens fixed. The preview draws the saved body's Markdown as
-  a document is drawn, not the mail's HTML, which the app cannot draw.
+  after asking, and deleted; a sent post opens fixed. The preview shows the mail the deployment
+  wrote from the saved body (`NewsletterPost.html`) in the embedded browser, written into a frame
+  that runs nothing (`embed::mail`, the shell's `Page::Mail`), as the TypeScript client's sandboxed
+  iframe shows it.
 - **Federation** (`admin::federation`): this deployment's domain, protocol, and key, or that it
   takes no part; its gates, of which a save sends only what changed
   (`core::deployment_admin::Gates`); a deployment added and contacted at once; and the directory of
   those known, keyed by domain, each checked again, put on and taken off the lists in force, its
-  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list a newer
-  deployment names is not offered, since this build cannot name it back.
+  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list in force
+  that only a newer deployment knows is offered by the name the deployment gives it, as the
+  TypeScript client offers it, and sent back by that name.
 - **Identity providers** (`admin::identity_providers`): the providers, each edited in its row's
   place, where a save sends only what changed and never the issuer or client id
   (`core::deployment_admin::ProviderDraft`), and the secret only when asked to replace it; one
@@ -502,18 +532,21 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   (`Topic::Plugins`, from `pluginCatalogueChanged`), so an install or a removal shows while the tab
   is open.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
-  of communities, channels, categories, messages, and call participants, to the profile card, and as
-  a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
-  writes it, its bare UUID.
+  of communities, channels, categories, messages, and call participants, to the profile card, to
+  each of a community's invites, and as a column of the dashboard's tables
+  (`PreferenceStore::id_wizard`). It copies an id as the API writes it, its bare UUID, and an
+  invite's or a registration invite's code, which is its id.
 - **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
   the user's bots, followed in the store; one made, its token shown once with a copy button; a new
-  token, asked twice and reverified; public or private; its picture; its add link
-  (`/bots/{id}/add?permissions=`, `core::bots::add_path`) with the permissions it suggests; offered
-  to someone, the offer withdrawn; and deleted after asking. The offers made to the user sit beneath
-  the button (`bots::offers`), each accepted, which shows the bot's new token once, or declined. The
-  link opens the add screen (`bots::add`, `Destination::BotAdd`) in the conversation's place: the
-  communities where the user may add bots, and the permissions to give, each one the user holds and
-  may grant (`core::bots::giving`). `app/examples/bots.rs` drives it against a deployment.
+  token, asked twice and reverified; public or private; its picture; its profile, in the user's own
+  profile form (`edit_profile::open_bot`); its add link (`/bots/{id}/add?permissions=`,
+  `core::bots::add_path`) with the permissions it suggests; offered to someone, the people picker
+  saying what a transfer does, the offer withdrawn; and deleted after asking. The offers made to the
+  user sit beneath the button (`bots::offers`), each accepted, which shows the bot's new token once,
+  or declined. The link opens the add screen (`bots::add`, `Destination::BotAdd`) in the
+  conversation's place: the communities where the user may add bots, and the permissions to give,
+  each one the user holds and may grant (`core::bots::giving`). `app/examples/bots.rs` drives it
+  against a deployment.
 
 A tab that reads again on a timer (`admin::parts::every`) keeps the timer in its view, which is
 dropped when another tab opens, so only the tab shown reads.
@@ -552,13 +585,15 @@ is open.
 
 ## The browser
 
-A provider's player in a video card and a plugin's view of a channel are web pages, which the app
-shows inside itself. On the desktop they are drawn by CEF (the Chromium Embedded Framework), in a
-helper process, `aspen-browser`, so the app never links CEF: the app spawns the helper from beside
-its own executable (or from `ASPEN_BROWSER`) the first time a page is shown, and it exits once no
-page has been open for a minute (`embed::helper`). On the web build and on phones the view says the
-page cannot be shown here and offers the system's browser (`embed::unavailable`); phones are to host
-the same shell in their system web view.
+A provider's player in a video card, a plugin's view of a channel, and the newsletter's preview are
+web pages, which the app shows inside itself. On the desktop they are drawn by CEF (the Chromium
+Embedded Framework), in a helper process, `aspen-browser`, so the app never links CEF: the app
+spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
+shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
+on phones the view says the page cannot be shown here and offers the system's browser
+(`embed::unavailable`), as does a desktop whose helper is missing or will not start; a page with no
+address of its own there (a plugin's view, a mail) says what brings the helper back instead. Phones
+are to host the same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -568,10 +603,12 @@ the same shell in their system web view.
   missing one.
 - **The shell.** Every page is put in an iframe in a shell page the helper serves itself, at
   `https://embed.aspen.invalid`, with the frame attributes `spec/embed_frames.json` holds, so a page
-  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. The shell's
-  scripts are inline, allowed by their hashes alone. What is specific to the host is one small
-  transport script (`browser/src/host.js`, which posts to the shell's own origin): how the page
-  reaches the app (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. A mail is not
+  loaded but written into its frame (`srcdoc`), which keeps the shell's policy, so the shell lets a
+  mail's pictures load as the web client's policy lets its preview's. The shell's scripts are
+  inline, allowed by their hashes alone. What is specific to the host is one small transport script
+  (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
+  (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
   permission prompts are refused. The profile is kept in memory. The shell's origin may let its
@@ -781,9 +818,9 @@ or every link of a message gone or refused, is marked `Missing::Link`, shown as 
 
 ### Links the system hands the app
 
-The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
-a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
-from macOS's open-URL events, and from later launches. One instance runs at a time
+The desktop app takes `aspen://app/…` links, the ones invites, sign-in codes, and bots' add links
+are shared as where a deployment names no web client, as the Electron app does (`appLinks.ts`): from
+its command line, from macOS's open-URL events, and from later launches. One instance runs at a time
 (`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to show its
 window, hidden or not, and come to the front, and quits. They meet at a local socket made for the
 user alone: on Unix in a directory of the app's data directory checked to be the user's and closed
@@ -797,9 +834,11 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
 in); every other link is held until a deployment is signed in to. Then `Home::open_app_link` opens
-it: a channel, DM, invite, or registration link of the home opens its screen; a sign-in code opens
-its screen in a dialog; another deployment's link opens on that deployment's web client; and a link
-naming no route of the app says there is nothing there, with a way home, as `NotFound` does.
+it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
+link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
+TypeScript client gives a bare path; a sign-in code opens its screen in a dialog; another
+deployment's link opens on that deployment's web client; and a link naming no route of the app says
+there is nothing there, with a way home, as `NotFound` does.
 
 Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
 none yet; until then a link reaches the app only on its command line.
@@ -978,8 +1017,9 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   cannot be picked. Picking one empties the field, opens its tab and the dialog it lives in (Sign-in
   and security or Email, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a
   tab read from the server), scrolls its middle to its scroller's middle and outlines it in the
-  accent colour for a second. The outline goes at once, where the TypeScript client's fades, and
-  focus stays where it was, where that client's moves into the setting.
+  accent colour for a second, after which the outline fades as the TypeScript client's does, or goes
+  at once where motion is reduced. Focus stays where it was, where that client's moves into the
+  setting.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
   entries named by the TypeScript client's ids, with the context that decides who may use each

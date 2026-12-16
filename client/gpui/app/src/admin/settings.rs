@@ -28,6 +28,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -904,7 +905,8 @@ impl Count {
 }
 
 /// How much of NATS's memory a stream takes, in MiB; empty is automatic, which the deployment
-/// keeps as `null`.
+/// keeps as `null`. A deployment that predates the sizes gives none, and would refuse them, so
+/// it is offered neither.
 #[derive(Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 enum Stream {
     Events,
@@ -926,7 +928,8 @@ impl Stream {
         }
     }
 
-    fn of(self, settings: &DeploymentSettings) -> Option<i32> {
+    /// The size held, `Some(None)` automatic; `None` from a deployment that predates the sizes.
+    fn of(self, settings: &DeploymentSettings) -> Option<Option<i32>> {
         match self {
             Stream::Events => settings.event_stream_mib,
             Stream::VoiceReports => settings.voice_report_stream_mib,
@@ -1042,6 +1045,7 @@ impl Policies {
         for (stream, input) in &self.streams {
             let value = stream
                 .of(&settings)
+                .flatten()
                 .map(|mib| mib.to_string())
                 .unwrap_or_default();
             input.update(cx, |input, cx| input.set_value(value, window, cx));
@@ -1074,12 +1078,15 @@ impl Policies {
             .known_limits()
             .map_or(0, |limits| i64::from(limits.nats_stream_min_mib));
         for (stream, input) in &self.streams {
+            let Some(held) = stream.of(saved) else {
+                continue;
+            };
             let size = if typed(input, cx).is_empty() {
                 None
             } else {
                 Some(i32::try_from(typed_count(input, least, MAX_COUNT, cx)?).ok()?)
             };
-            if size != stream.of(saved) {
+            if size != held {
                 *stream.in_patch(&mut patch) = Some(size);
             }
         }
@@ -1224,6 +1231,9 @@ impl Render for Policies {
             .iter()
             .map(|count| self.count(*count, cx))
             .collect();
+        let sizes_known = <Stream as strum::VariantArray>::VARIANTS
+            .iter()
+            .all(|stream| stream.of(&draft).is_some());
         let streams: Vec<AnyElement> = self
             .streams
             .iter()
@@ -1266,15 +1276,17 @@ impl Render for Policies {
                 )
                 .child(h_flex().flex_wrap().items_start().gap_3().children(mana)),
             )
-            .child(
-                Self::group(
-                    "policies-streams",
-                    tr::admin::streams_heading(),
-                    Some(tr::admin::streams_hint()),
-                    cx,
+            .when(sizes_known, |form| {
+                form.child(
+                    Self::group(
+                        "policies-streams",
+                        tr::admin::streams_heading(),
+                        Some(tr::admin::streams_hint()),
+                        cx,
+                    )
+                    .child(h_flex().flex_wrap().items_start().gap_3().children(streams)),
                 )
-                .child(h_flex().flex_wrap().items_start().gap_3().children(streams)),
-            )
+            })
             .children(failed("policies-failed", self.error.clone(), cx))
             .child(
                 h_flex()

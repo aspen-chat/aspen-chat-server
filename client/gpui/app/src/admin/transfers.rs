@@ -132,7 +132,7 @@ impl Transfers {
         let tokens = cx.tokens();
         let key = entry.id.to_string();
         let name = plain_file_name(&entry.file_name);
-        let size = figures::bytes(u64::try_from(entry.file_size).unwrap_or(0));
+        let size = figures::size(u64::try_from(entry.file_size).unwrap_or(0));
         let file = v_flex().child(div().child(name.clone())).child(
             div()
                 .text_xs()

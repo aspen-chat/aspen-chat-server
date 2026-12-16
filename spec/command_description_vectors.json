@@ -1,0 +1,60 @@
+{
+  "description": "Which of a bot command's or parameter's descriptions a reader is shown, which the TypeScript client (features/commands/commandLine.ts, describe) and the GPUI client (core::composer::commands::describe) both pass: the one whose tag is the reader's locale, compared without regard to ASCII case; else the first whose first subtag is the locale's first subtag; else the bot's own. Each case's descriptions are written in the order the deployment writes them, by their tags' code points (app::bot_command keeps them in a BTreeMap), which is the order 'first' means.",
+  "vectors": [
+    {
+      "name": "the locale whole",
+      "locale": "fr-CA",
+      "descriptions": { "de": "Würfelt", "fr": "Lance (fr)", "fr-CA": "Lance" },
+      "shown": "Lance"
+    },
+    {
+      "name": "the locale whole, in another case",
+      "locale": "pt-BR",
+      "descriptions": { "pt-br": "Rola" },
+      "shown": "Rola"
+    },
+    {
+      "name": "the language alone",
+      "locale": "fr-FR",
+      "descriptions": { "de": "Würfelt", "fr-CA": "Lance" },
+      "shown": "Lance"
+    },
+    {
+      "name": "the first of the language by code point",
+      "locale": "zh-HK",
+      "descriptions": { "zh-Hans": "掷骰", "zh-Hant": "擲骰" },
+      "shown": "掷骰"
+    },
+    {
+      "name": "a bare language against tags with regions",
+      "locale": "de",
+      "descriptions": { "de-AT": "Würfelt (AT)", "de-CH": "Würfelt (CH)" },
+      "shown": "Würfelt (AT)"
+    },
+    {
+      "name": "a tag with an extension shares its language",
+      "locale": "de-DE",
+      "descriptions": { "de-u-co-phonebk": "Würfelt" },
+      "shown": "Würfelt"
+    },
+    {
+      "name": "a pseudo-locale reads its language's",
+      "locale": "en-XA",
+      "descriptions": { "en-GB": "Rolls the dice" },
+      "shown": "Rolls the dice"
+    },
+    {
+      "name": "none in the language",
+      "locale": "es-419",
+      "descriptions": { "de": "Würfelt" },
+      "shown": "Rolls"
+    },
+    {
+      "name": "none at all",
+      "locale": "en",
+      "descriptions": {},
+      "shown": "Rolls"
+    }
+  ],
+  "own": "Rolls"
+}
