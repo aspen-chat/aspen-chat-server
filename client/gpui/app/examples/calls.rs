@@ -4,16 +4,19 @@
 //! call engine of its own, speaking a tone; the first, in the app, sees them listed under the
 //! channel and speaking, joins by pressing the channel, and the two must hear each other's tones
 //! (each side's played level, measured rather than played), see each other, mute and deafen, and
-//! set the other's volume and mute them for themself. Then video: the other sends a camera, whose
-//! picture the app draws in their tile and makes full screen and back; the app turns its camera
-//! on, which shows in its own tile and whose frames the other counts as they arrive; and the app
-//! shares a screen, which shows above the tiles and whose frames the other counts too. The
-//! microphone's arrow and Settings offer the devices and volumes. The other leaves, which the app
-//! must play the call's leaving sound for (`voice_client::sounds`), and then the first leaves.
-//! The app's calls speak a tone (`CallAudio`), and send a pattern as their camera (`CallCamera`)
-//! and screen (`CallScreen`), so the machine's microphone, cameras, and screen are never opened.
-//! The deployment must allow registration without an invite. A development build only, since the
-//! address is plain HTTP at this machine, and one with WebRTC.
+//! set the other's volume and mute them for themself, from a right click on their row or the
+//! dots on their row and tile. Then video: the other sends a camera, whose picture the app draws
+//! in their tile and makes full screen and back; the app turns its camera on, which shows in its
+//! own tile and whose frames the other counts as they arrive; and the app shares a screen from
+//! the channel's header, which shows above the tiles and whose frames the other counts too, makes
+//! it full screen by a double click and by F and back the same ways, and stops it from the call
+//! bar. The microphone's arrow and Settings offer
+//! the devices and volumes. The other leaves, which the app must play the call's leaving sound
+//! for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
+//! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
+//! the machine's microphone, cameras, and screen are never opened. The deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine, and one with WebRTC.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -33,7 +36,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::drive::{click_label, linger, press, save, settle, sign_in};
+use support::drive::{
+    click_label, click_within, double_click, in_scope, linger, press, save, settle, shows_within,
+    sign_in,
+};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
 use voice_protocol::signal::{MediaSource, WatchedVideo};
@@ -301,6 +307,22 @@ fn main() {
     right_click_in_sidebar(&mut cx, window, &tr::profile::show(&second));
     click_label(&mut cx, window, &tr::voice::unmute_for_me());
     sidebar_gone(&mut cx, window, &tr::voice::muted_for_you_mark());
+    // The same menu opens from the dots on the other's sidebar row and on their tile; the user
+    // has none of their own.
+    let actions = tr::voice::participant_actions(&second);
+    for scope in [SIDEBAR, "voice-tiles"] {
+        click_within(&mut cx, window, scope, &actions);
+        shows(&mut cx, window, &tr::voice::mute_for_me());
+        press(&mut cx, window, "escape");
+        gone(&mut cx, window, &tr::voice::mute_for_me());
+    }
+    assert!(
+        cx.update_window(window, |_, window, _| window
+            .try_find_by_label(&tr::voice::participant_actions(&first))
+            .is_none())
+            .unwrap(),
+        "the user's own row and tile have no dots"
+    );
     settle(&mut cx, window, |_| app_heard.get() >= HEARD);
 
     // The other's camera shows in their tile, in place of their avatar.
@@ -345,9 +367,11 @@ fn main() {
         );
         save(&mut cx, window, &screens, "08-cameras");
 
-        // A screen shared shows above the tiles, and reaches the other.
-        click_label(&mut cx, window, &tr::voice::share_screen());
-        shows(&mut cx, window, &tr::voice::stop_sharing());
+        // A screen shared from the voice channel's header shows above the tiles, and reaches
+        // the other; the call bar's control and the header's both say so.
+        click_within(&mut cx, window, "voice-share", &tr::voice::share_screen());
+        shows_within(&mut cx, window, "voice-share", &tr::voice::stop_sharing());
+        shows_within(&mut cx, window, "call-bar", &tr::voice::stop_sharing());
         shows(&mut cx, window, &tr::voice::your_screen());
         let (_screen_watch, screen_frames) = count_frames(
             &mut cx,
@@ -364,11 +388,33 @@ fn main() {
             screen_frames.load(Ordering::Relaxed)
         );
         save(&mut cx, window, &screens, "09-sharing");
+
+        // The large screen goes full screen by a double click, which leaves it too, and by F,
+        // which the double click's focus on the picture lets reach the voice screen.
+        cx.update_window(window, |_, window, cx| {
+            let picture = in_scope(window, "voice-screens", &tr::voice::your_screen())
+                .expect("the large screen");
+            double_click(window, &picture, cx);
+        })
+        .unwrap();
+        shows(&mut cx, window, &tr::voice::exit_full_screen());
+        cx.update_window(window, |_, window, cx| {
+            let overlay = in_scope(window, "call-full-screen", &tr::voice::your_screen())
+                .expect("the full screen picture");
+            double_click(window, &overlay, cx);
+        })
+        .unwrap();
+        gone(&mut cx, window, &tr::voice::exit_full_screen());
+        press(&mut cx, window, "f");
+        shows(&mut cx, window, &tr::voice::exit_full_screen());
+        press(&mut cx, window, "f");
+        gone(&mut cx, window, &tr::voice::exit_full_screen());
     }
 
     // Stopping each takes its picture away, here and at the other.
-    click_label(&mut cx, window, &tr::voice::stop_sharing());
-    shows(&mut cx, window, &tr::voice::share_screen());
+    click_within(&mut cx, window, "call-bar", &tr::voice::stop_sharing());
+    shows_within(&mut cx, window, "voice-share", &tr::voice::share_screen());
+    shows_within(&mut cx, window, "call-bar", &tr::voice::share_screen());
     gone(&mut cx, window, &tr::voice::your_screen());
     click_label(&mut cx, window, &tr::voice::camera_off());
     shows(&mut cx, window, &tr::voice::camera_on());

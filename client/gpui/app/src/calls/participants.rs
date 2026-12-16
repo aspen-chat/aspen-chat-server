@@ -3,7 +3,8 @@
 //! hold, muted, deafened, sharing a screen, and muted for this user. Past
 //! [`VOICE_LIST_LIMIT`], those who spoke most recently, and how many more there are. A press
 //! shows the person's card; where this build has calls, a right click opens their call menu
-//! (`menu`).
+//! (`menu`), as do the three dots at the end of someone else's row, shown while the pointer is
+//! over it or the dots have the keyboard's focus.
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
@@ -166,8 +167,10 @@ fn row(
                 .when_some(color, |name, color| name.text_color(color))
                 .child(name.clone()),
         );
+    let group = SharedString::from(format!("voice-row-{}", user.0));
     let row = div()
-        .id(ElementId::Name(format!("voice-row-{}", user.0).into()))
+        .id(ElementId::Name(group.clone()))
+        .group(group.clone())
         .flex_row_dir(cx)
         .items_center()
         .gap(px(6.))
@@ -224,18 +227,22 @@ fn row(
         });
     #[cfg(calls)]
     {
-        let participant = super::menu::Participant {
-            user,
-            name,
-            channel: participant.channel,
-            place,
-            me,
-            blocked,
-            sharing: participant.sharing_screen,
-            muted: participant.muted,
-        };
-        super::menu::with_participant_menu(row, sync, calls, participant)
+        use super::menu::{Dots, Participant, menu_button, with_participant_menu};
+        let participant = Participant::of(sync, participant, community, name);
+        let row = row.when(!me, |row| {
+            row.child(menu_button(
+                SharedString::from(format!("voice-dots-{}", user.0)),
+                sync,
+                calls,
+                participant.clone(),
+                Dots::OnHover(group),
+            ))
+        });
+        with_participant_menu(row, sync, calls, participant)
     }
     #[cfg(not(calls))]
-    row.into_any_element()
+    {
+        let _ = group;
+        row.into_any_element()
+    }
 }

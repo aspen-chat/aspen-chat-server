@@ -5,7 +5,8 @@
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
 //! and security, Email where the deployment sends mail, a channel's pins, message search, a
-//! person's menu, the activity feed, saved messages, the question a dialog asks before losing
+//! person's menu, a voice channel's call and the dialog offering a file in it where this build
+//! has WebRTC, the activity feed, saved messages, the question a dialog asks before losing
 //! what was typed, and several accounts: Settings listing them, adding one, and the switcher's
 //! menu), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a
 //! picture of it. The tree is checked to be the same in every palette, scheme, and contrast, so
@@ -33,6 +34,8 @@ mod atspi;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::MemoryStorage;
 use aspen_client_io::{Io, Profile};
+use aspen_client_webrtc::Audio;
+use aspen_gpui::calls::live::CallAudio;
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
 use gpui_kit::test::{TestEventExt, TestQueryExt};
 use gpui_kit::*;
@@ -215,6 +218,14 @@ fn main() {
 
     let mut auditor = atspi::Auditor::start();
     let mut cx = support::drive::app();
+    // The call speaks a tone, so the machine's microphone is never opened.
+    cx.update(|cx| {
+        cx.set_global(CallAudio(Audio::Tone {
+            hz: 440.,
+            played: std::sync::Arc::new(|_| {}),
+            cues: std::sync::Arc::new(|_| {}),
+        }));
+    });
     let profile = Profile {
         storage: Rc::new(MemoryStorage::default()),
         vault: Some(Rc::new(Kept::default())),
@@ -524,6 +535,34 @@ fn main() {
         press(&mut cx, window, "escape");
     }
     linger(&mut cx, window, Duration::from_millis(300));
+
+    // The community's voice channel's call, joined, with its files; then the dialog offering a
+    // file. A build without WebRTC joins no call.
+    if aspen_client_webrtc::AVAILABLE {
+        click_label(&mut cx, window, "lobby");
+        settle(&mut cx, window, |window| {
+            window.try_find_by_label(&tr::files::offer()).is_some()
+        });
+        linger(&mut cx, window, Duration::from_secs(1));
+        audit(&mut cx, &mut auditor, "call", json!({}));
+        click_label(&mut cx, window, &tr::files::offer());
+        settle(&mut cx, window, |window| {
+            window
+                .try_find_by_label(&tr::files::offer_heading())
+                .is_some()
+        });
+        linger(&mut cx, window, Duration::from_millis(500));
+        audit(&mut cx, &mut auditor, "call-file-offer", json!({}));
+        press(&mut cx, window, "escape");
+        click_label(&mut cx, window, &tr::voice::leave());
+        settle(&mut cx, window, |window| {
+            window
+                .try_find_by_label(&tr::voice::call_bar_label())
+                .is_none()
+        });
+    } else {
+        println!("the call was not audited: this build has no WebRTC");
+    }
 
     click_label(&mut cx, window, &tr::activity::open());
     // The Unread tab, read: whatever it holds, or the note that it holds nothing.

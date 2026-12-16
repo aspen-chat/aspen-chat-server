@@ -7,6 +7,7 @@ pub mod activity;
 pub mod admin;
 pub mod age_gate;
 pub mod bots;
+pub mod call_files;
 pub mod channel_list;
 pub mod chart;
 pub mod community_settings;

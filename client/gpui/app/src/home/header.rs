@@ -165,7 +165,8 @@ impl Home {
     }
 
     /// The open channel's glyph and name, how many of those who may view it are online, and, for
-    /// a channel of messages, its search and its pins.
+    /// a channel of messages, its search and its pins, or, for a voice channel whose call the
+    /// user is in, sharing their screen.
     pub(super) fn channel_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let tokens = cx.tokens();
         let channel = self.channel?;
@@ -243,6 +244,16 @@ impl Home {
                             },
                         ))
                         .child(crate::pins::button(&self.pins, channel, &name))
+                })
+                .map(|header| {
+                    #[cfg(calls)]
+                    if kind == GlyphKind::Voice
+                        && self.calls.read(cx).channel() == Some(channel)
+                        && let Some(share) = crate::calls::bar::share_button(&self.calls, cx)
+                    {
+                        return header.child(div().flex_1()).child(share);
+                    }
+                    header
                 })
                 .into_any_element(),
         )

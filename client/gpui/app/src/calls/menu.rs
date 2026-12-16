@@ -1,8 +1,9 @@
 //! Someone's menu in a call (`ParticipantMenu.tsx`), titled Actions for them, opening on a right
-//! click on their row. For someone else: how loud they are to this user alone, 0 to
-//! [`MAX_USER_VOLUME`] in steps of five percent, and while they share a screen how loud its
-//! sound is, apart from their voice; muting either for this user alone, which keeps its volume;
-//! or, while they are blocked, that they are silenced. Those are this install's preferences,
+//! click on their row or tile, or from the three dots each has for someone else (`menu_button`).
+//! For someone else: how loud they are to this user alone, 0 to [`MAX_USER_VOLUME`] in steps of
+//! five percent, and while they share a screen how loud its sound is, apart from their voice;
+//! muting either for this user alone, which keeps its volume; or, while they are blocked, that
+//! they are silenced. Those are this install's preferences,
 //! which the TypeScript client reads too, and the call applies them at once
 //! ([`Calls::preferences_changed`]). With Manage calls in the call's community, Server mute or
 //! unmute, which the community keeps past the call, and Remove from call. After a rule, the
@@ -11,7 +12,7 @@
 use super::live::Calls;
 use crate::failure::say_failure;
 use crate::icons::Icon;
-use crate::named_menu::NamedContextMenu as _;
+use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::person_menu;
 use crate::profile_card::Place;
 use crate::theme::ActiveTokens as _;
@@ -19,12 +20,15 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
     DevicePreference, MAX_USER_VOLUME, stream_muted, stream_volume, user_muted, user_volume,
 };
+use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{ChannelId, UserId};
+use aspen_wire::{ChannelId, CommunityId, UserId};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -44,6 +48,79 @@ pub struct Participant {
     /// Muted, as their participant record says: what Server mute offers to undo until the
     /// community's own record of their mute is read.
     pub muted: bool,
+}
+
+impl Participant {
+    /// `participant` as the call's rows and tiles show them, named `name` where the call is.
+    pub fn of(
+        sync: &Sync,
+        participant: &VoiceParticipantState,
+        community: Option<CommunityId>,
+        name: String,
+    ) -> Participant {
+        let store = sync.store();
+        let user = participant.user;
+        Participant {
+            user,
+            name,
+            channel: participant.channel,
+            place: Place {
+                community,
+                channel: Some(participant.channel),
+            },
+            me: store.me().is_some_and(|me| me.id == user),
+            blocked: store.blocked(user),
+            sharing: participant.sharing_screen,
+            muted: participant.muted,
+        }
+    }
+}
+
+/// The button opening `participant`'s call menu (`ParticipantMenuButton`): three dots named
+/// Actions for them, for the keyboard and wherever there is no right click.
+pub fn menu_button(
+    id: impl Into<ElementId>,
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    participant: Participant,
+    dots: Dots,
+) -> AnyElement {
+    let label = tr::voice::participant_actions(&participant.name);
+    let (sync, calls) = (sync.clone(), calls.clone());
+    let button = Button::new(id)
+        .ghost()
+        .accessibility_label(label.clone())
+        .tooltip(label.clone());
+    let button = match dots {
+        Dots::Plain => button.xsmall().icon(Icon::DotsThreeVertical),
+        Dots::OnPicture => button.small().icon(
+            KitIcon::new(Icon::DotsThreeVertical)
+                .small()
+                .text_color(white()),
+        ),
+        Dots::OnHover(group) => button
+            .xsmall()
+            .icon(Icon::DotsThreeVertical)
+            .opacity(0.)
+            .group_hover(group, |style| style.opacity(1.))
+            .focus_visible(|style| style.opacity(1.)),
+    };
+    button
+        .named_menu(label, move |popup, window, cx| {
+            menu(popup, &sync, &calls, &participant, window, cx)
+        })
+        .into_any_element()
+}
+
+/// How a [`menu_button`] is drawn.
+pub enum Dots {
+    /// At all times, in the text's colour.
+    Plain,
+    /// At all times, white, for a dark chip over a picture.
+    OnPicture,
+    /// Only while the pointer is over the element of this group, or the button has the
+    /// keyboard's focus.
+    OnHover(SharedString),
 }
 
 /// `row` with `participant`'s call menu opening on a right click.

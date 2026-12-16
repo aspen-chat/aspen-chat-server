@@ -530,6 +530,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example dm_calls -- <origin> <directory>` drives a DM's calls and rings against a caller
   ringing the app from an engine of their own: declining, a ring left to run out, accepting, and the
   app ringing them, checking the ringtone and the dial tone by what the app plays.
+  `--example call_files -- <origin> <directory>` drives the files of a call against a deployment
+  that relays transfers: receiving directly and through the relay, offering, withdrawing,
+  cancelling, a blocked person's offer, and a failed receive, checking each received file's bytes.
+  `--example share_unsupported -- <origin> <directory>` shares from a voice channel's header with
+  the desktop's portal out of reach, on a private D-Bus bus (`dbus-daemon`), and checks the
+  `unsupported` failure.
 
 ## Verification before handing work back
 
