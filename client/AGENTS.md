@@ -477,9 +477,14 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   (`aspen-ul settings set --large-community-members 2`).
   `--example personal -- <origin> <directory>` drives the activity feed's tabs and filters, Mark all
   read, and the saved messages, checking what the deployment holds after each.
-  `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
-  blocking from one, editing the caller's profile and picture, their presence, and each setting,
-  among them the pseudo-locales and more contrast, checking what the deployment holds after each.
+  `--example settings_search -- <origin> <directory> <operator command…>` drives the settings
+  search's jumps: the dashboard's (its role granted by the operator command, as
+  `--example dashboard` does), in English, the accented pseudo-locale, and right to left, then
+  Settings' and one into Sign-in and security, checking where each lands, what it focuses, its
+  outline, and that closing the surface gives it up. `--example profiles -- <origin> <directory>`
+  drives people's cards from each place they open, blocking from one, editing the caller's profile
+  and picture, their presence, and each setting, among them the pseudo-locales and more contrast,
+  checking what the deployment holds after each.
   `--example dashboard -- <origin> <directory> <operator command…>` drives the Administration
   Dashboard as an administrator it gives the deployment's top role, running the operator command
   (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and

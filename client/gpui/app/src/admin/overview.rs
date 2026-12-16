@@ -8,6 +8,7 @@ use super::parts::{
     table_toggle,
 };
 use crate::chart::{ChartSeries, LineChart};
+use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{AdminOverview, Growth, GrowthUnit};
 use aspen_client_core::admin::{AdminTab, GrowthRange};
@@ -451,6 +452,6 @@ impl Render for Overview {
         v_flex()
             .gap_4()
             .child(self.totals_section(cx))
-            .child(self.growth_section(cx))
+            .child(anchor(Setting::AdminGrowth, self.growth_section(cx), cx))
     }
 }

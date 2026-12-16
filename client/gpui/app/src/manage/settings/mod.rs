@@ -11,7 +11,7 @@ mod roles;
 
 use crate::dialogs::Enter;
 use crate::settings_search::index::{COMMUNITY_SETTINGS, CommunityContext};
-use crate::settings_search::{Reveal, Setting, anchor};
+use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
@@ -71,6 +71,7 @@ pub struct CommunitySettings {
     search: Entity<InputState>,
     /// The panel's scroller, which a setting the search picked is scrolled to the middle of.
     scroll: ScrollHandle,
+    surface: Surface,
     _searching: Subscription,
 }
 
@@ -107,7 +108,7 @@ impl CommunitySettings {
         if let Some(tab) = tab {
             self.tab = tab;
         }
-        Reveal::go(setting, self.scroll.clone(), window, cx);
+        Reveal::go(setting, self.scroll.clone(), &self.surface, window, cx);
     }
 
     fn view(
@@ -246,6 +247,7 @@ pub fn open_settings(
             plugins: None,
             search,
             scroll: ScrollHandle::new(),
+            surface: Surface::default(),
             _searching: searching,
         }
     });

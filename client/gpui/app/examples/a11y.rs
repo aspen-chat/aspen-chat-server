@@ -14,8 +14,8 @@
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports, manage their categories, and ban users with `admin allow`, and audits the
-//! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs too;
-//! without it, it says it left them out.
+//! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs and search
+//! too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -168,6 +168,21 @@ fn dashboard(
         });
         linger(cx, window, Duration::from_secs(1));
         audit(cx, auditor, screen, json!({}));
+    }
+    // What the dashboard's search finds, a tab (File transfers) and a policy among it, emptied
+    // again for what follows.
+    let query = "file";
+    type_into(cx, window, &tr::setting_search::label(), query);
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::setting_search::label())
+            .and_then(|field| field.value().map(str::to_owned))
+            .is_some_and(|typed| typed == query)
+    });
+    linger(cx, window, Duration::from_millis(500));
+    audit(cx, auditor, "dashboard-search", json!({}));
+    for _ in query.chars() {
+        press(cx, window, "backspace");
     }
 }
 

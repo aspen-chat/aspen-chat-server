@@ -12,6 +12,7 @@ use crate::manage::failed;
 use crate::media::{Fit, Media, Seen};
 use crate::pages::{self, Page};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
+use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
@@ -56,12 +57,12 @@ impl Settings {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_4()
-            .child(self.profile.clone())
-            .child(self.documents.clone())
-            .child(self.policies.clone())
+            .child(anchor(Setting::AdminProfile, self.profile.clone(), cx))
+            .child(anchor(Setting::AdminDocuments, self.documents.clone(), cx))
+            .child(anchor(Setting::AdminPolicies, self.policies.clone(), cx))
     }
 }
 
@@ -384,13 +385,17 @@ impl Render for Profile {
         let name_part = v_flex()
             .id("deployment-name-form")
             .gap_3()
-            .child(field(
-                "deployment-name",
-                tr::admin::display_name(),
-                limits.map(|limits| {
-                    tr::admin::display_name_hint(limits.deployment_display_name_chars)
-                }),
-                &self.name,
+            .child(anchor(
+                Setting::AdminProfileDisplayName,
+                field(
+                    "deployment-name",
+                    tr::admin::display_name(),
+                    limits.map(|limits| {
+                        tr::admin::display_name_hint(limits.deployment_display_name_chars)
+                    }),
+                    &self.name,
+                    cx,
+                ),
                 cx,
             ))
             .children(failed("deployment-name-failed", self.error.clone(), cx))
@@ -414,7 +419,9 @@ impl Render for Profile {
                         saved_status("deployment-name-saved", tr::admin::display_name_saved(), cx)
                     })),
             );
-        shown.child(icon_part).child(name_part)
+        shown
+            .child(anchor(Setting::AdminProfileIcon, icon_part, cx))
+            .child(name_part)
     }
 }
 
@@ -729,6 +736,19 @@ impl Toggle {
         }
     }
 
+    /// What the settings search names it.
+    fn setting(self) -> Setting {
+        match self {
+            Toggle::RegistrationInviteRequired => Setting::AdminPoliciesRegistrationInviteRequired,
+            Toggle::RequireTwoFactor => Setting::AdminPoliciesRequireTwoFactor,
+            Toggle::BotsEnabled => Setting::AdminPoliciesBotsEnabled,
+            Toggle::FileTransfers => Setting::AdminPoliciesFileTransfers,
+            Toggle::EmailRequired => Setting::AdminPoliciesEmailRequired,
+            Toggle::EmailVerificationRequired => Setting::AdminPoliciesEmailVerificationRequired,
+            Toggle::NewsletterEnabled => Setting::AdminPoliciesNewsletterEnabled,
+        }
+    }
+
     fn label(self) -> (String, String) {
         match self {
             Toggle::RegistrationInviteRequired => (
@@ -836,6 +856,20 @@ impl Count {
         }
     }
 
+    /// What the settings search names it.
+    fn setting(self) -> Setting {
+        match self {
+            Count::BotsMaxPerUser => Setting::AdminPoliciesBotsMaxPerUser,
+            Count::LargeCommunityMembers => Setting::AdminPoliciesLargeCommunityMembers,
+            Count::CustomEmojiLimit => Setting::AdminPoliciesCustomEmojiLimit,
+            Count::UploadQuotaGib => Setting::AdminPoliciesUploadQuotaGib,
+            Count::EvidenceRetentionDays => Setting::AdminPoliciesEvidenceRetentionDays,
+            Count::ManaMaxRecharge => Setting::AdminPoliciesManaMaxRecharge,
+            Count::ManaMax => Setting::AdminPoliciesManaMax,
+            Count::ManaAttachmentCost => Setting::AdminPoliciesManaAttachmentCost,
+        }
+    }
+
     fn label(self) -> (String, Option<String>) {
         match self {
             Count::BotsMaxPerUser => (tr::admin::bots_max_per_user(), None),
@@ -918,6 +952,14 @@ impl Stream {
         match self {
             Stream::Events => "policy-event-stream-mib",
             Stream::VoiceReports => "policy-voice-report-stream-mib",
+        }
+    }
+
+    /// What the settings search names it.
+    fn setting(self) -> Setting {
+        match self {
+            Stream::Events => Setting::AdminPoliciesEventStreamMib,
+            Stream::VoiceReports => Setting::AdminPoliciesVoiceReportStreamMib,
         }
     }
 
@@ -1140,7 +1182,7 @@ impl Policies {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (label, hint) = toggle.label();
-        super::parts::choice_checkbox(
+        let control = super::parts::choice_checkbox(
             toggle.id(),
             label,
             Some(hint),
@@ -1153,7 +1195,8 @@ impl Policies {
                 }
             },
             cx,
-        )
+        );
+        anchor(toggle.setting(), control, cx)
     }
 
     fn count(&self, count: Count, cx: &App) -> AnyElement {
@@ -1168,7 +1211,11 @@ impl Policies {
             .flex_1()
             .flex_basis(px(0.))
             .min_w(px(FIELD_MIN))
-            .child(field(count.id(), label, hint, input, cx))
+            .child(anchor(
+                count.setting(),
+                field(count.id(), label, hint, input, cx),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1242,7 +1289,11 @@ impl Render for Policies {
                     .flex_1()
                     .flex_basis(px(0.))
                     .min_w(px(FIELD_MIN))
-                    .child(field(stream.id(), stream.label(), None, input, cx))
+                    .child(anchor(
+                        stream.setting(),
+                        field(stream.id(), stream.label(), None, input, cx),
+                        cx,
+                    ))
                     .into_any_element()
             })
             .collect();
@@ -1267,7 +1318,8 @@ impl Render for Policies {
                     .children(email),
             )
             .child(h_flex().flex_wrap().items_start().gap_3().children(counts))
-            .child(
+            .child(anchor(
+                Setting::AdminPoliciesMana,
                 Self::group(
                     "policies-mana",
                     tr::admin::mana_heading(),
@@ -1275,9 +1327,11 @@ impl Render for Policies {
                     cx,
                 )
                 .child(h_flex().flex_wrap().items_start().gap_3().children(mana)),
-            )
+                cx,
+            ))
             .when(sizes_known, |form| {
-                form.child(
+                form.child(anchor(
+                    Setting::AdminPoliciesStreams,
                     Self::group(
                         "policies-streams",
                         tr::admin::streams_heading(),
@@ -1285,7 +1339,8 @@ impl Render for Policies {
                         cx,
                     )
                     .child(h_flex().flex_wrap().items_start().gap_3().children(streams)),
-                )
+                    cx,
+                ))
             })
             .children(failed("policies-failed", self.error.clone(), cx))
             .child(

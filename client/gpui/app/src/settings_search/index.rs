@@ -1,13 +1,17 @@
 //! Each surface's index: what its search finds, in its order, named by the TypeScript client's
-//! ids (`userSettings.ts`, `communitySettings.ts`) where it has the same thing. Only what this
-//! client draws is listed; each entry is anchored once where it is drawn.
+//! ids (`userSettings.ts`, `communitySettings.ts`, `adminSettings.ts`) where it has the same
+//! thing. Only what this client draws is listed; each entry is anchored once where it is drawn.
 
 use super::{Entry, SettingDialog, allowed_if, offered_if};
+use crate::admin::tab_label;
+use aspen_client_core::admin::{AdminTab, allowed_tabs};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
 use aspen_wire::CommunityId;
+use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
+use std::collections::HashSet;
 
 /// Everything a settings search finds, on every surface. Each is in one index and anchored once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
@@ -136,6 +140,96 @@ pub enum Setting {
     CommunityBanned,
     #[strum(serialize = "community.voiceMuted")]
     CommunityVoiceMuted,
+    #[strum(serialize = "admin.tab.overview")]
+    AdminTabOverview,
+    #[strum(serialize = "admin.growth")]
+    AdminGrowth,
+    #[strum(serialize = "admin.tab.fleet")]
+    AdminTabFleet,
+    #[strum(serialize = "admin.voiceServers")]
+    AdminVoiceServers,
+    #[strum(serialize = "admin.fleetHealth")]
+    AdminFleetHealth,
+    #[strum(serialize = "admin.tab.invites")]
+    AdminTabInvites,
+    #[strum(serialize = "admin.tab.roles")]
+    AdminTabRoles,
+    #[strum(serialize = "admin.tab.reports")]
+    AdminTabReports,
+    #[strum(serialize = "admin.tab.reportCategories")]
+    AdminTabReportCategories,
+    #[strum(serialize = "admin.tab.users")]
+    AdminTabUsers,
+    #[strum(serialize = "admin.tab.communities")]
+    AdminTabCommunities,
+    #[strum(serialize = "admin.tab.settings")]
+    AdminTabSettings,
+    #[strum(serialize = "admin.profile")]
+    AdminProfile,
+    #[strum(serialize = "admin.profile.displayName")]
+    AdminProfileDisplayName,
+    #[strum(serialize = "admin.profile.icon")]
+    AdminProfileIcon,
+    #[strum(serialize = "admin.documents")]
+    AdminDocuments,
+    #[strum(serialize = "admin.policies")]
+    AdminPolicies,
+    #[strum(serialize = "admin.policies.registrationInviteRequired")]
+    AdminPoliciesRegistrationInviteRequired,
+    #[strum(serialize = "admin.policies.requireTwoFactor")]
+    AdminPoliciesRequireTwoFactor,
+    #[strum(serialize = "admin.policies.botsEnabled")]
+    AdminPoliciesBotsEnabled,
+    #[strum(serialize = "admin.policies.fileTransfers")]
+    AdminPoliciesFileTransfers,
+    #[strum(serialize = "admin.policies.emailRequired")]
+    AdminPoliciesEmailRequired,
+    #[strum(serialize = "admin.policies.emailVerificationRequired")]
+    AdminPoliciesEmailVerificationRequired,
+    #[strum(serialize = "admin.policies.newsletterEnabled")]
+    AdminPoliciesNewsletterEnabled,
+    #[strum(serialize = "admin.policies.botsMaxPerUser")]
+    AdminPoliciesBotsMaxPerUser,
+    #[strum(serialize = "admin.policies.largeCommunityMembers")]
+    AdminPoliciesLargeCommunityMembers,
+    #[strum(serialize = "admin.policies.customEmojiLimit")]
+    AdminPoliciesCustomEmojiLimit,
+    #[strum(serialize = "admin.policies.uploadQuotaGib")]
+    AdminPoliciesUploadQuotaGib,
+    #[strum(serialize = "admin.policies.evidenceRetentionDays")]
+    AdminPoliciesEvidenceRetentionDays,
+    #[strum(serialize = "admin.policies.mana")]
+    AdminPoliciesMana,
+    #[strum(serialize = "admin.policies.manaMaxRecharge")]
+    AdminPoliciesManaMaxRecharge,
+    #[strum(serialize = "admin.policies.manaMax")]
+    AdminPoliciesManaMax,
+    #[strum(serialize = "admin.policies.manaAttachmentCost")]
+    AdminPoliciesManaAttachmentCost,
+    #[strum(serialize = "admin.policies.streams")]
+    AdminPoliciesStreams,
+    #[strum(serialize = "admin.policies.eventStreamMib")]
+    AdminPoliciesEventStreamMib,
+    #[strum(serialize = "admin.policies.voiceReportStreamMib")]
+    AdminPoliciesVoiceReportStreamMib,
+    #[strum(serialize = "admin.tab.newsletter")]
+    AdminTabNewsletter,
+    #[strum(serialize = "admin.tab.federation")]
+    AdminTabFederation,
+    #[strum(serialize = "admin.federation.gates")]
+    AdminFederationGates,
+    #[strum(serialize = "admin.federation.add")]
+    AdminFederationAdd,
+    #[strum(serialize = "admin.tab.identityProviders")]
+    AdminTabIdentityProviders,
+    #[strum(serialize = "admin.tab.plugins")]
+    AdminTabPlugins,
+    #[strum(serialize = "admin.tab.moderation")]
+    AdminTabModeration,
+    #[strum(serialize = "admin.tab.transfers")]
+    AdminTabTransfers,
+    #[strum(serialize = "admin.tab.jobs")]
+    AdminTabJobs,
 }
 
 impl Setting {
@@ -759,6 +853,317 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
     },
 ];
 
+/// What decides which of the dashboard's settings the reader may use: the tabs their deployment
+/// permissions open (`allowed_tabs`), which its rail shows, and the permissions themselves, which
+/// decide the parts of a tab drawn only to some.
+pub struct AdminContext {
+    pub tabs: Vec<AdminTab>,
+    pub permissions: HashSet<DeploymentPermission>,
+}
+
+impl AdminContext {
+    pub fn of(permissions: HashSet<DeploymentPermission>) -> AdminContext {
+        AdminContext {
+            tabs: allowed_tabs(&permissions),
+            permissions,
+        }
+    }
+
+    fn on(&self, tab: AdminTab) -> super::Availability {
+        allowed_if(self.tabs.contains(&tab))
+    }
+
+    fn needs(&self, permission: DeploymentPermission) -> super::Availability {
+        allowed_if(self.permissions.contains(&permission))
+    }
+}
+
+/// A tab of the dashboard, which its link in the rail stands for.
+macro_rules! admin_tab {
+    ($id:ident, $tab:ident) => {
+        Entry {
+            id: Setting::$id,
+            label: || tab_label(AdminTab::$tab),
+            hint: None,
+            place: nowhere,
+            tags: None,
+            tab: Some(AdminTab::$tab),
+            dialog: None,
+            availability: Some(|c: &AdminContext| c.on(AdminTab::$tab)),
+        }
+    };
+}
+
+/// A part of the dashboard's Settings tab, which whoever may open the tab may use.
+const fn on_settings(
+    id: Setting,
+    label: fn() -> String,
+    hint: Option<fn() -> String>,
+    place: fn() -> Vec<String>,
+) -> Entry<AdminContext, AdminTab> {
+    Entry {
+        id,
+        label,
+        hint,
+        place,
+        tags: None,
+        tab: Some(AdminTab::Settings),
+        dialog: None,
+        availability: Some(|c| c.on(AdminTab::Settings)),
+    }
+}
+
+fn admin_settings() -> Vec<String> {
+    vec![tab_label(AdminTab::Settings)]
+}
+
+fn deployment_profile() -> Vec<String> {
+    vec![tab_label(AdminTab::Settings), tr::admin::profile_title()]
+}
+
+fn policies() -> Vec<String> {
+    vec![tab_label(AdminTab::Settings), tr::admin::policies_title()]
+}
+
+fn policies_email() -> Vec<String> {
+    vec![
+        tab_label(AdminTab::Settings),
+        tr::admin::policies_title(),
+        tr::admin::email_heading(),
+    ]
+}
+
+fn policies_mana() -> Vec<String> {
+    vec![
+        tab_label(AdminTab::Settings),
+        tr::admin::policies_title(),
+        tr::admin::mana_heading(),
+    ]
+}
+
+fn policies_streams() -> Vec<String> {
+    vec![
+        tab_label(AdminTab::Settings),
+        tr::admin::policies_title(),
+        tr::admin::streams_heading(),
+    ]
+}
+
+/// Everything the Administration Dashboard (`admin`) holds that its search finds, in its rail's
+/// order.
+pub static ADMIN_SETTINGS: &[Entry<AdminContext, AdminTab>] = &[
+    admin_tab!(AdminTabOverview, Overview),
+    Entry {
+        id: Setting::AdminGrowth,
+        label: tr::admin::growth,
+        hint: None,
+        place: || vec![tab_label(AdminTab::Overview)],
+        tags: None,
+        tab: Some(AdminTab::Overview),
+        dialog: None,
+        availability: Some(|c| c.on(AdminTab::Overview)),
+    },
+    admin_tab!(AdminTabFleet, Fleet),
+    Entry {
+        id: Setting::AdminVoiceServers,
+        label: tr::admin::voice_servers,
+        hint: None,
+        place: || vec![tab_label(AdminTab::Fleet)],
+        tags: None,
+        tab: Some(AdminTab::Fleet),
+        dialog: None,
+        availability: Some(|c| c.needs(DeploymentPermission::ManageVoiceServers)),
+    },
+    Entry {
+        id: Setting::AdminFleetHealth,
+        label: tr::admin::fleet,
+        hint: Some(tr::admin::fleet_updated),
+        place: || vec![tab_label(AdminTab::Fleet)],
+        tags: None,
+        tab: Some(AdminTab::Fleet),
+        dialog: None,
+        availability: Some(|c| c.needs(DeploymentPermission::ViewDashboard)),
+    },
+    admin_tab!(AdminTabInvites, Invites),
+    admin_tab!(AdminTabRoles, Roles),
+    admin_tab!(AdminTabReports, Reports),
+    admin_tab!(AdminTabReportCategories, ReportCategories),
+    admin_tab!(AdminTabUsers, Users),
+    admin_tab!(AdminTabCommunities, Communities),
+    admin_tab!(AdminTabSettings, Settings),
+    on_settings(
+        Setting::AdminProfile,
+        tr::admin::profile_title,
+        Some(tr::admin::profile_hint),
+        admin_settings,
+    ),
+    on_settings(
+        Setting::AdminProfileDisplayName,
+        tr::admin::display_name,
+        None,
+        deployment_profile,
+    ),
+    on_settings(
+        Setting::AdminProfileIcon,
+        tr::admin::deployment_icon,
+        None,
+        deployment_profile,
+    ),
+    on_settings(
+        Setting::AdminDocuments,
+        tr::admin::documents_title,
+        Some(tr::admin::documents_hint),
+        admin_settings,
+    ),
+    on_settings(
+        Setting::AdminPolicies,
+        tr::admin::policies_title,
+        Some(tr::admin::policies_hint),
+        admin_settings,
+    ),
+    on_settings(
+        Setting::AdminPoliciesRegistrationInviteRequired,
+        tr::admin::registration_invite_required,
+        Some(tr::admin::registration_invite_required_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesRequireTwoFactor,
+        tr::admin::require_two_factor,
+        Some(tr::admin::require_two_factor_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesBotsEnabled,
+        tr::admin::bots_enabled,
+        Some(tr::admin::bots_enabled_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesFileTransfers,
+        tr::admin::file_transfers_allowed,
+        Some(tr::admin::file_transfers_allowed_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesEmailRequired,
+        tr::admin::email_required,
+        Some(tr::admin::email_required_hint),
+        policies_email,
+    ),
+    on_settings(
+        Setting::AdminPoliciesEmailVerificationRequired,
+        tr::admin::email_verification_required,
+        Some(tr::admin::email_verification_required_hint),
+        policies_email,
+    ),
+    on_settings(
+        Setting::AdminPoliciesNewsletterEnabled,
+        tr::admin::newsletter_enabled,
+        Some(tr::admin::newsletter_enabled_hint),
+        policies_email,
+    ),
+    on_settings(
+        Setting::AdminPoliciesBotsMaxPerUser,
+        tr::admin::bots_max_per_user,
+        None,
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesLargeCommunityMembers,
+        tr::admin::large_community_members,
+        Some(tr::admin::large_community_members_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesCustomEmojiLimit,
+        tr::admin::custom_emoji_limit,
+        None,
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesUploadQuotaGib,
+        tr::admin::upload_quota_gib,
+        Some(tr::admin::upload_quota_gib_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesEvidenceRetentionDays,
+        tr::admin::evidence_retention_days,
+        Some(tr::admin::evidence_retention_days_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesMana,
+        tr::admin::mana_heading,
+        Some(tr::admin::mana_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesManaMaxRecharge,
+        tr::admin::mana_max_recharge,
+        Some(tr::admin::mana_max_recharge_hint),
+        policies_mana,
+    ),
+    on_settings(
+        Setting::AdminPoliciesManaMax,
+        tr::admin::mana_max,
+        Some(tr::admin::mana_max_hint),
+        policies_mana,
+    ),
+    on_settings(
+        Setting::AdminPoliciesManaAttachmentCost,
+        tr::admin::mana_attachment_cost,
+        Some(tr::admin::mana_attachment_cost_hint),
+        policies_mana,
+    ),
+    on_settings(
+        Setting::AdminPoliciesStreams,
+        tr::admin::streams_heading,
+        Some(tr::admin::streams_hint),
+        policies,
+    ),
+    on_settings(
+        Setting::AdminPoliciesEventStreamMib,
+        tr::admin::event_stream_mib,
+        None,
+        policies_streams,
+    ),
+    on_settings(
+        Setting::AdminPoliciesVoiceReportStreamMib,
+        tr::admin::voice_report_stream_mib,
+        None,
+        policies_streams,
+    ),
+    admin_tab!(AdminTabNewsletter, Newsletter),
+    admin_tab!(AdminTabFederation, Federation),
+    Entry {
+        id: Setting::AdminFederationGates,
+        label: tr::federation::gates,
+        hint: Some(tr::federation::gates_hint),
+        place: || vec![tab_label(AdminTab::Federation)],
+        tags: None,
+        tab: Some(AdminTab::Federation),
+        dialog: None,
+        availability: Some(|c| c.on(AdminTab::Federation)),
+    },
+    Entry {
+        id: Setting::AdminFederationAdd,
+        label: tr::federation::add,
+        hint: None,
+        place: || vec![tab_label(AdminTab::Federation)],
+        tags: None,
+        tab: Some(AdminTab::Federation),
+        dialog: None,
+        availability: Some(|c| c.on(AdminTab::Federation)),
+    },
+    admin_tab!(AdminTabIdentityProviders, IdentityProviders),
+    admin_tab!(AdminTabPlugins, Plugins),
+    admin_tab!(AdminTabModeration, Moderation),
+    admin_tab!(AdminTabTransfers, Transfers),
+    admin_tab!(AdminTabJobs, Jobs),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,6 +1211,7 @@ mod tests {
             .iter()
             .map(|entry| entry.id)
             .chain(COMMUNITY_SETTINGS.iter().map(|entry| entry.id))
+            .chain(ADMIN_SETTINGS.iter().map(|entry| entry.id))
             .collect();
         let mut sources_read = Vec::new();
         sources(

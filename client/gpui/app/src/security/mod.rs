@@ -11,11 +11,11 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
-use crate::dialogs::{self, Enter};
+use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
-use crate::settings_search::{Reveal, Setting, anchor};
+use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
     ChangePasswordRequest, IdentityProviderPurpose, LinkedIdentity, OfferedIdentityProvider,
@@ -45,7 +45,8 @@ use std::rc::Rc;
 const TOTP_CODE_SIZE: f32 = 160.;
 
 /// Opens Sign-in and security over what is open, for the account `sync` signs in, and goes to
-/// `setting`, one of its sections the settings search picked, once it is drawn.
+/// `setting`, one of its sections the settings search picked, once it is drawn. Asked to close
+/// while a password is half typed or a passkey half renamed, it asks first (`unsaved::open`).
 pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window, cx: &mut App) {
     let panel = cx.new(|cx| {
         SecurityPanel::new(
@@ -58,22 +59,28 @@ pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window,
     });
     let scroll = ScrollHandle::new();
     let tracked = scroll.clone();
-    dialogs::open(window, cx, Enter::InFields, move |dialog, window, _| {
-        let room = (window.viewport_size().height - px(200.)).max(px(240.));
-        dialog.w(px(520.)).title(tr::security::title()).child(
-            div()
-                .id("security-scroll")
-                .role(Role::ScrollView)
-                .max_h(room)
-                .overflow_y_scroll()
-                .track_scroll(&tracked)
-                .child(panel.clone())
-                .test_support(),
-        )
-    });
+    let surface = Surface::default();
     if let Some(setting) = setting {
-        Reveal::go(setting, scroll, window, cx);
+        Reveal::go(setting, scroll, &surface, window, cx);
     }
+    crate::unsaved::open(&panel, Enter::InFields, window, cx, {
+        let panel = panel.clone();
+        move |dialog, window, _| {
+            // Held by the dialog, so a jump into it is given up once it closes.
+            let _open = &surface;
+            let room = (window.viewport_size().height - px(200.)).max(px(240.));
+            dialog.w(px(520.)).title(tr::security::title()).child(
+                div()
+                    .id("security-scroll")
+                    .role(Role::ScrollView)
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .track_scroll(&tracked)
+                    .child(panel.clone())
+                    .test_support(),
+            )
+        }
+    });
 }
 
 /// What a change ends with, beyond reading the settings again.
@@ -1237,6 +1244,30 @@ impl SecurityPanel {
 }
 
 mod delete;
+
+/// What closing Sign-in and security would lose, as the TypeScript client's sections report it:
+/// anything typed into the password form while it is open, or a passkey's name changed while it
+/// is renamed.
+impl crate::unsaved::Unsaved for SecurityPanel {
+    fn unsaved(&self, cx: &App) -> bool {
+        let typed = self.password.as_ref().is_some_and(|form| {
+            [&form.current, &form.new, &form.confirm]
+                .into_iter()
+                .any(|input| !input.read(cx).value().is_empty())
+        });
+        let renamed = self.renaming.as_ref().is_some_and(|(passkey, input)| {
+            let draft = input.read(cx).value();
+            self.settings.as_ref().is_some_and(|settings| {
+                settings
+                    .passkeys
+                    .iter()
+                    .find(|each| each.id == *passkey)
+                    .is_some_and(|each| each.name != draft.as_ref())
+            })
+        });
+        typed || renamed
+    }
+}
 
 impl Render for SecurityPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

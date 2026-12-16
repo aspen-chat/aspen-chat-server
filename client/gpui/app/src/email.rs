@@ -18,7 +18,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::security::reauth::with_reauth;
 use crate::security::{field, section};
 use crate::settings::choice;
-use crate::settings_search::{Reveal, Setting, anchor};
+use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
     EmailAccount, EmailAccountUpdateRequest, EmailAddressRequest, EmailPolicy,
@@ -70,10 +70,16 @@ pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window,
     });
     let scroll = ScrollHandle::new();
     let tracked = scroll.clone();
+    let surface = Surface::default();
+    if let Some(setting) = setting {
+        Reveal::go(setting, scroll, &surface, window, cx);
+    }
     // Each of its forms (the address, the code, the time zone) acts on Enter in its field.
     crate::unsaved::open(&panel, Enter::InFields, window, cx, {
         let panel = panel.clone();
         move |dialog, window, _| {
+            // Held by the dialog, so a jump into it is given up once it closes.
+            let _open = &surface;
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
             dialog.w(px(520.)).title(tr::email::title()).child(
                 div()
@@ -87,9 +93,6 @@ pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window,
             )
         }
     });
-    if let Some(setting) = setting {
-        Reveal::go(setting, scroll, window, cx);
-    }
 }
 
 /// The time zone this device keeps, which a digest is first sent by.

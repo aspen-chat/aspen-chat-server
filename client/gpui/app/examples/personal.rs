@@ -661,15 +661,39 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
         click(window, &row, cx);
     })
     .unwrap();
-    settle(
-        cx,
-        window,
-        "the setting scrolled into view and outlined",
-        |window| {
-            scrolled_into_view(window, "settings", &announce)
-                && window.try_find("setting-outline").is_some()
-        },
-    );
+    // The scroll glides there on the executor's clock, which stands still here unless moved, so
+    // it is moved with real time.
+    let picked = Instant::now();
+    let mut moved = picked;
+    // When the outline was first drawn, which is when its second begins, on the executor's clock.
+    let mut outlined = None;
+    loop {
+        let now = Instant::now();
+        cx.advance_clock(now - moved);
+        moved = now;
+        cx.run_until_parked();
+        let (drawn, there) = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let drawn = window.try_find("setting-outline").is_some();
+                (
+                    drawn,
+                    scrolled_into_view(window, "settings", &announce) && drawn,
+                )
+            })
+            .unwrap();
+        if drawn && outlined.is_none() {
+            outlined = Some(cx.background_executor().now());
+        }
+        if there {
+            break;
+        }
+        assert!(
+            picked.elapsed() < Duration::from_secs(20),
+            "the setting was never scrolled into view and outlined"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     cx.update_window(window, |_, window, _| {
         let typed = window
             .find_by_label(&tr::setting_search::label())
@@ -681,10 +705,12 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     .unwrap();
     save(cx, window, directory, "settings-search-revealed");
     // The outline goes on the executor's clock, which stands still here unless moved, so it is
-    // moved with real time, by which the fade is drawn.
-    let outlined = Instant::now();
-    let mut moved = outlined;
+    // moved with real time, by which the fade is drawn; not with the time the screens took to
+    // save, which would carry it past the fade in one step.
+    let outlined = outlined.expect("the outline drawn");
+    let shown = |cx: &HeadlessAppContext| cx.background_executor().now() - outlined;
     let mut fading = false;
+    moved = Instant::now();
     loop {
         let now = Instant::now();
         cx.advance_clock(now - moved);
@@ -699,18 +725,19 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
         if gone {
             break;
         }
-        if !fading && outlined.elapsed() >= Duration::from_millis(1150) {
+        if !fading && shown(cx) >= Duration::from_millis(1100) {
             save(cx, window, directory, "settings-search-fading");
             fading = true;
+            moved = Instant::now();
         }
         assert!(
-            outlined.elapsed() < Duration::from_secs(10),
+            shown(cx) < Duration::from_secs(10),
             "the outline never went"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(
-        outlined.elapsed() >= Duration::from_secs(1),
+        shown(cx) >= Duration::from_secs(1),
         "the outline went before its second was up"
     );
     assert!(fading, "the outline went before it faded");

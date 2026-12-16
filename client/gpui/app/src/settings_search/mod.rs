@@ -4,7 +4,9 @@
 //! While something is typed, what it finds is listed in place of the surface's content, what the
 //! reader may not use marked and not to be picked. Picking one empties the field, opens its tab
 //! and the dialog it lives in ([`SettingDialog`]), and once it is drawn scrolls it to the middle
-//! of its scroller and outlines it for [`HIGHLIGHT_HOLD`].
+//! of its scroller (gliding, unless motion is reduced), focuses the first control inside it, and
+//! outlines it for [`HIGHLIGHT_HOLD`]. A newer pick, or the surface closing ([`Surface`]), gives
+//! up on the one before.
 //!
 //! Each surface has an index of its own ([`index`]), and every entry is drawn somewhere as an
 //! [`anchor`]: the element the search goes to. To add a setting to a surface's search, add a
@@ -22,12 +24,14 @@ use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::settings_search::{Described, search};
 use gpui_kit::base::A11yDisabledExt as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Icon as Glyph, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon as Glyph, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 /// How long a setting is looked for after its tab opens: a tab whose content is read from the
@@ -37,6 +41,13 @@ const REVEAL_WAIT: Duration = Duration::from_secs(10);
 /// How long the outline stays, whatever the animation speed: it says where the reader was taken,
 /// which they need time to see.
 pub const HIGHLIGHT_HOLD: Duration = Duration::from_secs(1);
+
+/// How long a jump's scroll glides for where motion is not reduced, about as long as a browser's
+/// smooth scroll takes over a screen or two.
+const GLIDE: Duration = Duration::from_millis(400);
+
+/// How often a glide moves its scroller: once a frame at 60 Hz.
+const GLIDE_STEP: Duration = Duration::from_millis(16);
 
 /// How long the outline then fades over (`--motion-slow`), unless motion is reduced, when it goes
 /// at once, as the TypeScript client's goes with animations off.
@@ -223,7 +234,10 @@ pub fn results<Tab: Copy + 'static>(
                         .text_sm()
                         .when(!usable, |row| row.text_color(tokens.ink_muted))
                         .child(
-                            h_flex()
+                            // The mark follows the label on the side the language reads on.
+                            div()
+                                .flex_row_dir(cx)
+                                .justify_flex_start()
                                 .gap_1p5()
                                 .items_baseline()
                                 .child(found.label)
@@ -242,29 +256,83 @@ pub fn results<Tab: Copy + 'static>(
         .into_any_element()
 }
 
-/// A jump not yet made: the setting it goes to, the scroller that holds it, and when it is given
-/// up on.
+/// What a surface the settings search jumps within holds for as long as it is open: Settings,
+/// community settings, the dashboard, and each dialog a setting lives in. A jump made in it, and
+/// the outline it leaves, are given up once it closes, so a setting still waited for is never
+/// gone to, nor outlined, when the surface opens again.
+#[derive(Default)]
+pub struct Surface(Rc<()>);
+
+/// A jump not yet made: the setting it goes to, the scroller that holds it, the surface it is
+/// made in, and when it is given up on.
 struct Pending {
     to: (WindowId, Setting),
     scroll: ScrollHandle,
+    surface: Weak<()>,
     until: Instant,
 }
 
-/// The jump waiting for its setting to be drawn, and the setting outlined.
+/// The jump waiting for its setting to be drawn, the setting outlined, where the scroller is being
+/// taken, and each anchor's focus.
 #[derive(Default)]
 struct Jump {
     pending: Option<Pending>,
     outlined: Option<Outlined>,
+    landing: Option<Landing>,
     /// How many jumps have arrived, so each outline's fade is its own, even one more jump to the
-    /// setting already outlined.
+    /// setting already outlined, and a glide knows when a newer jump has taken over.
     arrived: u64,
+    /// Each anchor's own focus, which a jump focuses to move into the setting: one per
+    /// [`Setting`] at most, made as it is first drawn.
+    focus: HashMap<Setting, FocusHandle>,
 }
 
-/// The setting a jump arrived at, outlined until its time is up.
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl Jump {
+    /// Whether the jump that arrived `number`th is the latest, and its surface still open.
+    fn current(&self, number: u64) -> bool {
+        self.outlined
+            .as_ref()
+            .is_some_and(|outlined| outlined.jump == number && outlined.surface.strong_count() > 0)
+    }
+}
+
+/// Where a jump that arrived is taking its scroller, aimed again at each frame for as long as its
+/// outline is held and the reader has not pressed, clicked, or scrolled: a tab whose parts are
+/// each read from the server may draw one above the setting after it arrived, which would
+/// otherwise carry it out of view, while what the reader reaches for must stay where it is.
+struct Landing {
+    jump: u64,
+    scroll: ScrollHandle,
+    /// The offset that brings the setting's middle to the scroller's, as of the latest frame.
+    to: Point<Pixels>,
+    /// The offset the jump last gave the scroller: once it has another, the reader scrolled it,
+    /// and the jump leaves it be.
+    placed: Point<Pixels>,
+    /// Whether the glide is moving the scroller, which follows `to` as it goes.
+    gliding: bool,
+}
+
+/// The offset of `scroll` that brings the middle of `bounds`, drawn at its offset now, to its
+/// middle, as far as it goes.
+fn centring(scroll: &ScrollHandle, bounds: Bounds<Pixels>) -> Point<Pixels> {
+    let offset = scroll.offset();
+    let moved = bounds.center().y - scroll.bounds().center().y;
+    point(
+        offset.x,
+        (offset.y - moved).clamp(-scroll.max_offset().y, px(0.)),
+    )
+}
+
+/// How far the setting may sit from where the jump aims before it is moved again: less than a
+/// pixel is rounding.
+const AIMED: Pixels = px(1.);
+
+/// The setting a jump arrived at, outlined until its time is up or its surface closes.
+#[derive(Clone)]
 struct Outlined {
     at: (WindowId, Setting),
     jump: u64,
+    surface: Weak<()>,
 }
 
 /// The settings search's jump, which an anchor makes as it is drawn.
@@ -279,79 +347,247 @@ impl Reveal {
         cx.default_global::<Reveal>();
     }
 
-    /// Takes the reader to `setting` in the scroller `scroll`, in this window, once it is drawn
-    /// (its tab opened first by the caller), if that is within [`REVEAL_WAIT`]: its anchor
-    /// scrolls it to the middle and outlines it for [`HIGHLIGHT_HOLD`]. A newer jump replaces
-    /// this one.
-    pub fn go(setting: Setting, scroll: ScrollHandle, window: &mut Window, cx: &mut App) {
+    /// Takes the reader to `setting` in the scroller `scroll` of `surface`, in this window, once
+    /// it is drawn (its tab opened first by the caller), if that is within [`REVEAL_WAIT`] and
+    /// `surface` is still open: its anchor scrolls it to the middle, focuses it, and outlines it
+    /// for [`HIGHLIGHT_HOLD`]. A newer jump replaces this one, and takes its outline away.
+    pub fn go(
+        setting: Setting,
+        scroll: ScrollHandle,
+        surface: &Surface,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         Reveal::install(cx);
         let mut jump = cx.global::<Reveal>().0.borrow_mut();
         jump.outlined = None;
+        jump.landing = None;
         jump.pending = Some(Pending {
             to: (window.window_handle().window_id(), setting),
             scroll,
+            surface: Rc::downgrade(&surface.0),
             until: Instant::now() + REVEAL_WAIT,
         });
         drop(jump);
         window.refresh();
     }
 
+    /// The focus of `setting`'s anchor, made as it is first drawn.
+    fn focus(&self, setting: Setting, cx: &App) -> FocusHandle {
+        self.0
+            .borrow_mut()
+            .focus
+            .entry(setting)
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
     /// Makes the jump waiting for `at`, drawn at `bounds`: scrolls the middle of `bounds` to the
-    /// middle of its scroller, as far as the scroller goes, outlines it, and takes the outline
-    /// away after [`HIGHLIGHT_HOLD`] and its fade unless a newer jump outlined another.
+    /// middle of its scroller, as far as the scroller goes, gliding there unless motion is
+    /// reduced; focuses the first control inside it, or the anchor itself where it holds none, so
+    /// the keyboard carries on from there; and outlines it, taking the outline away after
+    /// [`HIGHLIGHT_HOLD`] and its fade unless a newer jump took over or its surface closed. Until
+    /// then, [`Reveal::follow`] keeps it in the middle.
     fn arrive(
         &self,
         at: (WindowId, Setting),
         bounds: Bounds<Pixels>,
         window: &mut Window,
-        cx: &App,
+        cx: &mut App,
     ) {
         let mut jump = self.0.borrow_mut();
         let Some(pending) = jump.pending.take_if(|pending| pending.to == at) else {
+            drop(jump);
+            self.follow(at, bounds, window);
             return;
         };
-        if Instant::now() > pending.until {
+        if Instant::now() > pending.until || pending.surface.strong_count() == 0 {
             return;
         }
         let scroll = pending.scroll;
-        let offset = scroll.offset();
-        let moved = bounds.center().y - scroll.bounds().center().y;
-        let lowest = -scroll.max_offset().y;
-        scroll.set_offset(point(offset.x, (offset.y - moved).clamp(lowest, px(0.))));
+        let from = scroll.offset();
+        let to = centring(&scroll, bounds);
         jump.arrived += 1;
-        let outlined = Outlined {
+        let number = jump.arrived;
+        jump.outlined = Some(Outlined {
             at,
-            jump: jump.arrived,
-        };
-        jump.outlined = Some(outlined);
+            jump: number,
+            surface: pending.surface,
+        });
+        let reduced = cx.reduce_motion();
+        jump.landing = Some(Landing {
+            jump: number,
+            scroll: scroll.clone(),
+            to,
+            placed: if reduced { to } else { from },
+            gliding: !reduced,
+        });
         drop(jump);
-        let shown = if cx.reduce_motion() {
+        let focus = self.focus(at.1, cx);
+        if reduced {
+            scroll.set_offset(to);
+        }
+        let shown = if reduced {
             HIGHLIGHT_HOLD
         } else {
             HIGHLIGHT_HOLD + HIGHLIGHT_FADE
         };
-        // Drawn already with the offset it had: the next frame draws the new one, and the
-        // outline. A refresh asked for while drawing is not kept.
-        window.on_next_frame(|window, _| window.refresh());
+        // This frame is drawn already, with the offset it had and no outline; what follows waits
+        // for it to be done, since focus moves by the order of the controls it drew, and a refresh
+        // asked for while drawing is not kept.
         let reveal = self.clone();
         window
             .spawn(cx, async move |cx| {
-                cx.background_executor().timer(shown).await;
+                let _ = cx.update(|window, cx| {
+                    window.focus(&focus, cx);
+                    window.focus_next(cx);
+                    if !focus.contains_focused(window, cx) {
+                        window.focus(&focus, cx);
+                    }
+                    window.refresh();
+                });
+                // Timed on the executor's clock, as the outline's fade is drawn.
+                let started = cx.background_executor().now();
+                if !reduced {
+                    reveal.glide(from, number, cx).await;
+                }
+                let spent = cx.background_executor().now() - started;
+                cx.background_executor()
+                    .timer(shown.saturating_sub(spent))
+                    .await;
                 let mut jump = reveal.0.borrow_mut();
-                if jump.outlined == Some(outlined) {
+                if jump
+                    .outlined
+                    .as_ref()
+                    .is_some_and(|outlined| outlined.jump == number)
+                {
                     jump.outlined = None;
+                    jump.landing = None;
                     drop(jump);
                     let _ = cx.update(|window, _| window.refresh());
                 }
             })
             .detach();
     }
+
+    /// Keeps the setting at `at`, drawn at `bounds`, in the middle of its scroller while the jump
+    /// that arrived at it holds its outline: aims the jump's landing anew, and moves the scroller
+    /// there unless the glide is moving it, or the reader has scrolled it since.
+    fn follow(&self, at: (WindowId, Setting), bounds: Bounds<Pixels>, window: &mut Window) {
+        let mut jump = self.0.borrow_mut();
+        let Some(number) = jump
+            .outlined
+            .as_ref()
+            .filter(|outlined| outlined.at == at)
+            .map(|outlined| outlined.jump)
+        else {
+            return;
+        };
+        if !jump.current(number) {
+            return;
+        }
+        let Some(landing) = jump
+            .landing
+            .as_mut()
+            .filter(|landing| landing.jump == number)
+        else {
+            return;
+        };
+        if landing.scroll.offset() != landing.placed {
+            jump.landing = None;
+            return;
+        }
+        landing.to = centring(&landing.scroll, bounds);
+        if landing.gliding || (landing.to.y - landing.placed.y).abs() < AIMED {
+            return;
+        }
+        landing.scroll.set_offset(landing.to);
+        landing.placed = landing.to;
+        // Drawn already with the offset it had; a refresh asked for while drawing is not kept.
+        window.on_next_frame(|window, _| window.refresh());
+    }
+
+    /// Gives up the landing, so the scroller stays where it is: the reader pressed, clicked, or
+    /// scrolled.
+    fn let_go(&self) {
+        self.0.borrow_mut().landing = None;
+    }
+
+    /// Lets the landing go at the reader's first click or scroll anywhere in the window, while
+    /// the setting `at` has one; a press is caught by its anchor, which holds the focus the jump
+    /// gave.
+    fn let_go_on_input(&self, at: (WindowId, Setting), window: &mut Window) {
+        let jump = self.0.borrow();
+        let landed_here = jump.outlined.as_ref().is_some_and(|outlined| {
+            outlined.at == at
+                && jump
+                    .landing
+                    .as_ref()
+                    .is_some_and(|landing| landing.jump == outlined.jump)
+        });
+        drop(jump);
+        if !landed_here {
+            return;
+        }
+        let reveal = self.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+            if phase == DispatchPhase::Capture {
+                reveal.let_go();
+            }
+        });
+        let reveal = self.clone();
+        window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
+            if phase == DispatchPhase::Capture {
+                reveal.let_go();
+            }
+        });
+    }
+
+    /// Scrolls the landing of the jump that arrived `number`th from `from` to where it aims, which
+    /// [`Reveal::follow`] keeps up to date, over [`GLIDE`], as a browser's smooth scroll does,
+    /// unless a newer jump overtakes it, its surface closes, or the reader scrolls it themselves
+    /// meanwhile.
+    async fn glide(&self, from: Point<Pixels>, number: u64, cx: &mut AsyncWindowContext) {
+        let started = cx.background_executor().now();
+        loop {
+            cx.background_executor().timer(GLIDE_STEP).await;
+            let spent = cx.background_executor().now() - started;
+            let through = (spent.as_secs_f32() / GLIDE.as_secs_f32()).min(1.);
+            let mut jump = self.0.borrow_mut();
+            if !jump.current(number) {
+                return;
+            }
+            let Some(landing) = jump
+                .landing
+                .as_mut()
+                .filter(|landing| landing.jump == number)
+            else {
+                return;
+            };
+            if landing.scroll.offset() != landing.placed {
+                jump.landing = None;
+                return;
+            }
+            let placed = point(
+                from.x,
+                from.y + (landing.to.y - from.y) * ease_in_out(through),
+            );
+            landing.scroll.set_offset(placed);
+            landing.placed = placed;
+            landing.gliding = through < 1.;
+            drop(jump);
+            if cx.update(|window, _| window.refresh()).is_err() || through >= 1. {
+                return;
+            }
+        }
+    }
 }
 
 /// `child`, the control or section `setting` names, which makes the jump waiting for it as it is
 /// drawn, and is outlined in the accent colour while the jump has just brought the reader to it,
 /// the outline fading once [`HIGHLIGHT_HOLD`] is up (`[data-setting-highlight="fading"]`). The
-/// outline lies over its edge, so it moves nothing.
+/// outline lies over its edge, so it moves nothing. It holds a focus of its own that is no tab
+/// stop, which the jump focuses to move on to the first control inside it.
 pub fn anchor(setting: Setting, child: impl IntoElement, cx: &App) -> AnyElement {
     let reveal = cx.try_global::<Reveal>().cloned();
     let outlined = reveal.as_ref().and_then(|reveal| {
@@ -359,19 +595,29 @@ pub fn anchor(setting: Setting, child: impl IntoElement, cx: &App) -> AnyElement
             .0
             .borrow()
             .outlined
-            .filter(|outlined| outlined.at.1 == setting)
+            .clone()
+            .filter(|outlined| outlined.at.1 == setting && outlined.surface.strong_count() > 0)
     });
     let accent = cx.tokens().accent;
     div()
         .relative()
+        .when_some(reveal.clone(), |anchored, reveal| {
+            anchored
+                .track_focus(&reveal.focus(setting, cx))
+                .capture_key_down(move |_, _, _| reveal.let_go())
+        })
         .child(child)
         .children(reveal.map(|reveal| {
+            let listening = reveal.clone();
             canvas(
                 move |bounds, window, cx| {
                     let at = (window.window_handle().window_id(), setting);
                     reveal.arrive(at, bounds, window, cx);
                 },
-                |_, _, _, _| {},
+                move |_, _, window, _| {
+                    let at = (window.window_handle().window_id(), setting);
+                    listening.let_go_on_input(at, window);
+                },
             )
             .absolute()
             .size_full()

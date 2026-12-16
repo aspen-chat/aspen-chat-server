@@ -14,6 +14,7 @@ use super::voice_servers::VoiceServers;
 use crate::chart::{ChartSeries, LineChart, caption};
 use crate::copy_id::{self, CopyIdButton, IdThing};
 use crate::icons::Icon;
+use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
     ApiServerHealth, DatabaseLatency, DatabaseLatencyPoint, Fleet as FleetRead, LatencyFigures,
@@ -58,16 +59,22 @@ impl Fleet {
 }
 
 impl Render for Fleet {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let held = held(&self.sync);
         v_flex()
             .gap_8()
             .when(
                 held.contains(&DeploymentPermission::ManageVoiceServers),
-                |tab| tab.child(self.voice_servers.clone()),
+                |tab| {
+                    tab.child(anchor(
+                        Setting::AdminVoiceServers,
+                        self.voice_servers.clone(),
+                        cx,
+                    ))
+                },
             )
             .when(held.contains(&DeploymentPermission::ViewDashboard), |tab| {
-                tab.child(self.health.clone())
+                tab.child(anchor(Setting::AdminFleetHealth, self.health.clone(), cx))
             })
     }
 }
