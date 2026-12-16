@@ -352,6 +352,16 @@ pub fn double_click(window: &mut Window, element: &ElementSnapshot, cx: &mut App
 pub fn settle(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    done: impl FnMut(&mut Window) -> bool,
+) {
+    settle_on(cx, window, "the screen", done);
+}
+
+/// [`settle`], naming `what` it waits on when it times out: "{what} did not settle".
+pub fn settle_on(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
     mut done: impl FnMut(&mut Window) -> bool,
 ) {
     let started = Instant::now();
@@ -368,7 +378,7 @@ pub fn settle(
         }
         assert!(
             started.elapsed() < Duration::from_secs(60),
-            "the screen did not settle"
+            "{what} did not settle"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -488,7 +498,7 @@ pub fn shows_within(
     scope: &str,
     label: &str,
 ) {
-    settle(cx, window, |window| {
+    settle_on(cx, window, &format!("{label} in {scope}"), |window| {
         in_scope(window, scope, label).is_some()
     });
 }

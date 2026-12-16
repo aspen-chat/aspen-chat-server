@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click_label, click_within, in_scope, linger, save, settle, shows_within, sign_in,
+    click_label, click_within, in_scope, linger, save, settle, settle_on, shows_within, sign_in,
 };
 use uuid::Uuid;
 use voice_client::sounds::SoundCue;
@@ -97,13 +97,13 @@ fn me(client: &Client) -> UserId {
 }
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    settle(cx, window, |window| {
+    settle_on(cx, window, &format!("{label} showing"), |window| {
         window.try_find_by_label(label).is_some()
     });
 }
 
 fn gone(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    settle(cx, window, |window| {
+    settle_on(cx, window, &format!("{label} gone"), |window| {
         window.try_find_by_label(label).is_none()
     });
 }
@@ -259,7 +259,7 @@ fn main() {
         &tr::files::cancelled_by_self(),
     );
     gone(&mut cx, window, &link);
-    settle(&mut cx, window, |_| {
+    settle_on(&mut cx, window, "the cancel reaching the sender", |_| {
         other_state.transfer(large) == Some(TransferStatus::Cancelled)
     });
     save(&mut cx, window, &screens, "06-cancelled");
