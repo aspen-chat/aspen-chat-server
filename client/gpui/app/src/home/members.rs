@@ -73,8 +73,9 @@ impl Home {
         list
     }
 
-    /// The member list's pane, on a large window while it is open: the list, which scrolls
-    /// within the pane, and the pane's edge toward the channel.
+    /// The member list's pane, on a large window while it is open: its title for assistive
+    /// technology, the list, which scrolls within the pane, and the pane's edge toward the
+    /// channel.
     pub(super) fn members_pane(
         &mut self,
         window: &mut Window,
@@ -88,7 +89,7 @@ impl Home {
             return None;
         };
         let mut held = self.members.take();
-        let list = Self::list_of(&mut held, self, community, 2, cx);
+        let list = Self::list_of(&mut held, self, community, 3, cx);
         self.members = held;
         let tokens = cx.tokens();
         let edge = self.members_pane.edge(
@@ -110,6 +111,18 @@ impl Home {
                 .bg(tokens.surface_raised)
                 .border_s(px(1.), cx)
                 .border_color(tokens.line)
+                // The pane's title, heard and not seen, heads its groups as the drawer's title
+                // does: a landmark is named by the heading it opens with.
+                .child(
+                    div()
+                        .id("member-pane-heading")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(tr::members_label())
+                        .absolute()
+                        .size_0(),
+                )
                 .child(
                     div()
                         .id("member-list")
