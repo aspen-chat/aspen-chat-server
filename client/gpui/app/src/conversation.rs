@@ -2484,6 +2484,8 @@ struct Editing {
 fn tagged_mark(cx: &App) -> AnyElement {
     let tokens = cx.tokens();
     div()
+        .id("tagged-mark")
+        .test_support()
         .absolute()
         .inset_0()
         .bg(Hsla::from(tokens.accent_soft).opacity(0.5))

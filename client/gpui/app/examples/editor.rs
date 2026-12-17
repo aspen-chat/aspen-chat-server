@@ -286,7 +286,8 @@ fn reply_focuses_the_box(cx: &mut HeadlessAppContext, window: AnyWindowHandle, d
 }
 
 /// A tag that counts is a chip, a person's opening their card; one that does not (a person
-/// outside the community) is plain text; the row of a message tagging the reader is marked.
+/// outside the community) is plain text; the row of a message tagging the reader is marked, and
+/// that of one tagging only someone else is not.
 #[allow(clippy::too_many_arguments)]
 fn tags_are_chips_where_they_count(
     cx: &mut HeadlessAppContext,
@@ -307,6 +308,11 @@ fn tags_are_chips_where_they_count(
         "@everyone, <@{}> and <@{}>, have a look",
         member_id.0, outsider_id.0
     );
+    let untagging = row(post(
+        owner,
+        channel,
+        &format!("Only <@{}> is asked", outsider_id.0),
+    ));
     let message = post(owner, channel, &content);
     let row = row(message);
     let counted = tr::profile::show(member_name);
@@ -316,6 +322,18 @@ fn tags_are_chips_where_they_count(
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "editor-tags");
     cx.update_window(window, |_, window, _| {
+        assert!(
+            shows_tagged_mark(window, &row),
+            "the message tagging the reader is marked as one"
+        );
+        assert!(
+            window
+                .elements()
+                .iter()
+                .any(|element| within(element, &untagging))
+                && !shows_tagged_mark(window, &untagging),
+            "a message tagging only someone else is drawn unmarked"
+        );
         for uncounted in [
             tr::profile::show(&outsider_name),
             tr::profile::show(tr::unknown_user()),
@@ -341,6 +359,14 @@ fn tags_are_chips_where_they_count(
             .iter()
             .any(|element| within(element, "card-name"))
     });
+}
+
+/// Whether the row `row` names carries the mark of a message that tags the reader.
+fn shows_tagged_mark(window: &Window, row: &str) -> bool {
+    window
+        .elements()
+        .iter()
+        .any(|element| within(element, row) && within(element, "tagged-mark"))
 }
 
 /// A message held for a file the app closed on before it arrived: the next start finds it cut
