@@ -21,6 +21,8 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{Icon as KitIcon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// The people in `channel`'s call, or `None` while nobody is in it.
 pub fn list(
@@ -140,6 +142,11 @@ fn row(
         channel: Some(participant.channel),
     };
     let card_sync = sync.clone();
+    // The card opens beside the whole row, from the pointer and the keyboard alike, as the web
+    // client anchors its `ProfilePopover` to the row rather than the name. The row's bounds are
+    // those it was last painted at.
+    let placed = Rc::new(Cell::new(Bounds::default()));
+    let anchor = placed.clone();
     let person = div()
         .id(ElementId::Name(format!("voice-person-{}", user.0).into()))
         .flex_row_dir(cx)
@@ -153,9 +160,8 @@ fn row(
         .test_support()
         .role(Role::Button)
         .aria_label(tr::profile::show(&name))
-        .on_click(move |event, window, cx| {
-            let at = profile_card::at_click(event);
-            profile_card::open(&card_sync, user, place, at, window, cx)
+        .on_click(move |_, window, cx| {
+            profile_card::open(&card_sync, user, place, anchor.get(), window, cx)
         })
         .child(ringed(
             avatar(&name, icon, AvatarSize::Sm, sync, cx),
@@ -174,6 +180,12 @@ fn row(
     let row = div()
         .id(ElementId::Name(group.clone()))
         .group(group.clone())
+        .relative()
+        .child(
+            canvas(move |bounds, _, _| placed.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
         .flex_row_dir(cx)
         .items_center()
         .gap(px(6.))
@@ -181,6 +193,7 @@ fn row(
         .py_0p5()
         .text_sm()
         .text_color(tokens.ink_muted)
+        .test_support()
         .role(Role::ListItem)
         .child(person)
         .when(participant.held, |row| {

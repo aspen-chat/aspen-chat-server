@@ -1316,9 +1316,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   account's is offered. The card opens below what was pressed, at its start, or above it where there
   is no room below, as the TypeScript client's `ProfilePopover` does ("bottom start"): beside the
   control pressed from the keyboard, at the pointer otherwise (a tag, and the person menu's Profile,
-  open it at the point). It is a dialog shown beside its opener (the `gpui-component` fork's
-  `Dialog::beside`), which dims nothing, closes on a press outside, and keeps the focus, so it opens
-  alike from inside another dialog.
+  open it at the point). A person in a call's list opens it beside their whole row from the pointer
+  too (the row's bounds as last painted), as `ProfilePopover` is anchored to the row. The TypeScript
+  client places that card at the row's end (`placement="end"`); this one opens below the row, since
+  `Dialog::beside` places only below or above. It is a dialog shown beside its opener (the
+  `gpui-component` fork's `Dialog::beside`), which dims nothing, closes on a press outside, and
+  keeps the focus, so it opens alike from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers

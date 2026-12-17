@@ -132,6 +132,45 @@ fn count_frames(
     (watch, frames)
 }
 
+/// Presses `name` in the sidebar's list of who is in the call, at the middle of their name, and
+/// checks their card opens below their row, at its start.
+fn card_beside_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    let label = tr::profile::show(name);
+    let row = cx
+        .update_window(window, |_, window, cx| {
+            let person = window.within(SIDEBAR).find_by_label(&label);
+            let path = person.path();
+            let row = window
+                .elements()
+                .into_iter()
+                .find(|element| element.path() == &path[..path.len() - 1])
+                .expect("the person's row")
+                .bounds();
+            let at = person.bounds().center();
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+            row
+        })
+        .unwrap();
+    shows(cx, window, &tr::profile::card_label(name));
+    let card = cx
+        .update_window(window, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.path().last() == Some(&ElementId::Name("surface".into())))
+                .expect("the card's surface")
+                .bounds()
+        })
+        .unwrap();
+    let below = card.top() - row.bottom();
+    assert!(
+        (card.left() - row.left()).abs() < px(1.) && below >= px(0.) && below < px(8.),
+        "the card at {card:?} is not below the row at {row:?}"
+    );
+}
+
 /// Right-clicks the element labelled `label` in the sidebar.
 fn right_click_in_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     cx.update_window(window, |_, window, cx| {
@@ -246,6 +285,12 @@ fn main() {
         assert_eq!(seen.participants.len(), 1, "the other sees the app's user");
     }
     save(&mut cx, window, &screens, "03-in-the-call");
+
+    // A person's card opens beside their whole row, wherever on it they were pressed.
+    card_beside_row(&mut cx, window, &second);
+    save(&mut cx, window, &screens, "03-profile-card");
+    press(&mut cx, window, "escape");
+    gone(&mut cx, window, &tr::profile::card_label(&second));
 
     // The microphone's arrow offers its choice and how loud it is sent, as Settings does.
     click_label(&mut cx, window, &tr::voice::microphone_options());
