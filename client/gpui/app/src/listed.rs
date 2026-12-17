@@ -14,8 +14,9 @@ use crate::embed::{self, BrowserView};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
+use crate::message_end::{Ending, SavedTail};
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
@@ -229,7 +230,8 @@ impl Bodies {
 
     /// `message` drawn as its channel draws it, `column` logical pixels wide: its text as
     /// Markdown with its tags (left out where it is only links to pictures, which show alone),
-    /// its poll, its pictures and files, and cards for its links.
+    /// its poll, its pictures and files, and cards for its links, with the reader's saved mark
+    /// after whatever it ends with.
     pub fn body(
         &self,
         message: &Message,
@@ -240,48 +242,6 @@ impl Bodies {
     ) -> AnyElement {
         let id = message.id;
         let media = attachments::contents(message, store, Some(&self.sync), self.loopback);
-        let text = (!media.picture_only).then(|| {
-            let drawing = Drawing {
-                message: id,
-                store,
-                community,
-                hosts: &self.hosts,
-                revealed: &self.revealed,
-                on_click: self.on_click.clone(),
-                sync: Some(&self.sync),
-                loopback: self.loopback,
-                text: MessageText::current(cx),
-                mentions: &message.mentions,
-                channel: Some(message.channel_id),
-                pointed: None,
-                links: markdown::vouched(store, message.author),
-            };
-            let body = div()
-                .w_full()
-                .text_size(message_text::BODY)
-                .child(markdown::body(
-                    &self.document(message),
-                    &message.content,
-                    &drawing,
-                    cx,
-                ))
-                .into_any_element();
-            match message.kind {
-                MessageKind::Warning => {
-                    crate::manage::warning::framed(message, &self.sync, body, cx)
-                }
-                MessageKind::Standard
-                | MessageKind::Poll
-                | MessageKind::PollClosed
-                | MessageKind::Command
-                | MessageKind::ThreadEcho
-                | MessageKind::Call
-                | MessageKind::MissedCall
-                | MessageKind::MemberJoined
-                | MessageKind::CommunityGrew
-                | MessageKind::Unrecognized => body,
-            }
-        });
         let poll = message
             .poll
             .filter(|_| message.kind == MessageKind::Poll)
@@ -335,6 +295,67 @@ impl Bodies {
             &media.cards,
             cx,
         );
+        // Listed, a saved message carries its mark after its end on a touch screen too, as
+        // `ListedMessage`'s `MessageBody` does.
+        let tail = SavedTail::new(
+            format!("saved-{}", id.0),
+            Ending::of(!cards.is_empty(), files.is_some(), false, poll.is_some()),
+            store.is_saved(id),
+        );
+        let after = if tail.after_text() {
+            vec![AfterMark::Saved]
+        } else {
+            Vec::new()
+        };
+        let text = (!media.picture_only).then(|| {
+            let drawing = Drawing {
+                message: id,
+                store,
+                community,
+                hosts: &self.hosts,
+                revealed: &self.revealed,
+                on_click: self.on_click.clone(),
+                sync: Some(&self.sync),
+                loopback: self.loopback,
+                text: MessageText::current(cx),
+                mentions: &message.mentions,
+                channel: Some(message.channel_id),
+                pointed: None,
+                links: markdown::vouched(store, message.author),
+            };
+            let body = div()
+                .w_full()
+                .text_size(message_text::BODY)
+                .child(markdown::body_after(
+                    &self.document(message),
+                    &message.content,
+                    &drawing,
+                    &after,
+                    cx,
+                ))
+                .into_any_element();
+            match message.kind {
+                MessageKind::Warning => {
+                    crate::manage::warning::framed(message, &self.sync, body, cx)
+                }
+                MessageKind::Standard
+                | MessageKind::Poll
+                | MessageKind::PollClosed
+                | MessageKind::Command
+                | MessageKind::ThreadEcho
+                | MessageKind::Call
+                | MessageKind::MissedCall
+                | MessageKind::MemberJoined
+                | MessageKind::CommunityGrew
+                | MessageKind::Unrecognized => body,
+            }
+        });
+        let poll = poll.map(|poll| tail.trail(Ending::Poll, poll.into_any_element(), true, cx));
+        let files = files.map(|files| tail.trail(Ending::Media, files, false, cx));
+        let mut cards = cards;
+        if let Some(last) = cards.pop() {
+            cards.push(tail.trail(Ending::Cards, last, true, cx));
+        }
         v_flex()
             .w_full()
             .min_w_0()

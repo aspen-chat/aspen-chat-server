@@ -22,6 +22,7 @@ use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
+use crate::message_end::{Ending, SavedTail};
 use crate::message_text::{self, MessageText};
 use crate::motion;
 use crate::named_menu::NamedContextMenu as _;
@@ -2143,9 +2144,13 @@ impl Conversation {
             card.is_some(),
             poll.is_some(),
         );
-        let tail = saved && (grouped || !touch);
+        let tail = SavedTail::new(
+            format!("saved-{}", id.0),
+            ending,
+            saved && (grouped || !touch),
+        );
         let mut after = after;
-        if tail && ending == Ending::Text {
+        if tail.after_text() {
             after.push(AfterMark::Saved);
         }
         let echoed = message
@@ -2208,24 +2213,12 @@ impl Conversation {
                 })
             }
         };
-        let trailing = |block: Ending, cx: &App| {
-            (tail && ending == block).then(|| {
-                message_actions::saved_mark(ElementId::Name(format!("saved-{}", id.0).into()), cx)
-            })
-        };
-        let poll = poll.map(|poll| {
-            trailed(
-                poll.into_any_element(),
-                true,
-                trailing(Ending::Poll, cx),
-                cx,
-            )
-        });
-        let card = card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), cx));
-        let files = files.map(|files| trailed(files, false, trailing(Ending::Media, cx), cx));
+        let poll = poll.map(|poll| tail.trail(Ending::Poll, poll.into_any_element(), true, cx));
+        let card = card.map(|card| tail.trail(Ending::PluginCard, card, true, cx));
+        let files = files.map(|files| tail.trail(Ending::Media, files, false, cx));
         let mut cards = cards;
         if let Some(last) = cards.pop() {
-            cards.push(trailed(last, true, trailing(Ending::Cards, cx), cx));
+            cards.push(tail.trail(Ending::Cards, last, true, cx));
         }
         let body = v_flex()
             .w_full()
@@ -2722,69 +2715,6 @@ impl ScrollbarHandle for SteeredList {
     fn end_drag(&self) {
         ScrollbarHandle::end_drag(&self.list);
     }
-}
-
-/// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ending {
-    Text,
-    Poll,
-    PluginCard,
-    Media,
-    Cards,
-}
-
-impl Ending {
-    /// The last of what a message shows: its link cards, below its files and pictures, below a
-    /// plugin's card, below its poll, below its text.
-    fn of(cards: bool, media: bool, plugin_card: bool, poll: bool) -> Ending {
-        if cards {
-            Ending::Cards
-        } else if media {
-            Ending::Media
-        } else if plugin_card {
-            Ending::PluginCard
-        } else if poll {
-            Ending::Poll
-        } else {
-            Ending::Text
-        }
-    }
-}
-
-/// `block`, a part of a message, with `trailing` after it where given (`Trailed` in
-/// `MessageBody.tsx`): beside the block's top where the line has room, and under it where it has
-/// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
-/// narrower than that and the trailing together; anything else is as wide as what it holds.
-fn trailed(block: AnyElement, card: bool, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
-    let Some(trailing) = trailing else {
-        return block;
-    };
-    div()
-        .flex()
-        .flex_row_dir(cx)
-        .flex_wrap()
-        .items_start()
-        .gap_x_2()
-        .child(
-            div()
-                .min_w_0()
-                .when(card, |block| {
-                    block.flex_grow(0.).flex_shrink(1.).flex_basis(rems(32.))
-                })
-                .child(block),
-        )
-        // Level with the block's top edge, below the margin every block opens with.
-        .child(
-            div()
-                .mt_1()
-                .flex()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_x_1()
-                .child(trailing),
-        )
-        .into_any_element()
 }
 
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the

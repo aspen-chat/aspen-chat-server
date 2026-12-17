@@ -49,6 +49,7 @@ mod markdown;
 mod media;
 mod members;
 mod message_actions;
+mod message_end;
 mod message_text;
 pub mod motion;
 mod named_menu;

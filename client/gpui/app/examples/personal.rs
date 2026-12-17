@@ -141,6 +141,15 @@ fn shows(window: &Window, label: &str) -> bool {
     !window.find_all_by_label(label).is_empty()
 }
 
+/// Whether `message` carries the reader's saved mark inside the element whose id is `scope`.
+fn marked_within(window: &Window, message: MessageId, scope: &str) -> bool {
+    let mark = ElementId::Name(format!("saved-{}", message.0).into());
+    window
+        .elements()
+        .iter()
+        .any(|element| element.path().last() == Some(&mark) && within(element, scope))
+}
+
 /// What a tab's count of entries must be.
 type Entries = fn(usize) -> bool;
 
@@ -234,8 +243,8 @@ fn main() {
         .unwrap();
 
     activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
-    saved(&mut cx, window, &mine, &directory);
-    pins(&mut cx, window, &mine, &seeded, &directory);
+    saved(&mut cx, window, &mine, [seeded.newest, mention], &directory);
+    pins(&mut cx, window, &mine, &seeded, mention, &directory);
     saved_marks_at_the_end(&mut cx, window, &io, &mine, &seeded, &directory);
     thread_head(&mut cx, window, &seeded, &directory);
     search(&mut cx, window, mention, &directory);
@@ -286,6 +295,12 @@ fn activity(
                 && (goes(window) > 0 || shows(window, &tr::activity::none_dms()))
         });
         save(cx, window, directory, file);
+        // The mention, which the reader saved, carries its mark in the feed as in its channel.
+        if tab == tr::activity::tab_mentions() {
+            settle(cx, window, "the mention's saved mark", |window| {
+                marked_within(window, mention, "activity-list")
+            });
+        }
     }
 
     // On All, the filters leave the community out: nothing of it shows, and the DMs have
@@ -352,13 +367,23 @@ fn activity(
     save(cx, window, directory, "activity-read");
 }
 
-/// Saved messages: both saves listed, and one removed.
-fn saved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, mine: &Client, directory: &Path) {
+/// Saved messages: both saves listed, each with its saved mark, and one removed.
+fn saved(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mine: &Client,
+    marked: [MessageId; 2],
+    directory: &Path,
+) {
     click_where(cx, window, &tr::saved::open(), |element| {
         within(element, "personal-rail")
     });
-    settle(cx, window, "two saved messages", |window| {
+    // Each carries its saved mark, as it does in its channel.
+    settle(cx, window, "two saved messages, each marked", |window| {
         window.find_all_by_label(&tr::saved::remove()).len() == 2
+            && marked
+                .iter()
+                .all(|message| marked_within(window, *message, "saved-list"))
     });
     save(cx, window, directory, "saved");
     cx.update_window(window, |_, window, cx| {
@@ -382,12 +407,14 @@ fn pinned(client: &Client, channel: &aspen_wire::ChannelId) -> usize {
 }
 
 /// The remaining save leads to its channel, where it carries the saved mark; the channel's pins
-/// list both pins, one is unpinned from the list, and going to the other closes it.
+/// list both pins, the saved one marked, one is unpinned from the list, and going to the other
+/// closes it.
 fn pins(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
     mine: &Client,
     seeded: &support::Seeded,
+    mention: MessageId,
     directory: &Path,
 ) {
     let kept = block_on(mine.call(operations::read_saved_messages(
@@ -407,10 +434,23 @@ fn pins(
 
     click_where(cx, window, &tr::pins::show(), |_| true);
     let in_list = |element: &ElementSnapshot| within(element, "pins-list");
-    settle(cx, window, "two pins", |window| {
+    // The pin still saved carries the saved mark there; the other, no longer saved, does not.
+    let unsaved = [seeded.newest, mention]
+        .into_iter()
+        .find(|pinned| *pinned != kept.id)
+        .expect("a pin no longer saved");
+    settle(cx, window, "two pins, the saved one marked", |window| {
         found(window, &tr::pins::unpin(), in_list).len() == 2
             && found(window, &tr::pins::jump(), in_list).len() == 2
+            && marked_within(window, kept.id, "pins-list")
     });
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !marked_within(window, unsaved, "pins-list"),
+            "the pin no longer saved is marked saved"
+        );
+    })
+    .unwrap();
     save(cx, window, directory, "pins");
     cx.update_window(window, |_, window, cx| {
         let first = found(window, &tr::pins::unpin(), in_list).remove(0);
