@@ -22,6 +22,7 @@
 
 use crate::api::{Api, ApiError, Candidate, Credentials, JoinOffer};
 use crate::files::Files;
+use crate::outside::{CaptureOffer, Outside};
 use crate::peer_connection::{
     Configuration, ConnectionState, DataChannel, DataChannelObserver, DataChannelState,
     DescriptionKind, Direction, IceCandidate, PeerConnection, PeerConnectionError,
@@ -61,6 +62,9 @@ pub const REJOIN_DELAY_MAX: Duration = Duration::from_millis(CALL_TIMING.rejoin_
 pub const RESUME_DELAY_MAX: Duration = Duration::from_millis(CALL_TIMING.resume_delay_max_ms);
 /// How long the server keeps a participant whose socket dropped, for `resume`.
 pub const RESUME_GRACE: Duration = Duration::from_secs(RESUME_GRACE_SECONDS);
+/// How long a sender outside the platform's WebRTC may take to answer an offer of the capture
+/// connection, its capture's start included, before the share is given up.
+pub const OUTSIDE_ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The platform's side of the network, of WebRTC, and of the files transfers read and write.
 pub struct Platform {
@@ -121,6 +125,16 @@ pub enum Command {
         source: MediaSource,
         track: TrackId,
         external: bool,
+    },
+    /// Sends `sources` from a sender outside the platform's WebRTC (`outside::OutsideSender`,
+    /// the desktop's capture helper), which holds the capture connection itself: the engine
+    /// hands it that connection's offers and sends the server its answers. `track` names what
+    /// it sends in `state.sources`, which holds no platform track. The sender is stopped as the
+    /// capture connection is let go; a sender that cannot answer ends the share whole.
+    StartOutside {
+        sources: Vec<MediaSource>,
+        track: TrackId,
+        sender: Outside,
     },
     StopSource(MediaSource),
     /// Sends `track` in place of the one `source` is sent from (a camera chosen anew), on the
@@ -278,6 +292,14 @@ pub(crate) enum Internal {
     /// About the call's files (`transfers`), from the tasks they spawn and the platform's
     /// observers of their connections.
     Files(transfers::Event),
+    /// The sender outside of id `sender` answered an offer of the capture connection, or could
+    /// not.
+    OutsideAnswered {
+        sender: u64,
+        revision: u64,
+        sections: Vec<Section>,
+        result: Result<String, String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,11 +454,15 @@ struct Live {
 
 /// The capture connection (`ConnectionKind::Capture`): a second peer connection carrying what
 /// is sent from outside the call's own, every section of it one the client sends. The server
-/// offers and the client answers, as for the call connection; nothing is received on it.
+/// offers and the client answers, as for the call connection; nothing is received on it. It is
+/// the platform's, or held by a sender outside the platform's WebRTC (`outside`).
 #[derive(Default)]
 struct Capture {
-    /// Made for the first offer; `None` until it arrives.
+    /// Made for the first offer; `None` until it arrives, and always where `outside` holds it.
     connection: Option<Peer>,
+    /// The sender outside the platform's WebRTC holding the connection, by the id the engine
+    /// gave it, so an answer it gives once it has been let go is told apart.
+    outside: Option<(u64, Outside)>,
     sections: Vec<Section>,
     transceivers: HashMap<String, TransceiverId>,
     /// The answer to its latest offer, by revision, for the same reason `Live::answered` is kept.
@@ -477,10 +503,20 @@ impl Live {
 
     /// Closes the capture connection and forgets it.
     fn close_capture(&mut self) {
-        if let Some(capture) = self.capture.take()
-            && let Some(peer) = capture.connection
-        {
+        if let Some(capture) = self.capture.take() {
+            capture.close();
+        }
+    }
+}
+
+impl Capture {
+    /// Closes the connection, the platform's or the outside sender's.
+    fn close(self) {
+        if let Some(peer) = self.connection {
             peer.pc.close();
+        }
+        if let Some((_, outside)) = self.outside {
+            outside.0.stop();
         }
     }
 }
@@ -710,6 +746,11 @@ impl Call {
                 track,
                 external,
             } => self.start_source(source, track, external).await,
+            Command::StartOutside {
+                sources,
+                track,
+                sender,
+            } => self.start_outside(sources, track, sender).await,
             Command::StopSource(source) => self.stop_source(source).await,
             Command::ReplaceSource { source, track } => self.replace_source(source, track).await,
             Command::SetWatched(video) => self.set_watched(video).await,
@@ -955,12 +996,9 @@ impl Call {
         link.send(ClientMessage::Send { source, external }).await;
     }
 
-    async fn start_source(&mut self, source: MediaSource, track: TrackId, external: bool) {
-        if source == MediaSource::Microphone && !external {
-            self.set_microphone(Some(track)).await;
-            return;
-        }
-        let refused = if self.state.status != CallStatus::Connected {
+    /// Why `source` cannot be sent now, if it cannot.
+    fn unsendable(&self, source: MediaSource) -> Option<&'static str> {
+        if self.state.status != CallStatus::Connected {
             Some("not in a call")
         } else if !self.state.grants.may_send(source) {
             Some("this call does not let you send it")
@@ -968,7 +1006,15 @@ impl Call {
             Some("already sending it")
         } else {
             None
-        };
+        }
+    }
+
+    async fn start_source(&mut self, source: MediaSource, track: TrackId, external: bool) {
+        if source == MediaSource::Microphone && !external {
+            self.set_microphone(Some(track)).await;
+            return;
+        }
+        let refused = self.unsendable(source);
         if let Some(detail) = refused {
             self.state.source_refused = Some(SourceRefusal {
                 source,
@@ -981,6 +1027,45 @@ impl Call {
         }
         self.state.source_refused = None;
         self.request_source(source, track, external).await;
+    }
+
+    /// `Command::StartOutside`: `sources` are asked for on a capture connection `sender` holds.
+    /// One that cannot be sent, or a capture connection already held for others, refuses the
+    /// share (as `end_capture` does) and stops the sender, which is never offered anything.
+    async fn start_outside(&mut self, sources: Vec<MediaSource>, track: TrackId, sender: Outside) {
+        let refused = sources
+            .iter()
+            .find_map(|&source| self.unsendable(source))
+            .or_else(|| {
+                self.live
+                    .as_ref()
+                    .is_some_and(|live| live.capture.is_some())
+                    .then_some("already sending from outside the call")
+            });
+        if let Some(detail) = refused {
+            sender.0.stop();
+            self.state.source_refused = Some(SourceRefusal {
+                source: MediaSource::Screen,
+                refusal: Refusal {
+                    detail: detail.to_string(),
+                    retry_after_seconds: None,
+                },
+            });
+            return;
+        }
+        let id = self.id();
+        let Some(live) = &mut self.live else {
+            sender.0.stop();
+            return;
+        };
+        live.capture = Some(Capture {
+            outside: Some((id, sender)),
+            ..Capture::default()
+        });
+        self.state.source_refused = None;
+        for source in sources {
+            self.request_source(source, track.clone(), true).await;
+        }
     }
 
     /// `Command::ReplaceSource`: the sender takes `track` at once where it has a section, and the
@@ -1037,6 +1122,12 @@ impl Call {
         }
         link.send(ClientMessage::StopSending { source }).await;
         self.release_capture_if_idle();
+    }
+
+    /// Stops the share, its picture and its sound, wherever each is sent.
+    async fn stop_share(&mut self) {
+        self.stop_source(MediaSource::Screen).await;
+        self.stop_source(MediaSource::ScreenAudio).await;
     }
 
     /// Closes the capture connection once no external source is sent or asked for.
@@ -1618,10 +1709,8 @@ impl Call {
         if let Some(peer) = &live.connection {
             peer.pc.close();
         }
-        if let Some(capture) = &live.capture
-            && let Some(peer) = &capture.connection
-        {
-            peer.pc.close();
+        if let Some(capture) = live.capture {
+            capture.close();
         }
         self.transfers.close_all(&HashSet::new());
         self.state.session = None;
@@ -1695,6 +1784,15 @@ impl Call {
             Internal::SocketClosed { socket } => self.socket_closed(socket).await,
             Internal::ConnectionState { connection, state } => {
                 self.connection_state(connection, state).await
+            }
+            Internal::OutsideAnswered {
+                sender,
+                revision,
+                sections,
+                result,
+            } => {
+                self.outside_answered(sender, revision, sections, result)
+                    .await
             }
             Internal::Timeout {
                 generation,
@@ -2107,13 +2205,26 @@ impl Call {
             // The source named, which the server would not take or, its capture connection
             // failed, has stopped; or, with none named, every source waiting (`refused_sources`).
             // Each stops as the user would stop it, so one the server took after all stops there
-            // too, and the capture connection goes with the last external source.
+            // too, and the capture connection goes with the last external source. The share
+            // stops whole where its picture, or its sound on the capture connection, is refused
+            // (`stops_share`), refused as the share's picture.
             Some("send") => {
-                for stopped in refused_sources(&self.state.sources, source) {
+                let stopped = refused_sources(&self.state.sources, source);
+                let whole = stopped
+                    .iter()
+                    .any(|&stopped| stops_share(&self.state.sources, stopped));
+                for stopped in stopped {
                     self.stop_source(stopped).await;
                     self.state.source_refused = Some(SourceRefusal {
                         source: stopped,
                         refusal: refusal.clone(),
+                    });
+                }
+                if whole {
+                    self.stop_share().await;
+                    self.state.source_refused = Some(SourceRefusal {
+                        source: MediaSource::Screen,
+                        refusal,
                     });
                 }
             }
@@ -2381,6 +2492,10 @@ impl Call {
             .await;
             return;
         }
+        if let Some((sender, outside)) = &capture.outside {
+            self.ask_outside(*sender, outside.clone(), revision, sdp, sections);
+            return;
+        }
         let peer = match capture.connection.clone() {
             Some(peer) => peer,
             None => {
@@ -2499,6 +2614,73 @@ impl Call {
         }
     }
 
+    /// Hands an offer of the capture connection to the sender outside holding it, whose answer,
+    /// or failure, comes back as `Internal::OutsideAnswered`. The sender may take as long as
+    /// starting its capture takes, so the call goes on meanwhile; one that never answers is
+    /// given up after `OUTSIDE_ANSWER_TIMEOUT`.
+    fn ask_outside(
+        &self,
+        sender: u64,
+        outside: Outside,
+        revision: u64,
+        sdp: String,
+        sections: Vec<Section>,
+    ) {
+        let internal = self.internal.clone();
+        tokio::spawn(async move {
+            let offer = CaptureOffer {
+                revision,
+                sdp,
+                sections: sections.clone(),
+            };
+            let result = tokio::time::timeout(OUTSIDE_ANSWER_TIMEOUT, outside.0.answer(offer))
+                .await
+                .unwrap_or_else(|_| Err("the capture did not answer in time".to_string()));
+            let _ = internal.send(Internal::OutsideAnswered {
+                sender,
+                revision,
+                sections,
+                result,
+            });
+        });
+    }
+
+    /// The sender outside answered an offer of the capture connection: the answer goes to the
+    /// server as the connection's, or, where it could not answer, the share ends whole, as the
+    /// web client's `#applyCaptureOffer` ends it. Nothing is refused: what the sender said is
+    /// its own to show. An answer from a sender since let go is dropped.
+    async fn outside_answered(
+        &mut self,
+        sender: u64,
+        revision: u64,
+        sections: Vec<Section>,
+        result: Result<String, String>,
+    ) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let Some(capture) = &mut live.capture else {
+            return;
+        };
+        if capture.outside.as_ref().map(|(id, _)| *id) != Some(sender) {
+            return;
+        }
+        match result {
+            Ok(answer) => {
+                capture.answered = Some((revision, answer.clone()));
+                let link = live.link.clone();
+                link.send(ClientMessage::Answer {
+                    connection: ConnectionKind::Capture,
+                    revision,
+                    sdp: answer,
+                })
+                .await;
+                self.capture_sections_applied(sections);
+            }
+            Err(_) => self.stop_share().await,
+        }
+    }
+
     /// Takes `sections` as what the capture connection carries, read whole from this offer as
     /// `sections_applied` reads the call connection's. An external source whose section is gone
     /// is forgotten, and the connection let go once none is left.
@@ -2509,9 +2691,9 @@ impl Call {
         let Some(capture) = &mut live.capture else {
             return;
         };
-        let Some(peer) = capture.connection.clone() else {
+        if capture.connection.is_none() && capture.outside.is_none() {
             return;
-        };
+        }
         let had: Vec<MediaSource> = capture
             .sections
             .iter()
@@ -2520,10 +2702,13 @@ impl Call {
                 _ => None,
             })
             .collect();
-        capture.transceivers = sections
-            .iter()
-            .filter_map(|s| Some((s.mid.clone(), peer.pc.transceiver_by_mid(&s.mid)?)))
-            .collect();
+        capture.transceivers = match &capture.connection {
+            Some(peer) => sections
+                .iter()
+                .filter_map(|s| Some((s.mid.clone(), peer.pc.transceiver_by_mid(&s.mid)?)))
+                .collect(),
+            None => HashMap::new(),
+        };
         capture.sections = sections.clone();
         for source in had {
             let still = sections
@@ -2745,6 +2930,17 @@ fn participant(info: ParticipantInfo) -> Participant {
         held: info.held,
         speaking: info.speaking,
         sources: info.sources,
+    }
+}
+
+/// Whether refusing `source` stops the share whole, as `voice.ts`'s `#sendRefused` decides: its
+/// picture does, and so does its sound where it is an external source, whose capture connection
+/// failing refuses it; a share's sound sent on the call's own connection stops alone.
+fn stops_share(asked: &[LocalSource], source: MediaSource) -> bool {
+    match source {
+        MediaSource::Screen => true,
+        MediaSource::ScreenAudio => asked.iter().any(|s| s.source == source && s.external),
+        MediaSource::Microphone | MediaSource::Camera => false,
     }
 }
 

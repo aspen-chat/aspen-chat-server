@@ -79,6 +79,14 @@ Windows the same files as DLLs beside the executables; on macOS the helper as an
 own inside the app's, with `Chromium Embedded Framework.framework` and CEF's helper apps, which is
 not built yet. CEF's standard build is shipped, which plays no H.264.
 
+### The GPUI client's capture helper
+
+A Linux build of the GPUI desktop client ships the Electron shell's capture helper, `aspen-capture`
+(`client/packages/desktop/native/capture`, built in its own workspace as `pnpm build:native` builds
+it), beside the app's executable, where the app looks for it
+(`client/docs/architecture/gpui-client.md`, Calls). It links PipeWire and libopus and no libobs.
+Without it the app shares screens without a game's sound. No package carries it yet.
+
 ### The GPUI client's fonts
 
 On Linux the GPUI desktop client falls back to the faces the TypeScript client ships, read from

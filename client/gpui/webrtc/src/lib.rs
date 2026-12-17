@@ -117,6 +117,18 @@ pub enum ScreenChoice {
     Pattern,
 }
 
+/// What a shared screen's picture is, which decides what its encoder gives up when the
+/// bandwidth runs short, as a browser track's `contentHint` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenContent {
+    /// A screen or window of text and stills (a screencast): its resolution is kept and frames
+    /// are dropped, so its text stays legible.
+    Detail,
+    /// Something that moves, a game or a video (`contentHint: "motion"`): its frame rate is kept
+    /// and its resolution given up.
+    Motion,
+}
+
 /// What became of a share, told from its capture thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareState {
@@ -159,8 +171,8 @@ pub const AVAILABLE: bool = cfg!(webrtc_linked);
 #[cfg(not(webrtc_linked))]
 mod unlinked {
     use super::{
-        Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ShareEvents,
-        Speaker,
+        Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ScreenContent,
+        ShareEvents, Speaker,
     };
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -210,7 +222,12 @@ mod unlinked {
             match *self {}
         }
 
-        pub fn open_screen(&self, _choice: ScreenChoice, _events: ShareEvents) -> Option<TrackId> {
+        pub fn open_screen(
+            &self,
+            _choice: ScreenChoice,
+            _content: ScreenContent,
+            _events: ShareEvents,
+        ) -> Option<TrackId> {
             match *self {}
         }
 

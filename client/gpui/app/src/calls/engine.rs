@@ -1,16 +1,17 @@
 //! One account's call engine: `voice_client::engine::Engine` on the desktop's network, WebRTC,
 //! and files, acting as the account's session, and the tracks it sends: the microphone, the
-//! camera, and a shared screen. Each track this opens is closed once the engine lets it go, the
-//! voice server refuses it, or the call is left, so the system shows a device in use only while
-//! it is. The engine runs on a thread of its own and tells `observer` of each snapshot there;
-//! everything here is called on the UI thread, where the account's `Client` lives.
+//! camera, and a shared screen, with a game's sound from the capture helper beside it. Each track
+//! this opens is closed once the engine lets it go, the voice server refuses it, or the call is
+//! left, so the system shows a device in use only while it is. The engine runs on a thread of its
+//! own and tells `observer` of each snapshot there; everything here is called on the UI thread,
+//! where the account's `Client` lives.
 
 use aspen_client_core::net::Client;
 use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, ScreenChoice, ShareEvents, Speaker, WebRtc,
+    Audio, CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents, Speaker, WebRtc,
 };
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
@@ -18,6 +19,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use voice_client::call::{Options, Platform};
 use voice_client::engine::Engine;
+use voice_client::outside::Outside;
 use voice_client::peer_connection::TrackId;
 use voice_client::state::{CallObserver, CallState};
 use voice_protocol::signal::MediaSource;
@@ -212,15 +214,22 @@ impl CallEngine {
         Some(self.camera.borrow().as_ref()?.track.clone())
     }
 
-    /// Opens the portal's picker (or the pattern, `choice`) for a screen to share, unless a
-    /// share is under way; `events` hears what becomes of it, which the caller answers with
-    /// `picked` or `stop_share`. False when WebRTC made no track. `refused` is as `start_camera`'s.
-    pub fn start_share(&self, choice: ScreenChoice, events: ShareEvents, refused: bool) -> bool {
+    /// Opens the portal's picker (or the pattern, `choice`) for a screen to share, its picture
+    /// encoded as `content`, unless a share is under way; `events` hears what becomes of it,
+    /// which the caller answers with `picked` or `stop_share`. False when WebRTC made no track.
+    /// `refused` is as `start_camera`'s.
+    pub fn start_share(
+        &self,
+        choice: ScreenChoice,
+        content: ScreenContent,
+        events: ShareEvents,
+        refused: bool,
+    ) -> bool {
         let mut screen = self.screen.borrow_mut();
         if screen.is_some() {
             return true;
         }
-        let Some(track) = self.webrtc.open_screen(choice, events) else {
+        let Some(track) = self.webrtc.open_screen(choice, content, events) else {
             return false;
         };
         if refused {
@@ -246,8 +255,24 @@ impl CallEngine {
         }
     }
 
+    /// Sends `sender`'s sound beside `track`, the share picked, as its sound (`screenAudio`) on
+    /// a capture connection `sender` holds, the picture going on the call's own connection.
+    /// A share no longer picked or held stops `sender` instead, unoffered.
+    pub fn share_sound(&self, track: &TrackId, sender: Outside) {
+        if !self.given(track) {
+            sender.0.stop();
+            return;
+        }
+        self.engine.start_outside(
+            vec![MediaSource::ScreenAudio],
+            TrackId(format!("{}-sound", track.0)),
+            sender,
+        );
+    }
+
     /// `track`'s share ended before it was sent (the picker declined, or the capture failed) or
-    /// after (the system's own stop control), or the user stopped it (`None`).
+    /// after (the system's own stop control), or the user stopped it (`None`): its picture and
+    /// its sound both stop.
     pub fn stop_share(&self, track: Option<&TrackId>) {
         let mut screen = self.screen.borrow_mut();
         if track.is_some_and(|track| screen.as_ref().is_none_or(|held| held.track != *track)) {
@@ -256,6 +281,7 @@ impl CallEngine {
         if let Some(held) = screen.take() {
             if held.given {
                 self.engine.stop_source(MediaSource::Screen);
+                self.engine.stop_source(MediaSource::ScreenAudio);
             }
             self.webrtc.close_track(&held.track);
         }

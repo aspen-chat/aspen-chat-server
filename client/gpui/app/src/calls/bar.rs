@@ -1,18 +1,22 @@
 //! The call the user is in, above their user bar (`CallBar.tsx`): where it stands and where it
 //! is, which opens its channel, and its buttons: mute, deafen, the camera and share while the
-//! call lets the user send them, and leave, filled in the danger colour, which also puts a failed
-//! join away. Mute is a mark instead while a moderator has muted the user, or while the call lets
-//! them only listen. Under the buttons, a mute or deafen the voice server refused, and why the
-//! microphone, the camera, or the screen is not sent, each until it is dismissed.
+//! call lets the user send them (share a menu of the screen or a game where the capture helper
+//! can capture one), and leave, filled in the danger colour, which also puts a failed join away.
+//! Mute is a mark instead while a moderator has muted the user, or while the call lets them only
+//! listen. Under the buttons, a mute or deafen the voice server refused, and why the microphone,
+//! the camera, or the screen is not sent, each until it is dismissed.
 
 use super::devices::{self, Kind};
-use super::live::{self, Calls, CameraFailure, ShareFailure, Unsent, UnsentSource};
+use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::ChannelId;
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -236,28 +240,59 @@ pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement
     if !connected || !state.grants.share_screen {
         return None;
     }
-    let on = held.sharing();
-    let calls = calls.clone();
     let button = Button::new("voice-share").icon(Icon::Screencast);
-    let button = if on {
-        button.danger().label(tr::voice::stop_sharing())
-    } else {
-        button.ghost().label(tr::voice::share_screen())
-    };
+    if !held.sharing() {
+        return Some(share_offered(
+            button,
+            held.share_offer(),
+            calls,
+            |button, label| button.ghost().label(label),
+        ));
+    }
+    let calls = calls.clone();
     Some(
         button
-            .toggled(on)
-            .on_click(move |_, _, cx| {
-                calls.update(cx, |calls, cx| {
-                    if on {
-                        calls.stop_share(cx);
-                    } else {
-                        calls.start_share(cx);
-                    }
-                });
-            })
+            .danger()
+            .label(tr::voice::stop_sharing())
+            .toggled(true)
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
             .into_any_element(),
     )
+}
+
+/// The share control while the user is not sharing (`ShareControl`), `button` dressed by
+/// `dress` with its label: Share screen where only the screen can be shared, a disabled Screen
+/// share loading… while the capture helper says what it can capture, and else a menu of the
+/// screen or a game, whose dialog `game::open` shows.
+fn share_offered(
+    button: Button,
+    offer: ShareOffer,
+    calls: &Entity<Calls>,
+    dress: impl FnOnce(Button, String) -> Button,
+) -> AnyElement {
+    let calls = calls.clone();
+    match offer {
+        ShareOffer::Screen => dress(button, tr::voice::share_screen())
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.start_share(cx)))
+            .into_any_element(),
+        ShareOffer::Listing => dress(button, tr::voice::share_loading())
+            .disabled(true)
+            .into_any_element(),
+        ShareOffer::Menu => {
+            dress(button, tr::voice::share_menu())
+                .named_menu(tr::voice::share_menu(), move |menu, _, _| {
+                    let (screen, game) = (calls.clone(), calls.clone());
+                    menu.item(PopupMenuItem::new(tr::voice::share_your_screen()).on_click(
+                        move |_, _, cx| screen.update(cx, |calls, cx| calls.start_share(cx)),
+                    ))
+                    .item(
+                        PopupMenuItem::new(tr::voice::share_game())
+                            .on_click(move |_, window, cx| super::game::open(&game, window, cx)),
+                    )
+                })
+                .into_any_element()
+        }
+    }
 }
 
 /// Something in the call that did not work, under the buttons, until dismissed.
@@ -391,30 +426,23 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
             .into_any_element()
     });
     let share = (connected && state.grants.share_screen).then(|| {
-        let calls = calls.clone();
-        let on = held.sharing();
-        let label = if on {
-            tr::voice::stop_sharing()
-        } else {
-            tr::voice::share_screen()
-        };
-        Button::new("call-share")
+        let button = Button::new("call-share")
             .ghost()
             .w_full()
-            .icon(Icon::Screencast)
-            .when(on, |button| button.text_color(tokens.accent))
+            .icon(Icon::Screencast);
+        if !held.sharing() {
+            return share_offered(button, held.share_offer(), calls, |button, label| {
+                button.accessibility_label(label.clone()).tooltip(label)
+            });
+        }
+        let calls = calls.clone();
+        let label = tr::voice::stop_sharing();
+        button
+            .text_color(tokens.accent)
             .accessibility_label(label.clone())
             .tooltip(label)
-            .toggled(on)
-            .on_click(move |_, _, cx| {
-                calls.update(cx, |calls, cx| {
-                    if on {
-                        calls.stop_share(cx);
-                    } else {
-                        calls.start_share(cx);
-                    }
-                });
-            })
+            .toggled(true)
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
             .into_any_element()
     });
     let leave = {

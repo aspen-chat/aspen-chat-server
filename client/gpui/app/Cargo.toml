@@ -88,6 +88,9 @@ aspen_client_webrtc = { path = "../webrtc" }
 # The players of the sounds and videos messages carry.
 aspen_client_media = { path = "../media" }
 voice_client.workspace = true
+# The capture helper's sender of a share's sound, a trait of the call engine's with async methods
+# (MIT OR Apache-2.0).
+async-trait = "0.1"
 # The call's media sources, which the engine's commands name.
 voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
@@ -104,6 +107,8 @@ serde_json = "1"
 
 [dev-dependencies]
 aspen_client_api = { path = "../api" }
+# The capture driver's log, which shows the capture helper's own lines (MIT OR Apache-2.0).
+env_logger = "0.11"
 fastrand = "2"
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui_renderer_wgpu = "=0.3.0"

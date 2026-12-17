@@ -2131,7 +2131,11 @@ AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
   return new AwrTrack{track};
 }
 
-AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events) {
+AwrTrack* awr_factory_screen(AwrFactory* factory,
+                             AwrStr id,
+                             int32_t pattern,
+                             int32_t motion,
+                             void* events) {
   webrtc::scoped_refptr<FrameSource> source;
   if (pattern != 0) {
     source = webrtc::make_ref_counted<ScreenPatternSource>(events);
@@ -2143,6 +2147,11 @@ AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, vo
   auto track = factory->factory->CreateVideoTrack(source, text(id));
   if (track == nullptr) {
     return nullptr;
+  }
+  if (motion != 0) {
+    // A sender reads the hint over the source's `is_screencast`, and keeps the frame rate of
+    // a fluid track (`WebRtcVideoSendStream::GetDegradationPreference`).
+    track->set_content_hint(webrtc::VideoTrackInterface::ContentHint::kFluid);
   }
   return new AwrTrack{track};
 }

@@ -1,0 +1,214 @@
+{
+  "description": "What the desktop apps decide of the capture helper (client/packages/desktop/native/capture, its requests at the top of its main.rs; client/docs/architecture/screen-sharing-and-game-capture/), as the Electron shell (parseReply in packages/desktop/src/main/captureReplies.ts; offeredKinds, startOffered, and audioOffered in captureKinds.ts; refreshAudioChoice and audioTargetKey in packages/app/src/features/voice/gameCapture.ts) and the GPUI client (aspen_client_core::game_capture) both decide it. replies: a line the helper wrote on its reply pipe, and the reply it is, or null for a line that is no reply, which is logged rather than failing. offered: the last listing (the capture kinds with the audio kind each names, the application audio's kind, and the test clip the shell offers), and whether a picture's start, or a sound's alone, may be asked of the helper: only what the listing offered, the test pattern only playing the very clip offered. audioChoices: the Linux game audio picker's choice (the application's key: pid:<pid>, or name:<name> where it gave no pid, or none) and whether the sharer picked it, as the applications playing sound are listed again: the only one playing preselected until the sharer picks, and a pick standing while listed and falling to none when its application goes.",
+  "replies": [
+    {
+      "name": "a start's answer",
+      "line": "{\"type\":\"done\",\"id\":4,\"answer\":\"v=0\"}",
+      "reply": { "type": "done", "id": 4, "answer": "v=0" }
+    },
+    {
+      "name": "a picture's start names its encoder",
+      "line": "{\"type\":\"done\",\"id\":4,\"encoder\":\"obs_x264\",\"answer\":\"v=0\"}",
+      "reply": { "type": "done", "id": 4, "encoder": "obs_x264", "answer": "v=0" }
+    },
+    {
+      "name": "a stop's",
+      "line": "{\"type\":\"done\",\"id\":9}",
+      "reply": { "type": "done", "id": 9 }
+    },
+    {
+      "name": "a failure",
+      "line": "{\"type\":\"failed\",\"id\":5,\"reason\":\"no such application\"}",
+      "reply": { "type": "failed", "id": 5, "reason": "no such application" }
+    },
+    {
+      "name": "a listing",
+      "line": "{\"type\":\"kinds\",\"id\":6,\"kinds\":[],\"applicationAudio\":{\"kind\":\"aspen_pipewire_app_audio\",\"property\":\"\",\"targets\":[{\"name\":\"Doom\",\"pid\":42,\"settings\":{\"pid\":42}}]},\"pictures\":false}",
+      "reply": {
+        "type": "kinds",
+        "id": 6,
+        "kinds": [],
+        "applicationAudio": {
+          "kind": "aspen_pipewire_app_audio",
+          "property": "",
+          "targets": [{ "name": "Doom", "pid": 42, "settings": { "pid": 42 } }]
+        },
+        "pictures": false
+      }
+    },
+    {
+      "name": "the capture ending on its own",
+      "line": "{\"type\":\"ended\",\"reason\":\"the game quit\"}",
+      "reply": { "type": "ended", "reason": "the game quit" }
+    },
+    {
+      "name": "a library's line",
+      "line": "info: ---------------------------------",
+      "reply": null
+    },
+    { "name": "an empty line", "line": "", "reply": null },
+    { "name": "a number", "line": "7", "reply": null },
+    { "name": "null", "line": "null", "reply": null },
+    { "name": "a string", "line": "\"done\"", "reply": null },
+    { "name": "no id", "line": "{\"type\":\"done\"}", "reply": null },
+    {
+      "name": "an id that is not a number",
+      "line": "{\"type\":\"done\",\"id\":\"4\"}",
+      "reply": null
+    },
+    { "name": "a type no reply has", "line": "{\"type\":\"progress\",\"id\":4}", "reply": null },
+    { "name": "no type", "line": "{\"id\":4}", "reply": null },
+    { "name": "an ending without its reason", "line": "{\"type\":\"ended\"}", "reply": null },
+    {
+      "name": "an ending whose reason is not text",
+      "line": "{\"type\":\"ended\",\"reason\":4}",
+      "reply": null
+    }
+  ],
+  "offered": [
+    {
+      "name": "Windows: game and window capture, and their sound",
+      "listing": {
+        "kinds": [
+          { "kind": "game_capture", "audio": { "kind": "wasapi_process_output_capture" } },
+          { "kind": "window_capture", "audio": null }
+        ],
+        "applicationAudio": null,
+        "testMedia": null
+      },
+      "starts": [
+        { "kind": "game_capture", "settings": null, "audio": null, "offered": true },
+        {
+          "kind": "game_capture",
+          "settings": null,
+          "audio": "wasapi_process_output_capture",
+          "offered": true
+        },
+        { "kind": "window_capture", "settings": null, "audio": null, "offered": true },
+        {
+          "kind": "window_capture",
+          "settings": null,
+          "audio": "wasapi_input_capture",
+          "offered": false
+        },
+        { "kind": "browser_source", "settings": null, "audio": null, "offered": false },
+        {
+          "kind": "ffmpeg_source",
+          "settings": "{\"local_file\":\"/clip.mp4\"}",
+          "audio": "",
+          "offered": false
+        }
+      ],
+      "audio": [
+        { "kind": "aspen_pipewire_app_audio", "offered": false },
+        { "kind": "", "offered": false }
+      ]
+    },
+    {
+      "name": "Linux: one application's sound, and no pictures",
+      "listing": {
+        "kinds": [],
+        "applicationAudio": { "kind": "aspen_pipewire_app_audio" },
+        "testMedia": null
+      },
+      "starts": [
+        { "kind": "game_capture", "settings": null, "audio": null, "offered": false },
+        { "kind": "ffmpeg_source", "settings": null, "audio": null, "offered": false }
+      ],
+      "audio": [
+        { "kind": "aspen_pipewire_app_audio", "offered": true },
+        { "kind": "pulse_output_capture", "offered": false },
+        { "kind": "", "offered": false }
+      ]
+    },
+    {
+      "name": "a development shell's test clip",
+      "listing": { "kinds": [], "applicationAudio": null, "testMedia": "/clip.mp4" },
+      "starts": [
+        {
+          "kind": "ffmpeg_source",
+          "settings": "{\"is_local_file\":true,\"local_file\":\"/clip.mp4\",\"looping\":true}",
+          "audio": "",
+          "offered": true
+        },
+        {
+          "kind": "ffmpeg_source",
+          "settings": "{\"local_file\":\"/clip.mp4\"}",
+          "audio": null,
+          "offered": true
+        },
+        {
+          "kind": "ffmpeg_source",
+          "settings": "{\"local_file\":\"/etc/passwd\"}",
+          "audio": "",
+          "offered": false
+        },
+        {
+          "kind": "ffmpeg_source",
+          "settings": "{\"local_file\":\"/clip.mp4\"}",
+          "audio": "wasapi_process_output_capture",
+          "offered": false
+        },
+        { "kind": "ffmpeg_source", "settings": "not json", "audio": "", "offered": false },
+        { "kind": "ffmpeg_source", "settings": null, "audio": "", "offered": false }
+      ],
+      "audio": [{ "kind": "aspen_pipewire_app_audio", "offered": false }]
+    },
+    {
+      "name": "nothing listed",
+      "listing": { "kinds": [], "applicationAudio": null, "testMedia": null },
+      "starts": [{ "kind": "game_capture", "settings": null, "audio": null, "offered": false }],
+      "audio": [{ "kind": "", "offered": false }]
+    }
+  ],
+  "audioChoices": [
+    {
+      "name": "the only application playing is preselected",
+      "choice": { "key": "none", "chosen": false },
+      "targets": [{ "name": "Doom", "pid": 42, "settings": {} }],
+      "next": { "key": "pid:42", "chosen": false }
+    },
+    {
+      "name": "none is preselected among several",
+      "choice": { "key": "pid:42", "chosen": false },
+      "targets": [
+        { "name": "Doom", "pid": 42, "settings": {} },
+        { "name": "Firefox", "pid": 7, "settings": {} }
+      ],
+      "next": { "key": "none", "chosen": false }
+    },
+    {
+      "name": "none is preselected with nothing playing",
+      "choice": { "key": "pid:42", "chosen": false },
+      "targets": [],
+      "next": { "key": "none", "chosen": false }
+    },
+    {
+      "name": "an application that gave no pid is known by its name",
+      "choice": { "key": "none", "chosen": false },
+      "targets": [{ "name": "SDL Application", "pid": null, "settings": {} }],
+      "next": { "key": "name:SDL Application", "chosen": false }
+    },
+    {
+      "name": "a pick stands while its application is listed",
+      "choice": { "key": "pid:7", "chosen": true },
+      "targets": [
+        { "name": "Doom", "pid": 42, "settings": {} },
+        { "name": "Firefox", "pid": 7, "settings": {} }
+      ],
+      "next": { "key": "pid:7", "chosen": true }
+    },
+    {
+      "name": "a pick falls to no audio when its application goes, rather than to another",
+      "choice": { "key": "pid:7", "chosen": true },
+      "targets": [{ "name": "Doom", "pid": 42, "settings": {} }],
+      "next": { "key": "none", "chosen": true }
+    },
+    {
+      "name": "no audio picked stands",
+      "choice": { "key": "none", "chosen": true },
+      "targets": [{ "name": "Doom", "pid": 42, "settings": {} }],
+      "next": { "key": "none", "chosen": true }
+    }
+  ]
+}

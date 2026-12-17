@@ -17,6 +17,8 @@
 //!   server offers for what is sent from outside the call's own) and videos watched, audio
 //!   slots and per-person volume, resuming a dropped socket and rejoining a lost call, and each
 //!   `kicked` reason.
+//! - `outside`: a sender outside the platform's WebRTC that holds the capture connection
+//!   itself and answers its offers, as the desktop's capture helper does.
 //! - `sounds`: the call's sounds as cues derived from one snapshot to the next, which the
 //!   observer is told to play through the call's own audio path.
 //! - `transfers`: the call's files, everything the web client's `FileTransfers` decides: offers
@@ -40,6 +42,7 @@ pub mod bindings;
 pub mod call;
 pub mod engine;
 pub mod files;
+pub mod outside;
 pub mod peer_connection;
 pub mod ring;
 pub mod ring_bindings;

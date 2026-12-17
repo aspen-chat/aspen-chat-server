@@ -7,8 +7,8 @@
 #![cfg(webrtc_linked)]
 
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ShareState, Speaker, VideoFrame,
-    WebRtc,
+    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ScreenContent, ShareState,
+    Speaker, VideoFrame, WebRtc,
 };
 use futures::executor::block_on;
 use std::sync::{Arc, Mutex};
@@ -426,6 +426,7 @@ fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
     let screen = sender
         .open_screen(
             ScreenChoice::Pattern,
+            ScreenContent::Detail,
             Box::new(move |state| kept.lock().unwrap().push(state)),
         )
         .expect("a screen track");
@@ -464,6 +465,65 @@ fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
+}
+
+/// The `contentType` of the video a connection sends, as its statistics say: `screenshare` for a
+/// screencast, absent for video that moves.
+fn sent_content_type(stats: &str) -> Option<String> {
+    let report: serde_json::Value = serde_json::from_str(stats).expect("statistics are JSON");
+    let entries: Vec<&serde_json::Value> = match &report {
+        serde_json::Value::Array(entries) => entries.iter().collect(),
+        serde_json::Value::Object(entries) => entries.values().collect(),
+        _ => Vec::new(),
+    };
+    let sent = entries
+        .into_iter()
+        .find(|entry| entry["type"] == "outbound-rtp" && entry["kind"] == "video")
+        .expect("the video sent");
+    sent["contentType"].as_str().map(str::to_owned)
+}
+
+#[test]
+fn a_screen_shared_as_motion_is_encoded_as_video_and_a_screencast_as_one() {
+    let (_, played) = level();
+    let sender = tone(0.0, played.clone());
+    let receiver = tone(0.0, played);
+    for (content, expected) in [
+        (ScreenContent::Detail, Some("screenshare")),
+        (ScreenContent::Motion, None),
+    ] {
+        let screen = sender
+            .open_screen(ScreenChoice::Pattern, content, Box::new(|_| {}))
+            .expect("a screen track");
+        block_on(async {
+            let linked = Linked::new(&sender, &receiver, MediaKind::Video, screen.clone()).await;
+            let received = linked
+                .b
+                .receiver_track(linked.section)
+                .expect("the section has a track");
+            let (seen, sink) = seeing();
+            let _watch = receiver
+                .watch(&received, false, None, sink)
+                .expect("the received track is watched");
+            linked
+                .until("frames of the screen were drawn", || {
+                    seen.lock().unwrap().frames >= 10
+                })
+                .await;
+            let stats = linked
+                .a
+                .stats(StatsOf::Connection)
+                .await
+                .expect("statistics");
+            assert_eq!(
+                sent_content_type(&stats).as_deref(),
+                expected,
+                "{content:?}"
+            );
+            linked.close();
+        });
+        sender.close_track(&screen);
+    }
 }
 
 #[test]
