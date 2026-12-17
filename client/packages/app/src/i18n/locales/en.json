@@ -755,6 +755,7 @@
     "pickSourceHeading": "What do you want to share?",
     "pickScreens": "Screens",
     "pickWindows": "Windows",
+    "pickScreenNumber": "Screen {n}",
     "pickSystemAudio": "Also share your computer's audio",
     "idleEndedHeading": "You were disconnected",
     "idleEndedHint": "The call sat with only you in it for a day, so it was ended to save server resources. Join again whenever you like.",

@@ -6,6 +6,7 @@
 #ifndef ASPEN_WEBRTC_PLATFORM_H_
 #define ASPEN_WEBRTC_PLATFORM_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -35,17 +36,19 @@ std::unique_ptr<Camera> OpenCamera(const std::string& device,
                                    webrtc::VideoSinkInterface<webrtc::VideoFrame>* sink,
                                    std::string* error);
 
-// A capture of what the user picks in the system's own picker, which `Start` opens: made, used,
-// and destroyed on one thread, the share's own.
+// A capture of a shared screen, what the user picks in the system's own picker (which `Start`
+// opens) or a screen or window picked in the app's own: made, used, and destroyed on one thread,
+// the share's own.
 class Screen {
  public:
   virtual ~Screen() = default;
-  // Opens the picker; what it captures is told to `callback` by `CaptureFrame`.
+  // Starts capturing, opening the system's picker first where it is its pick; what it captures is
+  // told to `callback` by `CaptureFrame`.
   virtual void Start(webrtc::DesktopCapturer::Callback* callback) = 0;
   // Takes the picker's answers waiting for this thread, then captures the latest frame.
   virtual void CaptureFrame() = 0;
-  // Whether the capture ended because the user closed the picker without picking, rather than
-  // failing or being stopped.
+  // Whether the capture ended because the user closed the system's picker without picking,
+  // rather than failing or being stopped.
   virtual bool Declined() const = 0;
 };
 
@@ -55,6 +58,17 @@ bool ScreenPickerAvailable();
 // A capture of up to `fps` frames a second behind the system's picker, or null where this system
 // has none.
 std::unique_ptr<Screen> OpenScreen(int fps);
+
+// Whether this system lists screens and windows for the app's own picker (`ListSources`).
+bool OwnPickerAvailable();
+
+// Writes each screen, then each window, the app's own picker may share, as `awr_list_sources`
+// says; false where they cannot be listed.
+bool ListSources(void* out);
+
+// A capture of up to `fps` frames a second of the screen (or, where `window` is set, the window)
+// `source` names, as `ListSources` wrote it; null where it cannot be opened.
+std::unique_ptr<Screen> OpenSource(bool window, int64_t source, int fps);
 
 // The encoders and decoders calls use: `library`'s (WebRTC's own VP8, VP9, and AV1), with the
 // platform's own of other codecs beside them, offered after the library's.

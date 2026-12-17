@@ -1,20 +1,25 @@
 // The shim's macOS parts (`platform.h`): cameras through AVFoundation (WebRTC's Objective-C SDK's
-// capturer), shared screens through ScreenCaptureKit's own picker (WebRTC's capturer), and H.264
-// through VideoToolbox (the SDK's encoder and decoder) beside WebRTC's own codecs. Compiled with
-// automatic reference counting.
+// capturer), shared screens through ScreenCaptureKit's own picker (WebRTC's capturer) or, for the
+// app's own picker, WebRTC's capturers that need no ScreenCaptureKit, and H.264 through
+// VideoToolbox (the SDK's encoder and decoder) beside WebRTC's own codecs. Compiled with automatic
+// reference counting.
 
 #include "platform.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
 #import <CoreMedia/CoreMedia.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 #import "components/capturer/RTCCameraVideoCapturer.h"
 #import "components/video_codec/RTCVideoDecoderFactoryH264.h"
@@ -23,6 +28,8 @@
 #include "api/video_codecs/h264_profile_level_id.h"
 #include "media/base/media_constants.h"
 #include "api/video/video_rotation.h"
+#include "libyuv/planar_functions.h"
+#include "libyuv/scale_argb.h"
 #include "modules/desktop_capture/desktop_capture_options.h"
 #include "modules/desktop_capture/mac/screen_capturer_sck.h"
 #include "rtc_base/time_utils.h"
@@ -210,6 +217,196 @@ class API_AVAILABLE(macos(14.0)) PickerScreen : public Screen {
   AspenPickerWatch* const watch_;
 };
 
+// Handles what waits on this thread's run loop. A screen capturer's display streams deliver each
+// frame and what changed in it through sources on the run loop of the thread that started it,
+// which nothing else turns on the share's thread.
+void TurnRunLoop() {
+  while (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource) {
+  }
+}
+
+// A capture of a screen or window picked in the app's own picker, through WebRTC's capturers that
+// need no ScreenCaptureKit (`SourceCapturer`), which macOS 12 and 13, without ScreenCaptureKit's
+// picker, share through.
+class SourceScreen : public Screen {
+ public:
+  explicit SourceScreen(std::unique_ptr<webrtc::DesktopCapturer> capturer)
+      : capturer_(std::move(capturer)) {}
+  void Start(webrtc::DesktopCapturer::Callback* callback) override { capturer_->Start(callback); }
+  void CaptureFrame() override {
+    TurnRunLoop();
+    capturer_->CaptureFrame();
+  }
+  bool Declined() const override { return false; }
+
+ private:
+  std::unique_ptr<webrtc::DesktopCapturer> capturer_;
+};
+
+// A capturer of screens (`ScreenCapturerMac`) or, where `window` is set, of windows
+// (`WindowCapturerMac`, over CGWindowListCreateImage): WebRTC's own, with ScreenCaptureKit turned
+// off, so it opens no picker and runs on every macOS the app does. A screen is read from its
+// display stream's surfaces where `streamed` is set, which is cheap for every frame of a share
+// but has nothing until the stream's first frame arrives (`TurnRunLoop`), and otherwise read whole
+// by CGDisplayCreateImage on each capture, which a single thumbnail wants. Null where WebRTC made
+// none.
+std::unique_ptr<webrtc::DesktopCapturer> SourceCapturer(bool window, bool streamed) {
+  webrtc::DesktopCaptureOptions options = webrtc::DesktopCaptureOptions::CreateDefault();
+  options.set_allow_sck_capturer(false);
+  options.set_allow_iosurface(streamed);
+  return window ? webrtc::DesktopCapturer::CreateWindowCapturer(options)
+                : webrtc::DesktopCapturer::CreateScreenCapturer(options);
+}
+
+// Keeps the last frame a capturer gave.
+class Taken : public webrtc::DesktopCapturer::Callback {
+ public:
+  void OnCaptureResult(webrtc::DesktopCapturer::Result result,
+                       std::unique_ptr<webrtc::DesktopFrame> frame) override {
+    result_ = result;
+    frame_ = std::move(frame);
+  }
+
+  webrtc::DesktopCapturer::Result result_ = webrtc::DesktopCapturer::Result::ERROR_TEMPORARY;
+  std::unique_ptr<webrtc::DesktopFrame> frame_;
+};
+
+// How often, and how far apart, a thumbnail's capture is tried while the capturer answers that it
+// could not take one this time (`ERROR_TEMPORARY`, a window whose picture macOS did not give);
+// few, since each source listed may wait this long.
+constexpr int kThumbnailTries = 3;
+constexpr std::chrono::milliseconds kThumbnailWait{50};
+
+// A frame of the source `capturer` has selected, or null where none came.
+std::unique_ptr<webrtc::DesktopFrame> Capture(webrtc::DesktopCapturer& capturer, Taken& taken) {
+  for (int tried = 0; tried < kThumbnailTries; ++tried) {
+    taken.frame_.reset();
+    capturer.CaptureFrame();
+    switch (taken.result_) {
+      case webrtc::DesktopCapturer::Result::SUCCESS:
+        if (taken.frame_ != nullptr) {
+          return std::move(taken.frame_);
+        }
+        break;
+      case webrtc::DesktopCapturer::Result::ERROR_TEMPORARY:
+        break;
+      case webrtc::DesktopCapturer::Result::ERROR_PERMANENT:
+        return nullptr;
+    }
+    std::this_thread::sleep_for(kThumbnailWait);
+  }
+  return nullptr;
+}
+
+// `frame` scaled to fit within `AWR_THUMBNAIL_WIDTH` by `AWR_THUMBNAIL_HEIGHT`, its aspect kept,
+// into `pixels`, made opaque: the capturers' pixels are premultiplied, so dropping their alpha
+// shows them over black, as the picker's tiles are.
+AwrPicture Thumbnail(const webrtc::DesktopFrame& frame, std::vector<uint8_t>* pixels) {
+  const int width = frame.size().width();
+  const int height = frame.size().height();
+  const double scale = std::min({static_cast<double>(AWR_THUMBNAIL_WIDTH) / width,
+                                 static_cast<double>(AWR_THUMBNAIL_HEIGHT) / height, 1.0});
+  const int scaled_width = std::max(1, static_cast<int>(std::lround(width * scale)));
+  const int scaled_height = std::max(1, static_cast<int>(std::lround(height * scale)));
+  pixels->assign(static_cast<size_t>(scaled_width) * scaled_height * 4, 0);
+  libyuv::ARGBScale(frame.data(), frame.stride(), width, height, pixels->data(), scaled_width * 4,
+                    scaled_width, scaled_height, libyuv::kFilterBox);
+  for (size_t alpha = 3; alpha < pixels->size(); alpha += 4) {
+    (*pixels)[alpha] = 0xff;
+  }
+  return AwrPicture{pixels->data(), scaled_width, scaled_height};
+}
+
+// The icon of the application owning `window`, `AWR_ICON_SIZE` pixels square, into `pixels`;
+// false where its owner is no application with an icon. Reading a window's owner needs no
+// permission.
+bool WindowIcon(webrtc::DesktopCapturer::SourceId window, std::vector<uint8_t>* pixels) {
+  @autoreleasepool {
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionIncludingWindow, static_cast<CGWindowID>(window)));
+    NSDictionary* info = windows.firstObject;
+    NSNumber* owner = info[(__bridge NSString*)kCGWindowOwnerPID];
+    if (owner == nil) {
+      return false;
+    }
+    NSImage* icon =
+        [NSRunningApplication runningApplicationWithProcessIdentifier:owner.intValue].icon;
+    if (icon == nil) {
+      return false;
+    }
+    pixels->assign(static_cast<size_t>(AWR_ICON_SIZE) * AWR_ICON_SIZE * 4, 0);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    // BGRA in memory, premultiplied, as Core Graphics draws.
+    CGContextRef context = CGBitmapContextCreate(
+        pixels->data(), AWR_ICON_SIZE, AWR_ICON_SIZE, 8, AWR_ICON_SIZE * 4, space,
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (context == nullptr) {
+      return false;
+    }
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context
+                                                                               flipped:NO];
+    [icon drawInRect:NSMakeRect(0, 0, AWR_ICON_SIZE, AWR_ICON_SIZE)
+            fromRect:NSZeroRect
+           operation:NSCompositingOperationCopy
+            fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(context);
+    // The app draws pictures with straight alpha.
+    libyuv::ARGBUnattenuate(pixels->data(), AWR_ICON_SIZE * 4, pixels->data(), AWR_ICON_SIZE * 4,
+                            AWR_ICON_SIZE, AWR_ICON_SIZE);
+    return true;
+  }
+}
+
+// What a source is called: its title, or for a window whose title macOS withholds, its
+// application's name. A screen's is empty: the app names screens by their place in the list.
+std::string SourceName(bool window, const webrtc::DesktopCapturer::Source& source) {
+  if (!source.title.empty() || !window) {
+    return source.title;
+  }
+  @autoreleasepool {
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionIncludingWindow, static_cast<CGWindowID>(source.id)));
+    NSDictionary* info = windows.firstObject;
+    NSString* owner = info[(__bridge NSString*)kCGWindowOwnerName];
+    return owner != nil ? std::string(owner.UTF8String) : std::string();
+  }
+}
+
+// Writes each source `window`'s capturer lists, a thumbnail of each, and a window's icon; false
+// where the capturer could not be made or could not list.
+bool ListKind(bool window, void* out) {
+  std::unique_ptr<webrtc::DesktopCapturer> capturer = SourceCapturer(window, /*streamed=*/false);
+  webrtc::DesktopCapturer::SourceList sources;
+  if (capturer == nullptr || !capturer->GetSourceList(&sources)) {
+    return false;
+  }
+  Taken taken;
+  capturer->Start(&taken);
+  const int32_t kind = window ? AWR_SCREEN_WINDOW : AWR_SCREEN_DISPLAY;
+  std::vector<uint8_t> thumbnail_pixels;
+  std::vector<uint8_t> icon_pixels;
+  for (const webrtc::DesktopCapturer::Source& source : sources) {
+    // A source gone since it was listed, or one that gives no picture, is left out.
+    if (!capturer->SelectSource(source.id)) {
+      continue;
+    }
+    std::unique_ptr<webrtc::DesktopFrame> frame = Capture(*capturer, taken);
+    if (frame == nullptr || frame->size().is_empty()) {
+      continue;
+    }
+    const AwrPicture thumbnail = Thumbnail(*frame, &thumbnail_pixels);
+    const bool has_icon = window && WindowIcon(source.id, &icon_pixels);
+    const AwrPicture icon{icon_pixels.data(), AWR_ICON_SIZE, AWR_ICON_SIZE};
+    const std::string name = SourceName(window, source);
+    awr_source(out, kind, source.id, name.data(), name.size(), &thumbnail,
+               has_icon ? &icon : nullptr);
+  }
+  return true;
+}
+
 // `library`'s formats and encoders or decoders, with `platform`'s beside them, after them in the
 // order offered; a format `platform` supports is made by it.
 template <typename Factory, typename Made>
@@ -363,6 +560,26 @@ std::unique_ptr<Screen> OpenScreen(int fps) {
     return std::make_unique<PickerScreen>(std::move(capturer), [[AspenPickerWatch alloc] init]);
   }
   return nullptr;
+}
+
+bool OwnPickerAvailable() {
+  return true;
+}
+
+bool ListSources(void* out) {
+  @autoreleasepool {
+    // Screens first, then windows, as the picker shows them.
+    return ListKind(/*window=*/false, out) && ListKind(/*window=*/true, out);
+  }
+}
+
+std::unique_ptr<Screen> OpenSource(bool window, int64_t source, int fps) {
+  std::unique_ptr<webrtc::DesktopCapturer> capturer = SourceCapturer(window, /*streamed=*/true);
+  if (capturer == nullptr || !capturer->SelectSource(source)) {
+    return nullptr;
+  }
+  capturer->SetMaxFrameRate(fps);
+  return std::make_unique<SourceScreen>(std::move(capturer));
 }
 
 std::unique_ptr<webrtc::VideoEncoderFactory> VideoEncoders(

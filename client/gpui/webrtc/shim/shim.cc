@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1305,7 +1306,11 @@ namespace {
 // once the thread is joined.
 class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callback {
  public:
-  explicit ScreenSource(void* events) : FrameSource(/*screencast=*/true), events_(events) {
+  // `open` makes the capture on the share's own thread, which uses and destroys it there.
+  using Open = std::function<std::unique_ptr<aspen_platform::Screen>()>;
+
+  ScreenSource(Open open, void* events)
+      : FrameSource(/*screencast=*/true), open_(std::move(open)), events_(events) {
     thread_ = std::thread([this] { Run(); });
   }
   ~ScreenSource() override {
@@ -1331,7 +1336,7 @@ class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callbac
 
  private:
   void Run() {
-    std::unique_ptr<aspen_platform::Screen> screen = aspen_platform::OpenScreen(AWR_SCREEN_FPS);
+    std::unique_ptr<aspen_platform::Screen> screen = open_();
     if (screen == nullptr) {
       Tell(AWR_SHARE_ENDED);
       return;
@@ -1372,6 +1377,7 @@ class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callbac
 
   void Tell(int32_t state) { awr_share_state(events_, state); }
 
+  const Open open_;
   void* const events_;
   std::atomic<bool> stop_{false};
   // Only the capture thread reads and writes these.
@@ -2062,16 +2068,43 @@ int32_t awr_screen_picker_available(void) {
   return aspen_platform::ScreenPickerAvailable() ? 1 : 0;
 }
 
+int32_t awr_own_picker_available(void) {
+  return aspen_platform::OwnPickerAvailable() ? 1 : 0;
+}
+
+int32_t awr_list_sources(void* out) {
+  return aspen_platform::ListSources(out) ? 1 : 0;
+}
+
 AwrTrack* awr_factory_screen(AwrFactory* factory,
                              AwrStr id,
-                             int32_t pattern,
+                             int32_t choice,
+                             int64_t source_id,
                              int32_t motion,
                              void* events) {
   webrtc::scoped_refptr<FrameSource> source;
-  if (pattern != 0) {
-    source = webrtc::make_ref_counted<ScreenPatternSource>(events);
-  } else {
-    source = webrtc::make_ref_counted<ScreenSource>(events);
+  switch (choice) {
+    case AWR_SCREEN_SYSTEM:
+      source = webrtc::make_ref_counted<ScreenSource>(
+          [] { return aspen_platform::OpenScreen(AWR_SCREEN_FPS); }, events);
+      break;
+    case AWR_SCREEN_PATTERN:
+      source = webrtc::make_ref_counted<ScreenPatternSource>(events);
+      break;
+    case AWR_SCREEN_DISPLAY:
+    case AWR_SCREEN_WINDOW: {
+      const bool window = choice == AWR_SCREEN_WINDOW;
+      source = webrtc::make_ref_counted<ScreenSource>(
+          [window, source_id] {
+            return aspen_platform::OpenSource(window, source_id, AWR_SCREEN_FPS);
+          },
+          events);
+      break;
+    }
+    default:
+      // A choice this shim does not know opens nothing; `events` is still told it is done with.
+      awr_share_done(events);
+      return nullptr;
   }
   factory->signaling->BlockingCall(
       [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });

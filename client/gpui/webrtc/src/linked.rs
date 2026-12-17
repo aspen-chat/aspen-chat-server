@@ -2,7 +2,7 @@
 
 use crate::{
     Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
-    ScreenContent, ShareEvents, ShareState, Speaker, VideoFrame,
+    ScreenContent, ShareEvents, ShareState, Shareable, SourceId, SourceKind, Speaker, VideoFrame,
 };
 use aspen_client_media::output::{Ring, Speaker as MediaSpeaker};
 use aspen_client_media::player::OpenSpeaker;
@@ -114,6 +114,41 @@ mod ffi {
     pub const AWR_AUDIO_SYSTEM: i32 = 0;
     pub const AWR_AUDIO_TONE: i32 = 1;
     pub const AWR_AUDIO_ROOM: i32 = 2;
+
+    pub const AWR_SCREEN_SYSTEM: i32 = 0;
+    pub const AWR_SCREEN_PATTERN: i32 = 1;
+    pub const AWR_SCREEN_DISPLAY: i32 = 2;
+    pub const AWR_SCREEN_WINDOW: i32 = 3;
+
+    #[repr(C)]
+    pub struct AwrPicture {
+        pub pixels: *const u8,
+        pub width: i32,
+        pub height: i32,
+    }
+
+    impl AwrPicture {
+        /// # Safety
+        /// `pixels` names `width * height * 4` readable bytes for the borrow's life.
+        pub unsafe fn read(&self) -> Option<crate::Picture> {
+            let width = u32::try_from(self.width).ok()?;
+            let height = u32::try_from(self.height).ok()?;
+            let len = usize::try_from(width)
+                .ok()?
+                .checked_mul(usize::try_from(height).ok()?)?
+                .checked_mul(4)?;
+            if self.pixels.is_null() || len == 0 {
+                return None;
+            }
+            // SAFETY: the caller's.
+            let bgra = unsafe { std::slice::from_raw_parts(self.pixels, len) }.to_vec();
+            Some(crate::Picture {
+                width,
+                height,
+                bgra,
+            })
+        }
+    }
 
     unsafe extern "C" {
         pub fn awr_factory_create(
@@ -257,10 +292,13 @@ mod ffi {
         ) -> *mut AwrTrack;
         pub fn awr_factory_pattern(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
         pub fn awr_screen_picker_available() -> i32;
+        pub fn awr_own_picker_available() -> i32;
+        pub fn awr_list_sources(out: *mut c_void) -> i32;
         pub fn awr_factory_screen(
             factory: *mut AwrFactory,
             id: AwrStr,
-            pattern: i32,
+            choice: i32,
+            source: i64,
             motion: i32,
             events: *mut c_void,
         ) -> *mut AwrTrack;
@@ -523,6 +561,48 @@ extern "C" fn awr_share_state(events: *mut c_void, state: i32) {
     (sharing.0)(state);
 }
 
+/// `out` is a `Vec<Shareable>`; a source whose thumbnail cannot be read, or of a kind this crate
+/// does not know, is left out.
+#[unsafe(no_mangle)]
+extern "C" fn awr_source(
+    out: *mut c_void,
+    kind: i32,
+    source: i64,
+    name: *const u8,
+    name_len: usize,
+    thumbnail: *const ffi::AwrPicture,
+    icon: *const ffi::AwrPicture,
+) {
+    let kind = match kind {
+        ffi::AWR_SCREEN_DISPLAY => SourceKind::Screen,
+        ffi::AWR_SCREEN_WINDOW => SourceKind::Window,
+        _ => return,
+    };
+    // SAFETY: the shim passes `name_len` bytes at `name` and pictures valid for the call, `icon`
+    // null where there is none.
+    let (name, thumbnail, icon) = unsafe {
+        (
+            AwrStr {
+                ptr: name,
+                len: name_len,
+            }
+            .read(),
+            thumbnail.as_ref().and_then(|picture| picture.read()),
+            icon.as_ref().and_then(|picture| picture.read()),
+        )
+    };
+    let Some(thumbnail) = thumbnail else {
+        return;
+    };
+    // SAFETY: the shim passes back the `&mut Vec<Shareable>` `shareable_sources` gave it.
+    unsafe { &mut *out.cast::<Vec<Shareable>>() }.push(Shareable {
+        id: SourceId { kind, id: source },
+        name,
+        thumbnail,
+        icon,
+    });
+}
+
 /// `events` is a `Sharing`, which the shim names no more.
 #[unsafe(no_mangle)]
 extern "C" fn awr_share_done(events: *mut c_void) {
@@ -748,6 +828,24 @@ pub fn screen_picker_available() -> bool {
     unsafe { ffi::awr_screen_picker_available() != 0 }
 }
 
+/// Whether this system lists screens and windows for a picker of the app's own
+/// (`shareable_sources`): macOS, through WebRTC's capturers that need no ScreenCaptureKit; not
+/// Linux, where only the portal's picker reaches a screen.
+pub fn own_picker_available() -> bool {
+    // SAFETY: reads nothing.
+    unsafe { ffi::awr_own_picker_available() != 0 }
+}
+
+/// Every screen, then every window, a picker of the app's own may share, each with a picture of
+/// it taken now, which macOS asks the user's permission for the first time; `None` where they
+/// could not be listed. Takes a moment for each screen: call it off the UI thread.
+pub fn shareable_sources() -> Option<Vec<Shareable>> {
+    let mut sources = Vec::new();
+    // SAFETY: `sources` is the `Vec<Shareable>` `awr_source` writes.
+    let listed = unsafe { ffi::awr_list_sources((&raw mut sources).cast()) };
+    (listed != 0).then_some(sources)
+}
+
 impl WebRtc {
     pub fn new(audio: Audio, speaker: Speaker) -> Result<Arc<Self>, String> {
         let (mode, hz, played) = match audio {
@@ -879,7 +977,8 @@ impl WebRtc {
     }
 
     /// A new screen track, for `Engine::start_source` with `MediaSource::Screen`: what the user
-    /// picks in the portal's picker, which opens now, or the pattern, encoded as `content` says.
+    /// picks in the system's picker, which opens now, the source they picked in the app's own, or
+    /// the pattern, as `choice` says, encoded as `content` says.
     /// `events` hears whether they picked, and when the share ends from outside the app. `None`
     /// when WebRTC made no track.
     pub fn open_screen(
@@ -892,11 +991,24 @@ impl WebRtc {
         let events = Box::into_raw(Box::new(Sharing(events)));
         // SAFETY: a live factory; the shim owns `events` from here and hands it back through
         // `awr_share_done`.
+        let (choice, source) = match choice {
+            ScreenChoice::System => (ffi::AWR_SCREEN_SYSTEM, 0),
+            ScreenChoice::Pattern => (ffi::AWR_SCREEN_PATTERN, 0),
+            ScreenChoice::Source(SourceId {
+                kind: SourceKind::Screen,
+                id,
+            }) => (ffi::AWR_SCREEN_DISPLAY, id),
+            ScreenChoice::Source(SourceId {
+                kind: SourceKind::Window,
+                id,
+            }) => (ffi::AWR_SCREEN_WINDOW, id),
+        };
         let raw = unsafe {
             ffi::awr_factory_screen(
                 self.call.raw,
                 AwrStr::of(&id),
-                i32::from(choice == ScreenChoice::Pattern),
+                choice,
+                source,
                 i32::from(content == ScreenContent::Motion),
                 events.cast(),
             )

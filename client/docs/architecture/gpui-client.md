@@ -2145,15 +2145,28 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
   opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
   its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
-  `unsupported` failure rather than a picker that never comes; on macOS that is a macOS before 14,
-  which has no such picker (`screen_picker_available`, WebRTC's own check). On macOS closing the
-  picker is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
-  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
-  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
-  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
-  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
-  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
-  screen, and nothing shared.
+  `unsupported` failure rather than a picker that never comes. A macOS before 14 has no such picker
+  (`screen_picker_available`, WebRTC's own check), so the app opens its own, `calls::source_picker`
+  (the TypeScript client's `SourcePickerDialog`), which `source_picker::choose` picks after the
+  system's and before none: `shareable_sources` lists the screens and windows through WebRTC's
+  capturers that predate ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by
+  CGDisplayCreateImage for its thumbnail and from its display stream while it is shared, the share's
+  thread turning the run loop the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for
+  windows), each with a frame scaled into 320×180 and, for a window, its application's icon
+  (`NSRunningApplication`); a tile shares that source (`ScreenChoice::Source`), and Escape or the
+  dialog's X shares nothing and shows no failure, as declining the system's picker does. The listing
+  opens a capture of each, so it is made only once a share is asked for, and on the background
+  executor. On macOS closing the picker is told by ScreenCaptureKit to its observers alone
+  (`AspenPickerWatch`), so it is taken for `Declined` only while a screen is open.
+  `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a picker on the
+  desktop they run on: `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no
+  service (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
+  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
+  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
+  `CallSources` forces the app's own picker with sources of the driver's, on any desktop, and shares
+  the pattern for the source picked: `--example calls` opens it, requires the screens named by their
+  place and the window by its name, declines it by Escape with nothing shared, and then shares from
+  it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2499,16 +2512,14 @@ notifications, which it posts only from a process with a bundle identifier, as
 - **The clipboard** is GPUI's: text, pictures copied as PNG (`public.png`, which other apps paste),
   and files a Finder copy holds, attached as the composer's paste attaches them.
 - **Calls** (see Calls): the WebRTC library built for macOS, with Core Audio, AVFoundation's
-  cameras, ScreenCaptureKit's picker from macOS 14, and VideoToolbox's H.264. The `Info.plist` gives
-  the reasons macOS shows when the app first opens the microphone, the camera, or the screen
-  (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
+  cameras, ScreenCaptureKit's picker from macOS 14 and the app's own before it, and VideoToolbox's
+  H.264. The `Info.plist` gives the reasons macOS shows when the app first opens the microphone, the
+  camera, or the screen (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
   `scripts/check_lockstep.py usage-descriptions` holds). A Developer ID signature will need the
   hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
 - **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
   CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
   floor.
-- **Not yet on macOS**: sharing a screen on macOS 12 and 13, which have no system picker and need a
-  picker of the app's own.
 
 ## Android
 

@@ -1,26 +1,25 @@
-//! Drives calls headlessly against a running deployment and its voice server, saving a PNG of
-//! each state: `cargo run -p aspen_gpui --example calls -- http://127.0.0.1:19540 <directory>`.
-//! Two accounts share a community with a voice channel. The second joins its call first from a
-//! call engine of its own, speaking a tone; the first, in the app, sees them listed under the
-//! channel and speaking, joins by pressing the channel, and the two must hear each other's tones
-//! (each side's played level, measured rather than played), see each other, mute and deafen, and
-//! set the other's volume and mute them for themself, from a right click on their row or the
-//! dots on their row and tile. Then video: the other sends a camera, whose picture the app draws
-//! in their tile and makes full screen and back; the app turns its camera on, which shows in its
-//! own tile and whose frames the other counts as they arrive, its arrow lists a camera plugged in
-//! while it is open, and choosing another camera there keeps the other receiving on the same
-//! video without the camera ever stopping (its track replaced, with no new offer); and the app
-//! shares a screen from
+//! Drives calls headlessly against a running deployment and its voice server, saving a PNG of each
+//! state: `cargo run -p aspen_gpui --example calls -- http://127.0.0.1:19540 <directory>`. Two
+//! accounts share a community with a voice channel. The second joins its call first from a call
+//! engine of its own, speaking a tone; the first, in the app, sees them listed under the channel
+//! and speaking, joins by pressing the channel, and the two must hear each other's tones (each
+//! side's played level, measured rather than played), see each other, mute and deafen, and set the
+//! other's volume and mute them for themself, from a right click on their row or the dots on their
+//! row and tile. Then video: the other sends a camera, whose picture the app draws in their tile
+//! and makes full screen and back; the app turns its camera on, which shows in its own tile and
+//! whose frames the other counts as they arrive, its arrow lists a camera plugged in while it is
+//! open, and choosing another camera there keeps the other receiving on the same video without the
+//! camera ever stopping (its track replaced, with no new offer); and the app shares a screen from
 //! the channel's header, which shows above the tiles and whose frames the other counts too, makes
 //! it full screen by a double click and by F and back the same ways, and stops it from the call
-//! bar. The microphone's arrow and Settings offer
-//! the devices and volumes. The other leaves, which the app must play the call's leaving sound
-//! for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
-//! (`CallAudio`), send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), and
-//! list cameras of the driver's own (`CallDevices`), so the machine's microphone, cameras, and
-//! screen are never opened. The deployment must allow
-//! registration without an invite. A development build only, since the address is plain HTTP at
-//! this machine, and one with WebRTC.
+//! bar; then shares again through the app's own picker, which it first declines by Escape. The
+//! microphone's arrow and Settings offer the devices and volumes. The other leaves, which the app
+//! must play the call's leaving sound for (`voice_client::sounds`), and then the first leaves. The
+//! app's calls speak a tone (`CallAudio`), send a pattern as their camera (`CallCamera`) and screen
+//! (`CallScreen`), list screens and windows of the driver's own in their picker (`CallSources`),
+//! and list cameras of the driver's own (`CallDevices`), so the machine's microphone, cameras, and
+//! screen are never opened. The deployment must allow registration without an invite. A development
+//! build only, since the address is plain HTTP at this machine, and one with WebRTC.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -34,7 +33,10 @@ use aspen_client_io::Io;
 use aspen_client_webrtc::Device;
 use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice, VideoWatch};
 use aspen_gpui::calls::engine::CallEngine;
-use aspen_gpui::calls::live::{CallAudio, CallCamera, CallDevices, CallScreen, Devices};
+use aspen_gpui::calls::live::{
+    CallAudio, CallCamera, CallDevices, CallScreen, CallSources, Devices,
+};
+use aspen_gpui::calls::source_picker;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -307,6 +309,46 @@ fn right_click_in_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
         window.pointer_up(center, MouseButton::Right, cx);
     })
     .unwrap();
+}
+
+/// The app's own picker, which a system without one of its own opens (macOS 12 and 13), forced
+/// with sources of the driver's (`CallSources`) so nothing is captured: it lists the screens,
+/// named by their place, and the window, by its name; Escape closes it and shares nothing, with
+/// no failure shown; and a tile shares that source, here the pattern.
+fn own_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, screens: &Path) {
+    cx.update(|cx| {
+        cx.remove_global::<CallScreen>();
+        cx.set_global(CallSources(source_picker::fake_sources()));
+    });
+    let window_name = "Notes — Shopping list";
+    click_within(cx, window, "voice-share", &tr::voice::share_screen());
+    shows(cx, window, &tr::voice::pick_source_heading());
+    shows(cx, window, &tr::voice::pick_screen_number("1".to_owned()));
+    shows(cx, window, &tr::voice::pick_screen_number("2".to_owned()));
+    shows(cx, window, window_name);
+    save(cx, window, screens, "09-source-picker");
+
+    press(cx, window, "escape");
+    gone(cx, window, &tr::voice::pick_source_heading());
+    linger(cx, window, Duration::from_millis(300));
+    shows_within(cx, window, "voice-share", &tr::voice::share_screen());
+    gone(cx, window, &tr::voice::share_failed());
+    gone(cx, window, &tr::voice::share_unsupported());
+
+    click_within(cx, window, "voice-share", &tr::voice::share_screen());
+    shows(cx, window, window_name);
+    click_label(cx, window, window_name);
+    gone(cx, window, &tr::voice::pick_source_heading());
+    shows_within(cx, window, "voice-share", &tr::voice::stop_sharing());
+    shows(cx, window, &tr::voice::your_screen());
+    click_within(cx, window, "call-bar", &tr::voice::stop_sharing());
+    shows_within(cx, window, "voice-share", &tr::voice::share_screen());
+    gone(cx, window, &tr::voice::your_screen());
+    cx.update(|cx| {
+        cx.remove_global::<CallSources>();
+        cx.set_global(CallScreen(ScreenChoice::Pattern));
+    });
+    println!("the app's own picker lists, declines, and shares");
 }
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
@@ -631,6 +673,7 @@ fn main() {
     shows_within(&mut cx, window, "voice-share", &tr::voice::share_screen());
     shows_within(&mut cx, window, "call-bar", &tr::voice::share_screen());
     gone(&mut cx, window, &tr::voice::your_screen());
+    own_picker(&mut cx, window, &screens);
     click_label(&mut cx, window, &tr::voice::camera_off());
     shows(&mut cx, window, &tr::voice::camera_on());
     gone(&mut cx, window, &tr::voice::users_camera(&first));

@@ -147,7 +147,7 @@ impl GameDialog {
         self.error = None;
         let started = self
             .calls
-            .update(cx, |calls, cx| calls.start_game_share(sound, cx));
+            .update(cx, |calls, cx| calls.start_game_share(sound, window, cx));
         cx.spawn_in(window, async move |dialog, cx| {
             let started = started.await;
             let _ = dialog.update_in(cx, |dialog, window, cx| {

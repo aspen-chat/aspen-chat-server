@@ -163,6 +163,20 @@ std::unique_ptr<Screen> OpenScreen(int fps) {
   return std::make_unique<PortalScreen>(fps);
 }
 
+// Only the portal's picker reaches a screen: under Wayland nothing else may, and the portal
+// serves X11 desktops too.
+bool OwnPickerAvailable() {
+  return false;
+}
+
+bool ListSources(void* /*out*/) {
+  return false;
+}
+
+std::unique_ptr<Screen> OpenSource(bool /*window*/, int64_t /*source*/, int /*fps*/) {
+  return nullptr;
+}
+
 std::unique_ptr<webrtc::VideoEncoderFactory> VideoEncoders(
     std::unique_ptr<webrtc::VideoEncoderFactory> library) {
   return library;
