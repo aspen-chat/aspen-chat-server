@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { parseReply } from "./captureReplies.ts";
 
@@ -40,6 +41,20 @@ void describe("parseReply", () => {
       '{"type":"ended","reason":4}',
     ]) {
       assert.equal(parseReply(line), null, line);
+    }
+  });
+});
+
+/** The lines the GPUI client reads alike (`aspen_client_core::game_capture::Reply::parse`). */
+const vectors = JSON.parse(
+  readFileSync(new URL("../../../../../spec/game_capture_vectors.json", import.meta.url), "utf8"),
+) as { replies: { name: string; line: string; reply: unknown }[] };
+
+void describe("spec/game_capture_vectors.json", () => {
+  void it("reads each line as the reply the vectors say", () => {
+    assert.ok(vectors.replies.length > 0);
+    for (const vector of vectors.replies) {
+      assert.deepEqual(parseReply(vector.line), vector.reply, vector.name);
     }
   });
 });

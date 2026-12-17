@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import vectors from "../../../../../../spec/game_capture_vectors.json";
 import {
   applicationAudioShare,
   audioTargetKey,
@@ -194,5 +195,14 @@ describe("refreshAudioChoice", () => {
     });
     const silent = { key: NO_AUDIO, chosen: true };
     expect(refreshAudioChoice(silent, [game])).toBe(silent);
+  });
+});
+
+describe("spec/game_capture_vectors.json", () => {
+  it("follows the listing as the vectors say, as the GPUI client's AudioChoice does", () => {
+    expect(vectors.audioChoices.length).toBeGreaterThan(0);
+    for (const vector of vectors.audioChoices) {
+      expect(refreshAudioChoice(vector.choice, vector.targets), vector.name).toEqual(vector.next);
+    }
   });
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   NOTHING_OFFERED,
@@ -59,5 +60,48 @@ void describe("startOffered", () => {
       false,
     );
     assert.equal(startOffered(testing, { kind: TEST_PATTERN_KIND, settings: "{" }), false);
+  });
+});
+
+/** What the GPUI client offers alike (`aspen_client_core::game_capture::Offered`). */
+const vectors = JSON.parse(
+  readFileSync(new URL("../../../../../spec/game_capture_vectors.json", import.meta.url), "utf8"),
+) as {
+  offered: {
+    name: string;
+    listing: {
+      kinds: { kind: string; audio: { kind: string } | null }[];
+      applicationAudio: { kind: string } | null;
+      testMedia: string | null;
+    };
+    starts: { kind: string; settings: string | null; audio: string | null; offered: boolean }[];
+    audio: { kind: string; offered: boolean }[];
+  }[];
+};
+
+void describe("spec/game_capture_vectors.json", () => {
+  void it("starts only what each listing offered", () => {
+    assert.ok(vectors.offered.length > 0);
+    for (const vector of vectors.offered) {
+      const listed = offeredKinds(vector.listing);
+      for (const start of vector.starts) {
+        assert.equal(
+          startOffered(listed, {
+            kind: start.kind,
+            ...(start.settings === null ? {} : { settings: start.settings }),
+            ...(start.audio === null ? {} : { audio: { kind: start.audio } }),
+          }),
+          start.offered,
+          `${vector.name}: start ${start.kind} ${String(start.settings)} ${String(start.audio)}`,
+        );
+      }
+      for (const audio of vector.audio) {
+        assert.equal(
+          audioOffered(listed, { kind: audio.kind }),
+          audio.offered,
+          `${vector.name}: sound of "${audio.kind}"`,
+        );
+      }
+    }
   });
 });
