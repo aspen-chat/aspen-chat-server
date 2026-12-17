@@ -1804,6 +1804,28 @@
     "unmuteTitle": "Quitar silencio a {title}",
     "volume": "Volumen de {title}"
   },
+  "openh264": {
+    "heading": "Videos H.264",
+    "searchHint": "Reproducir aquí mismo en Aspen los videos H.264 que la gente envía",
+    "offerTitle": "Reproduce videos aquí mismo en Aspen",
+    "offer": "La mayoría de los videos que la gente envía son H.264. Para reproducirlos aquí mismo en Aspen, hace falta el códec gratuito de Cisco: una sola descarga de {size}.",
+    "withoutIt": "Sin él, esos videos se abren en tu navegador.",
+    "accept": "Descargar y reproducir videos aquí",
+    "progress": "Descarga del códec",
+    "downloading": "Descargando… {received} de {total}",
+    "done": "Listo. Los videos H.264 ahora se reproducen aquí mismo en Aspen.",
+    "unreachable": "Aspen no pudo conectarse al servidor de Cisco ({reason}). Revisa tu conexión y vuelve a intentarlo.",
+    "refused": "El servidor de Cisco rechazó la descarga (estado {status}). Vuelve a intentarlo más tarde.",
+    "notCodec": "Lo que envió el servidor de Cisco no es el códec que Aspen espera, así que Aspen no lo guardó. Vuelve a intentarlo más tarde.",
+    "unsaved": "Aspen no pudo guardar el códec en su carpeta ({reason}). Revisa que haya espacio en el disco y vuelve a intentarlo.",
+    "tryAgain": "Volver a intentar",
+    "fromSystem": "Los videos H.264 se reproducen aquí mismo, con OpenH264 {version} de los paquetes de tu sistema.",
+    "fromCisco": "Los videos H.264 se reproducen aquí mismo, con el códec de Cisco (OpenH264 {version}).",
+    "remove": "Quitar el códec de Cisco",
+    "removeHint": "Los videos H.264 se abrirán entonces en tu navegador, hasta que vuelvas a descargar el códec.",
+    "removeFailed": "Aspen no pudo quitar el códec ({reason}). Su archivo es {path}.",
+    "handedOff": "Ese video se abrió en tu navegador. Para reproducir videos como ese aquí mismo, descarga el códec gratuito de Cisco en {settings}, en {section}, {entry}."
+  },
   "revealSpoiler": "Spoiler, actívalo para revelarlo",
   "revealSpoilerCard": "Revelar spoiler",
   "poll": {

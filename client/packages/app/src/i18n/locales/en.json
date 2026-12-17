@@ -1806,6 +1806,28 @@
     "unmuteTitle": "Unmute {title}",
     "volume": "Volume of {title}"
   },
+  "openh264": {
+    "heading": "H.264 videos",
+    "searchHint": "Play the H.264 videos people send right here in Aspen",
+    "offerTitle": "Play videos right here in Aspen",
+    "offer": "Most videos people send are H.264. To play them right here in Aspen, it needs Cisco's free codec: a one-time download of {size}.",
+    "withoutIt": "Without it, those videos open in your web browser instead.",
+    "accept": "Download and play videos here",
+    "progress": "Downloading the codec",
+    "downloading": "Downloading… {received} of {total}",
+    "done": "Done. H.264 videos now play right here in Aspen.",
+    "unreachable": "Aspen couldn't reach Cisco's server ({reason}). Check your connection, then try again.",
+    "refused": "Cisco's server turned the download down (status {status}). Try again later.",
+    "notCodec": "What Cisco's server sent isn't the codec Aspen expects, so Aspen didn't keep it. Try again later.",
+    "unsaved": "Aspen couldn't save the codec in its folder ({reason}). Check there's room on the disk, then try again.",
+    "tryAgain": "Try again",
+    "fromSystem": "H.264 videos play right here, with OpenH264 {version} from your system's packages.",
+    "fromCisco": "H.264 videos play right here, with Cisco's codec (OpenH264 {version}).",
+    "remove": "Remove Cisco's codec",
+    "removeHint": "H.264 videos then open in your web browser, until you download the codec again.",
+    "removeFailed": "Aspen couldn't remove the codec ({reason}). Its file is {path}.",
+    "handedOff": "That video opened in your web browser. To play videos like it right here, download Cisco's free codec in {settings}, under {section}, {entry}."
+  },
   "revealSpoiler": "Spoiler, activate to reveal",
   "revealSpoilerCard": "Reveal spoiler",
   "poll": {

@@ -556,7 +556,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   cancelling, a blocked person's offer, and a failed receive, checking each received file's bytes.
   `--example share_unsupported -- <origin> <directory>` shares from a voice channel's header with
   the desktop's portal out of reach, on a private D-Bus bus (`dbus-daemon`), and checks the
-  `unsupported` failure.
+  `unsupported` failure. On Linux, `--example h264 -- <origin> <directory> <libopenh264 .so.bz2>`
+  drives H.264's question both ways, Settings' entry (a download refused, tried again, removed), and
+  the players it feeds, serving the copy of Cisco's release it is given from a listener of its own,
+  so it never downloads from Cisco.
 
 ## Verification before handing work back
 

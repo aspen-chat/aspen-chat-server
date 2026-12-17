@@ -97,10 +97,17 @@ struct Slot {
     /// The room its pictures are made for, in device pixels.
     room: (u32, u32),
     drawn: Instant,
-    /// The file's address, opened in the system's browser if this build turns out unable to
-    /// decode it: a video, whose poster the reader pressed to play it.
-    hand_off: Option<String>,
+    /// Where the file opens if this build turns out unable to decode it: a video, whose poster
+    /// the reader pressed to play it.
+    hand_off: Option<HandOff>,
     _events: [Subscription; 2],
+}
+
+/// A pressed video's address, opened in the system's browser if this build cannot decode it, and
+/// the window it was pressed in.
+struct HandOff {
+    url: String,
+    window: AnyWindowHandle,
 }
 
 impl Players {
@@ -180,22 +187,37 @@ impl Players {
     }
 
     /// Opens in the system's browser each pressed video this build cannot decode (H.264 where
-    /// it has no decoder of it), as the press asked for it to play.
+    /// it has no decoder of it), as the press asked for it to play. An H.264 video that opens there
+    /// for want of a library the reader can download says where Settings offers it, in the
+    /// window it was pressed in.
     fn hand_off(cx: &mut App) {
-        let urls: Vec<String> = cx
+        let handed: Vec<(HandOff, bool)> = cx
             .global_mut::<Players>()
             .slots
             .values_mut()
-            .filter(|slot| {
-                matches!(
-                    slot.player.state().status,
-                    Status::Failed(PlayFailure::Unplayable(_))
-                )
+            .filter_map(|slot| {
+                let h264 = match slot.player.state().status {
+                    Status::Failed(PlayFailure::NoDecoder { codec, .. }) => {
+                        codec == aspen_client_media::video::codecs::CODEC_ID_H264
+                    }
+                    Status::Failed(PlayFailure::Unplayable(_)) => false,
+                    Status::Failed(PlayFailure::Read(_))
+                    | Status::Opening
+                    | Status::Playing
+                    | Status::Paused
+                    | Status::Ended => return None,
+                };
+                Some((slot.hand_off.take()?, h264))
             })
-            .filter_map(|slot| slot.hand_off.take())
             .collect();
-        for url in urls {
+        for (HandOff { url, window }, h264) in handed {
             cx.open_url(&url);
+            #[cfg(target_os = "linux")]
+            if h264 && crate::h264::missing(cx) {
+                let _ = window.update(cx, |_, window, cx| crate::h264::handed_off(window, cx));
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (window, h264);
         }
     }
 
@@ -258,7 +280,7 @@ impl Players {
             url: opening.url.clone(),
             content_type: Some(opening.mime_type.clone()),
             speaker: opening.speaker.clone(),
-            decoders: decoders(),
+            decoders: decoders(cx),
             notify,
             room: opening.room,
             gain: volume.gain(),
@@ -313,7 +335,10 @@ impl Players {
             level,
             steps: None,
             picture: None,
-            hand_off: opening.play.then(|| opening.url.clone()),
+            hand_off: opening.play.then(|| HandOff {
+                url: opening.url.clone(),
+                window: opening.window,
+            }),
             room: opening.room,
             drawn: Instant::now(),
             _events: [on_position, on_level],
@@ -357,11 +382,20 @@ struct Opening {
     room: (u32, u32),
     /// Whether it plays as soon as it opens: a video, opened by pressing its poster.
     play: bool,
+    /// The window it is drawn in.
+    window: AnyWindowHandle,
 }
 
-/// The video decoders this build has: the WebRTC library's VP8, VP9, and AV1 where it links it.
-fn decoders() -> Arc<dyn VideoDecoders> {
-    Arc::new(Chain(vec![Arc::new(aspen_client_webrtc::LibraryDecoders)]))
+/// The video decoders this build has: the WebRTC library's VP8, VP9, and AV1 where it links it,
+/// and on Linux OpenH264's H.264 where a library is there (`h264`).
+fn decoders(cx: &App) -> Arc<dyn VideoDecoders> {
+    let mut decoders: Vec<Arc<dyn VideoDecoders>> =
+        vec![Arc::new(aspen_client_webrtc::LibraryDecoders)];
+    #[cfg(target_os = "linux")]
+    decoders.extend(crate::h264::decoders(cx));
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
+    Arc::new(Chain(decoders))
 }
 
 /// What a sound's or a video's player is drawn with.
@@ -387,8 +421,9 @@ impl Playing {
         })
     }
 
-    fn opening(&self, room: (u32, u32), play: bool, cx: &App) -> Opening {
+    fn opening(&self, room: (u32, u32), play: bool, window: &Window, cx: &App) -> Opening {
         Opening {
+            window: window.window_handle(),
             owner: self.owner.clone(),
             url: self.file.download_url.clone(),
             mime_type: self.file.mime_type.clone(),
@@ -585,7 +620,7 @@ impl RenderOnce for SoundPlayer {
             return playing.fallback;
         };
         Players::install(cx);
-        let opening = playing.opening((0, 0), false, cx);
+        let opening = playing.opening((0, 0), false, window, cx);
         Players::open_once(key, &opening, cx);
         let Some(controls) = Controls::read(key, &playing, window, cx) else {
             return playing.fallback;
@@ -736,7 +771,7 @@ impl RenderOnce for VideoPlayer {
             None => div().size_full().bg(cx.theme().muted).into_any_element(),
         };
         let Some(controls) = Controls::read(key, &playing, window, cx) else {
-            let opening = playing.opening(device_room, true, cx);
+            let opening = playing.opening(device_room, true, window, cx);
             return Button::new(SharedString::from(format!("play-{}", playing.file.id.0)))
                 .text()
                 .w(px(width))

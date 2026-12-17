@@ -256,6 +256,36 @@ impl AudioSettings {
     }
 }
 
+/// How H.264 videos play, and the download of Cisco's codec where none is there (`h264`), on the
+/// builds that look for it.
+#[cfg(calls)]
+fn h264_entry(cx: &App) -> Option<AnyElement> {
+    #[cfg(target_os = "linux")]
+    return crate::h264::Entry::in_settings(cx).map(|entry| {
+        anchor(
+            Setting::UserAudioH264,
+            crate::manage::labelled(tr::openh264::heading().into(), entry),
+            cx,
+        )
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        None
+    }
+}
+
+/// Whether Settings has H.264's entry (`h264::has_entry`).
+fn h264_offered(cx: &App) -> bool {
+    #[cfg(all(calls, target_os = "linux"))]
+    return crate::h264::has_entry(cx);
+    #[cfg(not(all(calls, target_os = "linux")))]
+    {
+        let _ = cx;
+        false
+    }
+}
+
 /// A section of Settings: a heading over what it holds.
 pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
@@ -688,6 +718,7 @@ impl Settings {
                 device_select(Kind::Camera, &self.sync, calls, cx),
                 cx,
             ))
+            .children(h264_entry(cx))
             .into_any_element()
     }
 
@@ -1429,6 +1460,7 @@ impl Render for Settings {
                     .is_some_and(|me| me.home_domain.is_some()),
                 email: self.email_offered(),
                 fonts: self.fonts.is_some(),
+                h264: h264_offered(cx),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,

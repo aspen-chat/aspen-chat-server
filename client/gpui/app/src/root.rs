@@ -517,6 +517,8 @@ impl Root {
                 // The account in front draws what the others hold too (the switcher's marks,
                 // another account's call bar), so the window redraws as any of them changes.
                 cx.observe(&home, |_, _, cx| cx.notify()).detach();
+                #[cfg(all(calls, target_os = "linux"))]
+                crate::h264::ask_once(window, cx);
                 Shown::App(home)
             }
             Owed::SecondFactor => {

@@ -52,7 +52,9 @@ zooms instead) names its id through one constant.
 
 The GPUI client's indexes name their settings by these ids (`client/gpui/app/src/settings_search`).
 `scripts/check_lockstep.py settings-search-ids` fails on an id of its that no index here has, so an
-id renamed here is renamed there in the same commit.
+id renamed here is renamed there in the same commit. A setting the GPUI client alone has, because
+the browser engine here provides what it controls (OpenH264 on Linux), is listed in that check's
+`GPUI_ONLY_SETTINGS` with its reason.
 
 A new control on one of these surfaces gets an entry and an anchor.
 

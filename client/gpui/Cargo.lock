@@ -791,9 +791,11 @@ name = "aspen_client_media"
 version = "0.1.0"
 dependencies = [
  "audioadapter-buffers",
+ "bzip2",
  "fast_image_resize",
  "log",
  "openh264",
+ "openh264-sys2",
  "opus-pure",
  "rubato",
  "symphonia",

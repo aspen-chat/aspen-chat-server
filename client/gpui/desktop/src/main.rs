@@ -88,6 +88,15 @@ fn main() {
     // The reader's font files, beside the install's other data.
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     let fonts_dir = data_dir.as_ref().ok().map(|dir| dir.join("fonts"));
+    // Where H.264's decoder is looked for, and Cisco's kept once downloaded.
+    #[cfg(target_os = "linux")]
+    let h264 = data_dir.as_ref().ok().map(|dir| {
+        (
+            aspen_gpui::h264::Setup::of_install(dir),
+            io.clone(),
+            profile.storage.clone(),
+        )
+    });
     let (tray_actions, tray_asked) = mpsc::unbounded::<TrayAction>();
     #[cfg(not(target_os = "ios"))]
     let shell = background::DesktopShell::new(data_dir.as_deref().ok(), tray_actions);
@@ -120,6 +129,10 @@ fn main() {
         }
         #[cfg(not(target_os = "ios"))]
         aspen_gpui::background::install(std::rc::Rc::new(shell), cx);
+        #[cfg(target_os = "linux")]
+        if let Some((setup, io, storage)) = h264 {
+            aspen_gpui::h264::install(setup, io, storage, cx);
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
             show: !hidden,

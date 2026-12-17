@@ -616,10 +616,43 @@ MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is mixed t
 BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay taken off. A video's
 pictures are decoded by what the app hands the player: the WebRTC library's libvpx and dav1d for
 VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room it is drawn in before
-it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux the crate also decodes
-H.264 through Cisco's OpenH264 (`media::openh264`), loaded at run time only where its SHA-256 is one
-of Cisco's releases; the app does not fetch it yet (see Codecs below), so an H.264 video, pressed,
-opens in the system's browser instead (`Players::hand_off`).
+it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it also decodes H.264
+through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed while no library
+is there opens in the system's browser instead (`Players::hand_off`), as does any video whose
+picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec).
+
+**H.264** on Linux (`app::h264`) is decoded by OpenH264, loaded at run time from one of two places,
+the system's first (`openh264::find`):
+
+- **The system's package.** The paths the popular distributions' packages of OpenH264 2.6 and 2.7
+  (soname 8) install to (`openh264::SYSTEM_LIBRARIES`, each named with its source: Debian 13 and
+  Ubuntu 26.04's `libopenh264-8`, Fedora's `openh264` from Cisco's repository, openSUSE's
+  `libopenh264-8`, Arch's `openh264`) are tried in order, by that exact path, never by a soname the
+  dynamic linker resolves. The package manager vouches for the file, so it needs no hash of Cisco's
+  and no question; it is used only where it reports a release whose interface the `openh264` crate
+  is built against (`SUPPORTED_RELEASES`, read through `WelsGetCodecVersionEx`, the one function
+  every release declares alike) and makes a decoder, which refuses Fedora's `noopenh264` stand-in.
+- **Cisco's build**, which the reader's device downloads from Cisco itself (`openh264::RELEASE`,
+  about 630 kB), as Cisco's licence of its patents requires. It is unpacked and kept in the app's
+  data directory (`openh264/libopenh264.so`) only once its SHA-256 is one of Cisco's releases the
+  `openh264` crate knows and it makes a decoder (`openh264::unpack`), and that hash is checked again
+  each time a track opens.
+
+Where neither is there, the app asks once on the install, after a sign-in completes (a session
+restored as the app opens counts): a dialog that urges downloading, saying what it gives (the videos
+people send play in Aspen), what declining costs (they open in the browser), and that the codec is
+Cisco's, downloaded once, and its size, with Cisco's notice. Downloading is its main button, which
+Enter presses; its X closes it, and closing declines. The question is kept on the install as asked
+the moment it shows (`OPENH264_QUESTION`, `core::media::h264::Question`), so a restart with it open,
+another sign-in, or another account never asks again. Settings' Audio and video has an H.264 videos
+entry (`h264::Entry`, found by the settings search): which library plays H.264 and its version, or
+the same offer and download where there is none, and a button that removes Cisco's build again,
+since Cisco's licence asks that the reader can turn it off. The download shows its progress wherever
+the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
+status, what arrived not being the codec, the data directory refusing the file), and offers trying
+again. A video handed to the browser for want of a library says, in a notice, where Settings
+downloads one. Linux's attributions list Cisco's licence for its binary
+(`media/openh264/BINARY_LICENSE.txt`), as its last condition asks.
 
 **Picture and sound in step.** The clock is what the speaker has heard: what the player's ring has
 handed the audio device, less what the device still holds (`Ring::heard`, the device's playout delay
@@ -629,13 +662,18 @@ ended, keeps time by the system's clock. `aspen_client_media`'s and `aspen_clien
 measure it: fixtures (`media/tests/fixtures/make.sh`) flash white with a beep at 0.5, 1.5, and 2.5
 s, played through a speaker holding 60 ms, and each flash's picture must be shown within 10 ms of
 its beep being heard, for H.264 (where `ASPEN_OPENH264` names Cisco's library), VP8, VP9, and AV1.
+`openh264`'s tests choose between libraries by a check they stand in for, and with `ASPEN_OPENH264`
+a copy of Cisco's library at a system path under a root of their own is chosen as the system's,
+unhashed, and unpacked as Cisco's; `ASPEN_OPENH264_UNSUPPORTED` names a release of another interface
+they refuse (Ubuntu 24.04's `libopenh264.so.7`), and `ASPEN_OPENH264_STAND_IN` a stand-in they
+refuse (Fedora's `noopenh264`).
 
 **The speaker.** A player's sound is a stream mixed into a WebRTC factory's cues, the path the app's
 sounds take (`WebRtc::media_speaker`, `sounds::media_speaker`): through the joined call's factory
 while the call plays to the speaker the voice chat chooses (`AUDIO_OUTPUT`), so its echo canceller
 hears the player and the call does not send it, and otherwise through a factory kept for the
-players. Players play to the voice chat's speaker, where the TypeScript client's `<audio>` and
-`<video>` play to the system's default: an open question for the owner.
+players. Players play to the voice chat's speaker, as the owner decided; the TypeScript client's
+`<audio>` and `<video>` play to the system's default.
 
 **In the app** (`players`): a sound is drawn as its player from the first: its name, which saves it;
 a mute control and a volume; play, pause, or replay (its arrow turning against the reading
@@ -660,7 +698,9 @@ While one plays the windows are drawn again four times a second for its time, as
 at rest, playing (heard through a tone factory's cues), ended, muted and heard again, scrubbed by
 the keyboard, of unknown length, covered and revealed, and unplayable; a video by its poster,
 playing, and ended; and the sounds right to left. The accessibility audit (`--example a11y`) reads a
-sound's player through AT-SPI.
+sound's player through AT-SPI. `app/examples/h264.rs` drives H.264's question both ways, Settings'
+entry, and the players it feeds, serving a copy of Cisco's release from a listener of its own so it
+never downloads from Cisco.
 
 What remains: macOS and Windows have no speaker for a player (the WebRTC library is linked on Linux
 alone), nor a decoder of H.264 (VideoToolbox and Media Foundation, as decided); the web build would
@@ -1018,9 +1058,10 @@ are to host the same shell in their system web view.
   H.264 does not play inline in a card. The owner has decided H.264 on the desktops: Cisco's
   OpenH264 on Linux, VideoToolbox on macOS, and Media Foundation on Windows, licensing alone never a
   reason to rework a codec; attachments play through the app's own player (see Media), CEF serving
-  embeds and plugins' views alone. Cisco's binary must be a separate download to the reader's device
-  that the reader can turn off, with Cisco named where it is turned on: where and when the app asks
-  is the owner's to decide, so the app does not fetch it yet.
+  embeds and plugins' views alone. On Linux the system's OpenH264 package plays H.264 where one is
+  installed, and else Cisco's build, a separate download to the reader's device that the app asks
+  for once after a sign-in and Settings downloads and removes, with Cisco named in both (see Media's
+  H.264).
 - **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
   tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
   helper passes CEF's accessibility tree on.
@@ -1648,18 +1689,19 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
   `every_setting_is_indexed_and_anchored_once` fails on a variant in no index or in two, and on one
   anchored nowhere or twice, and `scripts/check_lockstep.py settings-search-ids` on a variant whose
-  id no index of the TypeScript client's has. An entry in a dialog names it (`dialog`), and the
-  dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller and the
-  dialog's `Surface`. `--example settings_search` (given the deployment's operator command, to grant
-  the dashboard) searches the dashboard for nothing, for a tab the reader may not open, for a policy
-  and a tab, checking each is brought to the middle (or its scroller's end), focused, and outlined,
-  that the glide moves through the frames between, and that closing the dashboard mid-jump gives it
-  up; searches in the accented and mirrored pseudo-locales; and jumps in Settings and into Sign-in
-  and security, whose half-typed password asks before the dialog closes. `--example personal`
-  searches Settings and community settings, for nothing, for what the owner may not use, and for
-  what lies below the fold, which it checks is scrolled into view; `--example integration` picks a
-  section of Sign-in and security and a part of Email and checks each dialog opens scrolled to it;
-  `--example a11y` audits the results of Settings' search and the dashboard's.
+  id no index of the TypeScript client's has and `GPUI_ONLY_SETTINGS` does not list. An entry in a
+  dialog names it (`dialog`), and the dialog's opener takes the setting to go to and calls
+  `Reveal::go` with its own scroller and the dialog's `Surface`. `--example settings_search` (given
+  the deployment's operator command, to grant the dashboard) searches the dashboard for nothing, for
+  a tab the reader may not open, for a policy and a tab, checking each is brought to the middle (or
+  its scroller's end), focused, and outlined, that the glide moves through the frames between, and
+  that closing the dashboard mid-jump gives it up; searches in the accented and mirrored
+  pseudo-locales; and jumps in Settings and into Sign-in and security, whose half-typed password
+  asks before the dialog closes. `--example personal` searches Settings and community settings, for
+  nothing, for what the owner may not use, and for what lies below the fold, which it checks is
+  scrolled into view; `--example integration` picks a section of Sign-in and security and a part of
+  Email and checks each dialog opens scrolled to it; `--example a11y` audits the results of
+  Settings' search and the dashboard's.
 
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
@@ -1848,10 +1890,11 @@ other's.
   publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
-  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop).
-  A package it cannot attribute fails the build. The list is packed with deflate and included in the
-  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
-  own Chromium notices are not crates and are not listed yet.
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop),
+  with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A package it
+  cannot attribute fails the build. The list is packed with deflate and included in the binary,
+  unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's own
+  Chromium notices are not crates and are not listed yet.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the

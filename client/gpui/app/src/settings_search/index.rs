@@ -62,6 +62,9 @@ pub enum Setting {
     UserAudioNotificationOutput,
     #[strum(serialize = "user.audio.camera")]
     UserAudioCamera,
+    /// This client's alone: the TypeScript client plays H.264 through the browser's own codecs.
+    #[strum(serialize = "user.audio.h264")]
+    UserAudioH264,
     #[strum(serialize = "user.notifications")]
     UserNotifications,
     #[strum(serialize = "user.notifications.system")]
@@ -276,6 +279,9 @@ pub struct UserContext {
     /// A build that keeps a font library to choose text and code fonts from
     /// (`fonts::library::installed`).
     pub fonts: bool,
+    /// A build that looks for OpenH264 to play H.264 videos with, and has a library or Cisco's
+    /// build to offer (`h264::has_entry`).
+    pub h264: bool,
 }
 
 /// Which of the desktop app's choices its shell offers (`background::offered`).
@@ -365,6 +371,10 @@ fn with_email(context: &UserContext) -> super::Availability {
 
 fn with_fonts(context: &UserContext) -> super::Availability {
     offered_if(context.fonts)
+}
+
+fn with_h264(context: &UserContext) -> super::Availability {
+    offered_if(context.call.calls && context.h264)
 }
 
 /// A part of Email, which picking it opens.
@@ -512,6 +522,11 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         availability: Some(with_calls),
         ..user(Setting::UserAudioCamera, tr::settings::camera, audio)
+    },
+    Entry {
+        hint: Some(tr::openh264::search_hint),
+        availability: Some(with_h264),
+        ..user(Setting::UserAudioH264, tr::openh264::heading, audio)
     },
     user(
         Setting::UserNotifications,

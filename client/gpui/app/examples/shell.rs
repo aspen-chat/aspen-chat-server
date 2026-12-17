@@ -48,6 +48,7 @@ fn attributions() -> &'static [u8] {
             app: "aspen-desktop",
             sounds: true,
             fallback_fonts: cfg!(any(target_os = "linux", target_os = "freebsd")),
+            openh264: cfg!(target_os = "linux"),
             beside: &["aspen-browser"],
         },
     )

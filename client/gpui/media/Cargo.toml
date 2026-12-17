@@ -42,7 +42,12 @@ audioadapter-buffers = "5.1"
 yuv = "0.8.23"
 fast_image_resize = "6.2"
 
-# H.264 on Linux: Cisco's OpenH264, which the device fetches from Cisco and this loads at run time
-# (`openh264`, BSD-2-Clause), checking it is one of Cisco's releases.
+# H.264 on Linux: OpenH264, the system's package's or Cisco's build that the device fetches from
+# Cisco, loaded at run time (`openh264`, BSD-2-Clause), Cisco's only where it is one of Cisco's
+# releases (`openh264-sys2`'s hashes, and its error saying a hash is none of them); Cisco's build
+# unpacked from the bzip2 it is served as (`bzip2`, MIT OR Apache-2.0, over `libbz2-rs-sys`,
+# bzip2-1.0.6).
 [target.'cfg(target_os = "linux")'.dependencies]
 openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+openh264-sys2 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+bzip2 = "0.6.1"

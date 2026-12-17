@@ -437,6 +437,14 @@ pub fn effective_stream_volume(preferences: &PreferenceStore, user: UserId) -> f
     }
 }
 
+/// Where this install stands with the question that offers Cisco's OpenH264 (`media::h264`).
+pub const OPENH264_QUESTION: DevicePreference<crate::media::h264::Question> = Preference {
+    key: Cow::Borrowed("video.openh264"),
+    fallback: || crate::media::h264::Question::Unasked,
+    parse: crate::media::h264::Question::parse,
+    scope: PhantomData,
+};
+
 /// How loud this user's microphone is sent: a gain over what it captures, 1 as captured.
 pub const INPUT_VOLUME: DevicePreference<f64> = Preference {
     key: Cow::Borrowed("audio.inputVolume"),

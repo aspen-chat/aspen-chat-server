@@ -37,6 +37,17 @@ pub enum SaveFailure {
     Unwritten(String),
 }
 
+/// Why a file fetched from outside any deployment ([`Io::download`]) was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadFailure {
+    /// The server gave no answer, or broke off, for this reason.
+    Unanswered(String),
+    /// The server answered with this status.
+    Refused(u16),
+    /// The answer ran past the most it may be.
+    TooLong,
+}
+
 /// What the app keeps between runs, as this platform keeps it.
 pub struct Profile {
     /// What is no secret: the server last signed in to, device credentials.
