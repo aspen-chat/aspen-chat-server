@@ -234,13 +234,23 @@ impl VaultBackend for Refusing {
 
 /// Clicks the middle of the element labelled `label` as a person aims at it: the pointer moves
 /// onto it first, and where that moves it (a grouped row showing its time under the block it
-/// ends with, in a list pinned to its end), the press follows it to where it is drawn then.
+/// ends with, in a list pinned to its end), the press follows it to where it is drawn then. It
+/// is followed by its path, since the pointer over it may open something of the same name (a
+/// submenu, named for the item it opens from).
 pub fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     cx.update_window(window, |_, window, cx| {
-        let mut at = window.find_by_label(label).bounds().center();
+        let aimed = window.find_by_label(label);
+        let mut at = aimed.bounds().center();
         for _ in 0..4 {
             window.pointer_move(at, None, cx);
-            let drawn = window.find_by_label(label).bounds().center();
+            let Some(drawn) = window
+                .find_all_by_label(label)
+                .into_iter()
+                .find(|found| found.path() == aimed.path())
+                .map(|found| found.bounds().center())
+            else {
+                break;
+            };
             if drawn == at {
                 break;
             }
