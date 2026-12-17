@@ -46,7 +46,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     the view (a page read below a window short of the latest). `ListState::scroll_to_reveal_item`
     reveals from where the view was laid out, so a list pinned to its end does not jump, and
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
-    does (the End key). Upstream has none of these.
+    does (the End key); an item already wholly in view is left where it is, the view unchanged, so a
+    list pinned to its end stays pinned when the keyboard focuses an item in view. Upstream has none
+    of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does
@@ -342,6 +344,9 @@ root as `fonts`, so Aspen's tests find their fonts there too:
 forks="$PWD/client/gpui/forks"
 rm -r <gpui>/crates/gpui/src && cp -r "$forks/gpui/src" <gpui>/crates/gpui/
 cp -r "$forks"/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_renderer_wgpu/
+# The fork's renderer is behind a default feature upstream's manifest lacks; its dependencies are
+# not optional there, so the feature only needs to be named.
+sed -i 's/^default = \[\]$/default = ["renderer"]\nrenderer = []/' <gpui>/crates/gpui_renderer_wgpu/Cargo.toml
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
 (cd <gpui> && cargo add -p gpui icu_properties@2 --no-default-features -F compiled_data,unicode_bidi)
 (cd <gpui> && cargo add -p gpui unicode-bidi@0.3)

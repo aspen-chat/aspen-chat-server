@@ -710,8 +710,6 @@ impl ListState {
     /// Scroll the list to the given item, such that the item is fully visible.
     pub fn scroll_to_reveal_item(&self, ix: usize) {
         let state = &mut *self.0.borrow_mut();
-        // Aspen fork: a scroll lets go of the centred item.
-        state.centred = None;
 
         // Aspen fork: from where the view is, which a list pinned to its end does not say as its
         // logical scroll top (the item count).
@@ -720,6 +718,26 @@ impl ListState {
             .last_layout_bounds
             .map_or(px(0.), |bounds| bounds.size.height);
         let padding = state.last_padding.unwrap_or_default();
+
+        // Aspen fork: an item measured and wholly in view is revealed already, so nothing moves
+        // and nothing about the view changes, as a browser leaves what it focuses in view where
+        // it is: a list pinned to its end stays pinned, and a centred item stays centred.
+        if ix < state.items.summary().count {
+            let mut cursor = state.items.cursor::<ListItemSummary>(());
+            cursor.seek(&Count(ix), Bias::Right);
+            let item_top = cursor.start().height;
+            cursor.seek_forward(&Count(ix + 1), Bias::Right);
+            let item_bottom = cursor.start().height;
+            let view_top = state.scroll_top(&scroll_top);
+            if item_bottom > item_top
+                && item_top >= view_top
+                && item_bottom <= view_top + height - padding.top - padding.bottom
+            {
+                return;
+            }
+        }
+        // Aspen fork: a scroll lets go of the centred item.
+        state.centred = None;
 
         // Aspen fork: whether the reveal brings the list's end into view.
         let to_end;
@@ -4089,7 +4107,10 @@ mod test {
         draw(280., cx);
         assert_eq!(state.laid_out_scroll_top(), list_offset(5, 65.));
         assert_eq!(
-            painted.borrow().first().map(|(index, top, _)| (*index, *top)),
+            painted
+                .borrow()
+                .first()
+                .map(|(index, top, _)| (*index, *top)),
             Some((5, px(-65.)))
         );
     }
@@ -4136,10 +4157,16 @@ mod test {
         draw(cx);
         assert_eq!(painted_at(4), Some((px(150.), px(300.))));
 
-        // Revealing an item in view from the end moves nothing.
+        // Revealing an item in view from the end moves nothing, and leaves the list pinned to its
+        // end, so an item spliced in after it shows at the end.
         state.scroll_to_reveal_item(3);
         draw(cx);
         assert_eq!(painted_at(3), Some((px(50.), px(150.))));
+        assert_eq!(state.logical_scroll_top(), list_offset(5, 0.));
+        heights.borrow_mut().push(100.);
+        state.splice(5..5, 1);
+        draw(cx);
+        assert_eq!(painted_at(5), Some((px(200.), px(300.))));
     }
 
     #[gpui::test]
