@@ -489,6 +489,9 @@ fn links_in_messages(
         window,
         &format!("{}/threads/{}", path(general), thread.0),
     );
+    // Below the thread's starter, whose reply count opens the thread when pressed, a plain line,
+    // so a press at the newest message made before the next link arrives presses nothing.
+    pal.post(general, "Past the thread.");
     support::drive::click_label(cx, window, &tr::threads::close());
     settle(cx, window, |window| !shows(window, &tr::threads::close()));
     addressed(cx, window, &path(general));
