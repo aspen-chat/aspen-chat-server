@@ -1116,7 +1116,9 @@ state.
   emoji picker opens from for a reaction: in a dialog titled Add a reaction, its search taking the
   keyboard, closing on a pick, where the TypeScript client opens it in a popover by the control. A
   refusal is said in a toast once the dialog has gone, where the TypeScript client says it in the
-  picker.
+  picker. A chip's tooltip names the first few to react, as the store keeps them from each read and
+  event; when one of them takes theirs back while others go unnamed, the sync reads the message's
+  reactions again to name the next (`Sync::name_next_reactor`, `AspenSync`'s).
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 

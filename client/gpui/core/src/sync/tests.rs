@@ -1872,6 +1872,84 @@ fn a_file_taken_off_by_a_moderator_where_no_event_comes_reads_its_message_again(
     }
 }
 
+/// A deployment whose one message is `MESSAGE`, with a 👍 from `count` people, the first
+/// four of `reactors` named; after the first reads, the next read names the first four of
+/// `reactors` without its first, and counts one fewer.
+fn reacted_to(count: u32, reactors: [&'static str; 5]) -> impl Fn(&Request) -> Option<Response> {
+    let reads = Rc::new(Cell::new(0));
+    move |request| {
+        (path(request) == message_path()).then(|| {
+            reads.set(reads.get() + 1);
+            let (count, named) = if reads.get() == 1 {
+                (count, &reactors[..4])
+            } else {
+                (count - 1, &reactors[1..])
+            };
+            json(
+                200,
+                json!({
+                    "data": message_record(MESSAGE, "2027-01-15T07:00:00Z"),
+                    "included": {
+                        "reactions": [{
+                            "messageId": MESSAGE, "emoji": "👍", "count": count, "me": false,
+                            "users": named,
+                        }],
+                    },
+                }),
+            )
+        })
+    }
+}
+
+const REACTORS: [&str; 5] = [
+    "11111111-1111-7111-8111-00000000000a",
+    "11111111-1111-7111-8111-00000000000b",
+    "11111111-1111-7111-8111-00000000000c",
+    "11111111-1111-7111-8111-00000000000d",
+    "11111111-1111-7111-8111-00000000000e",
+];
+
+fn reaction_taken_back(user: &str) -> ServerEvent {
+    serde_json::from_value(json!({
+        "serverEvent": "react", "type": "delete", "messageId": MESSAGE, "emoji": "👍",
+        "userId": user,
+    }))
+    .unwrap()
+}
+
+fn named_reactors(h: &Harness) -> Vec<UserId> {
+    h.sync.store().reactions(message_id()).unwrap()["👍"]
+        .users
+        .clone()
+}
+
+#[test]
+fn a_named_reactor_leaving_while_others_go_unnamed_reads_the_summary_again() {
+    let mut h = live(reacted_to(5, REACTORS), vec![]);
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    h.sync.on_event(reaction_taken_back(REACTORS[0]));
+    // The read starts after the event, as it does on any clock that moves.
+    h.runtime.now.set(h.runtime.now.get() + 1);
+    h.run();
+    assert_eq!(h.asked(&message_path()), 2, "the summary is read again");
+    let named: Vec<UserId> = REACTORS[1..]
+        .iter()
+        .map(|id| serde_json::from_value(json!(id)).unwrap())
+        .collect();
+    assert_eq!(named_reactors(&h), named, "the next to react is named");
+}
+
+#[test]
+fn a_named_reactor_leaving_when_every_one_left_is_named_reads_nothing() {
+    // Four reacted, every one named: the three left are all there are.
+    let mut h = live(reacted_to(4, REACTORS), vec![]);
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    h.sync.on_event(reaction_taken_back(REACTORS[0]));
+    h.run();
+    assert_eq!(h.asked(&message_path()), 1, "nothing is read again");
+    assert_eq!(named_reactors(&h).len(), 3);
+}
+
 fn icon_id() -> aspen_wire::IconId {
     serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap()
 }
