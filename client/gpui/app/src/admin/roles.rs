@@ -595,11 +595,13 @@ impl DeploymentRoles {
             )
             .children(failed("deployment-role-failed", self.error.clone(), cx))
             .children(actions)
-            .child(h_flex().justify_end().child(CopyIdButton::new(
-                "deployment-role-id",
-                role.id.0,
-                IdThing::DeploymentRole,
-            )))
+            .when(crate::copy_id::on(&self.sync), |editor| {
+                editor.child(h_flex().justify_end().child(CopyIdButton::new(
+                    "deployment-role-id",
+                    role.id.0,
+                    IdThing::DeploymentRole,
+                )))
+            })
     }
 }
 

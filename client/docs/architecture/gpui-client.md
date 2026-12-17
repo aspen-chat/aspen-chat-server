@@ -820,9 +820,9 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   is open.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
   of communities, channels, categories, messages, and call participants, to the profile card, to
-  each of a community's invites, and as a column of the dashboard's tables
-  (`PreferenceStore::id_wizard`). It copies an id as the API writes it, its bare UUID, and an
-  invite's or a registration invite's code, which is its id.
+  each of a community's invites and roles, a deployment role, a poll, and the thread panel's head,
+  and as a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the
+  API writes it, its bare UUID, and an invite's or a registration invite's code, which is its id.
 - **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
   the user's bots, followed in the store; one made, its token shown once with a copy button; a new
   token, asked twice and reverified; public or private; its picture; its profile, in the user's own

@@ -9,6 +9,7 @@
 
 use crate::composer::Composer;
 use crate::conversation::{Conversation, Head};
+use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::navigate::Navigate;
@@ -384,6 +385,11 @@ impl ThreadPanel {
                     .accessibility_label(tr::threads::close())
                     .tooltip(tr::threads::close())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseThread))),
+            )
+            .children(
+                thread
+                    .filter(|_| crate::copy_id::on(&self.sync))
+                    .map(|thread| CopyIdButton::new("thread-id", thread.0, IdThing::Thread)),
             )
             .into_any_element()
     }

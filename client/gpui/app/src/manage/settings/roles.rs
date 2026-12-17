@@ -5,6 +5,7 @@
 //! place. The editor holds a draft once anything is changed, and shows the role as saved until
 //! then, whoever changes it.
 
+use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
@@ -638,6 +639,13 @@ impl Roles {
             .child(checklist)
             .children(failed("role-failed", self.error.clone(), cx))
             .children(actions)
+            .when(crate::copy_id::on(&self.sync), |editor| {
+                editor.child(h_flex().justify_end().child(CopyIdButton::new(
+                    "role-id",
+                    role.id.0,
+                    IdThing::Role,
+                )))
+            })
             .when(dirty, |editor| {
                 editor.child(
                     div()

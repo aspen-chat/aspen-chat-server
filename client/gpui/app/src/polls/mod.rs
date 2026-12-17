@@ -13,6 +13,7 @@ pub mod create;
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::confirm::Confirm;
+use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::{Icon, Weight};
@@ -631,6 +632,13 @@ impl Render for PollCard {
                                     cx.listener(|card, _, window, cx| card.close(window, cx)),
                                 ),
                         )
+                    })
+                    .when(crate::copy_id::on(&self.sync), |line| {
+                        line.child(div().ml_auto().child(CopyIdButton::new(
+                            "poll-id",
+                            poll.id.0,
+                            IdThing::Poll,
+                        )))
                     }),
             )
             .into_any_element()
