@@ -2,7 +2,8 @@
 //! deployment, saving each state as a PNG: sounds at rest, one described, one with a long name,
 //! one of unknown length, one covered as a spoiler, and one that cannot be played; a sound
 //! playing, muted, scrubbed by the keyboard, and played to its end; the same right to left; and
-//! a video by its poster, then playing in the poster's room.
+//! a video by its poster, then playing in the poster's room; and on macOS an H.264 video, which
+//! VideoToolbox decodes, playing in place to its end rather than opening in the browser.
 //! `cargo run -p aspen_gpui --example media -- http://127.0.0.1:19060 <directory>`.
 //! Registers an account to sign in with, so the deployment must allow registration without an
 //! invite. The app's speaker is a tone's factory (`support::drive::app`), which measures what the
@@ -249,6 +250,25 @@ fn main() {
         save(&mut cx, window, &directory, "video-playing");
         shows(&mut cx, window, &tr::audio::replay("clip.webm"));
         save(&mut cx, window, &directory, "video-ended");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../media/tests/fixtures/sync-h264.mp4"
+        );
+        let bytes = std::fs::read(fixture).expect("the media crate's H.264 fixture");
+        let clip = upload(&me, &io, bytes, "sync-h264.mp4", "video/mp4", json!({}));
+        wait_for_previews(&me, &[clip]);
+        post(&me, channel, "An H.264 clip", &[clip]);
+        shows(&mut cx, window, &tr::play_video("sync-h264.mp4"));
+        click_label(&mut cx, window, &tr::play_video("sync-h264.mp4"));
+        shows(&mut cx, window, &tr::audio::pause("sync-h264.mp4"));
+        linger(&mut cx, window, Duration::from_millis(800));
+        save(&mut cx, window, &directory, "h264-playing");
+        shows(&mut cx, window, &tr::audio::replay("sync-h264.mp4"));
+        save(&mut cx, window, &directory, "h264-ended");
     }
 
     // Right to left: the players mirrored, the replay arrow turning the other way.

@@ -51,3 +51,40 @@ fast_image_resize = "6.2"
 openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
 openh264-sys2 = { version = "0.9.10", default-features = false, features = ["libloading"] }
 bzip2 = "0.6.1"
+
+# H.264 and HEVC on macOS: VideoToolbox, the system's decoder, through objc2's bindings of it, of
+# Core Media's formats and samples, of Core Video's pictures, and of Core Foundation's values
+# (Zlib OR Apache-2.0 OR MIT).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-video-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "VTBase",
+    "VTDecompressionSession",
+    "VTErrors",
+    "objc2-core-media",
+    "objc2-core-video",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CMBase",
+    "CMBlockBuffer",
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMTime",
+    "objc2-core-video",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
