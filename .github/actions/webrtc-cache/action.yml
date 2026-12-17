@@ -6,10 +6,10 @@ name: WebRTC from the store
 description: Fetches a stored WebRTC build for this checkout's pin, saying whether one was there.
 inputs:
   platform:
-    description: "`android` or `ios`"
+    description: "`android`, `ios`, or `macos`"
     required: true
   file:
-    description: The build's file in the store (`libwebrtc.aar`, `webrtc-ios.tar.gz`)
+    description: The build's file in the store (`libwebrtc.aar`, `webrtc-ios.tar.gz`, `webrtc-macos.tar.gz`)
     required: true
   path:
     description: Where to put the file

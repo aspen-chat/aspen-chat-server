@@ -12,6 +12,7 @@ schedule.
 | iOS                  | Built on a Mac: `WebRTC.xcframework`, device arm64 and simulator arm64     |
 | Android              | Built on Linux: `libwebrtc.aar`, `arm64-v8a`, `armeabi-v7a`, and `x86_64`  |
 | The Linux desktop    | Built on Linux: `linux-x64/`, a static library, its headers, and its flags |
+| The macOS desktop    | Built on a Mac: `macos-arm64/`, as Linux's, with the SDK's objects apart   |
 | The checkout         | `~/webrtc-build` (`--root`), 30 GB and more, beside Google's `depot_tools` |
 | The artifact         | `target/webrtc/` (`--out`)                                                 |
 
@@ -20,10 +21,12 @@ scripts/webrtc_build.py checkout          fetch, or move the checkout to the pin
 scripts/webrtc_build.py build --jobs 3    build this machine's phone platform
 scripts/webrtc_build.py build --platform linux
                                           build the Linux desktop library
+scripts/webrtc_build.py build --platform macos --jobs 3
+                                          build the macOS desktop library (on a Mac)
 scripts/webrtc_build.py package           pack the Android archive again from the last build
-scripts/webrtc_build.py package --platform linux
-                                          pack the desktop library again from the last build
-scripts/webrtc_build.py status [--platform linux]
+scripts/webrtc_build.py package --platform linux|macos
+                                          pack a desktop library again from the last build
+scripts/webrtc_build.py status [--platform linux|macos]
 ```
 
 A first `checkout` fetches the source and its dependency tree without history (about 25 minutes and
@@ -64,14 +67,43 @@ shared screen's DMA-BUF frames), which the crate links, and PipeWire, which WebR
 a screen is shared. The shim reads GIO's headers, found by `pkg-config`, since the screen capturer's
 are declared over its types.
 
+## The macOS desktop library
+
+`--platform macos` builds on a Mac from the iOS checkout, whose dependency tree holds macOS's as
+well (`fetch webrtc_ios` writes `mac` beside `ios` in its `.gclient`), in `src/out_mac`, with
+`MACOS_GN_ARGS`: Linux's choices (`DESKTOP_GN_ARGS`) for Apple silicon (`arm64`) and the oldest
+macOS the GPUI client's bundle asks for (`mac_deployment_target`, `MINIMUM_MACOS` in
+`client/gpui/desktop/macos/bundle.py`), with linker warnings not fatal, as on iOS. It takes about
+six and a half minutes at three jobs on an 8 GB M1. Beyond what Linux's holds, it builds three
+targets of WebRTC's Objective-C SDK: VideoToolbox's H.264 encoder and decoder factories
+(`sdk:videotoolbox_objc`), the AVFoundation camera capturer (`sdk:videocapture_objc`), since
+WebRTC's capture module has no camera on macOS, and the native API that makes their factories and
+frames C++ ones (`sdk:native_api`). `target/webrtc/macos-arm64/` then holds what Linux's does, and:
+
+- `lib/libwebrtc_objc.a`: every object of the SDK (`//sdk:` targets), both those the library depends
+  on and those added, an archive linked whole. The SDK extends its own classes and Foundation's with
+  Objective-C categories, which define no symbol anything refers to, so a linker leaves them out of
+  an executable unless their archive is linked whole, and a method they add fails at run time as an
+  unrecognized selector. The library's own copies stay in `libwebrtc.a`, never taken, since the
+  whole archive defines everything they do; the packaging refuses a `libwebrtc.a` holding a category
+  the whole archive lacks (`check_categories`, by `llvm-nm`).
+- `build.json`'s `wholeArchives` (`["webrtc_objc"]`), the archives linked whole, and `frameworks`
+  and `weakFrameworks`, the system frameworks the library links. ScreenCaptureKit is weak, since
+  macOS 12 lacks it and WebRTC asks for it as it runs.
+
+The crate links `libwebrtc_objc.a` with `static:+whole-archive`, and compiles the shim's macOS half
+(`client/gpui/webrtc/shim/mac.mm`) as Objective-C++ with ARC.
+
 ## In continuous integration
 
-`.github/workflows/ci.yml` builds both artifacts in a job per platform, `webrtc-android` on
+`.github/workflows/ci.yml` builds the phones' artifacts in a job per platform, `webrtc-android` on
 `ubuntu-24.04` and `webrtc-ios` on `macos-26`, which the Android and iOS jobs wait for and take them
 from as the artifacts `webrtc-android` (`libwebrtc.aar`) and `webrtc-ios` (`WebRTC.xcframework` as
-`webrtc-ios.tar.gz`, since an artifact keeps no file modes). Each job first fetches the build from
-Aspen's own store of them (`.github/actions/webrtc-cache`): the Cloudflare R2 bucket `aspen-webrtc`,
-which anyone reads at `https://webrtc-cache.aspen-chat.com/`, keyed
+`webrtc-ios.tar.gz`, since an artifact keeps no file modes), and the macOS desktop library in
+`webrtc-macos` on `macos-26` (`macos-arm64/` as `webrtc-macos.tar.gz`), which no job takes yet: the
+GPUI client's jobs build it without WebRTC, on Linux as on macOS. Each job first fetches the build
+from Aspen's own store of them (`.github/actions/webrtc-cache`): the Cloudflare R2 bucket
+`aspen-webrtc`, which anyone reads at `https://webrtc-cache.aspen-chat.com/`, keyed
 `webrtc/<platform>/<WEBRTC_BRANCH>-<hash of this script and its patches>/<file>`. A fetch takes
 seconds; only a key the store lacks is built, which happens when the pin, the script, or a patch has
 changed. What `main` builds, `webrtc-publish` stores, the one job holding the bucket's write
@@ -84,6 +116,7 @@ stored:
 | -------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Android  | 4 cores, 16 GB, root disk ~20 GB free, `/mnt` ~66 GB free | 40 GB without history, 1.4 GB of `depot_tools`, 2 GB of output: on `/mnt` (`--root /mnt/webrtc-build`), after a check that it has 50 GB free | 4.7 minutes on 32 cores here; the runner's four are allowed 150 for the whole job |
 | iOS      | 3 cores (M1), 7 GB, ~170 GB free                          | About 30 GB, in `~/webrtc-build`                                                                                                             | `--jobs 3`, as on an 8 GB M1 (about 17 minutes); 150 for the job                  |
+| macOS    | 3 cores (M1), 7 GB, ~170 GB free                          | The iOS checkout, fetched again in the job                                                                                                   | `--jobs 3`, as on an 8 GB M1 (about 7 minutes); 150 for the job                   |
 
 A pull request that moves the pin builds on its own runners on every run; the first run on `main`
 after it merges builds once more and stores the result, and every run after fetches it.
@@ -134,6 +167,6 @@ device checks before the apps take the new artifacts.
   Android script takes the switch itself.
 - Every build starts from nothing. Build state kept between builds names the Xcode SDK it was made
   with, and an Xcode update between builds removes that SDK.
-- On iOS, linker warnings are not fatal. The build's host tools are linked with clang's default
-  library path `/usr/local/lib` among the search paths, which the macOS SDK does not have; lld warns
-  of the missing directory, which nothing needs.
+- On iOS and macOS, linker warnings are not fatal. The build's host tools are linked with clang's
+  default library path `/usr/local/lib` among the search paths, which the macOS SDK does not have;
+  lld warns of the missing directory, which nothing needs.

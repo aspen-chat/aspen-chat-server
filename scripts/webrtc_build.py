@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Builds Google's WebRTC library for the call engine, from Google's source at the milestone pinned
 here, with Google's own tools: the iOS xcframework on a Mac, the Android archive on Linux, and the
-static library the GPUI client's desktop build links on Linux. Each app links what this builds
-rather than a package someone else built, so what parses media from the network is source we chose,
-at a milestone we move on our own schedule.
+static library the GPUI client's desktop build links, on Linux for Linux and on a Mac for macOS.
+Each app links what this builds rather than a package someone else built, so what parses media from
+the network is source we chose, at a milestone we move on our own schedule.
 
     scripts/webrtc_build.py checkout        fetch the source, or move a checkout to the pinned branch
     scripts/webrtc_build.py build           build this machine's phone platform (checks out first if needed)
     scripts/webrtc_build.py build --platform linux
-                                            build the desktop library for Linux x86-64
+                                            build the desktop library for Linux x86-64 (on Linux)
+    scripts/webrtc_build.py build --platform macos
+                                            build the desktop library for macOS arm64 (on a Mac)
     scripts/webrtc_build.py package         pack the Android archive again from the last build's output
-                                            (`--platform linux`: the desktop library)
+                                            (`--platform linux` or `macos`: the desktop library)
     scripts/webrtc_build.py status          what is checked out, and the last build's result
 
 The patches in `scripts/webrtc_patches/` are applied to the checkout after each sync and before
@@ -22,14 +24,18 @@ milestone bump is a `checkout` and a `build`, not another fetch.
 
 `build` takes `--jobs N` to cap the compile jobs; the machine's cores otherwise. An 8 GB Mac
 builds both iOS slices in about 17 minutes at 3 jobs without growing its swap. The artifact
-(`WebRTC.xcframework`, `libwebrtc.aar`, or `linux-x64/`) is copied to `--out`, `target/webrtc/` by
-default.
+(`WebRTC.xcframework`, `libwebrtc.aar`, `linux-x64/`, or `macos-arm64/`) is copied to `--out`,
+`target/webrtc/` by default.
 
-The Linux desktop library is built from the Android checkout, whose dependency tree holds the Linux
-host's as well (`target_os` names `unix` beside `android`), in Google's own configuration with
-Chromium's libc++ (`LINUX_GN_ARGS`). `linux-x64/` holds `lib/libwebrtc.a` (with libc++ and what else
-a static library leaves to its executable), the headers under `include/`, and `build.json`, how the
-library's sources were compiled, which whatever compiles against its headers must match.
+A desktop library is built from a phone platform's checkout, whose dependency tree holds the
+desktop's as well: Linux's from the Android checkout (`target_os` names `unix` beside `android`),
+macOS's from the iOS checkout (`mac` beside `ios`, as `fetch webrtc_ios` writes it), each in
+Google's own configuration with Chromium's libc++ (`DESKTOPS`). Its directory holds
+`lib/libwebrtc.a` (with libc++ and what else a static library leaves to its executable), on macOS
+`lib/libwebrtc_objc.a` (the Objective-C SDK's objects, which an executable links whole), the headers
+under `include/`, and `build.json`, how the library's sources were compiled, which whatever compiles
+against its headers must match, which archives are linked whole, and on macOS the system frameworks
+it links.
 
 Needs Python 3.9 or later (what macOS ships), git, network access, and on a Mac Xcode; on Linux
 a JDK (`JAVA_HOME`, or `java` on the `PATH`) for the Android archive's Java side.
@@ -49,6 +55,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 # The WebRTC milestone the apps build against: a `branch-heads/N` branch of Google's repository,
@@ -74,17 +81,14 @@ ANDROID_ARCHS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
 DEPOT_TOOLS = "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
 
 
-# The Linux desktop library: a release build without tests, tools, or Rust (the GPUI client is Rust,
-# and a second copy of Rust's standard library in the archive would collide with its own), with RTTI
-# so a class the shim derives from one of WebRTC's has the base's type information to link against.
-# It keeps Google's own configuration otherwise: Chromium's libc++, in its own namespace
-# (`std::__Cr`), which the archive carries with its ABI library, and Debian's sysroot, so the library
-# asks no more of the C library than the oldest Linux Chromium runs on. PipeWire is loaded at run
-# time (`rtc_link_pipewire` stays false), so a machine without it still runs calls. H.264 stays off,
-# as it is in every build here.
-LINUX_GN_ARGS = {
-    "target_os": "linux",
-    "target_cpu": "x64",
+# What a desktop library is built with, shared by every desktop: a release build without tests,
+# tools, or Rust (the GPUI client is Rust, and a second copy of Rust's standard library in the
+# archive would collide with its own), with RTTI so a class the shim derives from one of WebRTC's
+# has the base's type information to link against. It keeps Google's own configuration otherwise:
+# Chromium's libc++, in its own namespace (`std::__Cr`), which the archive carries with its ABI
+# library. H.264 stays off in WebRTC's own software codecs, as it is in every build here; macOS
+# encodes and decodes it through VideoToolbox (`MACOS_GN_ARGS`).
+DESKTOP_GN_ARGS = {
     "is_debug": False,
     "is_component_build": False,
     "use_rtti": True,
@@ -96,30 +100,37 @@ LINUX_GN_ARGS = {
     "treat_warnings_as_errors": False,
     "symbol_level": 0,
 }
-# What the desktop library is built from: the library itself; the audio device module that plays a
-# generated tone for a microphone, which the GPUI client's checks join calls with; and the C++
-# standard library and its ABI library, which a static library leaves to the executable linking it.
-# Each target but the first is added to the archive from its objects, which GN puts in
-# `obj/<the target's directory>/<its name>/`.
-LINUX_TARGETS = [
+# Linux: Debian's sysroot, so the library asks no more of the C library than the oldest Linux
+# Chromium runs on. PipeWire is loaded at run time (`rtc_link_pipewire` stays false), so a machine
+# without it still runs calls.
+LINUX_GN_ARGS = {"target_os": "linux", "target_cpu": "x64", **DESKTOP_GN_ARGS}
+# Built on a Mac, the build's host tools are linked against the macOS SDK with clang's default
+# library path `/usr/local/lib` among the search paths, a directory the SDK does not have. lld
+# complains of it, the build makes linker warnings fatal, and nothing needs the directory.
+APPLE_HOST_GN_ARGS = {"fatal_linker_warnings": False}
+# macOS on Apple silicon, for the oldest macOS the GPUI client's bundle asks for
+# (`client/gpui/desktop/macos/bundle.py`, `MACOSX_DEPLOYMENT_TARGET`), as Debian's sysroot is the
+# oldest Linux; what WebRTC uses of a later macOS (ScreenCaptureKit) it checks for as it runs.
+MACOS_GN_ARGS = {
+    "target_os": "mac",
+    "target_cpu": "arm64",
+    "mac_deployment_target": "12.0",
+    **DESKTOP_GN_ARGS,
+    **APPLE_HOST_GN_ARGS,
+}
+# What every desktop library is built from: the library itself; the audio device module that plays
+# a generated tone for a microphone, which the GPUI client's checks join calls with; and the C++
+# standard library and its ABI library, which a static library leaves to the executable linking
+# it. Each target but the first is added to the archive from its objects, with those of every
+# target it depends on that the library leaves out (`Build.added_labels`).
+DESKTOP_TARGETS = [
     "webrtc",
     "modules/audio_device:test_audio_device_module",
     "buildtools/third_party/libc++",
     "buildtools/third_party/libc++abi",
 ]
-LINUX_OBJECT_DIRS = [
-    "modules/audio_device/test_audio_device_module",
-    "buildtools/third_party/libc++/libc++",
-    "buildtools/third_party/libc++abi/libc++abi",
-]
-# The modules whose headers the shim reads for cameras and shared screens, whose definitions
-# `build.json` records beside the library's (`captureDefines`).
-CAPTURE_MODULES = [
-    "//modules/desktop_capture:desktop_capture",
-    "//modules/video_capture:video_capture_internal_impl",
-]
 # The directories whose headers the shim may include, relative to the checkout's `src`.
-LINUX_HEADER_DIRS = [
+DESKTOP_HEADER_DIRS = [
     "api",
     "audio",
     "call",
@@ -142,6 +153,62 @@ LINUX_HEADER_DIRS = [
 ]
 
 
+@dataclass(frozen=True)
+class Desktop:
+    """A desktop library: built on `host` from the checkout of the phone platform `checkout`, in
+    `src/<build_dir>`, and packaged to `--out`'s `<artifact>/`."""
+
+    host: str
+    checkout: str
+    gn_args: dict[str, object]
+    build_dir: str
+    artifact: str
+    # Beyond `DESKTOP_TARGETS`.
+    targets: list[str]
+    # The modules whose headers the shim reads for cameras and shared screens, whose definitions
+    # `build.json` records beside the library's (`captureDefines`).
+    capture_modules: list[str]
+    # Beyond `DESKTOP_HEADER_DIRS`.
+    header_dirs: list[str]
+    # Whether Apple's linker links the library: `build.json` names the system frameworks it links
+    # (`frameworks`, `weakFrameworks`), and the Objective-C SDK's objects are an archive linked
+    # whole (`wholeArchives`).
+    apple: bool
+
+
+DESKTOPS = {
+    "linux": Desktop(
+        host="Linux",
+        checkout="android",
+        gn_args=LINUX_GN_ARGS,
+        build_dir="out_linux",
+        artifact="linux-x64",
+        targets=[],
+        capture_modules=[
+            "//modules/desktop_capture:desktop_capture",
+            "//modules/video_capture:video_capture_internal_impl",
+        ],
+        header_dirs=[],
+        apple=False,
+    ),
+    # WebRTC's capture module has no camera on macOS (`video_capture_internal_impl` builds none
+    # there); its Objective-C SDK's AVFoundation capturer is the camera instead. H.264 is
+    # VideoToolbox's, through the SDK's encoder and decoder factories, which its native API makes
+    # C++ ones, as it makes the SDK's frames C++ frames. Their headers are under `sdk/objc`.
+    "macos": Desktop(
+        host="Darwin",
+        checkout="ios",
+        gn_args=MACOS_GN_ARGS,
+        build_dir="out_mac",
+        artifact="macos-arm64",
+        targets=["sdk:videotoolbox_objc", "sdk:videocapture_objc", "sdk:native_api"],
+        capture_modules=["//modules/desktop_capture:desktop_capture"],
+        header_dirs=["sdk/objc"],
+        apple=True,
+    ),
+}
+
+
 def phone_platform() -> str:
     """The phone platform this machine builds for, which names its checkout."""
     system = platform.system()
@@ -150,6 +217,16 @@ def phone_platform() -> str:
     if system == "Linux":
         return "android"
     sys.exit(f"WebRTC is built for iOS on a Mac and for Android and Linux on Linux, not on {system}")
+
+
+def full_label(target: str) -> str:
+    """The GN label of a target as ninja names it: `webrtc` is the root's, and a directory alone
+    names the target called as its last part."""
+    if ":" in target:
+        return f"//{target}"
+    if "/" not in target:
+        return f"//:{target}"
+    return f"//{target}:{target.rsplit('/', 1)[-1]}"
 
 
 def gn_value(value: object) -> str:
@@ -168,8 +245,12 @@ class Build:
         self.out = out.resolve()
         checkout = phone_platform()
         self.platform = target or checkout
-        if self.platform == "linux" and checkout != "android":
-            sys.exit("the Linux desktop library is built on Linux, from the Android checkout")
+        self.desktop = DESKTOPS.get(self.platform)
+        if self.desktop is not None and self.desktop.checkout != checkout:
+            sys.exit(
+                f"the {self.platform} desktop library is built on {self.desktop.host}, from the "
+                f"{self.desktop.checkout} checkout"
+            )
         if self.platform in ("android", "ios") and self.platform != checkout:
             sys.exit(f"{self.platform} is not built on this machine; {checkout} is")
         self.depot_tools = root / "depot_tools"
@@ -261,9 +342,9 @@ class Build:
             if target.is_dir():
                 shutil.rmtree(target)
             shutil.copytree(artifact, target, symlinks=True)
-        elif self.platform == "linux":
-            self.build_linux(jobs)
-            target = self.package_linux()
+        elif self.desktop is not None:
+            self.build_desktop(jobs)
+            target = self.package_desktop()
         else:
             self.build_android(jobs)
             target = self.package_android()
@@ -300,12 +381,8 @@ class Build:
                     *IOS_ARCHS,
                     "--deployment-target",
                     IOS_DEPLOYMENT_TARGET,
-                    # The build's host tools are linked against the macOS SDK with clang's
-                    # default library path `/usr/local/lib` among the search paths, a
-                    # directory the SDK does not have. lld warns of it, the build makes linker
-                    # warnings fatal, and nothing needs the directory.
                     "--extra-gn-args",
-                    "fatal_linker_warnings=false",
+                    *(f"{name}={gn_value(value)}" for name, value in APPLE_HOST_GN_ARGS.items()),
                 ],
                 self.src,
             )
@@ -433,19 +510,41 @@ class Build:
         return target
 
     @property
-    def linux_build_dir(self) -> Path:
+    def desktop_build_dir(self) -> Path:
         # Google's build insists on building inside the source tree, as for Android.
-        return self.src / "out_linux"
+        assert self.desktop is not None
+        return self.src / self.desktop.build_dir
 
     @property
-    def linux_artifact(self) -> Path:
-        return self.out / "linux-x64"
+    def desktop_artifact(self) -> Path:
+        assert self.desktop is not None
+        return self.out / self.desktop.artifact
 
-    def build_linux(self, jobs: int | None) -> None:
-        build_dir = self.linux_build_dir
+    @property
+    def desktop_targets(self) -> list[str]:
+        assert self.desktop is not None
+        return [*DESKTOP_TARGETS, *self.desktop.targets]
+
+    def check_target_os(self) -> None:
+        """Refuses a checkout whose `.gclient` leaves the desktop's operating system out, whose
+        dependencies its sync would then not have fetched."""
+        assert self.desktop is not None
+        wanted = {"linux": "unix", "macos": "mac"}[self.platform]
+        gclient: dict[str, object] = {}
+        exec((self.checkout / ".gclient").read_text(), gclient)
+        if wanted not in gclient.get("target_os", []):
+            sys.exit(
+                f"{self.checkout / '.gclient'} has no {wanted!r} in target_os; add it and run "
+                "`checkout` before building the desktop library"
+            )
+
+    def build_desktop(self, jobs: int | None) -> None:
+        assert self.desktop is not None
+        self.check_target_os()
+        build_dir = self.desktop_build_dir
         # From nothing, as on the phones.
         shutil.rmtree(build_dir, ignore_errors=True)
-        args = " ".join(f"{name}={gn_value(value)}" for name, value in LINUX_GN_ARGS.items())
+        args = " ".join(f"{name}={gn_value(value)}" for name, value in self.desktop.gn_args.items())
         self.run(
             ["python3", str(self.depot_tools / "gn.py"), "gen", str(build_dir), f"--args={args}"],
             self.src,
@@ -453,12 +552,12 @@ class Build:
         command = [str(self.src / "third_party" / "siso" / "cipd" / "siso"), "ninja", "-C", str(build_dir)]
         if jobs is not None:
             command.append(f"-local_jobs={jobs}")
-        self.run([*command, *LINUX_TARGETS], self.src)
+        self.run([*command, *self.desktop_targets], self.src)
 
-    def gn_desc(self, target: str, what: str) -> list[str]:
-        """`gn desc`'s list of `what` for `target` in the Linux build, one entry a line."""
+    def gn_desc(self, target: str, *what: str) -> list[str]:
+        """`gn desc`'s list of `what` for `target` in the desktop build, one entry a line."""
         described = subprocess.run(
-            ["python3", str(self.depot_tools / "gn.py"), "desc", str(self.linux_build_dir), target, what],
+            ["python3", str(self.depot_tools / "gn.py"), "desc", str(self.desktop_build_dir), target, *what],
             cwd=self.src,
             env=self.env(),
             capture_output=True,
@@ -467,32 +566,129 @@ class Build:
         )
         return [line.strip() for line in described.stdout.splitlines() if line.strip()]
 
-    def package_linux(self) -> Path:
-        """Writes `linux-x64/` to `out` from the last Linux build: `lib/libwebrtc.a` (the library,
-        with the objects of `LINUX_OBJECT_DIRS` added), the headers under `include/`, and
-        `build.json`, how the library's sources were compiled, which the shim must be compiled as."""
-        build_dir = self.linux_build_dir
+    def gn_described(self, target: str) -> dict[str, object]:
+        """`gn desc`'s whole description of `target` in the desktop build, in which a field the
+        target leaves unset is absent (asked for alone, such a field is an error)."""
+        described = subprocess.run(
+            ["python3", str(self.depot_tools / "gn.py"), "desc", "--format=json",
+             str(self.desktop_build_dir), target],
+            cwd=self.src,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(described.stdout)[target]
+
+    def objects_of(self, label: str) -> list[Path]:
+        """The objects `label` compiled, in `obj/<its directory>/<its name>/`."""
+        directory, name = label.removeprefix("//").split(":")
+        return sorted((self.desktop_build_dir / "obj" / directory / name).glob("*.o"))
+
+    def added_labels(self) -> tuple[list[str], set[str]]:
+        """The targets whose objects are added to the library, and the library's own dependencies.
+        Those added are each target after the first in `desktop_targets`, and every target it
+        depends on that the library leaves out. The library is complete of its own dependencies
+        but for the C++ standard library, which Chromium leaves to executables, so a target named
+        here is added whether or not the library depends on it."""
+        library, *named = [full_label(target) for target in self.desktop_targets]
+        within = set(self.gn_desc(library, "deps", "--all"))
+        labels: list[str] = []
+        for target in named:
+            # A label with a toolchain is a tool run on the build machine, linked into nothing here.
+            depended = [label for label in self.gn_desc(target, "deps", "--all") if "(" not in label]
+            for label in [target, *(label for label in depended if label not in within)]:
+                if label not in labels:
+                    labels.append(label)
+            # A group or a target of headers alone compiles nothing; one named here must have.
+            if not self.objects_of(target):
+                directory, name = target.removeprefix("//").split(":")
+                sys.exit(f"nothing was built in obj/{directory}/{name}; see DESKTOP_TARGETS")
+        return labels, within
+
+    def check_categories(self, library: Path, whole_library: Path) -> None:
+        """Refuses a library holding an Objective-C category in an object the archive linked whole
+        lacks, which an executable would leave out (`package_desktop`)."""
+        llvm_nm = self.src / "third_party" / "llvm-build" / "Release+Asserts" / "bin" / "llvm-nm"
+
+        def members_with_categories(archive: Path) -> set[str]:
+            listed = subprocess.run(
+                [str(llvm_nm), "--print-file-name", "--defined-only", str(archive)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            members = set()
+            for line in listed.stdout.splitlines():
+                # `<archive>:<member>: <address> <type> <symbol>`
+                located, _, symbol = line.rpartition(" ")
+                if symbol.startswith("__OBJC_$_CATEGORY_"):
+                    members.add(located.split(":")[1])
+            return members
+
+        missing = members_with_categories(library) - members_with_categories(whole_library)
+        if missing:
+            sys.exit(
+                f"{library.name} holds Objective-C categories outside {whole_library.name}, "
+                f"which no executable would link: {', '.join(sorted(missing))}"
+            )
+
+    def package_desktop(self) -> Path:
+        """Writes the desktop's artifact to `out` from its last build: `lib/libwebrtc.a` (the
+        library, with the objects of `added_labels`), `lib/libwebrtc_objc.a` (the Objective-C
+        SDK's objects, where it has any), the headers under `include/`, and `build.json`, how the
+        library's sources were compiled, which the shim must be compiled as."""
+        assert self.desktop is not None
+        build_dir = self.desktop_build_dir
         built = build_dir / "obj" / "libwebrtc.a"
         if not built.exists():
             sys.exit(f"no library at {built}; build first")
-        target = self.linux_artifact
+        target = self.desktop_artifact
         shutil.rmtree(target, ignore_errors=True)
         (target / "lib").mkdir(parents=True)
         library = target / "lib" / "libwebrtc.a"
         shutil.copyfile(built, library)
-        objects: list[Path] = []
-        for directory in LINUX_OBJECT_DIRS:
-            found = sorted((build_dir / "obj" / directory).glob("*.o"))
-            if not found:
-                sys.exit(f"nothing was built in obj/{directory}; see LINUX_TARGETS")
-            objects += found
         llvm_ar = self.src / "third_party" / "llvm-build" / "Release+Asserts" / "bin" / "llvm-ar"
         # Appended (`q`), never replaced (`r`): the archive's members are named by their files'
         # base names alone, and libc++'s `random.o` or `hash.o` would replace WebRTC's or
         # Abseil's of the same name.
-        self.run([str(llvm_ar), "qs", str(library), *map(str, objects)], build_dir)
+        added, within = self.added_labels()
+
+        def sdk(label: str) -> bool:
+            return self.desktop.apple and label.startswith("//sdk:")
+
+        self.run(
+            [
+                str(llvm_ar),
+                "qs",
+                str(library),
+                *(str(o) for label in added if not sdk(label) for o in self.objects_of(label)),
+            ],
+            build_dir,
+        )
+        # On Apple's systems the Objective-C SDK's objects, the library's own among them, are an
+        # archive of their own too, which every executable links whole: a category
+        # (`NSString+StdString`, `RTCVideoCodecInfo+Private`) defines no symbol anything refers
+        # to, so a linker taking from an archive only the objects referred to leaves it out, and
+        # its methods are missing when called. Apple's linker takes such objects with `-ObjC`,
+        # which applies to the whole executable and which a crate's build script cannot give the
+        # executables depending on it; an archive linked whole needs nothing of them. The
+        # library's copies stay in `libwebrtc.a`, never taken, since the whole archive defines
+        # everything they do.
+        whole: list[str] = []
+        objc = [
+            o
+            for label in [*added, *sorted(label for label in within if "(" not in label)]
+            if sdk(label)
+            for o in self.objects_of(label)
+        ]
+        if objc:
+            whole_library = target / "lib" / "libwebrtc_objc.a"
+            self.run([str(llvm_ar), "qs", str(whole_library), *map(str, objc)], build_dir)
+            whole.append("webrtc_objc")
+            self.check_categories(library, whole_library)
         include = target / "include"
-        for directory in LINUX_HEADER_DIRS:
+        for directory in [*DESKTOP_HEADER_DIRS, *self.desktop.header_dirs]:
             source = self.src / directory
             for header in source.rglob("*"):
                 # libc++'s headers have no suffix.
@@ -513,21 +709,35 @@ class Build:
         # which their classes' layouts depend on, so what reads their headers needs them too.
         captured = {
             define
-            for module in CAPTURE_MODULES
+            for module in self.desktop.capture_modules
             for define in self.gn_desc(module, "defines")
             if define not in described["defines"]
         }
+        # The system frameworks the library and what is added to it link, which an executable
+        # linking the archive links in their place; a weak one may be missing from an older macOS.
+        frameworks: dict[str, list[str]] = {}
+        if self.desktop.apple:
+            for what, key in (("frameworks", "frameworks"), ("weak_frameworks", "weakFrameworks")):
+                names: list[str] = []
+                for label in self.desktop_targets:
+                    for name in self.gn_described(full_label(label)).get(what, []):
+                        name = name.removesuffix(".framework")
+                        if name not in names:
+                            names.append(name)
+                frameworks[key] = names
         (target / "build.json").write_text(
             json.dumps(
                 {
                     "milestone": WEBRTC_MILESTONE,
                     "branch": WEBRTC_BRANCH,
-                    "gnArgs": LINUX_GN_ARGS,
+                    "gnArgs": self.desktop.gn_args,
                     **{
                         {"include_dirs": "includeDirs", "cflags_cc": "cflagsCc"}.get(what, what): value
                         for what, value in described.items()
                     },
                     "captureDefines": sorted(captured),
+                    "wholeArchives": whole,
+                    **frameworks,
                 },
                 indent=2,
             )
@@ -545,11 +755,13 @@ class Build:
             print(f"checkout: {self.src}, at the pinned branch")
         else:
             print(f"checkout: {self.src}, at {head[:12]}, not the pinned branch")
-        artifact = {
-            "ios": self.out / "WebRTC.xcframework",
-            "android": self.out / "libwebrtc.aar",
-            "linux": self.linux_artifact,
-        }[self.platform]
+        if self.desktop is not None:
+            artifact = self.desktop_artifact
+        else:
+            artifact = {
+                "ios": self.out / "WebRTC.xcframework",
+                "android": self.out / "libwebrtc.aar",
+            }[self.platform]
         if artifact.exists():
             built = time.strftime("%Y-%m-%d %H:%M", time.localtime(artifact.stat().st_mtime))
             print(f"artifact: {artifact} (built {built})")
@@ -574,13 +786,13 @@ def main() -> None:
     build.add_argument("--jobs", type=int, help="compile jobs at once; the machine's cores otherwise")
     build.add_argument(
         "--platform",
-        choices=["android", "ios", "linux"],
-        help="what to build: this machine's phone platform unless `linux`, the desktop library",
+        choices=["android", "ios", *DESKTOPS],
+        help="what to build: this machine's phone platform unless a desktop's library",
     )
     package = commands.add_parser("package")
-    package.add_argument("--platform", choices=["android", "linux"])
+    package.add_argument("--platform", choices=["android", *DESKTOPS])
     status = commands.add_parser("status")
-    status.add_argument("--platform", choices=["android", "ios", "linux"])
+    status.add_argument("--platform", choices=["android", "ios", *DESKTOPS])
     args = parser.parse_args()
     build = Build(args.root, args.out, getattr(args, "platform", None))
     try:
@@ -589,8 +801,8 @@ def main() -> None:
         elif args.command == "build":
             build.do_build(args.jobs)
         elif args.command == "package":
-            if build.platform == "linux":
-                build.package_linux()
+            if build.desktop is not None:
+                build.package_desktop()
             elif build.platform == "android":
                 build.package_android()
             else:
