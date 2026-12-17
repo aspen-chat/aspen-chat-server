@@ -1698,6 +1698,180 @@ fn attachment_id() -> aspen_wire::AttachmentId {
     serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000a0001")).unwrap()
 }
 
+/// Where a moderator takes something off a message, and whether the event stream brings what
+/// happens there to them.
+#[derive(Clone, Copy, Debug)]
+enum Moderating {
+    /// A channel of a community they belong to.
+    Member,
+    /// A channel of a community they are not in.
+    Outsider,
+    /// A DM they are one of.
+    InDm,
+    /// A DM of others.
+    OutsideDm,
+}
+
+impl Moderating {
+    const ALL: [Moderating; 4] = [
+        Moderating::Member,
+        Moderating::Outsider,
+        Moderating::InDm,
+        Moderating::OutsideDm,
+    ];
+
+    fn reads_events(self) -> bool {
+        match self {
+            Moderating::Member | Moderating::InDm => true,
+            Moderating::Outsider | Moderating::OutsideDm => false,
+        }
+    }
+}
+
+/// A deployment whose one message is `MESSAGE`, by `AUTHOR` in `CHANNEL`, holding a file until
+/// it is taken off, with `AUTHOR`'s 👍 on it; `CHANNEL` is where `moderating` says.
+fn moderated(moderating: Moderating) -> impl Fn(&Request) -> Option<Response> {
+    let file_taken = Rc::new(Cell::new(false));
+    move |request| {
+        let to = path(request);
+        let deleting = request.method == crate::net::Method::Delete;
+        let file = format!("{}/attachments/{}", message_path(), attachment_id().0);
+        let reaction = format!("{}/reactions/👍/{AUTHOR}", message_path());
+        let channel = match moderating {
+            Moderating::Member | Moderating::Outsider => record_json(
+                "channel",
+                json!({ "id": CHANNEL, "name": "general", "community": COMMUNITY }),
+            ),
+            Moderating::InDm => record_json(
+                "channel",
+                json!({ "id": CHANNEL, "ty": "dm", "community": null, "recipients": [ME, AUTHOR] }),
+            ),
+            Moderating::OutsideDm => record_json(
+                "channel",
+                json!({
+                    "id": CHANNEL, "ty": "dm", "community": null,
+                    "recipients": [AUTHOR, "11111111-1111-7111-8111-000000000003"],
+                }),
+            ),
+        };
+        if deleting && (to == file || to == reaction) {
+            file_taken.set(file_taken.get() || to == file);
+            return Some(Response {
+                status: 204,
+                headers: Vec::new(),
+                body: Vec::new(),
+            });
+        }
+        if to == message_path() && request.method == crate::net::Method::Get {
+            let mut message = message_record(MESSAGE, "2027-01-15T07:00:00Z");
+            let (files, attachments) = if file_taken.get() {
+                (json!([]), json!([]))
+            } else {
+                (
+                    json!([attachment_id()]),
+                    json!([record_json("attachment", json!({ "id": attachment_id() }))]),
+                )
+            };
+            message["attachments"] = files;
+            return Some(json(
+                200,
+                json!({
+                    "data": message,
+                    "included": {
+                        "channels": [channel],
+                        "attachments": attachments,
+                        "reactions": [{
+                            "messageId": MESSAGE, "emoji": "👍", "count": 1, "me": false,
+                            "users": [AUTHOR],
+                        }],
+                    },
+                }),
+            ));
+        }
+        let member = matches!(moderating, Moderating::Member);
+        (member && to == "/api/v1/users/@me/communities").then(|| {
+            json(
+                200,
+                json!({
+                    "data": [record_json("community", json!({ "id": COMMUNITY, "name": "Ours" }))],
+                    "included": {
+                        "channels": [channel],
+                        "userCommunities": [record_json(
+                            "membership",
+                            json!({ "community": COMMUNITY, "user": ME, "sortIndex": 0 }),
+                        )],
+                    },
+                }),
+            )
+        })
+    }
+}
+
+fn author_id() -> UserId {
+    serde_json::from_value(json!(AUTHOR)).unwrap()
+}
+
+#[test]
+fn a_reaction_taken_off_by_a_moderator_where_no_event_comes_goes_at_once() {
+    for moderating in Moderating::ALL {
+        let mut h = live(moderated(moderating), vec![]);
+        assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+        assert_eq!(
+            h.sync.store().is_member(community_id()),
+            matches!(moderating, Moderating::Member),
+            "{moderating:?}: the caller belongs to the community where it is said"
+        );
+        assert!(
+            h.sync.store().channel(channel_id()).is_some(),
+            "{moderating:?}: the message's channel is held"
+        );
+        let held = |h: &Harness| {
+            h.sync
+                .store()
+                .reactions(message_id())
+                .is_some_and(|reactions| reactions.contains_key("👍"))
+        };
+        assert!(held(&h), "{moderating:?}: the reaction is held before");
+        let taken = h.pool.run_until(h.sync.remove_users_reaction(
+            message_id(),
+            "👍".into(),
+            author_id(),
+        ));
+        assert!(taken.is_ok(), "{moderating:?}: {taken:?}");
+        // Where the stream brings the removal, it waits for it.
+        assert_eq!(held(&h), moderating.reads_events(), "{moderating:?}");
+    }
+}
+
+#[test]
+fn a_file_taken_off_by_a_moderator_where_no_event_comes_reads_its_message_again() {
+    for moderating in Moderating::ALL {
+        let mut h = live(moderated(moderating), vec![]);
+        assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+        let files = |h: &Harness| {
+            h.sync
+                .store()
+                .message(message_id())
+                .unwrap()
+                .attachments
+                .clone()
+        };
+        assert_eq!(files(&h), vec![attachment_id()], "{moderating:?}");
+        let taken = h
+            .pool
+            .run_until(h.sync.remove_attachment(message_id(), attachment_id()));
+        assert!(taken.is_ok(), "{moderating:?}: {taken:?}");
+        // Where the stream brings the message's update, it waits for it.
+        let read_again = !moderating.reads_events();
+        assert_eq!(
+            h.asked(&message_path()),
+            if read_again { 2 } else { 1 },
+            "{moderating:?}"
+        );
+        assert_eq!(files(&h).is_empty(), read_again, "{moderating:?}");
+    }
+}
+
 fn icon_id() -> aspen_wire::IconId {
     serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap()
 }
