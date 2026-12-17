@@ -24,9 +24,9 @@ describe("telling of messages, as the GPUI client does", () => {
 
   it.each(vectors.readBudget)("$name", (budgetCase) => {
     const budget = new ReadBudget();
-    if ("takes" in budgetCase && budgetCase.takes !== undefined) {
+    if ("takes" in budgetCase) {
       for (const [at, allowed] of budgetCase.takes as [number, boolean][]) {
-        expect(budget.take(at), `at ${at}`).toBe(allowed);
+        expect(budget.take(at), `at ${String(at)}`).toBe(allowed);
       }
       return;
     }

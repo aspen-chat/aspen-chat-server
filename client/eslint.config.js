@@ -47,6 +47,12 @@ export default tseslint.config(
     },
   },
   {
+    // The pages the GPUI client hands to a browser: its CEF helper's (`gpui/browser`) and the
+    // shell embeds and plugin views load in (`gpui/embed_shell`).
+    files: ["gpui/browser/src/**/*.js", "gpui/embed_shell/src/**/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ["packages/protocol/**/*.ts"],
     languageOptions: { globals: { ...globals.browser, ...globals.node } },
   },
