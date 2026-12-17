@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::{
     LayoutDirection, Placement,
-    arrival::{ArrivalPose, anchor_side, arrival_pose},
+    arrival::{ArrivalPose, Departure, anchor_side, arrival_pose, departing_opacity},
     beyond_window::beyond_window_area,
 };
 use std::{cell::Cell, rc::Rc};
@@ -85,6 +85,8 @@ pub struct Positioner {
     occlude: bool,
     /// Aspen fork: see [`Positioner::arrives`].
     arrival: Option<gpui::ElementId>,
+    /// Aspen fork: see [`Positioner::departs`].
+    departure: Option<Departure>,
     children: Vec<AnyElement>,
 }
 
@@ -109,6 +111,7 @@ impl Positioner {
             boundary: None,
             occlude: false,
             arrival: None,
+            departure: None,
             children: Vec::new(),
         }
     }
@@ -127,6 +130,7 @@ impl Positioner {
             boundary: None,
             occlude: false,
             arrival: None,
+            departure: None,
             children: Vec::new(),
         }
     }
@@ -216,6 +220,14 @@ impl Positioner {
     /// side its anchor puts it on.
     pub fn arrives(mut self, id: impl Into<gpui::ElementId>) -> Self {
         self.arrival = Some(id.into());
+        self
+    }
+
+    /// Aspen fork: the popup is leaving, as [`crate::PopupDeparture`] says: it fades where it
+    /// rests, takes no press (what it covers is still kept from what lies beneath, in place of
+    /// [`Positioner::occlude`]), and draws nothing once it has gone. It does not arrive meanwhile.
+    pub fn departs(mut self, departure: Departure) -> Self {
+        self.departure = Some(departure);
         self
     }
 }
@@ -429,11 +441,12 @@ impl ParentElement for Positioner {
 
 impl Element for Positioner {
     type RequestLayoutState = PositionerState;
-    /// Aspen fork: the opacity of a popup still arriving.
-    type PrepaintState = Option<f32>;
+    /// Aspen fork: the opacity of a popup still arriving or leaving, inside `None` where nothing
+    /// is drawn (a popup that has left).
+    type PrepaintState = Option<Option<f32>>;
 
     fn id(&self) -> Option<gpui::ElementId> {
-        self.arrival.clone()
+        self.arrival.clone().filter(|_| self.departure.is_none())
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -477,6 +490,11 @@ impl Element for Positioner {
         if request_layout.child_layout_ids.is_empty() {
             return None;
         }
+        // Aspen fork: a popup that has left draws nothing.
+        let departing = match &self.departure {
+            Some(departure) => Some(departing_opacity(departure, window, cx)?),
+            None => None,
+        };
 
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
         let mut child_max = Point::default();
@@ -521,7 +539,7 @@ impl Element for Positioner {
         }
         // Ahead of the children so it blocks what is behind the popup without
         // blocking the popup's own content.
-        if self.occlude {
+        if self.occlude && departing.is_none() {
             window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
         }
 
@@ -545,7 +563,11 @@ impl Element for Positioner {
                 child.prepaint(window, cx);
             }
         });
-        arrival.opacity
+        // Aspen fork: after the children, so a leaving popup's own content answers no press.
+        if departing.is_some() {
+            window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
+        }
+        Some(departing.or(arrival.opacity))
     }
 
     fn paint(
@@ -558,7 +580,10 @@ impl Element for Positioner {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_element_opacity(*opacity, |window| {
+        let Some(opacity) = *opacity else {
+            return;
+        };
+        window.with_element_opacity(opacity, |window| {
             for child in &mut self.children {
                 child.paint(window, cx);
             }

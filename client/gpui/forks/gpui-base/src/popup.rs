@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    LayoutDirection, Positioner, ResolvedPosition, StyledExt as _,
+    Departure, LayoutDirection, Positioner, ResolvedPosition, StyledExt as _,
     beyond_window::ExtendBeyondWindow as _,
 };
 
@@ -39,6 +39,8 @@ pub struct Popup {
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     trigger: AnyElement,
     content: Option<AnyElement>,
+    /// Aspen fork: see [`Popup::departs`].
+    departure: Option<Departure>,
 }
 
 impl Popup {
@@ -54,6 +56,7 @@ impl Popup {
             on_position: None,
             trigger: trigger.into_any_element(),
             content: None,
+            departure: None,
         }
     }
 
@@ -86,6 +89,12 @@ impl Popup {
 
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// Aspen fork: the content is a closed popup's, leaving as [`Positioner::departs`] says.
+    pub fn departs(mut self, departure: Departure) -> Self {
+        self.departure = Some(departure);
         self
     }
 
@@ -225,19 +234,21 @@ impl RenderOnce for Popup {
         } else {
             positioner
         };
+        let positioner = positioner.margin(WINDOW_MARGIN);
+        let positioner = match self.departure {
+            // Aspen fork: closed, it leaves where it rests.
+            Some(departure) => positioner.departs(departure),
+            // The host blocks the mouse, so no caller has to remember:
+            // what a popup covers belongs to the popup.
+            None => positioner
+                .occlude()
+                // Aspen fork: it arrives from the side it opened on.
+                .arrives("popup-arrival"),
+        };
         root.child(
-            deferred(
-                positioner
-                    .margin(WINDOW_MARGIN)
-                    // The host blocks the mouse, so no caller has to remember:
-                    // what a popup covers belongs to the popup.
-                    .occlude()
-                    // Aspen fork: it arrives from the side it opened on.
-                    .arrives("popup-arrival")
-                    .child(content),
-            )
-            .with_priority(POPUP_PRIORITY)
-            .extend_beyond_window(cx),
+            deferred(positioner.child(content))
+                .with_priority(POPUP_PRIORITY)
+                .extend_beyond_window(cx),
         )
     }
 }

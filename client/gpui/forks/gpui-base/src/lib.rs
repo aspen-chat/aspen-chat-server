@@ -174,7 +174,7 @@ pub use plot::PlotMotion;
 pub use popover::{Popover, PopoverState};
 pub use popup::{POPUP_PRIORITY, Popup, logical_anchor};
 // Aspen fork.
-pub use arrival::{Arriving, PopupArrival};
+pub use arrival::{Arriving, Departing, Departure, PopupArrival, PopupDeparture};
 pub use positioner::{Align, Positioner, ResolvedPosition};
 pub use progress::{Progress, ProgressIndicator, ProgressTrack};
 pub use radio::{Radio, RadioStyles};

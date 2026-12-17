@@ -2,7 +2,8 @@
 //! itself so each animation is caught as it starts, halfway, and settled: a message arriving
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
-//! channel moved by keyboard gliding to its new place, a channel's menu arriving from above, the
+//! channel moved by keyboard gliding to its new place, a channel's menu arriving from above and
+//! fading out where it rested once dismissed, the pins popover fading out as it closes, the
 //! member drawer sliding in and out of a medium window, a deleted message's space closing and an
 //! arrival held until it has closed, the device's reduced motion keeping the fades and dropping
 //! the travel, and the reader's animation speed. Saves a screen of each state:
@@ -70,6 +71,7 @@ fn main() {
     a_category_unfolding_drops_its_channels_in(&mut cx, window, &directory);
     a_channel_moved_glides(&mut cx, window, &directory);
     a_menu_arrives_from_its_side(&mut cx, window, &directory);
+    a_popover_leaves_before_it_goes(&mut cx, window, &directory);
     the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
     a_thread_is_the_page_on_one_pane(
         &mut cx,
@@ -349,7 +351,8 @@ fn a_window_change_waits_for_a_closing_space(
 }
 
 /// A channel's menu, opened by a right click, hangs below the point and arrives from above,
-/// fading in, as every popover, menu, and tooltip arrives from the side it opened on.
+/// fading in, as every popover, menu, and tooltip arrives from the side it opened on; dismissed,
+/// it stays where it rested while it fades out (`[data-exiting]`), then goes.
 fn a_menu_arrives_from_its_side(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -378,8 +381,51 @@ fn a_menu_arrives_from_its_side(
         "the menu was not on its way halfway"
     );
     press(cx, window, "escape");
+    advance(cx, window, 0);
+    assert_eq!(
+        menu_bounds(cx, window),
+        Some(rest),
+        "the dismissed menu is drawn where it rested as it starts to leave"
+    );
+    advance(cx, window, 80);
+    assert_eq!(menu_bounds(cx, window), Some(rest), "the menu is leaving");
+    save(cx, window, directory, "menu-leaving");
+    advance(cx, window, 100);
+    assert_eq!(
+        menu_bounds(cx, window),
+        None,
+        "the menu has gone once it left"
+    );
+}
+
+/// The pins popover, closed, fades out where it rested before it goes, as every popover does.
+fn a_popover_leaves_before_it_goes(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    // The channel has no pins, which the popover says.
+    let popover = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window
+                .try_find_by_label(&tr::pins::none())
+                .map(|element| element.bounds())
+        })
+        .unwrap()
+    };
+    click_label(cx, window, &tr::pins::show());
     settled(cx, window);
-    assert_eq!(menu_bounds(cx, window), None, "the menu closed");
+    let rest = popover(cx).expect("the pins popover opens");
+    press(cx, window, "escape");
+    advance(cx, window, 80);
+    assert_eq!(
+        popover(cx),
+        Some(rest),
+        "the closed popover is leaving where it rested"
+    );
+    save(cx, window, directory, "popover-leaving");
+    advance(cx, window, 100);
+    assert_eq!(popover(cx), None, "the popover has gone once it left");
 }
 
 /// Where the open menu is drawn, if one is.

@@ -1556,10 +1556,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip arrives by
   one rule, as `[data-placement]` moves them: from the motion distance off the side it opened on,
   fading in, over the fast duration (`motion::apply` sets the gpui-base fork's `PopupArrival`, which
-  its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
-
-  Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
-  nothing is kept built to fade it out as it closes.
+  its `Positioner`, `Popup`, tooltips, and `Arriving` follow). Closed, each fades out where it
+  rested over the fast duration on the curve things leave along, as `[data-exiting]` fades it
+  (`PopupDeparture`): a popover keeps drawing its content, a dropdown or context menu keeps its menu
+  (built when it opens, and again when it opens after being dismissed), and the tooltip overlay
+  keeps the tooltip it hid, each through a `Departure` started as it closes, while it takes no press
+  and blocks nothing beyond itself; opening it again ends the leaving at once. Popovers, menus, and
+  tooltips are built only once opened, as `OnceOpen` builds them, so a row holds none until then.
+  Not yet as the TypeScript client moves: a submenu goes the moment it or its menu closes, and
+  gpui-kit's select lists, which the app does not use, have no exit.
 
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It

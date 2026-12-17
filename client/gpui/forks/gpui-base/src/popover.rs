@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    DeferredPopover, GlobalState, Popup, ResolvedPosition, Selectable, StyledExt as _,
+    DeferredPopover, Departure, GlobalState, Popup, ResolvedPosition, Selectable, StyledExt as _,
     actions::{Cancel, Confirm},
 };
 
@@ -46,6 +46,9 @@ pub struct PopoverState {
     /// Held while open, so that a state collected without being closed — this
     /// lives in element state — takes its registration with it.
     deferred_context: Option<DeferredPopover>,
+    /// Aspen fork: the content's leaving since the popover last closed, during which it is
+    /// still drawn (`Departure`).
+    departure: Option<Departure>,
 }
 
 impl PopoverState {
@@ -63,6 +66,7 @@ impl PopoverState {
             // dismiss it. Without this, only a popover opened by a transition
             // (its trigger, `show`, a controlled `open`) would register one.
             deferred_context: default_open.then(|| GlobalState::register_deferred_popover(cx)),
+            departure: None,
         }
     }
 
@@ -151,6 +155,8 @@ impl PopoverState {
             self.previous_focus_handle = window.focused(cx);
         }
         self.set_open(opening, cx);
+        // Aspen fork: closed, the content leaves before it goes.
+        self.departure = if opening { None } else { Departure::start(cx) };
 
         // Read now, while the last frame still has the popover's content.
         let restore = if self.open {
@@ -461,7 +467,18 @@ impl RenderOnce for Popover {
                 }
             });
         if !open {
-            return popup.into_any_element();
+            // Aspen fork: a closed popover's content is drawn while it leaves, answering nothing.
+            let departure = state
+                .read(cx)
+                .departure
+                .filter(|departure| departure.leaving(cx));
+            let (Some(departure), Some(content)) = (departure, self.content) else {
+                return popup.into_any_element();
+            };
+            let content = surface(div().id("content"), self.menu, self.accessibility_label)
+                .tab_group()
+                .child(state.update(cx, |state, cx| (content)(state, window, cx)));
+            return popup.content(content).departs(departure).into_any_element();
         }
 
         let content = surface(div().id("content"), self.menu, self.accessibility_label)
@@ -811,5 +828,96 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         assert!(cx.debug_bounds("keyboard-popover-content").is_some());
+    }
+
+    struct LeavingHarness {
+        presses: Rc<RefCell<usize>>,
+    }
+
+    impl Render for LeavingHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let presses = self.presses.clone();
+            Popover::new("leaving-popover")
+                .trigger_with(|_, _, _| div().size(px(40.)).child("Open").into_any_element())
+                .content(move |_, _, _| {
+                    let presses = presses.clone();
+                    div()
+                        .id("leaving-button")
+                        .debug_selector(|| "leaving-popover-content".into())
+                        .size(px(60.))
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| *presses.borrow_mut() += 1)
+                })
+        }
+    }
+
+    const LEAVING: std::time::Duration = std::time::Duration::from_millis(160);
+
+    fn leaving_window(
+        cx: &mut gpui::TestAppContext,
+        reduce_motion: bool,
+    ) -> (&mut gpui::VisualTestContext, Rc<RefCell<usize>>) {
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_reduce_motion(reduce_motion);
+            cx.set_global(crate::PopupDeparture {
+                duration: LEAVING,
+                easing: crate::motion::Easing::Linear,
+            });
+        });
+        let presses = Rc::new(RefCell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let presses = presses.clone();
+            move |_, _| LeavingHarness { presses }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(point(px(20.), px(10.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (cx, presses)
+    }
+
+    /// Aspen fork: a closed popover's content is drawn while it leaves, answering no press, and
+    /// goes once its departure has passed.
+    #[gpui::test]
+    fn a_closed_popover_leaves_before_it_goes(cx: &mut gpui::TestAppContext) {
+        let (cx, presses) = leaving_window(cx, false);
+        let content = cx
+            .debug_bounds("leaving-popover-content")
+            .expect("the popover opens");
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("leaving-popover-content"),
+            Some(content),
+            "the closed popover is still drawn where it rested"
+        );
+        cx.simulate_mouse_down(content.center(), MouseButton::Left, Default::default());
+        assert_eq!(*presses.borrow(), 0, "the leaving popover took a press");
+
+        cx.executor().advance_clock(LEAVING / 2);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("leaving-popover-content").is_some());
+        cx.executor().advance_clock(LEAVING);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("leaving-popover-content").is_none(),
+            "the popover is gone once it has left"
+        );
+
+        // Opened again, it answers presses again.
+        cx.simulate_click(point(px(20.), px(10.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let content = cx.debug_bounds("leaving-popover-content").unwrap();
+        cx.simulate_mouse_down(content.center(), MouseButton::Left, Default::default());
+        assert_eq!(*presses.borrow(), 1);
+    }
+
+    /// Aspen fork: with GPUI's reduce-motion flag set, a popover goes the moment it closes.
+    #[gpui::test]
+    fn a_closed_popover_goes_at_once_where_motion_is_off(cx: &mut gpui::TestAppContext) {
+        let (cx, _) = leaving_window(cx, true);
+        assert!(cx.debug_bounds("leaving-popover-content").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("leaving-popover-content").is_none());
     }
 }
