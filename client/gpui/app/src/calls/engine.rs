@@ -10,7 +10,7 @@ use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, ScreenChoice, ShareEvents, Speaker, WebRtc,
+    Audio, CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents, Speaker, WebRtc,
 };
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
@@ -220,7 +220,10 @@ impl CallEngine {
         if screen.is_some() {
             return true;
         }
-        let Some(track) = self.webrtc.open_screen(choice, events) else {
+        let Some(track) = self
+            .webrtc
+            .open_screen(choice, ScreenContent::Detail, events)
+        else {
             return false;
         };
         if refused {

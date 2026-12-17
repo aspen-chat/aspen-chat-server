@@ -261,8 +261,14 @@ enum {
 // A new video track of a screen or window the user picks in the desktop portal's picker
 // (xdg-desktop-portal's ScreenCast, over PipeWire), or of the pattern, started at once, where
 // `pattern` is set. `events` hears what becomes of it, then `awr_share_done` once nothing will name
-// it again, which is when the last track of it is gone.
-AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events);
+// it again, which is when the last track of it is gone. Where `motion` is set the track is
+// hinted as motion (`kFluid`), so its encoder keeps the frame rate and gives up resolution;
+// otherwise it is a screencast, which keeps the resolution.
+AwrTrack* awr_factory_screen(AwrFactory* factory,
+                             AwrStr id,
+                             int32_t pattern,
+                             int32_t motion,
+                             void* events);
 
 // Hands each frame of a video track to `awr_frame(context, ...)`, upright, as BGRA, mirrored
 // left to right when `mirror` is set, scaled down to fit within `max_width` by `max_height` where

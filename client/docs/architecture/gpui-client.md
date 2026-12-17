@@ -1960,7 +1960,11 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   other side and counted in the receiver's `framesDecoded`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
   ScreenCast), and what the user picks arrives over PipeWire through WebRTC's capturer, up to 60
-  frames a second, marked a screencast so the encoder keeps it sharp. The portal answers over D-Bus,
+  frames a second, marked a screencast so the encoder keeps it sharp, or, for a game
+  (`ScreenContent::Motion`), hinted as motion, so the encoder keeps its frame rate and gives up
+  resolution as the TypeScript client's `contentHint: "motion"` does; the loopback test
+  `a_screen_shared_as_motion_is_encoded_as_video_and_a_screencast_as_one` reads which from the
+  sender's statistics. The portal answers over D-Bus,
   dispatched on a GLib main context the share's own thread makes and iterates. `ShareEvents` hears
   whether the user picked (`Started`), closed the picker (`Declined`), or the share failed or was
   stopped from the system's own control (`Ended`). The portal gives no sound, so a share from Linux

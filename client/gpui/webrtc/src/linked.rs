@@ -2,7 +2,7 @@
 
 use crate::{
     Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
-    ShareEvents, ShareState, Speaker, VideoFrame,
+    ScreenContent, ShareEvents, ShareState, Speaker, VideoFrame,
 };
 use aspen_client_media::output::{Ring, Speaker as MediaSpeaker};
 use aspen_client_media::player::OpenSpeaker;
@@ -260,6 +260,7 @@ mod ffi {
             factory: *mut AwrFactory,
             id: AwrStr,
             pattern: i32,
+            motion: i32,
             events: *mut c_void,
         ) -> *mut AwrTrack;
         pub fn awr_track_watch(
@@ -871,9 +872,15 @@ impl WebRtc {
     }
 
     /// A new screen track, for `Engine::start_source` with `MediaSource::Screen`: what the user
-    /// picks in the portal's picker, which opens now, or the pattern. `events` hears whether they
-    /// picked, and when the share ends from outside the app. `None` when WebRTC made no track.
-    pub fn open_screen(&self, choice: ScreenChoice, events: ShareEvents) -> Option<TrackId> {
+    /// picks in the portal's picker, which opens now, or the pattern, encoded as `content` says.
+    /// `events` hears whether they picked, and when the share ends from outside the app. `None`
+    /// when WebRTC made no track.
+    pub fn open_screen(
+        &self,
+        choice: ScreenChoice,
+        content: ScreenContent,
+        events: ShareEvents,
+    ) -> Option<TrackId> {
         let id = format!("screen-{}", self.screens.fetch_add(1, Ordering::Relaxed));
         let events = Box::into_raw(Box::new(Sharing(events)));
         // SAFETY: a live factory; the shim owns `events` from here and hands it back through
@@ -883,6 +890,7 @@ impl WebRtc {
                 self.call.raw,
                 AwrStr::of(&id),
                 i32::from(choice == ScreenChoice::Pattern),
+                i32::from(content == ScreenContent::Motion),
                 events.cast(),
             )
         };

@@ -117,6 +117,18 @@ pub enum ScreenChoice {
     Pattern,
 }
 
+/// What a shared screen's picture is, which decides what its encoder gives up when the
+/// bandwidth runs short, as a browser track's `contentHint` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenContent {
+    /// A screen or window of text and stills (a screencast): its resolution is kept and frames
+    /// are dropped, so its text stays legible.
+    Detail,
+    /// Something that moves, a game or a video (`contentHint: "motion"`): its frame rate is kept
+    /// and its resolution given up.
+    Motion,
+}
+
 /// What became of a share, told from its capture thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareState {
