@@ -56,8 +56,18 @@ struct WindowRead {
     /// When the read was sent, by the device's clock: what the store keeps when an event has
     /// changed a record since.
     since: i64,
-    more_before: bool,
-    more_after: bool,
+    /// Whether the channel holds messages older than the page, and newer, as the deployment
+    /// said; `None` from one whose window reads do not say ([`more_beyond`]).
+    more_before: Option<bool>,
+    more_after: Option<bool>,
+}
+
+/// Whether a channel holds messages beyond one end of a window read: what the deployment said,
+/// or, from one whose window reads do not say, whether that side came back with as many
+/// messages as were asked for (`moreBeyond` in the TypeScript client's `sync.ts`). That guess is
+/// wrong where the side held exactly as many, which costs one more read, of nothing.
+fn more_beyond(said: Option<bool>, read: usize, asked: i32) -> bool {
+    said.unwrap_or_else(|| usize::try_from(asked).is_ok_and(|asked| read >= asked))
 }
 
 impl Sync {
@@ -84,11 +94,16 @@ impl Sync {
                                     },
                                 )
                                 .await?;
+                            let has_older = more_beyond(
+                                read.more_before,
+                                read.messages.len(),
+                                MESSAGE_PAGE_SIZE,
+                            );
                             reading.write(|store| {
                                 store.replace_window(
                                     channel,
                                     read.messages,
-                                    read.more_before,
+                                    has_older,
                                     true,
                                     Some(read.since),
                                 )
@@ -147,11 +162,13 @@ impl Sync {
                             },
                         )
                         .await?;
+                    let has_older =
+                        more_beyond(read.more_before, read.messages.len(), HISTORY_PAGE_SIZE);
                     reading.write(|store| {
                         store.prepend_window(
                             channel,
                             read.messages,
-                            read.more_before,
+                            has_older,
                             Some(read.since),
                             watched.and_then(|watched| watched.get()),
                         )
@@ -190,13 +207,10 @@ impl Sync {
                             },
                         )
                         .await?;
+                    let at_latest =
+                        !more_beyond(read.more_after, read.messages.len(), HISTORY_PAGE_SIZE);
                     reading.write(|store| {
-                        store.append_window(
-                            channel,
-                            read.messages,
-                            !read.more_after,
-                            Some(read.since),
-                        )
+                        store.append_window(channel, read.messages, at_latest, Some(read.since))
                     });
                     Ok(())
                 }
@@ -226,12 +240,18 @@ impl Sync {
                                 },
                             )
                             .await?;
+                        // How many came back on each side, which only `more_beyond`'s
+                        // guess goes by.
+                        let older = read.messages.iter().filter(|m| m.id < message).count();
+                        let newer = read.messages.iter().filter(|m| m.id > message).count();
+                        let has_older = more_beyond(read.more_before, older, MESSAGE_AROUND_RADIUS);
+                        let at_latest = !more_beyond(read.more_after, newer, MESSAGE_AROUND_RADIUS);
                         reading.write(|store| {
                             store.replace_window(
                                 channel,
                                 read.messages,
-                                read.more_before,
-                                !read.more_after,
+                                has_older,
+                                at_latest,
                                 Some(read.since),
                             )
                         });

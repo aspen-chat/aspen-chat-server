@@ -461,6 +461,119 @@ fn only_messages_from_after_the_bootstrap_are_told_of_as_arrivals() {
     assert_eq!(told, vec![NEW.to_owned()]);
 }
 
+/// A deployment answering each read of the channel's messages with the messages `page` names
+/// for its anchor (`before`, `after`, or `around`, with the id given; `None` for the latest),
+/// and `ends` as its `moreBefore` and `moreAfter`, or neither where `ends` is `None`, as a
+/// deployment that does not say answers.
+fn paged(
+    page: impl Fn(Option<(&str, &str)>) -> Vec<usize> + 'static,
+    ends: Option<(bool, bool)>,
+) -> impl Fn(&Request) -> Option<Response> + 'static {
+    let messages = format!("/api/v1/channels/{CHANNEL}/messages");
+    move |request| {
+        if path(request) != messages {
+            return None;
+        }
+        let url = url::Url::parse(&request.url).unwrap();
+        let anchor = url
+            .query_pairs()
+            .find(|(name, _)| ["before", "after", "around"].contains(&name.as_ref()))
+            .map(|(name, value)| (name.into_owned(), value.into_owned()));
+        let data: Vec<Value> = page(anchor.as_ref().map(|(n, v)| (n.as_str(), v.as_str())))
+            .into_iter()
+            .map(|n| message_record(&message_at(n), "2027-01-15T07:00:00Z"))
+            .collect();
+        let mut read = json!({ "data": data, "included": {} });
+        if let Some((before, after)) = ends {
+            read["moreBefore"] = json!(before);
+            read["moreAfter"] = json!(after);
+        }
+        Some(json(200, read))
+    }
+}
+
+fn window_ends(h: &Harness) -> (bool, bool) {
+    let store = h.sync.store();
+    let window = store.messages(channel_id()).expect("a window");
+    (window.has_older, window.at_latest)
+}
+
+#[test]
+fn a_window_read_ends_where_the_deployment_says() {
+    // A full page that reaches the channel's first message has nothing before it.
+    let full = HISTORY_PAGE_SIZE as usize;
+    let mut h = live(
+        paged(move |_| (1..=full).collect(), Some((false, false))),
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    assert_eq!(window_ends(&h), (false, true));
+
+    // A short page around a message may still have more on either side.
+    let mut h = live(paged(|_| vec![9, 10, 11], Some((true, true))), vec![]);
+    let around = nth_message(10);
+    assert!(
+        h.pool
+            .run_until(h.sync.load_around(channel_id(), around))
+            .is_ok()
+    );
+    assert_eq!(window_ends(&h), (true, false));
+}
+
+#[test]
+fn a_window_read_from_a_deployment_that_does_not_say_its_ends_goes_by_its_length() {
+    let full = MESSAGE_PAGE_SIZE as usize;
+    let mut h = live(paged(move |_| (1..=full).collect(), None), vec![]);
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    assert_eq!(window_ends(&h), (true, true), "a full page means more");
+
+    let mut h = live(paged(|_| (1..=3).collect(), None), vec![]);
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    assert_eq!(window_ends(&h), (false, true), "a short page is the first");
+
+    // Around a message, each side is judged by what came back on it.
+    let radius = MESSAGE_AROUND_RADIUS as usize;
+    let anchor = 1000;
+    let around = |older: usize, newer: usize| {
+        paged(
+            move |read| match read {
+                Some(("around", _)) => (anchor - older..=anchor + newer).collect(),
+                Some(("before", _)) => (anchor - older - 5..anchor - older).collect(),
+                Some(("after", _)) => (anchor + newer + 1..=anchor + newer + 3).collect(),
+                _ => Vec::new(),
+            },
+            None,
+        )
+    };
+    let mut h = live(around(2, 2), vec![]);
+    let load = h.sync.load_around(channel_id(), nth_message(anchor));
+    assert!(h.pool.run_until(load).is_ok());
+    assert_eq!(window_ends(&h), (false, true), "short sides are the ends");
+
+    // Full sides have more; then a short page newer reaches the latest, and a short page older
+    // the first.
+    let mut h = live(around(radius, radius), vec![]);
+    let load = h.sync.load_around(channel_id(), nth_message(anchor));
+    assert!(h.pool.run_until(load).is_ok());
+    assert_eq!(window_ends(&h), (true, false), "full sides have more");
+    assert!(h.pool.run_until(h.sync.load_newer(channel_id())).is_ok());
+    assert_eq!(
+        window_ends(&h),
+        (true, true),
+        "a short page newer is the latest"
+    );
+    assert!(
+        h.pool
+            .run_until(h.sync.load_older(channel_id(), None))
+            .is_ok()
+    );
+    assert_eq!(
+        window_ends(&h),
+        (false, true),
+        "a short page older is the first"
+    );
+}
+
 #[test]
 fn a_window_asked_for_twice_together_is_read_once() {
     let messages = format!("/api/v1/channels/{CHANNEL}/messages");

@@ -76,12 +76,13 @@ the other's files or both run the same vectors.
   that predates the figures, `null` while NATS is away). So a read from an older deployment never
   fails for want of one, and code that reads one says what its absence shows, as the TypeScript
   client does where it reads the same property (the stream sizes and the NATS figures hidden, a
-  password assumed, no identity providers). A property the server adds later is absent-able here
-  without anyone remembering to make it so; the build fails on a property the baseline names that
-  the document no longer requires, and on a schema it names that the document lacks.
-  `api/baseline.py <openapi.yaml>` writes the baseline, moved forward only once no deployment older
-  than that document is read, with `--late` for a property the document requires that one still read
-  leaves out. `aspen_wire`'s records are the server's to mark (`#[message_gen(default)]`).
+  password assumed, no identity providers, a full page of messages taken to have more beyond it). A
+  property the server adds later is absent-able here without anyone remembering to make it so; the
+  build fails on a property the baseline names that the document no longer requires, and on a schema
+  it names that the document lacks. `api/baseline.py <openapi.yaml>` writes the baseline, moved
+  forward only once no deployment older than that document is read, with `--late` for a property the
+  document requires that one still read leaves out. `aspen_wire`'s records are the server's to mark
+  (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
