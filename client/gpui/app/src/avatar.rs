@@ -28,12 +28,16 @@ pub enum AvatarSize {
     Md,
     /// A community on the rail, and the caller in the user bar.
     Lg,
-    /// A person on their profile card, and in the profile editor.
+    /// A person in the profile editor.
     Xl,
+    /// A person on their profile card: a square as wide as what holds it, its picture read at
+    /// the across [`AvatarSize::measures`] gives.
+    Fill,
 }
 
 impl AvatarSize {
-    /// Across, and the size of its initials.
+    /// Across, and the size of its initials. [`AvatarSize::Fill`]'s across is the most its
+    /// holder gives it, the card's width less its padding and menu button.
     fn measures(self) -> (Pixels, Pixels) {
         match self {
             AvatarSize::Xs => (px(20.), px(8.)),
@@ -41,7 +45,17 @@ impl AvatarSize {
             AvatarSize::Md => (px(32.), px(12.)),
             AvatarSize::Lg => (px(48.), px(16.)),
             AvatarSize::Xl => (px(80.), px(28.)),
+            AvatarSize::Fill => (px(320.), px(72.)),
         }
+    }
+
+    /// `element` sized round at this size.
+    fn sized<E: Styled>(self, element: E) -> E {
+        match self {
+            AvatarSize::Fill => element.w_full().aspect_ratio(1.),
+            fixed => element.size(fixed.measures().0).flex_none(),
+        }
+        .rounded_full()
     }
 }
 
@@ -96,18 +110,11 @@ fn picture_at(download_url: &str, size: Pixels, cx: &App) -> Seen {
 
 /// `picture` drawn round at `asked`, its skeleton while it is read, or `name`'s initials.
 fn drawn(name: &str, picture: Option<Seen>, asked: AvatarSize, cx: &App) -> AnyElement {
-    let (size, _) = asked.measures();
     let tokens = cx.tokens();
     match picture {
-        Some(Seen::Reading) => waiting::skeleton()
-            .size(size)
-            .flex_none()
-            .rounded_full()
-            .into_any_element(),
-        Some(Seen::Ready(image)) => img(image)
-            .size(size)
-            .flex_none()
-            .rounded_full()
+        Some(Seen::Reading) => asked.sized(waiting::skeleton()).into_any_element(),
+        Some(Seen::Ready(image)) => asked
+            .sized(img(image))
             .object_fit(ObjectFit::Cover)
             .bg(tokens.surface_sunken)
             .into_any_element(),
@@ -117,15 +124,12 @@ fn drawn(name: &str, picture: Option<Seen>, asked: AvatarSize, cx: &App) -> AnyE
 
 /// A round picture of `name`'s initials, for what has no picture to read.
 pub fn initials_avatar(name: &str, size: AvatarSize, cx: &App) -> AnyElement {
-    let (size, text) = size.measures();
+    let (_, text) = size.measures();
     let tokens = cx.tokens();
-    div()
-        .size(size)
-        .flex_none()
+    size.sized(div())
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
         .bg(tokens.accent_soft)
         .text_color(tokens.accent_strong)
         .font_weight(FontWeight::SEMIBOLD)

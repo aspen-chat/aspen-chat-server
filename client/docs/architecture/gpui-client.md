@@ -705,15 +705,17 @@ checks every request itself.
   follow the deployment's, which each field's placeholder names and is also the most it may be
   (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
-  right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name,
-  leaving, deleting), Roles (each role's name, colour, and permissions), Layout (the order of
-  channels and categories), Members (finding a member, their roles and nickname, removing and
-  banning them, the bans that stand, and banning by join time), Emoji (`manage::settings::emoji`:
-  the community's own emoji, added from a picture and a name, renamed, and removed), and Plugins. An
-  emoji's picture is prepared as `emojiPicture.ts` prepares it (`emoji::prepare`, decoded by the
-  `image` crate rather than a canvas): a PNG, JPEG, WebP, or GIF within 128 pixels a side and the
-  deployment's `customEmojiBytes` is sent as it is, a larger still picture is scaled to fit and sent
-  as a PNG, and a GIF too large is refused.
+  right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
+  and picture, the reader's notification level for the community, their own nickname there, leaving,
+  deleting), Roles (each role's name, colour, and permissions, the permissions of each group in as
+  many columns of twelve rems as the editor is wide, up to four), Layout (the order of channels and
+  categories), Members (finding a member, their roles and nickname, removing and banning them, the
+  bans that stand, and banning by join time), Emoji (`manage::settings::emoji`: the community's own
+  emoji, added from a picture and a name, renamed, and removed), and Plugins. An emoji's picture is
+  prepared as `emojiPicture.ts` prepares it (`emoji::prepare`, decoded by the `image` crate rather
+  than a canvas): a PNG, JPEG, WebP, or GIF within 128 pixels a side and the deployment's
+  `customEmojiBytes` is sent as it is, a larger still picture is scaled to fit and sent as a PNG,
+  and a GIF too large is refused.
 - **Bans.** One member is banned from the members list or the mana bar's top senders
   (`manage::bans::open_ban`), with a ban already standing on them shown above what would replace it;
   many are banned at once by when they joined (`open_bulk_ban`), from a community's members or, by a
@@ -1303,19 +1305,21 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   member in the community's settings, and the names in a DM's header, through `name_button` and
   `picture_button`, and from a person named in a notice as a chip (`app::person_chip`); whatever
   else names a person opens it through one of these. A card shows what `ProfileCard.tsx` shows: the
-  picture with the person's presence, their name in its name colour, the bot and system badges, the
-  name they go by elsewhere when a nickname stands in for it, the handle and pronouns, their status,
-  a bot's maker, and their email and bio. What it offers follows `core::profile::CardReach`:
-  Message, which opens or makes the DM and shows it; Block, which asks for a second press first, and
-  Unblock; Report profile, and Report nickname where they have one; and, by
-  `community_settings::member_moderation`, the roles given and taken, Clear nickname, and Ban. The
-  caller's own card sets their nickname where Change nickname allows. Nothing of the system
-  account's is offered. The card opens below what was pressed, at its start, or above it where there
-  is no room below, as the TypeScript client's `ProfilePopover` does ("bottom start"): beside the
-  control pressed from the keyboard, at the pointer otherwise (a tag, and the person menu's Profile,
-  open it at the point). It is a dialog shown beside its opener (the `gpui-component` fork's
-  `Dialog::beside`), which dims nothing, closes on a press outside, and keeps the focus, so it opens
-  alike from inside another dialog.
+  picture, square and as wide as the card less the dots beside it that open the person's menu
+  (`person_menu::items`), their presence named beneath it, their name in its name colour, the bot
+  and system badges, the name they go by elsewhere when a nickname stands in for it, the handle and
+  pronouns, their status, a bot's maker, and their email and bio. What it offers follows
+  `core::profile::CardReach`: Message, which opens or makes the DM and shows it, and beside it Call
+  on the builds with calls; Block, which asks for a second press first, and Unblock; Report profile,
+  and Report nickname where they have one; and, by `community_settings::member_moderation`, the
+  roles given and taken, Clear nickname, and Ban. The caller's own card sets their nickname where
+  Change nickname allows, in the form community settings' Overview draws too (`app::nickname_form`).
+  Nothing of the system account's is offered. The card opens below what was pressed, at its start,
+  or above it where there is no room below, as the TypeScript client's `ProfilePopover` does
+  ("bottom start"): beside the control pressed from the keyboard, at the pointer otherwise (a tag,
+  and the person menu's Profile, open it at the point). It is a dialog shown beside its opener (the
+  `gpui-component` fork's `Dialog::beside`), which dims nothing, closes on a press outside, and
+  keeps the focus, so it opens alike from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
@@ -1346,9 +1350,9 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   the dialog asks whether to discard it, and stays unless the reader says so; a form that closes
   itself after saving does not ask. They are the profile editor, the profile card (the caller's own
   nickname), a file's description, a folder's name, a channel's or category's name, community
-  settings (the Overview's name, the role being edited, and an emoji being renamed), and a channel's
-  or category's access (a preset or roles not applied, Advanced's settings not saved).
-  `--example personal` types in the profile editor, closes it, keeps it, and discards it;
+  settings (the Overview's name and nickname, the role being edited, and an emoji being renamed),
+  and a channel's or category's access (a preset or roles not applied, Advanced's settings not
+  saved). `--example personal` types in the profile editor, closes it, keeps it, and discards it;
   `--example a11y` audits the question.
 - **Enter in a dialog** does what the web client's form submission does there, and never closes a
   dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and

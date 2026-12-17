@@ -1,12 +1,17 @@
 //! Community settings' Overview: its name (for holders of Manage community, and a moderator of
-//! the deployment), where new members start and whether they are announced, who owns it and
-//! handing it on, deleting it (its owner, or a moderator of the deployment, who confirm by typing
-//! its name), and leaving it (anyone but its owner).
+//! the deployment) and its icon (for holders of Manage community), where new members start and
+//! whether they are announced, how much of it a member is told of and their own nickname there,
+//! who owns it and handing it on, deleting it (its owner, or a moderator of the deployment, who
+//! confirm by typing its name), and leaving it (anyone but its owner).
 
+use crate::avatar::{AvatarSize, avatar};
+use crate::edit_profile::{crop, pick_picture};
 use crate::failure::failure_text;
+use crate::manage::menus::{LEVELS, level_name};
 use crate::manage::picker::MemberPicker;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::nickname_form::NicknameForm;
 use crate::settings_search::index::CommunityContext;
 use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
@@ -14,19 +19,23 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::net::Error;
 use aspen_client_core::sync::Sync;
+use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::request::CommunityUpdateRequest;
+use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What a part of the tab is doing: nothing, waiting on a request, or showing why one failed.
 #[derive(Default)]
@@ -37,12 +46,18 @@ struct Work {
 
 pub struct Overview {
     sync: Sync,
+    io: Io,
     community: CommunityId,
     name: Entity<InputState>,
     /// The name the field was filled with as the tab opened.
     name_was: String,
     renaming: Work,
+    /// A new icon cropped, uploaded, and set.
+    picturing: Work,
     joining: Work,
+    notifying: Work,
+    /// The reader's own nickname here, shown while they are a member.
+    nickname: Entity<NicknameForm>,
     picker: Entity<MemberPicker>,
     heir: Option<UserId>,
     /// Handing over asks once more, naming the member, before it is done.
@@ -58,6 +73,7 @@ pub struct Overview {
 impl Overview {
     pub fn new(
         sync: Sync,
+        io: Io,
         community: CommunityId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -70,7 +86,9 @@ impl Overview {
         let name = cx.new(|cx| InputState::new(window, cx));
         name.update(cx, |name, cx| name.set_value(was.clone(), window, cx));
         let typed_name = cx.new(|cx| InputState::new(window, cx));
+        let nickname = cx.new(|cx| NicknameForm::new(sync.clone(), community, window, cx));
         let events = vec![
+            cx.observe(&nickname, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &name,
                 window,
@@ -109,11 +127,15 @@ impl Overview {
         });
         Overview {
             sync,
+            io,
             community,
             name,
             name_was: was,
             renaming: Work::default(),
+            picturing: Work::default(),
             joining: Work::default(),
+            notifying: Work::default(),
+            nickname,
             picker,
             heir: None,
             confirming_transfer: false,
@@ -163,10 +185,86 @@ impl Overview {
     }
 
     /// Whether the reader typed a name and has not saved it: one that is neither the name now
-    /// nor the one the field was filled with, which a rename by someone else leaves behind.
+    /// nor the one the field was filled with, which a rename by someone else leaves behind; or
+    /// a nickname of their own, while they are a member.
     pub fn unsaved(&self, cx: &App) -> bool {
         let typed = self.typed(cx);
-        typed != self.held_name() && typed != self.name_was
+        (typed != self.held_name() && typed != self.name_was)
+            || (self.member() && self.nickname.read(cx).unsaved(cx))
+    }
+
+    fn member(&self) -> bool {
+        let store = self.sync.store();
+        store
+            .my_user_id()
+            .and_then(|me| store.member_roles(self.community, me))
+            .is_some()
+    }
+
+    /// Asks for a picture, crops it, uploads it, and makes it the community's icon.
+    fn pick_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = pick_picture(&self.io, window, cx);
+        let view = cx.entity().downgrade();
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(bytes) = chosen.await else {
+                return;
+            };
+            let _ = cx.update(|window, cx| {
+                crop::open(
+                    &sync,
+                    bytes,
+                    Rc::new(move |cropped, window, cx| {
+                        let _ = view.update(cx, |overview: &mut Overview, cx| match cropped {
+                            crop::Cropped::Uploading => {
+                                overview.picturing = Work {
+                                    pending: true,
+                                    error: None,
+                                };
+                                cx.notify();
+                            }
+                            crop::Cropped::Icon(icon) => {
+                                overview.picturing.pending = false;
+                                overview.update_with(
+                                    |overview| &mut overview.picturing,
+                                    CommunityUpdateRequest {
+                                        icon: Some(Some(icon)),
+                                        ..Default::default()
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            crop::Cropped::Failed(error) => {
+                                overview.picturing = Work {
+                                    pending: false,
+                                    error: Some(error),
+                                };
+                                cx.notify();
+                            }
+                        });
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    fn set_notifications(
+        &mut self,
+        level: Option<NotificationLevel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (sync, community) = (self.sync.clone(), self.community);
+        self.run(
+            |overview| &mut overview.notifying,
+            async move { sync.set_community_notifications(community, level).await },
+            window,
+            cx,
+        );
     }
 
     fn typed(&self, cx: &App) -> String {
@@ -197,13 +295,113 @@ impl Overview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.update_with(|overview| &mut overview.joining, request, window, cx);
+    }
+
+    /// Saves `request`, keeping `part` of the tab told how it goes.
+    fn update_with(
+        &mut self,
+        part: fn(&mut Overview) -> &mut Work,
+        request: CommunityUpdateRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (sync, community) = (self.sync.clone(), self.community);
         self.run(
-            |overview| &mut overview.joining,
+            part,
             async move { sync.update_community(community, request).await.map(drop) },
             window,
             cx,
         );
+    }
+
+    /// The community's icon, with Change community icon.
+    fn icon(&self, cx: &mut Context<Self>) -> Div {
+        let (name, icon) = self
+            .sync
+            .store()
+            .community(self.community)
+            .map(|community| (community.name.clone(), community.icon))
+            .unwrap_or_default();
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(avatar(&name, icon, AvatarSize::Lg, &self.sync, cx))
+                    .child(
+                        Button::new("community-icon")
+                            .outline()
+                            .label(if self.picturing.pending {
+                                tr::crop::uploading()
+                            } else {
+                                tr::change_community_icon()
+                            })
+                            .disabled(self.picturing.pending)
+                            .on_click(cx.listener(|overview, _, window, cx| {
+                                overview.pick_icon(window, cx)
+                            })),
+                    ),
+            )
+            .children(failed("icon-failed", self.picturing.error.clone(), cx))
+    }
+
+    /// How much of the community the reader is told of: its default, or a level of their own
+    /// (`CommunityNotifications.tsx`).
+    fn notifications(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (own, inherited) = {
+            let store = self.sync.store();
+            (
+                store.community_notification_level(self.community),
+                store.community_default_notification_level(self.community),
+            )
+        };
+        let selected = own
+            .and_then(|own| LEVELS.iter().position(|level| *level == own))
+            .map_or(0, |at| at + 1);
+        let choices: Arc<[Option<NotificationLevel>]> = std::iter::once(None)
+            .chain(LEVELS.into_iter().map(Some))
+            .collect();
+        let radios = choices.iter().enumerate().map(|(at, choice)| {
+            Radio::new(("community-level", at)).label(match choice {
+                None => tr::notifications::default(level_name(inherited)),
+                Some(level) => level_name(*level),
+            })
+        });
+        v_flex()
+            .id("community-notifications")
+            .role(Role::Group)
+            .aria_label(tr::notifications::notify_me())
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr::notifications::notify_me()),
+            )
+            .child(hint(tr::notifications::community_hint(), cx))
+            .child(
+                RadioGroup::vertical("community-levels")
+                    .gap_2()
+                    .children(radios)
+                    .selected_index(Some(selected))
+                    .on_change(cx.listener(move |overview, at: &usize, window, cx| {
+                        if *at == selected {
+                            return;
+                        }
+                        if let Some(choice) = choices.get(*at) {
+                            overview.set_notifications(*choice, window, cx);
+                        }
+                    })),
+            )
+            .children(failed(
+                "notifications-failed",
+                self.notifying.error.clone(),
+                cx,
+            ))
+            .test_support()
     }
 
     fn transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,21 +550,25 @@ impl Overview {
     }
 }
 
-/// A part of the tab, under its heading.
-fn section(heading: String, cx: &App) -> Div {
+/// A part of the tab, without a heading of its own.
+fn section_plane(cx: &App) -> Div {
     v_flex()
         .gap_2()
         .p_3()
         .rounded_md()
         .border_1()
         .border_color(cx.theme().border)
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().muted_foreground)
-                .child(heading),
-        )
+}
+
+/// A part of the tab, under its heading.
+fn section(heading: String, cx: &App) -> Div {
+    section_plane(cx).child(
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(heading),
+    )
 }
 
 impl Render for Overview {
@@ -391,6 +593,7 @@ impl Render for Overview {
             moderator,
             member,
             owner,
+            nickname: _,
             tabs: _,
             ban_members: _,
             manage_calls: _,
@@ -399,8 +602,10 @@ impl Render for Overview {
         let danger = cx.theme().danger;
         let typed = self.typed(cx);
         let rename_ready = !self.renaming.pending && !typed.is_empty() && typed != community_name;
+        let icon = manage.then(|| anchor(Setting::CommunityIcon, self.icon(cx), cx));
         let rename = (manage || moderator).then(|| {
             let section = section(tr::community_settings::name_label(), cx)
+                .children(icon)
                 .child(Input::new(&self.name).aria_label(tr::community_settings::name_label()))
                 .children(failed("rename-failed", self.renaming.error.clone(), cx))
                 .child(
@@ -424,6 +629,14 @@ impl Render for Overview {
             .then(|| self.joining(cx))
             .flatten()
             .map(|joining| anchor(Setting::CommunityJoining, joining, cx));
+        let notifications = member.then(|| {
+            let plane = section_plane(cx).child(self.notifications(cx));
+            anchor(Setting::CommunityNotifications, plane, cx)
+        });
+        let nickname = (member && self.nickname.read(cx).shown()).then(|| {
+            let plane = section_plane(cx).child(self.nickname.clone());
+            anchor(Setting::CommunityNickname, plane, cx)
+        });
         let heir_name = self.heir.and_then(|heir| {
             self.sync
                 .store()
@@ -553,6 +766,8 @@ impl Render for Overview {
             .children(note)
             .children(rename)
             .children(joining)
+            .children(notifications)
+            .children(nickname)
             .child(ownership)
             .children(delete)
             .children(leave)

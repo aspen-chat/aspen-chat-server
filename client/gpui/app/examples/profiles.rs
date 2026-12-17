@@ -6,7 +6,9 @@
 //! a third who makes a community, lets the caller join, and deletes their account, so the
 //! system account tells the caller they own it now. Opens a card from a message, a reaction's
 //! reactors, the community's members, and a DM's header, and the system account's from its
-//! notice; blocks and unblocks, clears the nickname, and messages the pal from the card; edits
+//! notice; checks the card's picture spans it beside the dots that open the pal's menu; blocks and
+//! unblocks, clears the nickname, and messages the pal from the card; in the community's
+//! Overview, chooses how much of it the caller is told of and takes and clears a nickname; edits
 //! the profile and gives it a picture dropped on its field; chooses an away status for an hour;
 //! and changes each setting, among them the language to each pseudo-locale and the contrast to
 //! more. The deployment must allow registration without an invite. A development build only,
@@ -19,7 +21,8 @@
 )]
 mod support;
 
-use aspen_client_api::operations::{self, ListBlocksQuery, ListDmsQuery};
+use aspen_client_api::CommunityInclude;
+use aspen_client_api::operations::{self, ListBlocksQuery, ListDmsQuery, ListUserCommunitiesQuery};
 use aspen_client_core::i18n::{ACCENTED, MIRRORED, tr};
 use aspen_client_core::net::Client;
 use aspen_client_core::preferences::{
@@ -29,6 +32,7 @@ use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
 use aspen_gpui::theme::{ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_wire::message_enum::User;
+use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
 use aspen_wire::{CommunityId, UserId};
 use futures::executor::block_on;
@@ -123,6 +127,21 @@ fn click_where(
     settle(cx, window, label, |window| {
         window.find_all_by_label(label).iter().any(&keep)
     });
+    // A card taller than the window scrolls within its dialog.
+    let in_dialog = cx
+        .update_window(window, |_, window, _| {
+            !window.find_all_by_role(Role::Dialog).is_empty()
+        })
+        .unwrap();
+    if in_dialog {
+        support::drive::reveal_where(
+            cx,
+            window,
+            label,
+            |window| window.find_all_by_label(label).into_iter().find(&keep),
+            |window| window.find_all_by_role(Role::Dialog).into_iter().last(),
+        );
+    }
     cx.update_window(window, |_, window, cx| {
         let mut found: Vec<_> = window
             .find_all_by_label(label)
@@ -265,6 +284,27 @@ impl Person {
         .cloned()
     }
 
+    /// The level the caller chose for `community` as a whole, as the deployment holds it.
+    fn community_level(&self, community: CommunityId) -> Option<NotificationLevel> {
+        block_on(self.client.call(operations::list_user_communities(
+            &"@me".to_owned(),
+            &ListUserCommunitiesQuery {
+                include: Some(vec![CommunityInclude::Notifications]),
+            },
+        )))
+        .expect("reading the communities")
+        .included
+        .notification_settings
+        .unwrap_or_default()
+        .into_iter()
+        .find(|setting| {
+            setting.community == Some(community)
+                && setting.category.is_none()
+                && setting.channel.is_none()
+        })
+        .map(|setting| setting.level)
+    }
+
     fn nickname_in(&self, owner: &Person, community: CommunityId) -> Option<String> {
         block_on(owner.client.call(operations::get_community_member(
             &community,
@@ -306,10 +346,12 @@ fn main() {
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     save(&mut cx, window, &directory, "home");
+    large_text(&mut cx, window, &me, community, &directory);
 
     card_from_a_message(&mut cx, window, &me, &pal, community, &directory);
     card_from_reactors(&mut cx, window, &pal, &directory);
     card_from_members(&mut cx, window, &pal, &directory);
+    community_overview(&mut cx, window, &me, community, &directory);
     system_card(&mut cx, window, &me, &directory);
     message_from_the_card(&mut cx, window, &me, &pal, &directory);
     edit_profile(&mut cx, window, &me, &directory);
@@ -317,6 +359,46 @@ fn main() {
     settings(&mut cx, window, &me, &directory);
     blocked_users(&mut cx, window, &me, &pal, &directory);
     about(&mut cx, window, &directory);
+}
+
+/// A channel named past its pane's width, at twice the system's text size: its line is cut short
+/// inside the channel list rather than pushing the list wider.
+fn large_text(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    community: CommunityId,
+    directory: &Path,
+) {
+    let name = "a-channel-whose-name-runs-on-far-past-the-width-of-the-channel-list";
+    block_on(me.client.call(operations::create_channel(&request(json!({
+        "community": community, "name": name, "sortIndex": 2, "ty": "text",
+    })))))
+    .expect("making a long-named channel");
+    wait_for(cx, window, name);
+    cx.update(|cx| aspen_gpui::system_text_size::set(2., cx));
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "large-text");
+    cx.update_window(window, |_, window, _| {
+        let edge = window
+            .within("sidebar")
+            .find("pane-edge")
+            .bounds()
+            .center()
+            .x;
+        let rows = window.find_all_by_label(name);
+        assert!(!rows.is_empty(), "the long channel is not listed");
+        for row in rows {
+            assert!(
+                row.bounds().right() <= edge,
+                "the long channel's row reaches past the channel list: {:?} against {edge:?}",
+                row.bounds()
+            );
+        }
+    })
+    .unwrap();
+    cx.update(|cx| aspen_gpui::system_text_size::set(1., cx));
+    linger(cx, window, Duration::from_millis(300));
 }
 
 /// The leaver makes a community the caller joins, then deletes their account, which hands the
@@ -370,6 +452,43 @@ fn card_from_a_message(
     .unwrap();
     card_of(cx, window, NICKNAME);
     save(cx, window, directory, "card-message");
+    // The picture is as wide as the card less its dots, which stand beside it, the names
+    // beneath it.
+    let menu = tr::user_menu::label(NICKNAME);
+    cx.update_window(window, |_, window, _| {
+        let dots = window.find_by_label(&menu).bounds();
+        let heading = window
+            .find_all_by_label(NICKNAME)
+            .into_iter()
+            .find(|element| within(element, "card-name"))
+            .expect("the card's heading")
+            .bounds();
+        assert!(
+            heading.top() - dots.top() > px(250.),
+            "the picture above the names is not as wide as the card: dots at {dots:?}, \
+             names at {heading:?}"
+        );
+    })
+    .unwrap();
+    press_label(cx, window, &menu);
+    // The dots open the pal's whole menu, moderation included, less their profile, which is
+    // the card.
+    wait_for(cx, window, &tr::user_menu::copy_username());
+    cx.update_window(window, |_, window, _| {
+        assert!(shows(window, &tr::user_menu::remove()));
+        assert!(!shows(window, &tr::user_menu::profile()));
+    })
+    .unwrap();
+    save(cx, window, directory, "card-menu");
+    press(cx, window, "escape");
+    settle(cx, window, "the card's menu closed", |window| {
+        !shows(window, &tr::user_menu::copy_username())
+    });
+    assert!(
+        cx.update_window(window, |_, window, _| card_open(window))
+            .unwrap(),
+        "closing the menu closed the card"
+    );
     // A profile is reported by the name its owner chose, not the nickname over it.
     for offered in [
         tr::blocking::block(),
@@ -473,6 +592,76 @@ fn card_from_members(
     press(cx, window, "escape");
     settle(cx, window, "the settings closed", |window| {
         community_tab(window, &tr::community_settings::members_tab()).is_none()
+    });
+}
+
+/// The community's Overview, which the caller owns: its icon offered, how much of it the caller is
+/// told of chosen, and a nickname of their own taken and cleared, which asks before a typed one
+/// is lost.
+fn community_overview(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    community: CommunityId,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::open());
+    wait_for(cx, window, &tr::change_community_icon());
+    wait_for(cx, window, &tr::notifications::notify_me());
+    click_where(cx, window, &tr::notifications::levels::tags(), |element| {
+        within(element, "community-notifications")
+    });
+    until_held(
+        cx,
+        window,
+        "the community's level",
+        || me.community_level(community),
+        |level| *level == Some(NotificationLevel::Tags),
+    );
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "overview-notifications");
+
+    let community_name = block_on(me.client.call(operations::get_community(
+        &community,
+        &operations::GetCommunityQuery { include: None },
+    )))
+    .expect("reading the community")
+    .data
+    .name;
+    let field = tr::profile::nickname_in(&community_name);
+    reveal_in(cx, window, &field, |window| {
+        window.try_find("community-settings-panel")
+    });
+    type_into(cx, window, &field, "Captain");
+    linger(cx, window, Duration::from_millis(200));
+    save(cx, window, directory, "overview-nickname");
+    // Typed and not saved, it is asked about before the settings close.
+    press(cx, window, "escape");
+    wait_for(cx, window, &tr::unsaved::discard());
+    save(cx, window, directory, "overview-nickname-unsaved");
+    press(cx, window, "escape");
+    settle(cx, window, "the question gone", |window| {
+        !shows(window, &tr::unsaved::discard())
+    });
+    press_label(cx, window, &tr::profile::save_nickname());
+    until_held(
+        cx,
+        window,
+        "the nickname taken",
+        || me.nickname_in(me, community),
+        |nickname| nickname.as_deref() == Some("Captain"),
+    );
+    press_label(cx, window, &tr::profile::clear_my_nickname());
+    until_held(
+        cx,
+        window,
+        "the nickname cleared",
+        || me.nickname_in(me, community),
+        Option::is_none,
+    );
+    press(cx, window, "escape");
+    settle(cx, window, "the settings closed", |window| {
+        !shows(window, &tr::notifications::notify_me())
     });
 }
 

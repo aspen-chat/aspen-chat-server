@@ -54,6 +54,7 @@ pub mod motion;
 mod named_menu;
 mod navigate;
 mod new_account;
+mod nickname_form;
 mod notices;
 mod notify;
 mod pages;

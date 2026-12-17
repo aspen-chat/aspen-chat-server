@@ -20,8 +20,9 @@ use crate::icons::Icon;
 use crate::manage::bans::open_ban;
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::report::{ReportTarget, open_report};
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, hint};
 use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
+use crate::nickname_form::NicknameForm;
 use crate::presence;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
@@ -35,14 +36,12 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::deployment::DeploymentPermission;
-use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, IconId, RoleId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -294,10 +293,7 @@ pub struct ProfileCard {
     member: Option<bool>,
     roles: Work,
     /// The caller's own nickname, on their own card in a community.
-    nickname: Option<Entity<InputState>>,
-    /// The nickname the field was last filled from, so it follows one changed elsewhere.
-    nickname_shown: Option<String>,
-    naming: Work,
+    nickname: Option<Entity<NicknameForm>>,
     clearing: Work,
     _events: Vec<Subscription>,
 }
@@ -305,16 +301,9 @@ pub struct ProfileCard {
 /// The caller's own nickname, typed and not yet saved, is what a card holds unsaved.
 impl crate::unsaved::Unsaved for ProfileCard {
     fn unsaved(&self, cx: &App) -> bool {
-        let (Some(community), Some(field)) = (self.place.community, &self.nickname) else {
-            return false;
-        };
-        let held = self
-            .sync
-            .store()
-            .nickname(community, self.user)
-            .unwrap_or_default()
-            .to_owned();
-        field.read(cx).value().trim() != held
+        self.nickname
+            .as_ref()
+            .is_some_and(|form| form.read(cx).unsaved(cx))
     }
 }
 
@@ -328,24 +317,14 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let mine = sync.store().my_user_id() == Some(user);
-        let mut events = Vec::new();
-        let nickname = (mine && place.community.is_some()).then(|| {
-            let field = cx.new(|cx| InputState::new(window, cx));
-            events.push(cx.subscribe_in(
-                &field,
-                window,
-                |card, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::PressEnter { .. } => card.save_nickname(window, cx),
-                        // What was refused is being corrected: the refusal no longer applies.
-                        InputEvent::Change => card.naming.error = None,
-                        InputEvent::Focus | InputEvent::Blur => {}
-                    }
-                    cx.notify();
-                },
-            ));
-            field
-        });
+        let nickname = place
+            .community
+            .filter(|_| mine)
+            .map(|community| cx.new(|cx| NicknameForm::new(sync.clone(), community, window, cx)));
+        let events = nickname
+            .iter()
+            .map(|form| cx.observe(form, |_, _, cx| cx.notify()))
+            .collect();
         let mut card = ProfileCard {
             sync,
             io,
@@ -357,8 +336,6 @@ impl ProfileCard {
             member: None,
             roles: Work::default(),
             nickname,
-            nickname_shown: None,
-            naming: Work::default(),
             clearing: Work::default(),
             _events: events,
         };
@@ -442,21 +419,46 @@ impl ProfileCard {
         );
     }
 
-    /// Opens the caller's DM with the person, making it the first time, and shows it.
-    fn message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the caller's DM with the person, making it the first time, and shows it, or with
+    /// `call` joins its call, starting it when no one is in it yet.
+    fn message(&mut self, call: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (sync, user) = (self.sync.clone(), self.user);
         self.run(
             |card| &mut card.messaging,
             async move { sync.open_dm(vec![user]).await },
-            |_, dm, window, cx| {
+            move |_, dm, window, cx| {
                 if let Some((home, _)) = Reach::of(window, cx) {
-                    let _ = home.update(cx, |home, cx| home.show_dm(dm.id, window, cx));
+                    let _ = home.update(cx, |home, cx| {
+                        #[cfg(calls)]
+                        if call {
+                            return home.call_dm(dm.id, window, cx);
+                        }
+                        let _ = call;
+                        home.show_dm(dm.id, window, cx)
+                    });
                 }
                 window.close_dialog(cx);
             },
             window,
             cx,
         );
+    }
+
+    /// The dots that open the person's whole menu (`MoreActions`), everything a right click on
+    /// their name offers but their profile, which is this card.
+    fn menu_button(&self, name: &str) -> impl IntoElement {
+        let (sync, user, place) = (self.sync.clone(), self.user, self.place);
+        let label = tr::user_menu::label(name);
+        Button::new("card-menu")
+            .ghost()
+            .small()
+            .icon(Icon::DotsThree)
+            .accessibility_label(label.clone())
+            .tooltip(label.clone())
+            .named_menu(label, move |menu, window, cx| {
+                crate::person_menu::items(menu, &sync, user, place, false, window, cx)
+            })
+            .anchor(Anchor::TopRight)
     }
 
     fn set_role(&mut self, role: RoleId, held: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -468,43 +470,6 @@ impl ProfileCard {
             |card| &mut card.roles,
             async move { sync.set_member_role(community, user, role, held).await },
             |_, (), _, _| {},
-            window,
-            cx,
-        );
-    }
-
-    fn save_nickname(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(community), Some(field)) = (self.place.community, &self.nickname) else {
-            return;
-        };
-        let typed = field.read(cx).value().trim().to_owned();
-        let held = self
-            .sync
-            .store()
-            .nickname(community, self.user)
-            .map(str::to_owned);
-        if typed.is_empty() || Some(&typed) == held.as_ref() {
-            return;
-        }
-        self.write_nickname(community, Some(typed), window, cx);
-    }
-
-    fn write_nickname(
-        &mut self,
-        community: CommunityId,
-        nickname: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let said = match nickname {
-            None => tr::profile::nickname_cleared(),
-            Some(_) => tr::profile::nickname_saved(),
-        };
-        let sync = self.sync.clone();
-        self.run(
-            |card| &mut card.naming,
-            async move { sync.set_nickname(community, nickname).await },
-            move |_, (), window, cx| window.push_notification(said, cx),
             window,
             cx,
         );
@@ -652,102 +617,6 @@ impl ProfileCard {
                 .into_any_element(),
         )
     }
-
-    /// The caller's own nickname in the card's community: a field to choose one, with Save
-    /// nickname, and a way to clear the one they have, which needs nothing. Someone who may not
-    /// choose one and has none is shown nothing.
-    fn nickname_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let community = self.place.community?;
-        let field = self.nickname.clone()?;
-        let (held, may_change, community_name, display) = {
-            let store = self.sync.store();
-            let held = store.nickname(community, self.user).map(str::to_owned);
-            let may_change = store
-                .access(community)
-                .is_some_and(|access| access.has(Permissions::CHANGE_NICKNAME));
-            let community_name = store
-                .community(community)
-                .map(|community| community.name.clone())
-                .unwrap_or_default();
-            let display = store
-                .user(self.user)
-                .map(|me| shown_name(me).to_owned())
-                .unwrap_or_default();
-            (held, may_change, community_name, display)
-        };
-        // The field follows the nickname when it changes elsewhere: another device, or a
-        // moderator.
-        if self.nickname_shown != held {
-            self.nickname_shown = held.clone();
-            let value = held.clone().unwrap_or_default();
-            field.update(cx, |field, cx| {
-                field.set_value(value, window, cx);
-                field.set_placeholder(display.clone(), window, cx);
-            });
-        }
-        if !may_change && held.is_none() {
-            return None;
-        }
-        let typed = field.read(cx).value().trim().to_owned();
-        let pending = self.naming.pending;
-        Some(
-            v_flex()
-                .gap_2()
-                .child(labelled(
-                    tr::profile::nickname_in(&community_name).into(),
-                    Input::new(&field)
-                        .aria_label(tr::profile::nickname_in(&community_name))
-                        .disabled(!may_change),
-                ))
-                .child(hint(
-                    if may_change {
-                        tr::profile::nickname_hint()
-                    } else {
-                        tr::profile::nickname_locked()
-                    },
-                    cx,
-                ))
-                .children(failed(
-                    "card-nickname-failed",
-                    self.naming.error.clone(),
-                    cx,
-                ))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .when(may_change, |row| {
-                            row.child(
-                                Button::new("card-save-nickname")
-                                    .primary()
-                                    .small()
-                                    .label(tr::profile::save_nickname())
-                                    .disabled(
-                                        pending
-                                            || typed.is_empty()
-                                            || Some(&typed) == held.as_ref(),
-                                    )
-                                    .on_click(cx.listener(|card, _, window, cx| {
-                                        card.save_nickname(window, cx)
-                                    })),
-                            )
-                        })
-                        .when(held.is_some(), |row| {
-                            row.child(
-                                Button::new("card-clear-my-nickname")
-                                    .outline()
-                                    .small()
-                                    .label(tr::profile::clear_my_nickname())
-                                    .disabled(pending)
-                                    .on_click(cx.listener(move |card, _, window, cx| {
-                                        card.write_nickname(community, None, window, cx)
-                                    })),
-                            )
-                        }),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 /// A small badge beside a name: Bot, or System.
@@ -769,7 +638,7 @@ pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl In
 }
 
 impl Render for ProfileCard {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let community = self.place.community;
         let Some(user) = self.sync.store().user(self.user).cloned() else {
@@ -829,17 +698,17 @@ impl Render for ProfileCard {
         let who = v_flex()
             .gap_2()
             .child(
-                h_flex().child(
-                    div()
-                        .relative()
-                        .child(avatar(&name, user.icon, AvatarSize::Xl, &self.sync, cx))
-                        .child(presence::dot(
-                            status,
-                            true,
-                            cx.theme().background.into(),
-                            cx,
-                        )),
-                ),
+                h_flex()
+                    .items_start()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(avatar(
+                        &name,
+                        user.icon,
+                        AvatarSize::Fill,
+                        &self.sync,
+                        cx,
+                    )))
+                    .child(self.menu_button(&name)),
             )
             .child(
                 v_flex()
@@ -883,9 +752,12 @@ impl Render for ProfileCard {
                             }),
                     )
                     .child(
-                        div()
+                        h_flex()
+                            .gap_1()
+                            .items_center()
                             .text_xs()
                             .text_color(tokens.ink_muted)
+                            .child(presence::mark(status, px(10.), None, cx))
                             .child(status_name(status)),
                     )
                     .when(facts.blocked, |names| {
@@ -974,23 +846,47 @@ impl Render for ProfileCard {
                 .child(div().text_sm().child(bio))
         });
         let roles = self.roles(&name, cx);
-        let nickname_form = self.nickname_form(window, cx);
+        let nickname_form = self.nickname.clone().filter(|form| form.read(cx).shown());
         // What blocking does here; someone blocked only on another deployment may be blocked
         // here too.
         let blocked = self.sync.store().blocked(self.user);
         let confirming = self.confirming_block && !blocked;
+        // Calls are a feature of builds with the call engine.
+        let call = reach.call && cfg!(calls);
         let actions = reach.block_and_report.then(|| {
             v_flex()
                 .gap_2()
-                .when(reach.message, |actions| {
+                .when(reach.message || call, |actions| {
                     actions.child(
-                        Button::new("card-message")
-                            .primary()
-                            .w_full()
-                            .icon(Icon::ChatCircle)
-                            .label(tr::profile::message())
-                            .disabled(self.messaging.pending)
-                            .on_click(cx.listener(|card, _, window, cx| card.message(window, cx))),
+                        h_flex()
+                            .gap_2()
+                            .when(reach.message, |row| {
+                                row.child(
+                                    Button::new("card-message")
+                                        .primary()
+                                        .flex_1()
+                                        .icon(Icon::ChatCircle)
+                                        .label(tr::profile::message())
+                                        .disabled(self.messaging.pending)
+                                        .on_click(cx.listener(|card, _, window, cx| {
+                                            card.message(false, window, cx)
+                                        })),
+                                )
+                            })
+                            .when(call, |row| {
+                                let label = tr::profile::call(&name);
+                                row.child(
+                                    Button::new("card-call")
+                                        .outline()
+                                        .icon(Icon::Phone)
+                                        .accessibility_label(label.clone())
+                                        .tooltip(label)
+                                        .disabled(self.messaging.pending)
+                                        .on_click(cx.listener(|card, _, window, cx| {
+                                            card.message(true, window, cx)
+                                        })),
+                                )
+                            }),
                     )
                 })
                 .children(failed(

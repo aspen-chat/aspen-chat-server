@@ -112,7 +112,9 @@ impl CommunitySettings {
         let (sync, community) = (self.sync.clone(), self.community);
         let view: AnyView = match tab {
             CommunityTab::Overview => {
-                let overview = cx.new(|cx| overview::Overview::new(sync, community, window, cx));
+                let overview = cx.new(|cx| {
+                    overview::Overview::new(sync, self.io.clone(), community, window, cx)
+                });
                 self.overview = Some(overview.clone());
                 overview.into()
             }

@@ -2,7 +2,7 @@
 //! ids (`userSettings.ts`, `communitySettings.ts`, `adminSettings.ts`) where it has the same
 //! thing. Only what this client draws is listed; each entry is anchored once where it is drawn.
 
-use super::{Entry, SettingDialog, allowed_if, offered_if};
+use super::{Availability, Entry, SettingDialog, allowed_if, offered_if};
 use aspen_client_core::admin::tab_label;
 use aspen_client_core::admin::{AdminTab, allowed_tabs};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -66,6 +66,8 @@ pub enum Setting {
     UserNotifications,
     #[strum(serialize = "user.notifications.system")]
     UserNotificationsSystem,
+    #[strum(serialize = "user.notifications.push")]
+    UserNotificationsPush,
     #[strum(serialize = "user.notifications.sounds")]
     UserNotificationsSounds,
     #[strum(serialize = "user.desktop")]
@@ -118,12 +120,18 @@ pub enum Setting {
     CommunityTabOverview,
     #[strum(serialize = "community.name")]
     CommunityName,
+    #[strum(serialize = "community.icon")]
+    CommunityIcon,
     #[strum(serialize = "community.joining")]
     CommunityJoining,
     #[strum(serialize = "community.defaultChannel")]
     CommunityDefaultChannel,
     #[strum(serialize = "community.suppressJoinMessages")]
     CommunitySuppressJoinMessages,
+    #[strum(serialize = "community.notifications")]
+    CommunityNotifications,
+    #[strum(serialize = "community.nickname")]
+    CommunityNickname,
     #[strum(serialize = "community.ownership")]
     CommunityOwnership,
     #[strum(serialize = "community.transfer")]
@@ -511,6 +519,17 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
+        hint: Some(tr::notifications::push_hint),
+        // Waking a phone by push is the TypeScript client's on Android and iOS; no build of
+        // this client is woken by it, so it is listed, as on a computer, as not available.
+        availability: Some(|_| super::Availability::Unavailable),
+        ..user(
+            Setting::UserNotificationsPush,
+            tr::notifications::push,
+            notifications,
+        )
+    },
+    Entry {
         hint: Some(tr::notifications::sounds_hint),
         ..user(
             Setting::UserNotificationsSounds,
@@ -675,12 +694,14 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
 pub struct CommunityContext {
     /// The tabs their access opens.
     pub tabs: Vec<CommunityTab>,
-    /// Holds Manage community: the name and where new members start.
+    /// Holds Manage community: the name, the icon, and where new members start.
     pub manage: bool,
     /// A moderator of the deployment, who may rename and delete any community.
     pub moderator: bool,
     pub member: bool,
     pub owner: bool,
+    /// May set their own nickname here, or has one to see.
+    pub nickname: bool,
     pub ban_members: bool,
     pub manage_calls: bool,
     pub manage_emoji: bool,
@@ -692,16 +713,19 @@ impl CommunityContext {
     pub fn of(store: &RecordStore, community: CommunityId) -> Self {
         let access = store.access(community);
         let has = |permission| access.as_ref().is_some_and(|access| access.has(permission));
-        let member = store
-            .my_user_id()
+        let me = store.my_user_id();
+        let member = me
             .and_then(|me| store.member_roles(community, me))
             .is_some();
+        let nickname = has(Permissions::CHANGE_NICKNAME)
+            || me.is_some_and(|me| store.nickname(community, me).is_some());
         Self {
             tabs: community_tabs_for(access.as_ref()),
             manage: has(Permissions::MANAGE_COMMUNITY),
             moderator: access.as_ref().is_some_and(|access| access.moderator),
             member,
             owner: access.as_ref().is_some_and(|access| access.owner),
+            nickname,
             ban_members: has(Permissions::BAN_MEMBERS),
             manage_calls: has(Permissions::MANAGE_CALLS),
             manage_emoji: has(Permissions::MANAGE_CUSTOM_EMOJI),
@@ -774,6 +798,15 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
     Entry {
         availability: Some(|c| allowed_if(c.manage)),
         ..community(
+            Setting::CommunityIcon,
+            tr::change_community_icon,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.manage)),
+        ..community(
             Setting::CommunityJoining,
             tr::community_settings::joining_heading,
             overview,
@@ -797,6 +830,32 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
             Setting::CommunitySuppressJoinMessages,
             tr::community_settings::suppress_join_messages,
             joining,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        hint: Some(tr::notifications::community_hint),
+        availability: Some(|c| offered_if(c.member)),
+        ..community(
+            Setting::CommunityNotifications,
+            tr::notifications::notify_me,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        hint: Some(tr::profile::nickname_hint),
+        availability: Some(|c| {
+            if c.member {
+                allowed_if(c.nickname)
+            } else {
+                Availability::Unavailable
+            }
+        }),
+        ..community(
+            Setting::CommunityNickname,
+            tr::profile::nickname,
+            overview,
             CommunityTab::Overview,
         )
     },
@@ -1254,6 +1313,17 @@ mod tests {
             .sum()
     }
 
+    /// Why a setting the index lists is drawn nowhere in this client.
+    #[derive(Debug, Clone, Copy)]
+    enum Undrawn {
+        /// Listed as not available, as on a computer: no build of this client offers it.
+        OfferedByNoBuild,
+    }
+
+    /// The settings listed and drawn nowhere, which have no anchor.
+    const UNDRAWN: &[(Setting, Undrawn)] =
+        &[(Setting::UserNotificationsPush, Undrawn::OfferedByNoBuild)];
+
     #[test]
     fn every_setting_is_indexed_and_anchored_once() {
         let indexed: Vec<Setting> = USER_SETTINGS
@@ -1276,7 +1346,8 @@ mod tests {
             }
             let variant = format!("{setting:?}");
             let anchors = written(&sources_read, &variant);
-            if anchors != 1 {
+            let drawn = !UNDRAWN.iter().any(|(undrawn, _)| undrawn == setting);
+            if anchors != usize::from(drawn) {
                 wrong.push(format!("{} is anchored {anchors} times", setting.name()));
             }
         }

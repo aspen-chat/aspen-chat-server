@@ -45,13 +45,13 @@ fn length_name(seconds: Option<i32>) -> String {
     }
 }
 
-const LEVELS: [NotificationLevel; 3] = [
+pub(crate) const LEVELS: [NotificationLevel; 3] = [
     NotificationLevel::All,
     NotificationLevel::Tags,
     NotificationLevel::Nothing,
 ];
 
-fn level_name(level: NotificationLevel) -> String {
+pub(crate) fn level_name(level: NotificationLevel) -> String {
     match level {
         NotificationLevel::All => tr::notifications::levels::all(),
         NotificationLevel::Tags => tr::notifications::levels::tags(),
