@@ -59,6 +59,8 @@ impl Token {
 const EASE_OUT: [f32; 4] = [0.2, 0., 0., 1.];
 /// `--motion-ease-in`'s control points.
 const EASE_IN: [f32; 4] = [0.4, 0., 1., 1.];
+/// The curve a deleted message's space closes on (`DepartingSpace`).
+const CLOSE: [f32; 4] = [0.4, 0., 0.2, 1.];
 
 /// `--motion-ease-out`, which things arriving take: quick to start, settling into place.
 pub fn ease_out(progress: f32) -> f32 {
@@ -409,6 +411,15 @@ fn progress(started: Instant, token: Token, cx: &App) -> f32 {
         .saturating_duration_since(started)
         .div_f32(cx.motion_scale());
     (elapsed.as_secs_f32() / token.written().as_secs_f32()).min(1.)
+}
+
+/// How tall a space begun closing at `started` still is, from `height` to nothing over
+/// `--motion-base` on the curve `DepartingSpace` closes one on; `None` once it has closed, and at
+/// once with animations off.
+pub fn closing(started: Instant, height: Pixels, cx: &App) -> Option<Pixels> {
+    let progress = progress(started, Token::Base, cx);
+    let [x1, y1, x2, y2] = CLOSE;
+    (progress < 1.).then(|| height * (1. - cubic_bezier(x1, y1, x2, y2)(progress)))
 }
 
 /// An element drawn through [`appearing_since`], posed by how far its motion has gone on the

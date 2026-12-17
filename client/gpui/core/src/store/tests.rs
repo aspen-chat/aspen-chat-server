@@ -522,6 +522,20 @@ fn an_arrival_is_fresh_within_the_time_asked() {
     assert!(!store.arrived_within(mid(2), 10_000));
 }
 
+/// A deletion is recent for as long as asked, by the clock that stamped it.
+#[test]
+fn a_departure_is_recent_within_the_time_asked() {
+    let (mut store, clock) = store();
+    store.apply_event(created(message(1, 1, json!({}))));
+    clock.set(50_000);
+    store.apply_event(ServerEvent::Message(MessageEvent::Delete { id: mid(1) }));
+    clock.set(51_000);
+    assert!(store.departed_within(mid(1), 1_000));
+    clock.set(51_001);
+    assert!(!store.departed_within(mid(1), 1_000));
+    assert!(!store.departed_within(mid(2), 1_000));
+}
+
 /// What a long session holds is bounded by what its communities are and what is shown, never
 /// by how long it ran: a day of messages, people, and threads arriving in channels not followed
 /// live leaves the store no larger than an hour of them did.

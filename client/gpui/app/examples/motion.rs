@@ -3,8 +3,9 @@
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
 //! channel moved by keyboard gliding to its new place, a channel's menu arriving from above, the
-//! member drawer sliding in and out of a medium window, the device's reduced motion keeping the
-//! fades and dropping the travel, and the reader's animation speed. Saves a screen of each state:
+//! member drawer sliding in and out of a medium window, a deleted message's space closing, the
+//! device's reduced motion keeping the fades and dropping the travel, and the reader's animation
+//! speed. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
 //! deployment must allow registration without an invite.
 
@@ -69,6 +70,14 @@ fn main() {
     a_channel_moved_glides(&mut cx, window, &directory);
     a_menu_arrives_from_its_side(&mut cx, window, &directory);
     the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
+    a_deleted_message_leaves_a_closing_space(
+        &mut cx,
+        window,
+        &owner,
+        &guest,
+        seeded.channel,
+        &directory,
+    );
     reduced_motion_fades_in_place(&mut cx, window, &guest, seeded.channel, &directory);
     the_speed_scales_the_motion(&mut cx, window, &owner, &guest, seeded.channel);
     println!("motion: every check passed");
@@ -208,6 +217,67 @@ fn the_member_list_slides_in(
         px(PANEL_DISTANCE),
         "the pane slid in from the end"
     );
+}
+
+/// A message deleted while shown leaves a space of its height that closes, so the message below
+/// it moves up into its place rather than jumping.
+fn a_deleted_message_leaves_a_closing_space(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    guest: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    click_option(cx, window, "general");
+    settle(cx, window, |window| shows_box(window, "general"));
+    let above = post(owner, general, "Above the one deleted");
+    let gone = post(guest, general, "To be deleted");
+    let below = post(guest, general, "Below the one deleted");
+    settle_on(cx, window, "the three messages", |window| {
+        [above, gone, below]
+            .iter()
+            .all(|message| row_bounds(window, *message).is_some())
+    });
+    settled(cx, window);
+    let height = cx
+        .update_window(window, |_, window, _| {
+            row_bounds(window, gone).unwrap().size.height
+        })
+        .unwrap();
+    let gap = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            row_bounds(window, below)
+                .expect("the message below is drawn")
+                .top()
+                - row_bounds(window, above)
+                    .expect("the message above is drawn")
+                    .bottom()
+        })
+        .unwrap()
+    };
+    let kept = gap(cx) - height;
+
+    block_on(guest.call(operations::delete_message(&gone))).expect("deleting a message");
+    settle_on(cx, window, "the deletion", |window| {
+        row_bounds(window, gone).is_none()
+    });
+    advance(cx, window, 0);
+    let start = gap(cx);
+    advance(cx, window, 100);
+    let midway = gap(cx);
+    save(cx, window, directory, "departing-midway");
+    advance(cx, window, 400);
+    let end = gap(cx);
+    assert!(
+        (start - end - height).abs() < px(1.),
+        "the space started as tall as the message: {start:?} to {end:?} for {height:?}"
+    );
+    assert!(
+        end < midway && midway < start,
+        "the space was not closing halfway: {midway:?} between {start:?} and {end:?}"
+    );
+    assert_eq!(end, kept, "the space closed entirely");
 }
 
 /// A channel's menu, opened by a right click, hangs below the point and arrives from above,
