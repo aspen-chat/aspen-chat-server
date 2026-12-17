@@ -19,6 +19,7 @@ use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::activity::{ACTIVITY_HIDDEN, ActivityTab};
 use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::Topic;
@@ -96,6 +97,9 @@ pub struct Personal {
     abroad: HashMap<String, Abroad>,
     io: Io,
     drafts: Drafts,
+    /// The account's other deployments, which the thread entries' boxes' bot commands pick
+    /// deployments from.
+    deployments: Deployments<Sync>,
     navigate: Navigate,
     page: Page,
     bodies: Entity<Bodies>,
@@ -114,11 +118,13 @@ pub struct Personal {
 }
 
 impl Personal {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         sync: Sync,
         sources: Sources,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         page: Page,
         cx: &mut Context<Self>,
@@ -133,6 +139,7 @@ impl Personal {
             abroad: HashMap::new(),
             io,
             drafts,
+            deployments,
             navigate,
             page,
             bodies,

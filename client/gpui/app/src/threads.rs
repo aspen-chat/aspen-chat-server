@@ -16,6 +16,7 @@ use crate::navigate::Navigate;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::{Shown, Sync};
@@ -131,6 +132,8 @@ pub struct ThreadPanel {
     sync: Sync,
     io: Io,
     drafts: Drafts,
+    /// The account's other deployments, which the box's bot commands pick deployments from.
+    deployments: Deployments<Sync>,
     navigate: Navigate,
     /// The channel's conversation, which draws the starter.
     parent: WeakEntity<Conversation>,
@@ -152,6 +155,7 @@ impl ThreadPanel {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         parent: &Entity<Conversation>,
         parent_channel: ChannelId,
@@ -168,6 +172,7 @@ impl ThreadPanel {
             &sync,
             &io,
             &drafts,
+            &deployments,
             &navigate,
             &parent,
             parent_channel,
@@ -181,6 +186,7 @@ impl ThreadPanel {
             sync,
             io,
             drafts,
+            deployments,
             navigate,
             parent,
             parent_channel,
@@ -197,6 +203,7 @@ impl ThreadPanel {
         sync: &Sync,
         io: &Io,
         drafts: &Drafts,
+        deployments: &Deployments<Sync>,
         navigate: &Navigate,
         parent: &WeakEntity<Conversation>,
         parent_channel: ChannelId,
@@ -206,14 +213,27 @@ impl ThreadPanel {
         cx: &mut Context<Self>,
     ) -> Body {
         let head = starter_head(sync, parent, starter);
-        let (sync, io, drafts) = (sync.clone(), io.clone(), drafts.clone());
+        let (sync, io, drafts, deployments) = (
+            sync.clone(),
+            io.clone(),
+            drafts.clone(),
+            deployments.clone(),
+        );
         match thread {
             Some(thread) => {
                 sync.ensure_channel(thread);
                 let navigate = navigate.clone();
                 let conversation = cx.new(|cx| {
-                    let mut conversation =
-                        Conversation::thread(sync, io, drafts, navigate, thread, window, cx);
+                    let mut conversation = Conversation::thread(
+                        sync,
+                        io,
+                        drafts,
+                        deployments,
+                        navigate,
+                        thread,
+                        window,
+                        cx,
+                    );
                     conversation.set_head(head, cx);
                     conversation
                 });
@@ -235,7 +255,16 @@ impl ThreadPanel {
             }
             None => Body::New {
                 composer: cx.new(|cx| {
-                    Composer::new_thread(sync, io, drafts, parent_channel, starter, window, cx)
+                    Composer::new_thread(
+                        sync,
+                        io,
+                        drafts,
+                        deployments,
+                        parent_channel,
+                        starter,
+                        window,
+                        cx,
+                    )
                 }),
             },
         }
@@ -285,6 +314,7 @@ impl ThreadPanel {
                 &self.sync,
                 &self.io,
                 &self.drafts,
+                &self.deployments,
                 &self.navigate,
                 &self.parent,
                 self.parent_channel,

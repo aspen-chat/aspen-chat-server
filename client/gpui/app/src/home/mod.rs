@@ -735,8 +735,21 @@ impl Home {
         self.conversation = text.map(|channel| {
             let sync = self.sync.clone();
             let (io, drafts) = (self.io.clone(), self.drafts.clone());
-            let (navigate, linked) = (self.navigate.clone(), self.linked);
-            cx.new(|cx| Conversation::new(sync, io, drafts, navigate, channel, linked, window, cx))
+            let (deployments, navigate, linked) =
+                (self.deployments.clone(), self.navigate.clone(), self.linked);
+            cx.new(|cx| {
+                Conversation::new(
+                    sync,
+                    io,
+                    drafts,
+                    deployments,
+                    navigate,
+                    channel,
+                    linked,
+                    window,
+                    cx,
+                )
+            })
         });
         self._conversation_events = match &self.conversation {
             Some(conversation) => vec![
@@ -947,12 +960,13 @@ impl Home {
             return;
         }
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
-        let navigate = self.navigate.clone();
+        let (deployments, navigate) = (self.deployments.clone(), self.navigate.clone());
         let thread = cx.new(|cx| {
             ThreadPanel::new(
                 sync,
                 io,
                 drafts,
+                deployments,
                 navigate,
                 &conversation,
                 channel,

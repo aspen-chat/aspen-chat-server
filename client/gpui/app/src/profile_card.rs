@@ -10,7 +10,8 @@
 //!
 //! It opens below what was pressed, at its start, or above where there is no room below
 //! (`ProfilePopover`'s "bottom start"), as a dialog shown beside it (`Dialog::beside`), so it
-//! keeps the focus and opens the same way from inside another dialog.
+//! keeps the focus and opens the same way from inside another dialog; a person's row in the call's
+//! list opens it at the row's end instead ([`open_beside_row`]).
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::dialogs::Enter;
@@ -80,12 +81,45 @@ impl Reach {
     }
 }
 
-/// Shows `user`'s card as known at `place`, beside `at` (see [`at_click`]).
+/// Shows `user`'s card as known at `place`, below `at` (see [`at_click`]).
 pub fn open(
     sync: &Sync,
     user: UserId,
     place: Place,
     at: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show(sync, user, place, Beside::Below(at), window, cx);
+}
+
+/// Shows `user`'s card as known at `place` at the end of `row`, centred on it, as a person's
+/// row in a list opens it (`placement="end"`).
+pub fn open_beside_row(
+    sync: &Sync,
+    user: UserId,
+    place: Place,
+    row: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show(sync, user, place, Beside::End(row), window, cx);
+}
+
+/// Where a card shows, beside what opened it.
+#[derive(Clone, Copy)]
+enum Beside {
+    /// `Dialog::beside`.
+    Below(Bounds<Pixels>),
+    /// `Dialog::beside_end`.
+    End(Bounds<Pixels>),
+}
+
+fn show(
+    sync: &Sync,
+    user: UserId,
+    place: Place,
+    beside: Beside,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -100,9 +134,12 @@ pub fn open(
     let enter = Enter::InFields;
     crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
         let name = called(&sync, user, place.community).unwrap_or_else(tr::unknown_user);
+        let dialog = dialog.w(px(360.));
+        let dialog = match beside {
+            Beside::Below(at) => dialog.beside(at),
+            Beside::End(row) => dialog.beside_end(row),
+        };
         dialog
-            .w(px(360.))
-            .beside(at)
             .entrance(DialogEntrance::FadeSlide)
             .title(tr::profile::card_label(&name))
             .child(card.clone())

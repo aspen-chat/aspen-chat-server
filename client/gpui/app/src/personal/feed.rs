@@ -635,9 +635,13 @@ impl Personal {
         if self.composers.contains_key(&key) {
             return;
         }
-        let (io, drafts) = (self.io.clone(), self.drafts.clone());
+        let (io, drafts, deployments) = (
+            self.io.clone(),
+            self.drafts.clone(),
+            self.deployments.clone(),
+        );
         let composer = cx.new(|cx| {
-            let mut composer = Composer::new(sync, io, drafts, thread, window, cx);
+            let mut composer = Composer::new(sync, io, drafts, deployments, thread, window, cx);
             composer.set_placeholder(tr::activity::reply_placeholder());
             composer
         });

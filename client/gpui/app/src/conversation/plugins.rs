@@ -24,7 +24,7 @@ pub(super) struct Presses {
 impl Conversation {
     /// What is drawn after `message`'s text: its edited mark and the plugins that changed it.
     pub(super) fn after_marks(&self, message: &Message, store: &RecordStore) -> Vec<AfterMark> {
-        let edited = message.edited_at.map(|at| AfterMark {
+        let edited = message.edited_at.map(|at| AfterMark::Words {
             text: tr::edited(),
             tip: tr::edited_at(i18n::date_time(self.io.local_time(at.timestamp_millis()))),
         });

@@ -77,12 +77,13 @@ the other's files or both run the same vectors.
   that predates the figures, `null` while NATS is away). So a read from an older deployment never
   fails for want of one, and code that reads one says what its absence shows, as the TypeScript
   client does where it reads the same property (the stream sizes and the NATS figures hidden, a
-  password assumed, no identity providers). A property the server adds later is absent-able here
-  without anyone remembering to make it so; the build fails on a property the baseline names that
-  the document no longer requires, and on a schema it names that the document lacks.
-  `api/baseline.py <openapi.yaml>` writes the baseline, moved forward only once no deployment older
-  than that document is read, with `--late` for a property the document requires that one still read
-  leaves out. `aspen_wire`'s records are the server's to mark (`#[message_gen(default)]`).
+  password assumed, no identity providers, a full page of messages taken to have more beyond it). A
+  property the server adds later is absent-able here without anyone remembering to make it so; the
+  build fails on a property the baseline names that the document no longer requires, and on a schema
+  it names that the document lacks. `api/baseline.py <openapi.yaml>` writes the baseline, moved
+  forward only once no deployment older than that document is read, with `--late` for a property the
+  document requires that one still read leaves out. `aspen_wire`'s records are the server's to mark
+  (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -670,8 +671,11 @@ play through the browser's own `<audio>` and `<video>`; the phones play neither.
   `app::composer::commands` offers it through the box's one suggestion list, turning tagging, emoji
   completion, and emoticons off meanwhile: the bots' commands while the name is typed, each beside
   its bot's picture, then the command's form above the box, its parameter at the caret marked, and
-  people, roles, channels, and communities by name, people and communities with their pictures, each
-  remembered as a pick; a deployment is typed whole. Sending reads the line again with its files
+  people, roles, channels, communities, and the account's other deployments by name, people and
+  communities with their pictures and deployments with a globe, each remembered as a pick (a
+  deployment's by its domain); the box's `Field` holds the home's `Deployments` for this, passed
+  down from `Home` through each `Conversation`, `ThreadPanel`, and `Personal` to its `Composer`, and
+  the editor, where no command is written, holds none. Sending reads the line again with its files
   (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
   it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
   it, the answer installing nothing; one held waits above the box. A command's and a parameter's
@@ -680,8 +684,7 @@ play through the browser's own `<audio>` and `<video>`; the phones play neither.
   compiles a published one (`compile_pattern`), with the same engine, so the client never rewrites
   it; which patterns may be published is the server's to decide, and the vectors' refused patterns
   are its alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names
-  no description, and a deployment's domain is typed whole, the box having no list of the other
-  deployments.
+  no description.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -1099,7 +1102,9 @@ state.
   thread exists), and files go with a reply as with any message; the first reply's box offers no
   time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
   parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
-  reply, so the reply's edits show in it. The bell follows and unfollows the thread.
+  reply, so the reply's edits show in it. The bell follows and unfollows the thread, named Follow
+  thread or Unfollow thread by its tooltip and described by what following does; `--example a11y`
+  audits the panel.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
@@ -1153,16 +1158,19 @@ deployment's read a page of `SAVED_PAGE` at a time by its own cursor as far as i
 shown, drawn and read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and
 going there (`Destination::at`) for another deployment, a failed read named by its deployment, each
 removable from its row; saving and pinning are also in every message's actions, the bookmark filled
-while saved, and a saved message carries a quiet filled bookmark named Saved after its header's
-time, or, grouped under another's header, in the room beside its column where a header's picture
-would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins,
-newest first, through the same rows, with Unpin for those who may pin there; going to one closes the
-list. The list is the store's, read the first time it shows and kept by `pin` events; a pin of a
-message the store lacks drops every held list, and the list shown reads its own again as it is
-drawn. `--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the
-saved mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
-checking what the deployment holds after each; `--example a11y` audits the pins, the feed, and the
-saved page.
+while saved, and a saved message carries a quiet filled bookmark named Saved after what it ends with
+(`MessageBody`'s tail): its last word, inside the text as a custom emoji's room is and read with it,
+or beside the top of the poll, plugin card, files, or last link card that ends it, each card keeping
+its own width. On a touch screen (`layout::touch_only`) a message with a header carries the mark
+after the header's time instead, and a grouped one after its end. The channel and DM headers' pin
+control (`app/src/pins.rs`) opens the channel's pins, newest first, through the same rows, with
+Unpin for those who may pin there; going to one closes the list. The list is the store's, read the
+first time it shows and kept by `pin` events; a pin of a message the store lacks drops every held
+list, and the list shown reads its own again as it is drawn. `--example personal` drives the feed's
+tabs, its filters, Mark all read, the saved page, the saved mark and where it stands after a
+message's words and picture, the pins list with Unpin and going to a pin, and a thread's starter
+heading its replies, checking what the deployment holds after each; `--example a11y` audits the
+pins, the feed, and the saved page.
 
 ## Message search
 
@@ -1255,11 +1263,16 @@ address follows what is shown (`Home::follow_page_address`, through `core::route
 replaced rather than pushed, while the account is in front, so a reload, an address shared, and a
 flow that leaves the page come back to it; a screen a link opened in place of a channel leaves the
 address at the link's. A channel a link opened around a message keeps the message in the address
-(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`, which the reader's
-wheel lets go of, telling the home by `LeftLinked`) and no thread is open beside it, as the web
-client's route does; the links driver reads the address through `Root::shown_path`. Another
-deployment's route opens in the app, as a link to it does. The page is served by the deployment at
-every route, so its script is named from the root (`web/index.html`).
+(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`) and no thread is
+open beside it, as the web client's route does. Every move of the reader's own lets go of it,
+telling the home by `LeftLinked` (`Conversation::steered`, `steered` in `listScroller.ts`): the
+wheel or a finger, the scrollbar (through `SteeredList`, the list as the scrollbar moves it), Page
+Up and Down and assistive technology's scrolling, a row key or Tab whose focus moved the view, and
+Jump to latest; layout, files arriving, and focus moving within the view do not. The links driver
+reads the address through `Root::shown_path` and holds the wheel, the scrollbar, Page Down, and Down
+letting go, and the link kept while the list stays put. Another deployment's route opens in the app,
+as a link to it does. The page is served by the deployment at every route, so its script is named
+from the root (`web/index.html`).
 
 ### Links the system hands the app
 
@@ -1413,12 +1426,14 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   or above it where there is no room below, as the TypeScript client's `ProfilePopover` does
   ("bottom start"): beside the control pressed from the keyboard, at the pointer otherwise (a tag,
   and the person menu's Profile, open it at the point); where neither side has room for the whole
-  card, it stays whole within the window, over the point. A person in a call's list opens it beside
-  their whole row from the pointer too (the row's bounds as last painted), as `ProfilePopover` is
-  anchored to the row. The TypeScript client places that card at the row's end (`placement="end"`);
-  this one opens below the row, since `Dialog::beside` places only below or above. It is a dialog
-  shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing, closes
-  on a press outside, and keeps the focus, so it opens alike from inside another dialog.
+  card, it stays whole within the window, over the point. A person in a call's list opens it at the
+  end of their whole row, from the pointer too (the row's bounds as last painted), centred on the
+  row, or at its start where there is no room at its end, as `ProfilePopover` is anchored to the row
+  with `placement="end"` (`profile_card::open_beside_row`, over the fork's `Dialog::beside_end`);
+  the row stays uncovered, so pressing it again is a press outside, which closes the card. It is a
+  dialog shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing,
+  closes on a press outside without passing the press on, and keeps the focus, so it opens alike
+  from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers

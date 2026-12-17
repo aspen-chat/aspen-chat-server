@@ -19,7 +19,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
+use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
@@ -33,6 +33,7 @@ use crate::threads::{summary_link, view_thread_link};
 use crate::waiting;
 use aspen_client_core::blocked_runs::Runs;
 use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -57,7 +58,7 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -186,6 +187,8 @@ pub struct Conversation {
     /// The message a link or a jump led to, flashed as it comes into view and held out until
     /// the reader scrolls (`highlightId` in `MessageList.tsx`).
     linked: Option<MessageId>,
+    /// Set when the scrollbar moves the list, which only the reader does (`SteeredList`).
+    steered_by_bar: Rc<Cell<bool>>,
     /// When each message that arrived while the reader was here began rising into place
     /// (`arriving_since`), kept for the messages in the window.
     arriving: RefCell<HashMap<MessageId, Instant>>,
@@ -254,11 +257,14 @@ pub type Head = Rc<dyn Fn(&App) -> AnyElement>;
 
 impl Conversation {
     /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
+    /// `deployments`, the account's other deployments, are what the box's bot commands pick
+    /// deployments from.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         channel: ChannelId,
         linked: Option<MessageId>,
@@ -269,6 +275,7 @@ impl Conversation {
             sync,
             io,
             drafts,
+            deployments,
             navigate,
             channel,
             ListAlignment::Bottom,
@@ -283,10 +290,12 @@ impl Conversation {
     }
 
     /// A thread's replies, read down from the top, with the box that replies there.
+    #[allow(clippy::too_many_arguments)]
     pub fn thread(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         thread: ChannelId,
         window: &mut Window,
@@ -296,6 +305,7 @@ impl Conversation {
             sync,
             io,
             drafts,
+            deployments,
             navigate,
             thread,
             ListAlignment::Top,
@@ -343,14 +353,24 @@ impl Conversation {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         channel: ChannelId,
         alignment: ListAlignment,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| Composer::new(sync.clone(), io.clone(), drafts, channel, window, cx));
+        let composer = cx.new(|cx| {
+            Composer::new(
+                sync.clone(),
+                io.clone(),
+                drafts,
+                deployments,
+                channel,
+                window,
+                cx,
+            )
+        });
         let list = ListState::new(0, alignment, OVERDRAW).shrinking_keeps_bottom_edge();
         let weak = cx.entity().downgrade();
         // Only the reader's own scrolls are told, so what follows from where the view is (what
@@ -441,6 +461,7 @@ impl Conversation {
             hosts,
             navigate,
             linked: None,
+            steered_by_bar: Rc::default(),
             head: None,
             arriving: RefCell::default(),
             departing: Vec::new(),
@@ -880,6 +901,17 @@ impl Conversation {
         self.linked
     }
 
+    /// The reader moved the list themselves: by the wheel, a finger, the scrollbar, a key, or
+    /// assistive technology's scrolling, which moves them on from a linked message
+    /// (`steered` in `listScroller.ts`). Nothing else does: layout, files arriving, and the
+    /// list's own moves leave it.
+    fn steered(&mut self, cx: &mut Context<Self>) {
+        if self.linked.take().is_some() {
+            cx.emit(LeftLinked);
+            cx.notify();
+        }
+    }
+
     /// Brings `message`, which a link to it names, into view and flashes it.
     pub fn show_linked(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.jump_to(message, cx);
@@ -1219,7 +1251,7 @@ impl Conversation {
                             .focus_in
                             .and_then(|row| conversation.ids.iter().position(|id| *id == row))
                     {
-                        conversation.list.scroll_to_reveal_item(at);
+                        conversation.reveal_by_key(at, cx);
                     }
                     cx.notify();
                 }
@@ -1335,7 +1367,7 @@ impl Conversation {
             if let Some(focus) = self.row_focus.get(&self.ids[to]) {
                 focus.focus(window, cx);
             }
-            self.list.scroll_to_reveal_item(to);
+            self.reveal_by_key(to, cx);
             // Watched at once, before a page already on its way can land.
             self.watched.set(self.watched.get().max(Some(self.ids[to])));
             if to != at {
@@ -1361,6 +1393,16 @@ impl Conversation {
         cx.notify();
     }
 
+    /// Brings the row at `at`, which the keyboard moved focus to, into view: the reader's own
+    /// move where the list had to scroll for it.
+    fn reveal_by_key(&mut self, at: usize, cx: &mut Context<Self>) {
+        let before = self.list.scroll_px_offset_for_scrollbar();
+        self.list.scroll_to_reveal_item(at);
+        if self.list.scroll_px_offset_for_scrollbar() != before {
+            self.steered(cx);
+        }
+    }
+
     /// Scrolls the list a screen `way`, as Page Up and Page Down, and assistive technology's
     /// scrolling, ask.
     fn scroll_page(&mut self, way: Heading, window: &mut Window, cx: &mut Context<Self>) {
@@ -1370,6 +1412,7 @@ impl Conversation {
             Heading::Newer => page,
         });
         self.heading = Some(way);
+        self.steered(cx);
         self.note_seen_soon(window, cx);
         cx.notify();
     }
@@ -1506,6 +1549,7 @@ impl Conversation {
             return;
         }
         self.jumping = true;
+        self.steered(cx);
         cx.notify();
         cx.defer_in(window, |conversation, _, cx| {
             conversation.list.scroll_to_end();
@@ -2023,65 +2067,6 @@ impl Conversation {
         };
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
         let after = self.after_marks(message, &store);
-        let echoed = message
-            .echo_of
-            .filter(|_| message.kind == MessageKind::ThreadEcho);
-        let text = match (editing, echoed) {
-            (Some(editing), _) => Some(editing.editor.clone().into_any_element()),
-            (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
-            // A message that is only links to pictures shows the pictures alone, and its marks.
-            (None, None) if media.picture_only => (!after.is_empty()).then(|| {
-                markdown::after_line(
-                    SharedString::from(format!("after-pictures-{id}")),
-                    &after,
-                    cx,
-                )
-                .into_any_element()
-            }),
-            (None, None) => {
-                let drawing = Drawing {
-                    message: id,
-                    store: &store,
-                    community,
-                    hosts: &self.hosts,
-                    revealed: &self.revealed,
-                    on_click: self.on_click.clone(),
-                    sync: Some(&self.sync),
-                    loopback: self.loopback,
-                    text: self.text,
-                    mentions: &message.mentions,
-                    channel: Some(self.channel),
-                    pointed: Some(self.pointed.clone()),
-                    links: markdown::vouched(&store, message.author),
-                };
-                let body = div()
-                    .w_full()
-                    .text_size(message_text::BODY)
-                    .child(markdown::body_after(
-                        &self.document(message),
-                        &message.content,
-                        &drawing,
-                        &after,
-                        cx,
-                    ))
-                    .into_any_element();
-                Some(match message.kind {
-                    MessageKind::Warning => {
-                        crate::manage::warning::framed(message, &self.sync, body, cx)
-                    }
-                    MessageKind::Standard
-                    | MessageKind::Poll
-                    | MessageKind::PollClosed
-                    | MessageKind::Command
-                    | MessageKind::ThreadEcho
-                    | MessageKind::Call
-                    | MessageKind::MissedCall
-                    | MessageKind::MemberJoined
-                    | MessageKind::CommunityGrew
-                    | MessageKind::Unrecognized => body,
-                })
-            }
-        };
         let column = self.metrics.map_or(f32::MAX, |metrics| metrics.body);
         let this = self.this.clone();
         let on_media: OnMedia = Rc::new(move |action, window, cx| {
@@ -2146,6 +2131,102 @@ impl Conversation {
                 )
             });
         let card = self.plugin_card(message, &store, community, cx);
+        // The saved mark follows whatever the message ends with, its text's last word or the
+        // block after it, except on a touch screen, where a message with a header carries it
+        // after the header's time (`MessageItem`'s `savedMark`).
+        let grouped = self.continuing.contains(&id) && !starter;
+        let saved = store.is_saved(id);
+        let touch = crate::layout::touch_only();
+        let ending = Ending::of(
+            !cards.is_empty(),
+            files.is_some(),
+            card.is_some(),
+            poll.is_some(),
+        );
+        let tail = saved && (grouped || !touch);
+        let mut after = after;
+        if tail && ending == Ending::Text {
+            after.push(AfterMark::Saved);
+        }
+        let echoed = message
+            .echo_of
+            .filter(|_| message.kind == MessageKind::ThreadEcho);
+        let text = match (editing, echoed) {
+            (Some(editing), _) => Some(editing.editor.clone().into_any_element()),
+            (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
+            // A message that is only links to pictures shows the pictures alone, and its marks.
+            (None, None) if media.picture_only => (!after.is_empty()).then(|| {
+                markdown::after_line(
+                    SharedString::from(format!("after-pictures-{id}")),
+                    id,
+                    &after,
+                    cx,
+                )
+                .into_any_element()
+            }),
+            (None, None) => {
+                let drawing = Drawing {
+                    message: id,
+                    store: &store,
+                    community,
+                    hosts: &self.hosts,
+                    revealed: &self.revealed,
+                    on_click: self.on_click.clone(),
+                    sync: Some(&self.sync),
+                    loopback: self.loopback,
+                    text: self.text,
+                    mentions: &message.mentions,
+                    channel: Some(self.channel),
+                    pointed: Some(self.pointed.clone()),
+                    links: markdown::vouched(&store, message.author),
+                };
+                let body = div()
+                    .w_full()
+                    .text_size(message_text::BODY)
+                    .child(markdown::body_after(
+                        &self.document(message),
+                        &message.content,
+                        &drawing,
+                        &after,
+                        cx,
+                    ))
+                    .into_any_element();
+                Some(match message.kind {
+                    MessageKind::Warning => {
+                        crate::manage::warning::framed(message, &self.sync, body, cx)
+                    }
+                    MessageKind::Standard
+                    | MessageKind::Poll
+                    | MessageKind::PollClosed
+                    | MessageKind::Command
+                    | MessageKind::ThreadEcho
+                    | MessageKind::Call
+                    | MessageKind::MissedCall
+                    | MessageKind::MemberJoined
+                    | MessageKind::CommunityGrew
+                    | MessageKind::Unrecognized => body,
+                })
+            }
+        };
+        let trailing = |block: Ending, cx: &App| {
+            (tail && ending == block).then(|| {
+                message_actions::saved_mark(ElementId::Name(format!("saved-{}", id.0).into()), cx)
+            })
+        };
+        let poll = poll.map(|poll| {
+            trailed(
+                poll.into_any_element(),
+                true,
+                trailing(Ending::Poll, cx),
+                cx,
+            )
+        });
+        let card = card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), cx));
+        let files = files.map(|files| trailed(files, false, trailing(Ending::Media, cx), cx));
+        let mut cards = cards;
+        if let Some(last) = cards.pop() {
+            cards.push(trailed(last, true, trailing(Ending::Cards, cx), cx));
+        }
         let body = v_flex()
             .w_full()
             .min_w_0()
@@ -2188,31 +2269,13 @@ impl Conversation {
             .into_any_element();
         let author = author_name(message, community, &store);
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
-        let contents = if self.continuing.contains(&id) && !starter {
-            // A grouped message has no header to carry its mark, which stands in the room beside
-            // its column where a header's picture would be, by its first line.
-            let saved = store.is_saved(id).then(|| {
-                div()
-                    .absolute()
-                    .top(px(8.))
-                    .inset_s(px(0.), cx)
-                    .w(BESIDE_COLUMN)
-                    .flex()
-                    .flex_row_dir(cx)
-                    .justify_end()
-                    .pe(px(14.), cx)
-                    .child(message_actions::saved_mark(
-                        ElementId::Name(format!("saved-{}", id.0).into()),
-                        cx,
-                    ))
-            });
+        let contents = if grouped {
             div()
                 .relative()
                 .ps(BESIDE_COLUMN, cx)
                 .pe(ROW_END, cx)
                 .py_0p5()
                 .child(body)
-                .children(saved)
                 .into_any_element()
         } else {
             self.headed(message, community, &author, &sent, body, &store, cx)
@@ -2604,20 +2667,124 @@ impl Conversation {
                                             .text_color(theme.muted_foreground)
                                             .child(sent.to_owned()),
                                     )
-                                    .when(store.is_saved(message.id), |line| {
-                                        line.child(message_actions::saved_mark(
-                                            ElementId::Name(
-                                                format!("saved-{}", message.id.0).into(),
-                                            ),
-                                            cx,
-                                        ))
-                                    }),
+                                    // On a touch screen alone; elsewhere the mark
+                                    // follows the message's end (`message_row_of`'s `tail`).
+                                    .when(
+                                        store.is_saved(message.id) && crate::layout::touch_only(),
+                                        |line| {
+                                            line.child(message_actions::saved_mark(
+                                                ElementId::Name(
+                                                    format!("saved-{}", message.id.0).into(),
+                                                ),
+                                                cx,
+                                            ))
+                                        },
+                                    ),
                             )
                             .child(body),
                     ),
             )
             .into_any_element()
     }
+}
+
+/// The message list as its scrollbar moves it. Every move the scrollbar makes is the reader's
+/// (a drag, a press on the track, the wheel over the bar), and each is noted in `steered` for
+/// the next draw, which the scrollbar asks for, to act on.
+#[derive(Clone)]
+struct SteeredList {
+    list: ListState,
+    steered: Rc<Cell<bool>>,
+}
+
+impl ScrollbarHandle for SteeredList {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        ScrollbarHandle::viewport_bounds(&self.list)
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        ScrollbarHandle::offset(&self.list)
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.steered.set(true);
+        ScrollbarHandle::set_offset(&self.list, offset);
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        ScrollbarHandle::content_size(&self.list)
+    }
+
+    fn start_drag(&self) {
+        ScrollbarHandle::start_drag(&self.list);
+    }
+
+    fn end_drag(&self) {
+        ScrollbarHandle::end_drag(&self.list);
+    }
+}
+
+/// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Text,
+    Poll,
+    PluginCard,
+    Media,
+    Cards,
+}
+
+impl Ending {
+    /// The last of what a message shows: its link cards, below its files and pictures, below a
+    /// plugin's card, below its poll, below its text.
+    fn of(cards: bool, media: bool, plugin_card: bool, poll: bool) -> Ending {
+        if cards {
+            Ending::Cards
+        } else if media {
+            Ending::Media
+        } else if plugin_card {
+            Ending::PluginCard
+        } else if poll {
+            Ending::Poll
+        } else {
+            Ending::Text
+        }
+    }
+}
+
+/// `block`, a part of a message, with `trailing` after it where given (`Trailed` in
+/// `MessageBody.tsx`): beside the block's top where the line has room, and under it where it has
+/// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
+/// narrower than that and the trailing together; anything else is as wide as what it holds.
+fn trailed(block: AnyElement, card: bool, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
+    let Some(trailing) = trailing else {
+        return block;
+    };
+    div()
+        .flex()
+        .flex_row_dir(cx)
+        .flex_wrap()
+        .items_start()
+        .gap_x_2()
+        .child(
+            div()
+                .min_w_0()
+                .when(card, |block| {
+                    block.flex_grow(0.).flex_shrink(1.).flex_basis(rems(32.))
+                })
+                .child(block),
+        )
+        // Level with the block's top edge, below the margin every block opens with.
+        .child(
+            div()
+                .mt_1()
+                .flex()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_x_1()
+                .child(trailing),
+        )
+        .into_any_element()
 }
 
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the
@@ -2846,6 +3013,10 @@ impl Conversation {
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.close_departing(window, cx);
+        // The scrollbar draws the list again after each move it makes.
+        if self.steered_by_bar.take() {
+            self.steered(cx);
+        }
         if !self.measure(window) {
             // Nothing is grouped until the list has been laid out once.
             cx.defer_in(window, |_, _, cx| cx.notify());
@@ -2914,11 +3085,7 @@ impl Render for Conversation {
                     })
                     // Seen before the list takes it: which way the reader's wheel moved them.
                     .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, cx| {
-                        // The reader's own scroll moves on from a linked message.
-                        if conversation.linked.take().is_some() {
-                            cx.emit(LeftLinked);
-                            cx.notify();
-                        }
+                        conversation.steered(cx);
                         let moved = event.delta.pixel_delta(px(20.)).y;
                         if moved != px(0.) {
                             conversation.heading = Some(if moved > px(0.) {
@@ -2938,7 +3105,10 @@ impl Render for Conversation {
                         )
                     })
                     .child(messages)
-                    .child(Scrollbar::vertical(&self.list))
+                    .child(Scrollbar::vertical(&SteeredList {
+                        list: self.list.clone(),
+                        steered: self.steered_by_bar.clone(),
+                    }))
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx)))
                     // Toasts drop in over the top of a channel's messages (`Toasts` in
                     // `ChannelScreen`); a thread beside it leaves them to the channel.

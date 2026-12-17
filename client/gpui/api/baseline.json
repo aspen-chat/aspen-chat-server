@@ -241,7 +241,7 @@
   "MessageReportRequest": ["category"],
   "MessageSearchPage": ["data", "included", "more", "searchedTo"],
   "MessageUpdateRequest": [],
-  "MessageWindowRead": ["data", "included", "moreAfter", "moreBefore"],
+  "MessageWindowRead": ["data", "included"],
   "MetaFileEntry": ["mediaType", "path", "sha256"],
   "MetaFileIndex": ["entries"],
   "Mode": [],

@@ -24,6 +24,7 @@ use aspen_client_core::composer::picks::{
     PickNames, PickedText, decode_picked, encode_picked, trim_picked,
 };
 use aspen_client_core::composer::{LengthNote, message_length};
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::EMOTICON_EMOJI;
 use aspen_client_core::store::RecordStore;
@@ -70,9 +71,10 @@ pub struct Field {
     /// typed, and its permissions say whom it may tag. For a thread not made yet, the channel
     /// it is made in, whose permissions are the thread's.
     pub(super) channel: ChannelId,
-    /// Whether a text beginning with `/` is a bot's command: in the message box, not the
+    /// In the message box, where a text beginning with `/` is a bot's command, the account's
+    /// other deployments, which a command's deployment arguments are picked from; `None` in the
     /// editor, since a sent message cannot become a command.
-    commands: bool,
+    pub(super) commands: Option<Deployments<Sync>>,
     pub(super) input: Entity<TextareaState>,
     /// The text and what was picked in it, as last seen or written.
     pub(super) written: PickedText,
@@ -88,13 +90,13 @@ pub struct Field {
 }
 
 impl Field {
-    /// A field holding `written`, the caret after it. In the message box (`commands`), a line
-    /// beginning with `/` is a bot's command. `kept` is the text whose emoticons stay as they
+    /// A field holding `written`, the caret after it. In the message box (`commands`, the
+    /// account's other deployments), a line beginning with `/` is a bot's command. `kept` is the text whose emoticons stay as they
     /// are written: a sent message's, being edited.
     pub fn new<H: Writes>(
         sync: Sync,
         channel: ChannelId,
-        commands: bool,
+        commands: Option<Deployments<Sync>>,
         written: PickedText,
         kept: &str,
         window: &mut Window,
@@ -173,7 +175,7 @@ impl Field {
 
     /// Whether the text is a bot's command line, which only the message box writes.
     pub fn command_line(&self) -> bool {
-        self.commands && self.written.text.starts_with('/')
+        self.commands.is_some() && self.written.text.starts_with('/')
     }
 
     /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference,

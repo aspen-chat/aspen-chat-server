@@ -236,6 +236,7 @@ fn main() {
     activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
     saved(&mut cx, window, &mine, &directory);
     pins(&mut cx, window, &mine, &seeded, &directory);
+    saved_marks_at_the_end(&mut cx, window, &io, &mine, &seeded, &directory);
     thread_head(&mut cx, window, &seeded, &directory);
     search(&mut cx, window, mention, &directory);
     person_menu(&mut cx, window, &pal, &directory);
@@ -389,9 +390,18 @@ fn pins(
     seeded: &support::Seeded,
     directory: &Path,
 ) {
+    let kept = block_on(mine.call(operations::read_saved_messages(
+        &ReadSavedMessagesQuery::default(),
+    )))
+    .expect("reading the saved messages")
+    .data;
+    let [kept] = kept.as_slice() else {
+        panic!("one save is left, not {}", kept.len());
+    };
+    let mark = format!("saved-{}", kept.id.0);
     click_where(cx, window, &tr::pins::jump(), |_| true);
     settle(cx, window, "general with its saved mark", |window| {
-        shows_box(window, "general") && window.find_all_by_label(&tr::saved::marker()).len() == 1
+        shows_box(window, "general") && bounds_of(window, &mark).is_some()
     });
     save(cx, window, directory, "saved-mark");
 
@@ -422,6 +432,105 @@ fn pins(
     settle(cx, window, "the pins closed", |window| {
         found(window, &tr::pins::jump(), in_list).is_empty()
     });
+}
+
+/// Bounds of the element whose own id is the name `id`, while one is drawn.
+fn bounds_of(window: &Window, id: &str) -> Option<Bounds<Pixels>> {
+    let id = ElementId::Name(id.to_owned().into());
+    window
+        .elements()
+        .into_iter()
+        .find(|element| element.path().last() == Some(&id))
+        .map(|element| element.bounds())
+}
+
+/// The saved mark follows the end of what each message ends with (`MessageBody`'s tail), not its
+/// header or the room beside a grouped message: after the last word of a message that ends with
+/// text, headed or grouped, and beside the top of a picture a message ends with.
+fn saved_marks_at_the_end(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    io: &Io,
+    mine: &Client,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    let post = |content: serde_json::Value| match block_on(mine.call(operations::create_message(
+        &seeded.channel,
+        &request(content),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    };
+    let headed = post(json!({ "content": "Marked where my words end" }));
+    let grouped = post(json!({ "content": "And again, grouped under it" }));
+    let picture = support::upload(
+        mine,
+        io,
+        support::picture(96, 64, image::ImageFormat::Png, [200, 120, 40]),
+        "marked.png",
+        "image/png",
+        json!({ "width": 96, "height": 64 }),
+    );
+    let pictured = post(json!({ "content": "With a picture last", "attachments": [picture] }));
+    for message in [headed, grouped, pictured] {
+        block_on(mine.call(operations::save_message(&message))).expect("saving");
+    }
+    let marks = [headed, grouped, pictured].map(|message| format!("saved-{}", message.0));
+    // The pin left the view on an older message; the wheel takes it down to the new ones.
+    let all_drawn =
+        |window: &mut Window| marks.iter().all(|mark| bounds_of(window, mark).is_some());
+    let started = Instant::now();
+    while !cx
+        .update_window(window, |_, window, _| all_drawn(window))
+        .unwrap()
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the marks never showed"
+        );
+        cx.update_window(window, |_, window, cx| {
+            window.scroll(
+                SharedString::from("messages"),
+                ScrollDelta::Pixels(point(px(0.), px(-400.))),
+                cx,
+            )
+        })
+        .unwrap();
+        linger(cx, window, Duration::from_millis(100));
+    }
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "saved-marks-at-the-end");
+    cx.update_window(window, |_, window, _| {
+        let rem = window.rem_size();
+        let column = rem * 4.;
+        for message in [headed, grouped] {
+            let row = bounds_of(window, &format!("message-{message}")).expect("the row");
+            let mark = bounds_of(window, &format!("saved-{}", message.0)).expect("the mark");
+            assert!(
+                mark.left() > row.left() + column + rem * 4.
+                    && mark.center().y > row.top()
+                    && mark.center().y < row.bottom(),
+                "{message}'s mark {mark:?} is not after its words in {row:?}"
+            );
+        }
+        // Under the header's line, on the line of the words.
+        let row = bounds_of(window, &format!("message-{headed}")).expect("the row");
+        let mark = bounds_of(window, &format!("saved-{}", headed.0)).expect("the mark");
+        assert!(
+            mark.center().y > row.center().y,
+            "the headed message's mark {mark:?} is on its header's line in {row:?}"
+        );
+        let row = bounds_of(window, &format!("message-{pictured}")).expect("the row");
+        let mark = bounds_of(window, &format!("saved-{}", pictured.0)).expect("the mark");
+        assert!(
+            mark.left() > row.left() + column + px(96.) && mark.center().y > row.top() + rem * 1.5,
+            "the pictured message's mark {mark:?} is not beside its picture in {row:?}"
+        );
+    })
+    .unwrap();
 }
 
 /// The thread's panel heads its replies with its starter, in the same scrolling list.

@@ -353,7 +353,7 @@ pub fn altered_by(message: &Message, store: &RecordStore) -> Option<AfterMark> {
                 .map_or(id.as_str(), |plugin| plugin.name.as_str())
         })
         .collect();
-    Some(AfterMark {
+    Some(AfterMark::Words {
         text: tr::plugins::altered_by(names(&named)),
         tip: tr::plugins::altered_by_hint(),
     })

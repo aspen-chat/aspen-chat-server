@@ -52,6 +52,7 @@ use crate::message_text::{self, MessageText};
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::{LengthNote, message_length};
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::dms::dm_title_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Runtime as _;
@@ -138,34 +139,50 @@ pub struct Composer {
 }
 
 impl Composer {
+    /// The box writing in `channel`, where a bot command's deployment arguments are picked from
+    /// the account's other `deployments`.
     pub fn new(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         channel: ChannelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, channel, None, window, cx)
+        Self::build(sync, io, drafts, deployments, channel, None, window, cx)
     }
 
     /// The box writing the first reply of `starter`'s thread, which is made in `channel`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_thread(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         channel: ChannelId,
         starter: MessageId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, channel, Some(starter), window, cx)
+        Self::build(
+            sync,
+            io,
+            drafts,
+            deployments,
+            channel,
+            Some(starter),
+            window,
+            cx,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         channel: ChannelId,
         starts_thread_of: Option<MessageId>,
         window: &mut Window,
@@ -179,7 +196,7 @@ impl Composer {
         let field = Field::new(
             sync.clone(),
             channel,
-            true,
+            Some(deployments),
             draft.held.clone(),
             "",
             window,

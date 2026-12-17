@@ -132,11 +132,14 @@ pub static NO_MENTIONS: Mentions = Mentions {
     everyone: false,
 };
 
-/// A mark drawn faint where a message's text ends (`MessageBody`'s `afterText`): its edited
-/// mark, or the plugins that changed it, each with what its tooltip says.
-pub struct AfterMark {
-    pub text: String,
-    pub tip: String,
+/// A mark drawn where a message's text ends (`MessageBody`'s `afterText`).
+pub enum AfterMark {
+    /// Words drawn faint, with what their tooltip says: the edited mark, or the plugins that
+    /// changed the text.
+    Words { text: String, tip: String },
+    /// The bookmark of a message the reader saved (`SavedMark`), named for assistive technology
+    /// and on hover, where the message ends with its text.
+    Saved,
 }
 
 /// Whether a message by `author` is drawn with its links ([`Drawing::links`]): unless the
@@ -186,6 +189,7 @@ fn plain(source: &str, message: MessageId, after: &[AfterMark], cx: &App) -> Any
         .when(!after.is_empty(), |text| {
             text.child(after_line(
                 SharedString::from(format!("after-plain-{message}")),
+                message,
                 after,
                 cx,
             ))
@@ -193,9 +197,14 @@ fn plain(source: &str, message: MessageId, after: &[AfterMark], cx: &App) -> Any
         .into_any_element()
 }
 
-/// `after` as a line of its own, for a message whose text is not drawn or ends with a block
-/// whose lines are not text.
-pub fn after_line(id: impl Into<ElementId>, after: &[AfterMark], cx: &App) -> Stateful<Div> {
+/// `after`, the marks of `message`, as a line of its own, for a message whose text is not drawn
+/// or ends with a block whose lines are not text.
+pub fn after_line(
+    id: impl Into<ElementId>,
+    message: MessageId,
+    after: &[AfterMark],
+    cx: &App,
+) -> Stateful<Div> {
     let faint = cx.tokens().ink_faint;
     div()
         .id(id)
@@ -204,14 +213,21 @@ pub fn after_line(id: impl Into<ElementId>, after: &[AfterMark], cx: &App) -> St
         .gap_x_1()
         .text_xs()
         .text_color(faint)
-        .children(after.iter().enumerate().map(|(at, mark)| {
-            let tip = SharedString::from(mark.tip.clone());
-            div()
-                .id(("after-mark", at))
-                .aria_label(mark.text.clone())
-                .aria_description(mark.tip.clone())
-                .child(mark.text.clone())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .children(after.iter().enumerate().map(|(at, mark)| match mark {
+            AfterMark::Words { text, tip } => {
+                let shown = SharedString::from(tip.clone());
+                div()
+                    .id(("after-mark", at))
+                    .aria_label(text.clone())
+                    .aria_description(tip.clone())
+                    .child(text.clone())
+                    .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
+                    .into_any_element()
+            }
+            AfterMark::Saved => crate::message_actions::saved_mark(
+                ElementId::Name(format!("saved-{}", message.0).into()),
+                cx,
+            ),
         }))
 }
 
@@ -239,6 +255,8 @@ struct Written {
     glyphs: Vec<(Range<usize>, Glyph)>,
     /// Where each mark after the text lies in `text`, with its tooltip.
     after: Vec<(Range<usize>, String)>,
+    /// The room [`AfterMark::Saved`]'s bookmark is drawn over.
+    saved: Option<Range<usize>>,
 }
 
 impl Drawer<'_, '_> {
@@ -305,14 +323,20 @@ impl Drawer<'_, '_> {
                 .into_any_element(),
             Block::Table(table) => self.table(table),
             Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
-            Block::AfterText => after_line("after-text", self.after, self.cx).into_any_element(),
+            Block::AfterText => after_line("after-text", self.drawing.message, self.after, self.cx)
+                .into_any_element(),
             Block::AfterRow(block) if self.after.is_empty() => self.block(block),
             Block::AfterRow(block) => h_flex()
                 .w_full()
                 .items_end()
                 .gap_1()
                 .child(div().flex_1().min_w_0().child(self.block(block)))
-                .child(after_line("after-row", self.after, self.cx))
+                .child(after_line(
+                    "after-row",
+                    self.drawing.message,
+                    self.after,
+                    self.cx,
+                ))
                 .into_any_element(),
             Block::Footnotes(notes) => self.footnotes(notes),
         }
@@ -608,8 +632,10 @@ impl Drawer<'_, '_> {
             spoken,
             glyphs,
             after,
+            saved,
         } = line;
         tips.extend(after);
+        tips.extend(saved.clone().map(|room| (room, tr::saved::marker())));
         let right_to_left = reads_right_to_left(&written);
         let written = SharedString::from(written);
         let styled = StyledText::new(written.clone()).with_runs(runs);
@@ -653,7 +679,7 @@ impl Drawer<'_, '_> {
                 text,
             )
         };
-        if glyphs.is_empty() && keys.is_empty() {
+        if glyphs.is_empty() && keys.is_empty() && saved.is_none() {
             return self.tags_menu(
                 line.child(selectable(interactive.into_any_element())),
                 &people,
@@ -667,6 +693,10 @@ impl Drawer<'_, '_> {
                 !concealed_rooms.iter().any(|hidden| overlaps(hidden, room))
             })
             .map(|(room, glyph)| (room, glyph.draw(self.cx)))
+            .chain(saved.map(|room| {
+                let id = ElementId::Name(format!("saved-{}", drawing.message.0).into());
+                (room, crate::message_actions::saved_bookmark(id, self.cx))
+            }))
             .collect();
         let line = line.child(selectable(
             EmojiText::new(
@@ -932,10 +962,21 @@ impl Drawer<'_, '_> {
                 for mark in self.after {
                     line.text.push(' ');
                     line.spoken.push(' ');
-                    let start = line.text.len();
-                    line.text.push_str(&mark.text);
-                    line.spoken.push_str(&mark.text);
-                    line.after.push((start..line.text.len(), mark.tip.clone()));
+                    match mark {
+                        AfterMark::Words { text, tip } => {
+                            let start = line.text.len();
+                            line.text.push_str(text);
+                            line.spoken.push_str(text);
+                            line.after.push((start..line.text.len(), tip.clone()));
+                        }
+                        AfterMark::Saved => {
+                            let len = *self.room.get_or_insert_with(|| {
+                                custom_emoji::room_len(&fonts::text(self.cx), self.cx)
+                            });
+                            line.saved = Some(custom_emoji::write_room(&mut line.text, len));
+                            line.spoken.push_str(&tr::saved::marker());
+                        }
+                    }
                 }
                 return;
             }

@@ -168,10 +168,12 @@ impl Home {
             return;
         }
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
-        let navigate = self.navigate.clone();
+        let (deployments, navigate) = (self.deployments.clone(), self.navigate.clone());
         let sources = self.sources.clone();
         self.personal =
-            Some(cx.new(|cx| Personal::new(sync, sources, io, drafts, navigate, page, cx)));
+            Some(cx.new(|cx| {
+                Personal::new(sync, sources, io, drafts, deployments, navigate, page, cx)
+            }));
         self.close_thread(cx);
         let _ = window;
     }

@@ -201,14 +201,23 @@ impl RenderOnce for DialogButton {
 
 type ContentBuilderFn = Rc<dyn Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static>;
 
+/// Aspen fork: which side of what opened it a popover's dialog shows on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Beside {
+    /// [`Dialog::beside`].
+    Below,
+    /// [`Dialog::beside_end`].
+    End,
+}
+
 #[derive(Clone)]
 pub(crate) struct DialogProps {
     width: Pixels,
     max_width: Option<Pixels>,
     margin_top: Option<Pixels>,
     centered: bool,
-    /// Aspen fork: see [`Dialog::beside`].
-    beside: Option<Bounds<Pixels>>,
+    /// Aspen fork: see [`Dialog::beside`] and [`Dialog::beside_end`].
+    beside: Option<(Bounds<Pixels>, Beside)>,
     close_button: bool,
 
     overlay: bool,
@@ -553,7 +562,16 @@ impl Dialog {
     /// still closes it, and it keeps the focus as any dialog does. `bounds`
     /// may be a point (a size of zero), as where a context menu was opened.
     pub fn beside(mut self, bounds: Bounds<Pixels>) -> Self {
-        self.props.beside = Some(bounds);
+        self.props.beside = Some((bounds, Beside::Below));
+        self
+    }
+
+    /// Aspen fork: shows the dialog as a popover, as [`Self::beside`] does,
+    /// at the end of `bounds` (their right in a language read left to right),
+    /// centred on them, or at their start where there is no room at their end:
+    /// a list row's card.
+    pub fn beside_end(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.props.beside = Some((bounds, Beside::End));
         self
     }
 
@@ -843,10 +861,24 @@ impl RenderOnce for Dialog {
                             })
                             .popup(
                                 match self.props.beside {
-                                    Some(bounds) => gpui_base::Positioner::side(bounds)
-                                        .placement(gpui_base::Placement::Bottom)
-                                        .align(gpui_base::Align::Start)
-                                        .offset(px(4.)),
+                                    Some((bounds, Beside::Below)) => {
+                                        gpui_base::Positioner::side(bounds)
+                                            .placement(gpui_base::Placement::Bottom)
+                                            .align(gpui_base::Align::Start)
+                                            .offset(px(4.))
+                                    }
+                                    Some((bounds, Beside::End)) => {
+                                        gpui_base::Positioner::side(bounds)
+                                            .placement(
+                                                if gpui_base::LayoutDirection::global(cx).is_rtl() {
+                                                    gpui_base::Placement::Left
+                                                } else {
+                                                    gpui_base::Placement::Right
+                                                },
+                                            )
+                                            .align(gpui_base::Align::Center)
+                                            .offset(px(8.))
+                                    }
                                     None => gpui_base::Positioner::corner(
                                         anchor,
                                         point(window_paddings.left + x, window_paddings.top + y),
@@ -2340,6 +2372,57 @@ pub(crate) mod tests {
         let card = surface(cx, 0);
         assert_eq!(card.bottom(), px(696.), "{card:?}");
         assert_eq!(card.origin.x, px(500.), "{card:?}");
+    }
+
+    /// Aspen fork: a row's popover sits at the row's end, centred on it, and at
+    /// its start where there is no room at its end; in a language read right to
+    /// left the end is the left.
+    #[gpui::test]
+    fn a_dialog_beside_the_end_of_its_opener_sits_at_its_end_or_start_without_room(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let row = Bounds::new(point(px(0.), px(300.)), size(px(240.), px(40.)));
+        open(cx, move |dialog, _, _| {
+            dialog
+                .w(px(300.))
+                .title("Card")
+                .child(div().h(px(200.)))
+                .beside_end(row)
+        });
+        let card = surface(cx, 0);
+        assert_eq!(card.origin.x, px(248.), "{card:?}");
+        assert_eq!(card.center().y, row.center().y, "{card:?}");
+        assert_eq!(backdrop_alpha(cx), 0., "a popover dimmed the window");
+        cx.simulate_click(point(px(900.), px(700.)), gpui::Modifiers::default());
+        frame(cx);
+        cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+
+        let near_the_end = Bounds::new(point(px(700.), px(300.)), size(px(240.), px(40.)));
+        open(cx, move |dialog, _, _| {
+            dialog
+                .w(px(300.))
+                .title("Card")
+                .child(div().h(px(200.)))
+                .beside_end(near_the_end)
+        });
+        let card = surface(cx, 0);
+        assert_eq!(card.right(), px(692.), "{card:?}");
+        cx.simulate_click(point(px(900.), px(700.)), gpui::Modifiers::default());
+        frame(cx);
+        cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+
+        cx.update(|_, cx| gpui_base::LayoutDirection::Rtl.set_global(cx));
+        let at_the_right = Bounds::new(point(px(760.), px(300.)), size(px(240.), px(40.)));
+        open(cx, move |dialog, _, _| {
+            dialog
+                .w(px(300.))
+                .title("Card")
+                .child(div().h(px(200.)))
+                .beside_end(at_the_right)
+        });
+        let card = surface(cx, 0);
+        assert_eq!(card.right(), px(752.), "{card:?}");
     }
 
     /// The alpha of the dim painted behind the dialog, sampled in a corner the
