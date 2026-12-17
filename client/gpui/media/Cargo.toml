@@ -1,0 +1,45 @@
+[package]
+name = "aspen_client_media"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Plays the sounds and videos messages carry, on the desktops: their files read from storage a range at a time, demuxed and decoded, and played against the clock of what is heard."
+
+[features]
+# The fixtures and fakes the crate's checks play through (`testing`), for the crates that check
+# the decoders they hand a player.
+testing = []
+
+[dependencies]
+log = "0.4"
+
+# The web build plays files through the browser's own elements, so the crate is empty there.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Containers and the sounds in them (MPL-2.0): MP4 and QuickTime, Matroska and WebM, Ogg, WAV, FLAC,
+# and MP3, the containers a deployment serves to be played (`app::attachment::INLINE_TYPES`), and
+# AAC, MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM sound. Its demuxers hand over
+# a video track's packets and parameters too, which the platform's decoders take (`video`).
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac",
+    "adpcm",
+    "alac",
+    "flac",
+    "isomp4",
+    "mkv",
+    "mp3",
+    "ogg",
+    "opt-simd",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
+# Opus, which Symphonia does not decode (BSD-3-Clause): Rust, matching libopus's output.
+opus-pure = "0.2.6"
+# Sound at its file's rate to the speaker's (MIT OR Apache-2.0), and the buffers it reads.
+rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
+audioadapter-buffers = "5.1"
+# A picture's planes to the BGRA GPUI draws (BSD-3-Clause OR Apache-2.0), scaled first to the room
+# it is drawn in (MIT OR Apache-2.0).
+yuv = "0.8.23"
+fast_image_resize = "6.2"

@@ -9,6 +9,7 @@ members = [
     "web",
     "android",
     "markup",
+    "media",
     "browser",
     "browser_protocol",
     "embed_shell",
@@ -56,6 +57,12 @@ gpui-component = { path = "forks/gpui-component" }
 # that has all of it. 0.19.0 shapes word by word, and splices the clusters its first face lacks in
 # from another face's shaping, which can cut a cluster between two faces.
 cosmic-text = { path = "forks/cosmic-text" }
+# Symphonia's MP4 and QuickTime demuxer, which the media player reads those files with, made to stamp
+# each sample with when it is presented: its composition offset (`ctts`, or a fragment's) added and
+# its track's first edit applied. 0.6.1 reads neither, so the pictures of video with B-frames come
+# out of order and a track's encoder priming plays as sound, and it seeks a video track to a sample
+# no decoder can start from and refuses x265's HEVC records.
+symphonia-format-isomp4 = { path = "forks/symphonia-format-isomp4" }
 # GPUI itself, with two of upstream's fixes from after 0.3.0 (a file dropped after typing is dropped,
 # and a key pressed during a click does not cancel it, where 0.3.0 reads nothing as hovered), and
 # lines laid out from their clusters where the text system gives glyph metrics: in UAX #9's reading
