@@ -194,6 +194,10 @@ pub struct Home {
     reading_community: Option<(CommunityId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
+    /// The group DM this home asked to leave: removed while open, it gives way to the DMs with
+    /// none open, as `DmHeader`'s Leave goes to them, rather than to a note that it is gone. The
+    /// leave's request sets it as it is sent and clears it when refused.
+    leaving_dm: Rc<Cell<Option<ChannelId>>>,
     /// The screen a link opened in place of a channel: an invite's
     /// ([`crate::joining::invite::InviteScreen`]), a bot's add screen
     /// ([`crate::bots::add::BotAddScreen`]), a sign-in code's
@@ -399,6 +403,7 @@ impl Home {
             reading: None,
             reading_community: None,
             missing: None,
+            leaving_dm: Rc::default(),
             invite: None,
             join: None,
             linked: None,
@@ -647,7 +652,8 @@ impl Home {
 
     /// Keeps what is shown among what the caller holds: the first community when the one shown
     /// is gone or none was chosen, and where it lands when the open channel is gone from it. Among
-    /// the DMs, a DM gone (a group left) leaves none open.
+    /// the DMs, a DM removed while open says it is gone in its place, as the TypeScript client's
+    /// `ChannelScreen` does, unless it is the group this home left, which leaves none open.
     /// Where a link led stays while it is read, or while it says it is not there.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.going.is_some()
@@ -656,6 +662,17 @@ impl Home {
             || self.personal.is_some()
         {
             return;
+        }
+        let removed = self
+            .channel
+            .filter(|channel| self.dms && self.sync.store().channel_removed(*channel));
+        if let Some(removed) = removed {
+            if self.leaving_dm.get() == Some(removed) {
+                self.leaving_dm.set(None);
+            } else {
+                self.show_missing(Absent::Dm, window, cx);
+                return;
+            }
         }
         let (community, channel) = {
             let store = self.sync.store();

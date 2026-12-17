@@ -366,7 +366,8 @@ fn direct_messages(
     save(cx, window, directory, "dm");
 }
 
-/// Starting a group, adding someone to it, and leaving it.
+/// Starting a group, adding someone to it, and leaving it, here and on another device while it
+/// is shown here.
 fn group_messages(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -460,8 +461,32 @@ fn group_messages(
         |held| !held.recipients.contains(&me.id),
     );
     assert!(dms(me).iter().all(|dm| dm.id != group.id));
+    // Left here, the DMs show with none open, not a note that it is gone.
     settle(cx, window, |window| !shows_box(window, dm_box));
     save(cx, window, directory, "group-left");
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !shows(window, &tr::dms::not_found()),
+            "a group left here closes rather than saying it is gone"
+        );
+    })
+    .unwrap();
+
+    // Left on another device while it is shown here, a group says in its place that it is
+    // gone, and its box goes.
+    let elsewhere = block_on(me.client.call(operations::open_dm(&request(json!({
+        "recipients": [pal.id, fourth.id],
+    })))))
+    .expect("starting a group");
+    let titled = title(&elsewhere);
+    let dm_box = BoxOf::Dm(&titled);
+    support::drive::open_app_link(cx, window, &format!("aspen://app/dms/{}", elsewhere.id.0));
+    settle(cx, window, |window| shows_box(window, dm_box));
+    block_on(me.client.call(operations::leave_dm(&elsewhere.id))).expect("leaving elsewhere");
+    settle(cx, window, |window| {
+        shows(window, &tr::dms::not_found()) && !shows_box(window, dm_box)
+    });
+    save(cx, window, directory, "group-gone");
 }
 
 /// Who reacted to `message` with `emoji`, as the deployment holds it.

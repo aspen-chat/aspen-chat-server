@@ -42,6 +42,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// What a row shows of its DM.
@@ -67,11 +68,28 @@ fn row_key_of(domain: Option<&str>, channel: ChannelId) -> String {
 }
 
 /// Asks whether to leave the group DM `channel` of the deployment `sync` is of, and leaves
-/// it when the caller agrees. Its event takes it from the store, and the DMs then show none
-/// open.
-fn confirm_leave(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
-    let work: crate::manage::Send<()> =
-        Rc::new(move |sync: Sync, ()| async move { sync.leave_dm(channel).await }.boxed_local());
+/// it when the caller agrees. Its event takes it from the store; `leaving` is the home's
+/// `leaving_dm`, so that the home, while the group is open there, shows the DMs with none open
+/// rather than saying in its place that it is gone, as it does for one left elsewhere.
+fn confirm_leave(
+    sync: Sync,
+    channel: ChannelId,
+    leaving: Rc<Cell<Option<ChannelId>>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let work: crate::manage::Send<()> = Rc::new(move |sync: Sync, ()| {
+        let leaving = leaving.clone();
+        async move {
+            leaving.set(Some(channel));
+            let left = sync.leave_dm(channel).await;
+            if left.is_err() && leaving.get() == Some(channel) {
+                leaving.set(None);
+            }
+            left
+        }
+        .boxed_local()
+    });
     let confirm = crate::confirm::Confirm::new(
         &sync,
         tr::dms::leave_hint().into(),
@@ -548,17 +566,17 @@ impl Home {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let actions =
             super::channels::channel_actions(&dm.sync, &self.io, dm.id, &dm.title, ChannelType::Dm);
-        let sync = dm.sync.clone();
+        let (sync, leaving) = (dm.sync.clone(), self.leaving_dm.clone());
         let (id, other, group) = (dm.id, dm.other, dm.group);
         move |popup, window, cx| {
             let popup = actions(popup, window, cx);
             if group {
-                let leaving = sync.clone();
+                let (leaving_sync, leaving) = (sync.clone(), leaving.clone());
                 let popup = popup.separator().item(
                     PopupMenuItem::new(tr::dms::leave())
                         .icon(Icon::SignOut)
                         .on_click(move |_, window, cx| {
-                            confirm_leave(leaving.clone(), id, window, cx);
+                            confirm_leave(leaving_sync.clone(), id, leaving.clone(), window, cx);
                         }),
                 );
                 return copy_id::menu_item(popup, &sync, id.0, IdThing::Dm);
@@ -734,7 +752,8 @@ impl Home {
                                 .accessibility_label(tr::dms::leave())
                                 .tooltip(tr::dms::leave())
                                 .on_click(cx.listener(move |home, _, window, cx| {
-                                    confirm_leave(home.sync.clone(), channel, window, cx)
+                                    let leaving = home.leaving_dm.clone();
+                                    confirm_leave(home.sync.clone(), channel, leaving, window, cx)
                                 })),
                         )
                 })
