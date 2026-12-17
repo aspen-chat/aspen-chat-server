@@ -20,6 +20,7 @@ use aspen_client_core::device_link::{
     POLL_INTERVAL, device_link_path, device_name, normalize_user_code,
 };
 use aspen_client_core::i18n::{self, tr};
+use aspen_client_core::identity::name_shown;
 use aspen_client_core::invite_links::share_base;
 use aspen_client_core::net::{Client, DeviceLinkClaimed, DeviceLinkTaken, Error, host_of};
 use aspen_client_core::qr::QrDrawing;
@@ -538,10 +539,9 @@ pub(crate) fn caution(id: &'static str, text: String, cx: &App) -> impl IntoElem
 /// The account a device would be signed in to, as its picture and its names.
 fn account_card(account: &DeviceLinkAccount, cx: &App) -> Div {
     let tokens = cx.tokens();
-    let name = account
-        .display_name
-        .clone()
-        .unwrap_or_else(|| account.user_name.clone());
+    let name = name_shown(account.display_name.as_deref(), &account.user_name).to_owned();
+    // The handle beneath only where the name above is not the handle's own.
+    let named = name != account.user_name;
     h_flex()
         .gap_3()
         .items_center()
@@ -560,7 +560,7 @@ fn account_card(account: &DeviceLinkAccount, cx: &App) -> Div {
             v_flex()
                 .min_w_0()
                 .child(div().font_weight(FontWeight::MEDIUM).truncate().child(name))
-                .when(account.display_name.is_some(), |this| {
+                .when(named, |this| {
                     this.child(
                         div()
                             .text_sm()
@@ -651,12 +651,10 @@ impl Render for CodeShown {
                 .into_any_element(),
             Shown::Accepted { account, .. } => crate::spoken::said(
                 "device-link-accepted",
-                tr::device_link::accepted_account(
-                    account
-                        .display_name
-                        .as_deref()
-                        .unwrap_or(&account.user_name),
-                ),
+                tr::device_link::accepted_account(name_shown(
+                    account.display_name.as_deref(),
+                    &account.user_name,
+                )),
             )
             .text_sm()
             .test_support()
@@ -1029,7 +1027,10 @@ impl Taking {
             }
             (DeviceLinkKind::Offer, Some(verifier)) => {
                 self.taken = Taken::Waiting {
-                    account: scan.display_name.or(scan.user_name).unwrap_or_default(),
+                    account: match (scan.display_name.as_deref(), scan.user_name.as_deref()) {
+                        (display, Some(user_name)) => name_shown(display, user_name).to_owned(),
+                        (display, None) => display.unwrap_or_default().trim().to_owned(),
+                    },
                 };
                 self.wait(verifier, window, cx);
             }
