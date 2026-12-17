@@ -203,7 +203,7 @@ fn slide_in_settings(
 fn retype(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, text: &str) {
     wait_for(cx, window, label);
     type_into(cx, window, label, "");
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
     type_into(cx, window, label, text);
 }

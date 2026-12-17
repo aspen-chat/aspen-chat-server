@@ -521,20 +521,34 @@ fn menus_left_to_others(
     linger(cx, window, Duration::from_millis(200));
     let middle = point((from.x + to.x) / 2., from.y);
     press_at(cx, window, middle, MouseButton::Right);
-    let copy = "Copy";
-    wait_for(cx, window, copy);
-    cx.update_window(window, |_, window, _| {
-        assert!(
-            !offers(window, &tr::replies::reply()),
-            "the message's menu opened over selected text"
-        );
-    })
-    .unwrap();
-    save(cx, window, directory, "selection-menu");
-    press_label(cx, window, copy);
-    until_copied(cx, window, |copied| {
-        !copied.is_empty() && words.starts_with(copied)
-    });
+    if cfg!(target_os = "macos") {
+        // There the menu that copies is AppKit's own (`NativeMenu`), which a window drawn off
+        // screen has no view to show; what is held here is that the message's menu does not
+        // open in its place.
+        linger(cx, window, Duration::from_millis(400));
+        cx.update_window(window, |_, window, _| {
+            assert!(
+                menus(window).is_empty(),
+                "a menu of the app's opened over selected text"
+            );
+        })
+        .unwrap();
+    } else {
+        let copy = "Copy";
+        wait_for(cx, window, copy);
+        cx.update_window(window, |_, window, _| {
+            assert!(
+                !offers(window, &tr::replies::reply()),
+                "the message's menu opened over selected text"
+            );
+        })
+        .unwrap();
+        save(cx, window, directory, "selection-menu");
+        press_label(cx, window, copy);
+        until_copied(cx, window, |copied| {
+            !copied.is_empty() && words.starts_with(copied)
+        });
+    }
     // A click elsewhere in the text ends the selection.
     press_at(cx, window, to, MouseButton::Left);
 
@@ -567,6 +581,18 @@ fn menus_left_to_others(
         })
         .unwrap();
     press_at(cx, window, field, MouseButton::Right);
+    if cfg!(target_os = "macos") {
+        // AppKit's menu again, as over selected text.
+        linger(cx, window, Duration::from_millis(400));
+        cx.update_window(window, |_, window, _| {
+            assert!(
+                menus(window).is_empty(),
+                "a menu of the app's opened over the message box"
+            );
+        })
+        .unwrap();
+        return;
+    }
     wait_for(cx, window, "Paste");
     cx.update_window(window, |_, window, _| {
         assert!(
@@ -678,7 +704,7 @@ fn channel_menu(
         cx.update_window(window, |_, window, cx| {
             let input = window.find_by_label(&label);
             click(window, &input, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input(value, cx);
         })
         .unwrap();

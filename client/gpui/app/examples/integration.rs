@@ -389,7 +389,7 @@ fn email(
     });
     reveal(cx, window, &zone);
     type_into(cx, window, &zone, "");
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
     type_into(cx, window, &zone, "tokyo");
     settle(cx, window, "Tokyo listed", |window| {
@@ -484,7 +484,7 @@ fn enter_saves_the_profile(
         shows(window, &field)
     });
     type_into(cx, window, &field, "");
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
     type_into(cx, window, &field, "Entered Name");
     save(cx, window, directory, "enter-profile-typed");

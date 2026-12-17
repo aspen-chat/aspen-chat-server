@@ -256,7 +256,7 @@ fn retype(
 ) {
     press_in(cx, window, "edit-profile", label, role);
     cx.update_window(window, |_, window, cx| {
-        window.press("ctrl-a", cx);
+        window.press("secondary-a", cx);
         window.press("backspace", cx);
     })
     .unwrap();
