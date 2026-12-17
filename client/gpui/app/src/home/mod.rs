@@ -1402,7 +1402,8 @@ impl Render for Home {
                 row.child(
                     v_flex()
                         .id("sidebar")
-                        .role(Role::Region)
+                        // Shown alone, the list is the window's main content (`useOnePane`).
+                        .role(if show_main { Role::Region } else { Role::Main })
                         .aria_label(self.sidebar_title())
                         .relative()
                         .map(|sidebar| {

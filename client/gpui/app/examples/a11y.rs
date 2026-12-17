@@ -7,11 +7,12 @@
 //! and security, Email where the deployment sends mail, a channel's pins, message search, a
 //! person's menu, a voice channel's call and the dialog offering a file in it where this build
 //! has WebRTC, the activity feed, saved messages, the question a dialog asks before losing
-//! what was typed, and several accounts: Settings listing them, adding one, and the switcher's
-//! menu), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a
-//! picture of it. The tree is checked to be the same in every palette, scheme, and contrast, so
-//! the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
-//! non-zero, listing them, on any violation.
+//! what was typed, several accounts (Settings listing them, adding one, and the switcher's
+//! menu), and a community's channels alone in a window too narrow for two panes), audits each by
+//! the rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is
+//! checked to be the same in every palette, scheme, and contrast, so the rules hold in each; the
+//! colours are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any
+//! violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports, manage their categories, and ban users with `admin allow`, and audits the
@@ -841,6 +842,20 @@ fn main() {
     } else {
         dashboard(&mut cx, window, &mut auditor, &audit);
     }
+
+    // A window too narrow for two panes shows the community's channels alone, which are then
+    // its main landmark. The headless platform does not tell a window it was resized, so this
+    // one takes the other's place.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    let narrow = support::drive::sign_in_at(&mut cx, &io, &origin, &name, size(px(600.), px(720.)));
+    atspi::attach(&mut cx, narrow);
+    settle(&mut cx, narrow, |window| {
+        !shows_box(window, "general") && window.try_find_by_label("general").is_some()
+    });
+    linger(&mut cx, narrow, Duration::from_millis(500));
+    save(&mut cx, narrow, &directory, "one-pane-index");
+    auditor.audit(&directory, "one-pane-index", json!({}));
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

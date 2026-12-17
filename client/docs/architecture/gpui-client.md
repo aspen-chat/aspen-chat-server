@@ -1959,8 +1959,10 @@ client's axe audit holds by construction where it can:
 
 - **Landmarks and the title.** Every screen draws inside one main landmark (`Root`, and the home's
   conversation column); the home's sidebar is a region named by its title (the community's name, or
-  Direct messages, `Home::sidebar_title`), as the rail is a navigation landmark. The window's title
-  is the page and the app's name (`documentTitle`), as the web client's document title is.
+  Direct messages, `Home::sidebar_title`), as the rail is a navigation landmark. Where the window is
+  too narrow for two panes and the sidebar shows alone, it is the main landmark instead
+  (`useOnePane`), which the accessibility driver audits. The window's title is the page and the
+  app's name (`documentTitle`), as the web client's document title is.
 - **Text a screen reader must find** is drawn through `spoken`: `said` for a paragraph and `heading`
   for a heading, each named by the text it draws.
 - **Menus are named** by the control that opens them, or by what they are of, as the web client's
