@@ -1,5 +1,5 @@
 import type { LinkPreview, Message } from "@aspen/protocol";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { MessageMedia } from "@/features/messages/Attachments";
 import { keptRoom } from "@/features/messages/images";
@@ -66,9 +66,10 @@ interface MessageBodyProps {
   /** Whether the reader's mark on a message they saved trails it; it does by default. */
   savedMark?: boolean;
   /**
-   * How far below the top of the block it trails the saved mark and `trailing` start, in
-   * pixels, while they sit beside it, to clear what covers that corner (`MessageItem`'s
-   * actions); level with the block's top edge without it.
+   * How far below where they rest the saved mark and `trailing` are drawn, in pixels, while they
+   * sit beside the block they trail and the row's actions show (`group-hover`,
+   * `group-focus-within`), to clear what covers that corner (`MessageItem`'s actions). It moves
+   * them as drawn, never as laid out, so nothing else moves with them.
    */
   trailingDrop?: number;
 }
@@ -203,8 +204,9 @@ function MessageBodyContent({
  * far from the text above, and under the block where it has not. A `card` keeps the width it
  * has alone (`w-full max-w-lg`, so as wide as the line up to 32rem) and gives way only when the
  * line is narrower than that and the trailing together; anything else is as wide as what it
- * holds. Beside the block, the trailing starts `drop` pixels below its top edge where given;
- * under it, it keeps the gap every block opens with. It is marked with its message's id
+ * holds. Beside the block, the trailing rests level with its top edge, and is drawn `drop`
+ * pixels lower while the row's actions show, where given, a move that changes no layout; under
+ * it, it keeps the gap every block opens with. It is marked with its message's id
  * (`data-trailing`), by which `MessageItem` finds and measures it. Without `trailing` the
  * block is drawn as it is.
  */
@@ -230,8 +232,17 @@ function Trailed({
       {/* `mt-1` is level with the block's top edge, below the margin every block opens with. */}
       <span
         data-trailing={messageId}
-        className="mt-1 flex items-center gap-x-1"
-        style={drop === undefined ? undefined : { marginTop: drop }}
+        className={
+          "mt-1 flex items-center gap-x-1" +
+          (drop === undefined
+            ? ""
+            : " relative group-focus-within:top-(--trailing-drop) group-hover:top-(--trailing-drop)")
+        }
+        style={
+          drop === undefined
+            ? undefined
+            : ({ "--trailing-drop": `${String(drop)}px` } as CSSProperties)
+        }
       >
         {trailing}
       </span>

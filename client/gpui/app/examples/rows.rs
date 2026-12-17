@@ -996,7 +996,9 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
 
 /// A message continuing its author's group shows its time after what it ends with while the
 /// pointer is over it: after the last word of its text, and beside a poll level with the card's
-/// top, or, where that would reach under the message's actions, just below their bottom edge.
+/// top, or, where that would reach under the message's actions, just below their bottom edge, or
+/// under the card where the line has no room beside it. Its room is kept, unseen, while the
+/// pointer is elsewhere, so the pointer coming moves nothing: neither the row nor the one above.
 fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
     let Cast {
         origin,
@@ -1035,8 +1037,17 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
     cx.update_window(wide, |_, window, cx| window.pointer_move(away, None, cx))
         .unwrap();
     settle(cx, wide, "no row under the pointer", |window| {
-        !actions_of(window, words) && time_of(window, polled).is_none()
+        !actions_of(window, words) && !time_shown(window, polled)
     });
+    let unseen = cx
+        .update_window(wide, |_, window, _| {
+            time_of(window, polled).map(|time| time.bounds())
+        })
+        .unwrap();
+    assert!(
+        unseen.is_some_and(|time| time.size.width > px(0.)),
+        "the poll's time keeps its room unseen: {unseen:?}"
+    );
     shot(cx, wide, "time-not-shown");
     let still = cx.capture_screenshot(wide).unwrap();
     let (row, scale) = cx
@@ -1087,7 +1098,7 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
 
     hover(cx, wide, polled);
     settle(cx, wide, "the poll's time", |window| {
-        time_of(window, polled).is_some() && actions_of(window, polled)
+        time_shown(window, polled) && actions_of(window, polled)
     });
     linger(cx, wide, Duration::from_millis(300));
     let (time, card, bar) = cx
@@ -1125,11 +1136,13 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
     settle(cx, narrow, "the poll on a narrower window", |window| {
         poll_card(window, polled).is_some()
     });
+    let still = rows_still(cx, narrow, polled, words, away);
     hover(cx, narrow, polled);
     settle(cx, narrow, "the poll's time under its actions", |window| {
-        time_of(window, polled).is_some() && actions_of(window, polled)
+        time_shown(window, polled) && actions_of(window, polled)
     });
     linger(cx, narrow, Duration::from_millis(300));
+    assert_unmoved(cx, narrow, polled, words, still);
     let (time, card, bar) = cx
         .update_window(narrow, |_, window, cx| {
             window.render_frame(cx);
@@ -1149,6 +1162,93 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
     assert!(
         time.top() >= bar.bottom() + px(2.) - px(0.5),
         "the time starts just below the actions: {time:?} under {bar:?}"
+    );
+
+    // On a window narrower again, by as much as leaves the card's line short of the card itself,
+    // the time has no room beside it and is drawn under it.
+    let narrowest = sign_in_at(
+        cx,
+        io,
+        origin,
+        &third.name,
+        size(
+            px(1600.) - narrower - (bar.right() - card.right()) - px(4.),
+            px(900.),
+        ),
+    );
+    settle(
+        cx,
+        narrowest,
+        "the poll on the narrowest window",
+        |window| poll_card(window, polled).is_some(),
+    );
+    let still = rows_still(cx, narrowest, polled, words, away);
+    hover(cx, narrowest, polled);
+    settle(cx, narrowest, "the poll's time under the card", |window| {
+        time_shown(window, polled) && actions_of(window, polled)
+    });
+    linger(cx, narrowest, Duration::from_millis(300));
+    let (time, card) = cx
+        .update_window(narrowest, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                time_of(window, polled).unwrap().bounds(),
+                poll_card(window, polled).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    shot(cx, narrowest, "time-under-card");
+    assert!(
+        time.top() >= card.bottom(),
+        "the time has no room beside the card, so it is under it: {time:?}, {card:?}"
+    );
+    assert_unmoved(cx, narrowest, polled, words, still);
+}
+
+/// Where `message`'s row and `above`'s are drawn with the pointer at `away`, over neither.
+fn rows_still(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    message: MessageId,
+    above: MessageId,
+    away: Point<Pixels>,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    cx.update_window(window, |_, window, cx| window.pointer_move(away, None, cx))
+        .unwrap();
+    settle(cx, window, "no row under the pointer", |window| {
+        !actions_of(window, message) && !time_shown(window, message)
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        (
+            row_of(window, message).unwrap().bounds(),
+            row_of(window, above).unwrap().bounds(),
+        )
+    })
+    .unwrap()
+}
+
+/// Asserts that `message`'s row and `above`'s are drawn where [`rows_still`] found them, now that
+/// the pointer is over `message` and its actions and time show.
+fn assert_unmoved(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    message: MessageId,
+    above: MessageId,
+    still: (Bounds<Pixels>, Bounds<Pixels>),
+) {
+    let pointed = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                row_of(window, message).unwrap().bounds(),
+                row_of(window, above).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        pointed, still,
+        "the pointer over the row moves neither it nor the row above (row, above)"
     );
 }
 
@@ -1170,7 +1270,12 @@ fn actions_of(window: &Window, message: MessageId) -> bool {
     actions(window, message).is_some()
 }
 
-/// The time a grouped `message` shows after a block.
+/// Whether the time a grouped `message` shows after a block is seen, not only keeping its room.
+fn time_shown(window: &Window, message: MessageId) -> bool {
+    time_of(window, message).is_some_and(|time| time.visible())
+}
+
+/// The time a grouped `message` shows after a block, seen or keeping its room.
 fn time_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
     let id = ElementId::Name(format!("time-{}", message.0).into());
     window

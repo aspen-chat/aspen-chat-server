@@ -478,14 +478,20 @@ and holds the view by the row at its top and an offset into it. It does what the
   and a system notice, a row like the rest, has neither actions nor menu. Each row is an article,
   and a row continuing its author's group is labelled with the author and time it does not show. On
   a computer that time shows while the pointer is over the row or focus is in it, after what the
-  message ends with (`MessageItem`'s `trailing`): after the last word of its text, faint and held
-  together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`), and not read
-  out; or after the saved mark beside the poll, plugin card, files, or last link card that ends it,
-  level with the block's top, or just below the actions where it would reach under them, measured
-  from where the actions were last drawn (`conversation::Trail`, `trailingDrop`). A concealed
-  spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a
-  click reveals, and its words are not read out until then. The list is a scroll view with a scroll
-  bar; Page Up and Page Down, and assistive technology's scrolling, move it a screen at a time.
+  message ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
+  (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
+  faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
+  drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
+  saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
+  block's top, or under the block where the line has no room, drawn `invisible` while unseen. Where
+  it would reach under the actions it is drawn just below them, measured from where the actions were
+  last drawn (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and
+  `top`) that changes no layout. The rows driver holds this: hovering a grouped poll, its time
+  beside the card under the actions and then under the card, moves neither its row nor the row
+  above. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
+  Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
+  view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
+  screen at a time.
 - **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
