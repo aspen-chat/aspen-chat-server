@@ -713,6 +713,7 @@ impl Home {
                     ),
             )
             .children(bell)
+            .children(self.category_access_button(category, &heading.name, group.clone(), focused))
             .child(self.options_button(
                 key.clone(),
                 &heading.name,
@@ -726,6 +727,51 @@ impl Home {
             tr::mute::options(&heading.name),
             heading_element,
             self.category_menu(category, &heading.name),
+        )
+    }
+
+    /// The lock on a category's heading that opens who can use its channels
+    /// (`CategoryAccessButton`), for holders of Manage categories; shown, as the heading's
+    /// options are, while the heading is pointed at or holds the focus.
+    fn category_access_button(
+        &self,
+        category: CategoryId,
+        name: &str,
+        group: SharedString,
+        shown: bool,
+    ) -> Option<AnyElement> {
+        let community = self.community?;
+        let manages = self
+            .sync
+            .store()
+            .access(community)
+            .is_some_and(|access| access.has(Permissions::MANAGE_CATEGORIES));
+        if !manages {
+            return None;
+        }
+        let label = tr::access::category_heading(name);
+        let sync = self.sync.clone();
+        Some(
+            Button::new(ElementId::Name(
+                format!("access-category-{}", category.0).into(),
+            ))
+            .ghost()
+            .xsmall()
+            .icon(Icon::LockSimple)
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .when(!shown, |button| button.opacity(0.))
+            .group_hover(group, |style| style.opacity(1.))
+            .on_click(move |_, window, cx| {
+                crate::manage::access::open_access(
+                    &sync,
+                    crate::manage::access::AccessTarget::Category(category),
+                    community,
+                    window,
+                    cx,
+                )
+            })
+            .into_any_element(),
         )
     }
 
