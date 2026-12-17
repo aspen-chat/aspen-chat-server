@@ -17,6 +17,7 @@
 use super::participants::{mark, ringed};
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
+use crate::motion;
 use crate::person_chip::name_in;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -91,26 +92,41 @@ pub fn screen(
     };
     let rung: Vec<AnyElement> = super::rings::rung(sync, channel)
         .into_iter()
-        .map(|user| ringing_tile(sync, user, community, cx))
+        .map(|user| {
+            motion::appear(
+                SharedString::from(format!("voice-tile-appearing-{}", user.0)),
+                motion::Appear::Grow,
+                ringing_tile(sync, user, community, cx),
+                cx,
+            )
+            .into_any_element()
+        })
         .collect();
+    // Each tile grows into place as its person joins (`motion-grow`), and keeps its place as
+    // their camera comes and goes.
     let tiles: Vec<AnyElement> = shown
         .iter()
         .map(|participant| {
             let camera = video.camera(participant.user);
-            #[cfg(calls)]
-            if let Some(camera) = camera {
-                return camera_tile(sync, calls, participant, community, camera, cx);
-            }
-            #[cfg(not(calls))]
-            let _ = camera;
-            tile(
-                sync,
+            let drawn = match camera {
                 #[cfg(calls)]
-                calls,
-                participant,
-                community,
+                Some(camera) => camera_tile(sync, calls, participant, community, camera, cx),
+                _ => tile(
+                    sync,
+                    #[cfg(calls)]
+                    calls,
+                    participant,
+                    community,
+                    cx,
+                ),
+            };
+            motion::appear(
+                SharedString::from(format!("voice-tile-appearing-{}", participant.user.0)),
+                motion::Appear::Grow,
+                drawn,
                 cx,
             )
+            .into_any_element()
         })
         .collect();
     #[cfg(not(calls))]
@@ -541,11 +557,8 @@ fn tile(
         .rounded_lg()
         .bg(tokens.surface_sunken)
         .border_1()
-        .border_color(if participant.speaking {
-            tokens.online
-        } else {
-            tokens.line
-        })
+        .border_color(tokens.line)
+        .child(speaking_ring(participant.speaking, px(1.), px(-1.), cx))
         .child(
             div()
                 .flex_1()
@@ -629,11 +642,7 @@ fn camera_tile(
         .overflow_hidden()
         .bg(black())
         .border_2()
-        .border_color(if participant.speaking {
-            tokens.online
-        } else {
-            tokens.line
-        })
+        .border_color(tokens.line)
         .on_click(move |event, _, cx| {
             if event.click_count() == 2 {
                 expanding.update(cx, |calls, cx| {
@@ -673,7 +682,37 @@ fn camera_tile(
             )]),
             cx,
         ));
+    // Over the picture, just inside the border, within which the tile clips what it holds.
+    let tile = tile.child(speaking_ring(participant.speaking, px(2.), px(0.), cx));
     super::menu::with_participant_menu(tile, sync, calls, menu_for)
+}
+
+/// The ring a tile wears while its person speaks, `width` wide and `inset` within the tile's
+/// outer edge (less than nothing to lie over its border); it fades in and out as they start and
+/// stop (`transition-shadow`).
+fn speaking_ring(speaking: bool, width: Pixels, inset: Pixels, cx: &App) -> AnyElement {
+    let online = cx.tokens().online;
+    motion::transitioned(
+        "speaking-ring",
+        if speaking { 1. } else { 0. },
+        motion::Token::Base,
+        move |lit| {
+            div()
+                .absolute()
+                .top(inset)
+                .bottom(inset)
+                .left(inset)
+                .right(inset)
+                .rounded_lg()
+                .border(width)
+                .border_color(Rgba {
+                    a: online.a * lit,
+                    ..online
+                })
+                .into_any_element()
+        },
+    )
+    .into_any_element()
 }
 
 /// Buttons in a picture's top end corner, each on a dark chip so it reads over any picture.

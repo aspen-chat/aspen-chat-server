@@ -402,6 +402,26 @@ impl Path {
         self.even_odd
     }
 
+    /// Aspen fork: the path scaled by `scale` and then moved by `offset`, in logical pixels
+    /// (`Window::with_element_scale`). A uniform positive scale keeps every curve monotone.
+    pub(crate) fn scaled(&self, offset: Point<f32>, scale: f32) -> Self {
+        let curves = self
+            .curves
+            .iter()
+            .map(|curve| PathCurve {
+                p0: point(offset.x + curve.p0.x * scale, offset.y + curve.p0.y * scale),
+                p1: point(offset.x + curve.p1.x * scale, offset.y + curve.p1.y * scale),
+                a: point(curve.a.x * scale, curve.a.y * scale),
+                b: point(curve.b.x * scale, curve.b.y * scale),
+                ..*curve
+            })
+            .collect();
+        Self {
+            curves,
+            even_odd: self.even_odd,
+        }
+    }
+
     /// Bin the curves into tiles in device pixels, for painting at the given
     /// display scale.
     pub(crate) fn bin(&self, scale: f32) -> PathTiles {

@@ -64,6 +64,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use web_time::Instant;
 
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
@@ -73,6 +74,10 @@ const BESIDE_COLUMN: Rems = rems(4.);
 const AVATAR: Rems = rems(2.25);
 /// What a row keeps clear at its end, after the column its body is drawn in.
 const ROW_END: Rems = rems(1.);
+/// How long after a message arrives its row, drawn for the first time, rises into place
+/// (`MessageItem`'s `ARRIVING_MS`): long enough for the frame after the arrival, so history
+/// read in later is never taken for an arrival.
+const ARRIVING_MS: i64 = 1000;
 
 /// How the list was measured when its groups were last worked out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -158,6 +163,9 @@ pub struct Conversation {
     /// The message a link or a jump led to, flashed as it comes into view and held out until
     /// the reader scrolls (`highlightId` in `MessageList.tsx`).
     linked: Option<MessageId>,
+    /// When each message that arrived while the reader was here began rising into place
+    /// (`arriving_since`), kept for the messages in the window.
+    arriving: RefCell<HashMap<MessageId, Instant>>,
     /// Each message's text as read, with the content it was read from; kept for the messages
     /// in the window.
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
@@ -406,6 +414,7 @@ impl Conversation {
             navigate,
             linked: None,
             head: None,
+            arriving: RefCell::default(),
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
@@ -625,6 +634,7 @@ impl Conversation {
                 .collect()
         };
         self.documents.get_mut().retain(|id, _| held.contains(id));
+        self.arriving.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
         self.revealed_cards.retain(|id, _| held.contains(id));
@@ -1416,30 +1426,35 @@ impl Conversation {
         });
     }
 
-    /// The pill that brings the conversation back to its newest messages (`JumpToLatest`).
+    /// The pill that brings the conversation back to its newest messages (`JumpToLatest`),
+    /// rising into place as it appears.
     fn jump_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let jumping = self.jumping;
+        let pill = Button::new("jump-to-latest")
+            .primary()
+            .rounded(px(9999.))
+            .shadow_md()
+            .loading(jumping)
+            .label(if jumping {
+                tr::jumping_to_latest()
+            } else {
+                tr::jump_to_latest()
+            })
+            .on_click(
+                cx.listener(|conversation, _, window, cx| conversation.jump_to_latest(window, cx)),
+            );
         h_flex()
             .absolute()
             .bottom_3()
             .left_0()
             .right_0()
             .justify_center()
-            .child(
-                Button::new("jump-to-latest")
-                    .primary()
-                    .rounded(px(9999.))
-                    .shadow_md()
-                    .loading(jumping)
-                    .label(if jumping {
-                        tr::jumping_to_latest()
-                    } else {
-                        tr::jump_to_latest()
-                    })
-                    .on_click(cx.listener(|conversation, _, window, cx| {
-                        conversation.jump_to_latest(window, cx)
-                    })),
-            )
+            .child(motion::appear(
+                "jump-to-latest-appearing",
+                motion::Appear::Rise,
+                pill,
+                cx,
+            ))
     }
 
     fn load_latest(&mut self, cx: &mut Context<Self>) {
@@ -1993,7 +2008,7 @@ impl Conversation {
                 body.children(self.linked_messages(message, &store, cx))
                     .children(crate::plugins::drawn::message_notes(message, &store, cx))
             })
-            .children(
+            .child(
                 Chips {
                     message: id,
                     store: &store,
@@ -2051,6 +2066,7 @@ impl Conversation {
             self.headed(message, community, &author, &sent, body, &store, cx)
         };
         let tags_me = store.mentions_me(message);
+        let arriving = self.arriving_since(id, store.arrived_within(id, ARRIVING_MS), cx);
         drop(store);
         let focused_in = self.focused_in(id, starter);
         let shows_actions =
@@ -2111,17 +2127,40 @@ impl Conversation {
                 ))
             });
         // A message being rewritten offers no menu, as it offers no actions.
-        if editing.is_some() {
-            return row.into_any_element();
+        let row = if editing.is_some() {
+            row.into_any_element()
+        } else {
+            let (menu_target, on_chosen, sync) =
+                (target.clone(), self.on_chosen.clone(), self.sync.clone());
+            let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
+            row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
+                let link = pointed.take().map(|link| (link, on_click.clone()));
+                message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
+            })
+            .into_any_element()
+        };
+        match arriving.filter(|_| !starter) {
+            Some(started) => {
+                motion::appearing_since(started, motion::Appear::Rise, row, cx).into_any_element()
+            }
+            None => row,
         }
-        let (menu_target, on_chosen, sync) =
-            (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
-        row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
-            let link = pointed.take().map(|link| (link, on_click.clone()));
-            message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
-        })
-        .into_any_element()
+    }
+
+    /// When the row of `id` began rising into place, while it still is: a message that came
+    /// while the reader was here (`arrived`) rises from the first frame its row is drawn, and
+    /// history arrives still (`MessageItem`'s `arriving`). Kept by the message rather than by its
+    /// row, which the list does not draw while it is out of view, so a row scrolled away and back
+    /// does not rise again.
+    fn arriving_since(&self, id: MessageId, arrived: bool, cx: &App) -> Option<Instant> {
+        let now = cx.background_executor().now();
+        let mut arriving = self.arriving.borrow_mut();
+        let started = match arriving.get(&id) {
+            Some(started) => *started,
+            None if arrived => *arriving.entry(id).or_insert(now),
+            None => return None,
+        };
+        (!motion::appeared(started, motion::Appear::Rise, now, cx)).then_some(started)
     }
 
     /// A row of the list as the keyboard and assistive technology reach it: an article, one of

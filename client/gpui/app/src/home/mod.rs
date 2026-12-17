@@ -997,7 +997,7 @@ impl Home {
         }
     }
 
-    /// The sync's state, when it is not simply live.
+    /// The sync's state, when it is not simply live, dropping into place as it appears.
     fn status_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = match self.sync.status() {
             Status::Live | Status::Stopped => return None,
@@ -1011,27 +1011,33 @@ impl Home {
             },
         };
         let failed = self.sync.status() == Status::Failed;
+        let line = h_flex()
+            .px_3()
+            .py_1()
+            .gap_2()
+            .text_sm()
+            .bg(cx.theme().muted)
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .when(failed, |line| {
+                line.child(
+                    Button::new("sync-retry")
+                        .compact()
+                        .label(tr::saved_sign_ins::try_again())
+                        .on_click(cx.listener(|home, _, _, cx| {
+                            home.sync.start();
+                            cx.notify();
+                        })),
+                )
+            });
         Some(
-            h_flex()
-                .px_3()
-                .py_1()
-                .gap_2()
-                .text_sm()
-                .bg(cx.theme().muted)
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-                .when(failed, |line| {
-                    line.child(
-                        Button::new("sync-retry")
-                            .compact()
-                            .label(tr::saved_sign_ins::try_again())
-                            .on_click(cx.listener(|home, _, _, cx| {
-                                home.sync.start();
-                                cx.notify();
-                            })),
-                    )
-                })
-                .into_any_element(),
+            crate::motion::appear(
+                "sync-status-appearing",
+                crate::motion::Appear::Drop,
+                line,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 }
@@ -1341,16 +1347,22 @@ impl Render for Home {
                     window,
                     cx,
                 );
-                div()
-                    .id("thread-pane")
-                    .role(Role::Complementary)
-                    .aria_label(tr::threads::heading())
-                    .relative()
-                    .w(px(self.thread_pane.width(&self.sync)))
-                    .h_full()
-                    .flex_none()
-                    .child(thread)
-                    .child(edge)
+                // The panel slides in from the inline end as it opens (`ThreadPanel`).
+                crate::motion::appear(
+                    "thread-pane-appearing",
+                    crate::motion::Appear::FromEnd,
+                    div()
+                        .id("thread-pane")
+                        .role(Role::Complementary)
+                        .aria_label(tr::threads::heading())
+                        .relative()
+                        .w(px(self.thread_pane.width(&self.sync)))
+                        .h_full()
+                        .flex_none()
+                        .child(thread)
+                        .child(edge),
+                    cx,
+                )
             });
         let members = self.members_pane(window, cx);
         self.settle_members_drawer(window, cx);

@@ -11,6 +11,7 @@ use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
 use crate::icons::Icon;
 use crate::manage::add::CreateCategory;
 use crate::manage::{failed, hint, open, open_confirm, open_name_form};
+use crate::motion::Glides;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{GlyphKind, glyph_kind, group_channels};
 use aspen_client_core::i18n::tr;
@@ -56,6 +57,8 @@ pub struct Layout {
     /// Where the row dragged would land, while it is over the list.
     drop_at: Option<(LayoutRow, Side)>,
     rows: Rows,
+    /// The rows, which glide to new places as the layout's order changes.
+    glides: Glides,
 }
 
 impl Layout {
@@ -66,6 +69,7 @@ impl Layout {
             error: None,
             drop_at: None,
             rows: Rows::default(),
+            glides: Glides::default(),
         }
     }
 
@@ -364,6 +368,7 @@ impl Render for Layout {
             shown.iter().map(|s| (row_key_of(s.row), s.row)).collect();
         let key_names: Vec<String> = keys.iter().map(|(key, _)| key.clone()).collect();
         self.rows.retain(&key_names);
+        self.glides.order(key_names.iter().cloned());
         let stop = self.rows.stop(&key_names, None, window).map(str::to_owned);
         let manage_categories = self
             .sync
@@ -395,7 +400,7 @@ impl Render for Layout {
                     LayoutRow::Category(_) => tr::channel_layout::drag_category(&s.name).into(),
                     _ => tr::drag_channel(&s.name).into(),
                 };
-                h_flex()
+                let row_element = h_flex()
                     .id(SharedString::from(key.clone()))
                     .role(Role::ListItem)
                     .aria_label(s.name.clone())
@@ -479,8 +484,8 @@ impl Render for Layout {
                         if let Some((target, side)) = layout.drop_at.take() {
                             layout.drop_row(drag.row, target, side, window, cx);
                         }
-                    }))
-                    .into_any_element()
+                    }));
+                self.glides.row(key, row_element).into_any_element()
             })
             .collect();
         let sync = self.sync.clone();

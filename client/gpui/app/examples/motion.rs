@@ -1,0 +1,439 @@
+//! Drives the app's motion headlessly against a running deployment, moving the executor's clock
+//! itself so each animation is caught as it starts, halfway, and settled: a message arriving
+//! rising into place while history arrives still, the Jump to latest pill rising, the member
+//! list sliding in from the inline end, a category's channels dropping in
+//! as it unfolds, a channel moved by keyboard gliding to its new place, the device's reduced
+//! motion keeping the fades and dropping the travel, and the reader's animation speed. Saves a
+//! screen of each state:
+//! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
+//! deployment must allow registration without an invite.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::operations;
+use aspen_client_api::operations::CreateMessageAnswer;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::Client;
+use aspen_client_io::Io;
+use aspen_wire::{ChannelId, MessageId};
+use futures::executor::block_on;
+use gpui_kit::base::SystemReducedMotion;
+use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use support::drive::{click, find_with_role, save, settle, settle_on, shows_box, sign_in};
+
+/// How far something travels as it appears (`motion::DISTANCE`), and a panel
+/// (`motion::PANEL_DISTANCE`).
+const DISTANCE: f32 = 4.;
+const PANEL_DISTANCE: f32 = 24.;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let io = Io::new().unwrap();
+    let name = support::register(&io, &origin);
+    let other = support::register(&io, &origin);
+    let seeded = support::seed_community(&io, &origin, &name, &other);
+    // One session each for every request, within the deployment's limit of sign-ins.
+    let owner = support::signed_in(&io, &origin, &name);
+    let guest = support::signed_in(&io, &origin, &other);
+    seed_projects(&owner, seeded.channel);
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &name);
+    settle(&mut cx, window, |window| shows_box(window, "general"));
+    settle_on(&mut cx, window, "the newest message", |window| {
+        row_bounds(window, seeded.newest).is_some()
+    });
+    // From here motion is drawn, its clock moving only as the drive moves it.
+    cx.update(|cx| aspen_gpui::motion::hold_still(false, cx));
+    settled(&mut cx, window);
+
+    history_arrives_still(&mut cx, window, seeded.newest);
+    arriving_rises(&mut cx, window, &guest, seeded.channel, &directory);
+    the_pill_rises(&mut cx, window, &directory);
+    the_member_list_slides_in(&mut cx, window, &directory);
+    a_category_unfolding_drops_its_channels_in(&mut cx, window, &directory);
+    a_channel_moved_glides(&mut cx, window, &directory);
+    reduced_motion_fades_in_place(&mut cx, window, &guest, seeded.channel, &directory);
+    the_speed_scales_the_motion(&mut cx, window, &owner, &guest, seeded.channel);
+    println!("motion: every check passed");
+}
+
+/// Gives the community a category, Projects, folded, holding two channels.
+fn seed_projects(owner: &Client, general: ChannelId) {
+    let community = block_on(owner.call(operations::get_channel(&general)))
+        .expect("reading general")
+        .community
+        .expect("general is in a community");
+    let projects = block_on(owner.call(operations::create_category(
+        &community,
+        &request(json!({ "name": "Projects", "sortIndex": 0 })),
+    )))
+    .expect("making a category")
+    .id;
+    for (at, name) in ["design", "plans"].into_iter().enumerate() {
+        block_on(owner.call(operations::create_channel(&request(json!({
+            "community": community, "name": name, "sortIndex": at, "ty": "text",
+            "parentCategory": projects,
+        })))))
+        .expect("making a channel");
+    }
+    block_on(owner.call(operations::collapse_category(&projects))).expect("folding Projects");
+}
+
+/// What is shown once the history read on opening is drawn: no row is moving, the clock never
+/// having moved.
+fn history_arrives_still(cx: &mut HeadlessAppContext, window: AnyWindowHandle, newest: MessageId) {
+    let before = top_of(cx, window, newest);
+    advance(cx, window, 300);
+    assert_eq!(
+        top_of(cx, window, newest),
+        before,
+        "history read in arrived still"
+    );
+}
+
+/// A message posted while the channel is shown rises into place: it starts a few pixels below
+/// its place, unseen, and settles over `--motion-base`.
+fn arriving_rises(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    guest: &Client,
+    channel: ChannelId,
+    directory: &Path,
+) {
+    let message = post(guest, channel, "Arriving while shown");
+    settle_on(cx, window, "the arrival", |window| {
+        row_bounds(window, message).is_some()
+    });
+    let start = top_of(cx, window, message);
+    save(cx, window, directory, "arriving-start");
+    advance(cx, window, 20);
+    let midway = top_of(cx, window, message);
+    save(cx, window, directory, "arriving-midway");
+    advance(cx, window, 300);
+    let end = top_of(cx, window, message);
+    save(cx, window, directory, "arriving-settled");
+    assert_eq!(
+        start - end,
+        px(DISTANCE),
+        "the arrival started {DISTANCE} pixels below its place"
+    );
+    assert!(
+        midway < start && midway > end,
+        "the arrival was on its way at 20ms: {start:?}, {midway:?}, {end:?}"
+    );
+}
+
+/// Scrolled back, the pill offering the latest rises into place over the list.
+fn the_pill_rises(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    cx.update_window(window, |_, window, cx| {
+        window.scroll(
+            SharedString::from("messages"),
+            ScrollDelta::Pixels(point(px(0.), px(2400.))),
+            cx,
+        )
+    })
+    .unwrap();
+    settle_on(cx, window, "the pill", |window| {
+        window.try_find_by_label(&tr::jump_to_latest()).is_some()
+    });
+    let pill = |cx: &mut HeadlessAppContext| bounds_of(cx, window, &tr::jump_to_latest());
+    let start = pill(cx);
+    save(cx, window, directory, "pill-start");
+    advance(cx, window, 300);
+    let end = pill(cx);
+    save(cx, window, directory, "pill-settled");
+    assert_eq!(start.top() - end.top(), px(DISTANCE), "the pill rose");
+    // Back to the latest, for what follows.
+    cx.update_window(window, |_, window, cx| {
+        let pill = window.find_by_label(&tr::jump_to_latest());
+        click(window, &pill, cx);
+    })
+    .unwrap();
+    settle_on(cx, window, "the pill going", |window| {
+        window.try_find_by_label(&tr::jump_to_latest()).is_none()
+    });
+    settled(cx, window);
+}
+
+/// Hidden and shown again, the member list's pane slides in from the inline end.
+fn the_member_list_slides_in(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    // The pane's heading, heard and not seen, stands at its corner.
+    let heading = || SharedString::from("member-pane-heading");
+    let pane = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window.try_find(heading()).map(|pane| pane.bounds())
+        })
+        .unwrap()
+    };
+    settle_on(cx, window, "the member list", |window| {
+        window.try_find(heading()).is_some()
+    });
+    let resting = pane(cx).unwrap();
+    click_label(cx, window, &tr::hide_members());
+    settle_on(cx, window, "the member list hidden", |window| {
+        window.try_find(heading()).is_none()
+    });
+    click_label(cx, window, &tr::show_members());
+    settle_on(cx, window, "the member list shown", |window| {
+        window.try_find(heading()).is_some()
+    });
+    let start = pane(cx).unwrap();
+    save(cx, window, directory, "members-start");
+    advance(cx, window, 400);
+    let end = pane(cx).unwrap();
+    assert_eq!(end, resting, "the pane came to rest where it was");
+    assert_eq!(
+        start.left() - end.left(),
+        px(PANEL_DISTANCE),
+        "the pane slid in from the end"
+    );
+}
+
+/// Unfolded, a category's channels drop into place.
+fn a_category_unfolding_drops_its_channels_in(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    settle_on(cx, window, "Projects folded", |window| {
+        window.try_find_by_label("random").is_some() && window.try_find_by_label("design").is_none()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let heading = find_with_role(window, "Projects", Role::Button);
+        click(window, &heading, cx);
+    })
+    .unwrap();
+    settle_on(cx, window, "Projects unfolded", |window| {
+        window.try_find_by_label("design").is_some()
+    });
+    let start = option_bounds(cx, window, "design");
+    save(cx, window, directory, "unfolding-start");
+    advance(cx, window, 300);
+    let end = option_bounds(cx, window, "design");
+    save(cx, window, directory, "unfolding-settled");
+    assert_eq!(
+        end.top() - start.top(),
+        px(DISTANCE),
+        "the channel dropped in from just above its place"
+    );
+}
+
+/// A channel moved down by keyboard glides from where it was into its new place.
+fn a_channel_moved_glides(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let (design, plans) = (
+        option_bounds(cx, window, "design"),
+        option_bounds(cx, window, "plans"),
+    );
+    assert!(design.top() < plans.top(), "design comes first");
+    // Pressed at once, while the row clicked holds focus, before the channel it opens hands
+    // focus to its message box.
+    click_option(cx, window, "design");
+    cx.update_window(window, |_, window, cx| window.press("alt-down", cx))
+        .unwrap();
+    // The list hears of the new order through the store, on the executor's clock, so the clock
+    // moves a frame at a time until the row first leaves its old place. The queries list rows in
+    // the order they are drawn, so the new order shows only as the row moves.
+    let started = std::time::Instant::now();
+    let first = loop {
+        advance(cx, window, 16);
+        let top = option_bounds(cx, window, "design").top();
+        if top != design.top() {
+            break top;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            save(cx, window, directory, "unsettled");
+            panic!("design did not move");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    save(cx, window, directory, "glide-start");
+    advance(cx, window, 300);
+    let end = option_bounds(cx, window, "design").top();
+    save(cx, window, directory, "glide-settled");
+    assert!(
+        first > design.top() && first < end,
+        "the row glided down to its place rather than jumping: from {:?}, {first:?}, {end:?}",
+        design.top()
+    );
+    assert_eq!(end, plans.top(), "it settled where plans was");
+}
+
+/// Where the device reduces motion, an arrival fades in where it belongs, travelling nowhere.
+fn reduced_motion_fades_in_place(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    guest: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    click_option(cx, window, "general");
+    settle(cx, window, |window| shows_box(window, "general"));
+    settled(cx, window);
+    cx.update(|cx| cx.set_global(SystemReducedMotion(true)));
+    let message = post(guest, general, "Arriving with motion reduced");
+    settle_on(cx, window, "the arrival", |window| {
+        row_bounds(window, message).is_some()
+    });
+    let start = top_of(cx, window, message);
+    save(cx, window, directory, "reduced-start");
+    advance(cx, window, 300);
+    assert_eq!(
+        top_of(cx, window, message),
+        start,
+        "the arrival travelled nowhere"
+    );
+    cx.update(|cx| cx.set_global(SystemReducedMotion(false)));
+    settled(cx, window);
+}
+
+/// At twice the speed an arrival has settled by half the time.
+fn the_speed_scales_the_motion(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    guest: &Client,
+    general: ChannelId,
+) {
+    block_on(owner.call(operations::update_preferences(
+        &"@me".to_owned(),
+        &request(json!({ "look.motionSpeed": 2 })),
+    )))
+    .expect("setting the speed");
+    let started = std::time::Instant::now();
+    while cx.update(|cx| aspen_gpui::motion::Motion::of(cx).speed) != 2. {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the speed did not arrive"
+        );
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settled(cx, window);
+    let message = post(guest, general, "Arriving at twice the speed");
+    settle_on(cx, window, "the arrival", |window| {
+        row_bounds(window, message).is_some()
+    });
+    let start = top_of(cx, window, message);
+    advance(cx, window, 110);
+    let end = top_of(cx, window, message);
+    assert_eq!(
+        start - end,
+        px(DISTANCE),
+        "settled in 110ms at twice the speed"
+    );
+}
+
+/// Moves the executor's clock on by `milliseconds` and draws a frame.
+fn advance(cx: &mut HeadlessAppContext, window: AnyWindowHandle, milliseconds: u64) {
+    cx.advance_clock(Duration::from_millis(milliseconds));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+}
+
+/// Lets whatever moves come to rest.
+fn settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    for _ in 0..5 {
+        advance(cx, window, 400);
+    }
+}
+
+fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let found = window.find_by_label(label);
+        click(window, &found, cx);
+    })
+    .unwrap();
+}
+
+/// The row of the list named `name`, alone or before what it says of itself ("design, 2 unread").
+fn option(window: &Window, name: &str) -> ElementSnapshot {
+    let marked = format!("{name}, ");
+    let mut found: Vec<_> = window
+        .find_all_by_role(Role::ListBoxOption)
+        .into_iter()
+        .filter(|row| {
+            row.label()
+                .is_some_and(|label| label == name || label.starts_with(&marked))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one row is named {name}");
+    found.remove(0)
+}
+
+fn click_option(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let row = option(window, name);
+        click(window, &row, cx);
+    })
+    .unwrap();
+}
+
+fn option_bounds(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    name: &str,
+) -> Bounds<Pixels> {
+    cx.update_window(window, |_, window, _| option(window, name).bounds())
+        .unwrap()
+}
+
+fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> Bounds<Pixels> {
+    cx.update_window(window, |_, window, _| {
+        let found: ElementSnapshot = window.find_by_label(label);
+        found.bounds()
+    })
+    .unwrap()
+}
+
+fn top_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, message: MessageId) -> Pixels {
+    cx.update_window(window, |_, window, _| {
+        row_bounds(window, message)
+            .expect("the message is drawn")
+            .top()
+    })
+    .unwrap()
+}
+
+/// The bounds of the row of `message`, as the list draws it.
+fn row_bounds(window: &Window, message: MessageId) -> Option<Bounds<Pixels>> {
+    let id = ElementId::Name(format!("message-{message}").into());
+    window
+        .elements()
+        .into_iter()
+        .find(|element| element.path().last() == Some(&id))
+        .map(|element| element.bounds())
+}
+
+fn post(author: &Client, channel: ChannelId, content: &str) -> MessageId {
+    match block_on(author.call(operations::create_message(
+        &channel,
+        &request(json!({ "content": content })),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    }
+}
+
+fn request<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}

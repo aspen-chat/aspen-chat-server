@@ -58,7 +58,8 @@ fn written(io: &Io, at: i64) -> String {
 }
 
 impl Composer {
-    /// The strip above the box, while anything is scheduled here.
+    /// The strip above the box, while anything is scheduled here, rising into place as it
+    /// appears.
     pub(super) fn scheduled_strip(
         &self,
         store: &RecordStore,
@@ -87,55 +88,59 @@ impl Composer {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
+        let strip = h_flex()
+            .id("scheduled-strip")
+            .role(Role::Button)
+            .aria_label(said)
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted)
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(|strip| strip.bg(theme.accent))
+            .on_click(cx.listener(|composer, _, window, cx| composer.open_scheduled(window, cx)))
+            .child(Glyph::new(Icon::Clock).small())
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .when(waiting > 0, |line| {
+                        line.child(div().child(tr::scheduled::count(waiting)))
+                    })
+                    .when(failed > 0, |line| {
+                        line.child(
+                            h_flex()
+                                .id("scheduled-failures")
+                                .items_center()
+                                .gap_1()
+                                .text_color(theme.danger)
+                                .child(Glyph::new(Icon::WarningCircle).small())
+                                .child(tr::scheduled::failed_count(failed)),
+                        )
+                    }),
+            )
+            .child(caret)
+            .test_support();
         Some(
-            h_flex()
-                .id("scheduled-strip")
-                .role(Role::Button)
-                .aria_label(said)
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .gap_x_3()
-                .gap_y_1()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .cursor_pointer()
-                .hover(|strip| strip.bg(theme.accent))
-                .on_click(
-                    cx.listener(|composer, _, window, cx| composer.open_scheduled(window, cx)),
-                )
-                .child(Glyph::new(Icon::Clock).small())
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_3()
-                        .when(waiting > 0, |line| {
-                            line.child(div().child(tr::scheduled::count(waiting)))
-                        })
-                        .when(failed > 0, |line| {
-                            line.child(
-                                h_flex()
-                                    .id("scheduled-failures")
-                                    .items_center()
-                                    .gap_1()
-                                    .text_color(theme.danger)
-                                    .child(Glyph::new(Icon::WarningCircle).small())
-                                    .child(tr::scheduled::failed_count(failed)),
-                            )
-                        }),
-                )
-                .child(caret)
-                .test_support()
-                .into_any_element(),
+            crate::motion::appear(
+                "scheduled-strip-appearing",
+                crate::motion::Appear::Rise,
+                strip,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 

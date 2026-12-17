@@ -860,6 +860,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "wuff",
  "zed-font-kit 0.3.0",
 ]

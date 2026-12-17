@@ -19,6 +19,7 @@ use crate::dialogs::Enter;
 use crate::gallery::Gallery;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Media, Seen};
+use crate::motion::Appear;
 use aspen_client_api::AttachmentUpdateRequest;
 use aspen_client_core::composer::transferred::{carried_name, names_only};
 use aspen_client_core::i18n::tr;
@@ -978,7 +979,7 @@ impl Composer {
                         )
                     })
             });
-        h_flex()
+        let item = h_flex()
             .id(key("pending-attachment"))
             .role(Role::ListItem)
             .items_center()
@@ -997,7 +998,9 @@ impl Composer {
                     .children(status),
             )
             .child(controls)
-            .test_support()
+            .test_support();
+        // A file attached grows into place in the tray (`Composer.tsx`'s `motion-grow`).
+        crate::motion::appear(key("pending-attachment-appearing"), Appear::Grow, item, cx)
             .into_any_element()
     }
 }

@@ -1033,6 +1033,95 @@ impl std::ops::Deref for ElementIdStack {
     }
 }
 
+/// Aspen fork: how [`Window::with_element_scale`] maps what is painted: each point `p` in window
+/// coordinates is drawn at `offset + p * scale`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ElementScale {
+    offset: Point<Pixels>,
+    scale: f32,
+}
+
+impl ElementScale {
+    const NONE: Self = Self {
+        offset: Point {
+            x: Pixels::ZERO,
+            y: Pixels::ZERO,
+        },
+        scale: 1.,
+    };
+
+    /// This mapping, after a scale by `scale` about `origin`.
+    fn then_about(self, origin: Point<Pixels>, scale: f32) -> Self {
+        Self {
+            offset: self.point(origin * (1. - scale)),
+            scale: self.scale * scale,
+        }
+    }
+
+    fn point(self, point: Point<Pixels>) -> Point<Pixels> {
+        self.offset + point * self.scale
+    }
+
+    fn length(self, length: Pixels) -> Pixels {
+        length * self.scale
+    }
+
+    fn bounds(self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        if self == Self::NONE {
+            return bounds;
+        }
+        Bounds {
+            origin: self.point(bounds.origin),
+            size: bounds.size.map(|length| self.length(length)),
+        }
+    }
+
+    fn corners(self, corners: Corners<Pixels>) -> Corners<Pixels> {
+        corners.map(|radius| self.length(*radius))
+    }
+
+    fn shadow(self, shadow: &BoxShadow) -> BoxShadow {
+        BoxShadow {
+            offset: shadow.offset * self.scale,
+            blur_radius: self.length(shadow.blur_radius),
+            spread_radius: self.length(shadow.spread_radius),
+            ..shadow.clone()
+        }
+    }
+
+    fn path(self, path: Path) -> Path {
+        if self == Self::NONE {
+            return path;
+        }
+        path.scaled(point(self.offset.x.0, self.offset.y.0), self.scale)
+    }
+
+    /// A horizontal position in device pixels, mapped.
+    fn device_x(self, x: ScaledPixels, scale_factor: f32) -> ScaledPixels {
+        ScaledPixels(self.offset.x.0 * scale_factor + x.0 * self.scale)
+    }
+
+    /// Bounds in device pixels, mapped.
+    fn device_bounds(
+        self,
+        bounds: Bounds<ScaledPixels>,
+        scale_factor: f32,
+    ) -> Bounds<ScaledPixels> {
+        if self == Self::NONE {
+            return bounds;
+        }
+        Bounds {
+            origin: point(
+                ScaledPixels(self.offset.x.0 * scale_factor + bounds.origin.x.0 * self.scale),
+                ScaledPixels(self.offset.y.0 * scale_factor + bounds.origin.y.0 * self.scale),
+            ),
+            size: bounds
+                .size
+                .map(|length| ScaledPixels(length.0 * self.scale)),
+        }
+    }
+}
+
 /// Aspen fork: how [`Window::with_text_scale`] scales text.
 ///
 /// Only text sized in rems is scaled: a size in pixels is meant as it is. Spacing, borders, and
@@ -1572,6 +1661,8 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Aspen fork: how what is painted is scaled ([`Window::with_element_scale`]).
+    element_scale: ElementScale,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2794,6 +2885,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            element_scale: ElementScale::NONE,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -4235,6 +4327,13 @@ impl Window {
             self.next_frame.scene.insert_primitive(underline);
             return;
         }
+        let exclusions = &exclusions
+            .iter()
+            .map(|span| {
+                self.element_scale.device_x(span.start, self.scale_factor())
+                    ..self.element_scale.device_x(span.end, self.scale_factor())
+            })
+            .collect::<SmallVec<[_; 4]>>();
 
         let bounds = underline.bounds.intersect(&underline.content_mask.bounds);
         if bounds.is_empty() {
@@ -4279,6 +4378,12 @@ impl Window {
     }
 
     fn underline(&self, origin: Point<Pixels>, width: Pixels, style: &UnderlineStyle) -> Underline {
+        let scaled = self.element_scale;
+        let (origin, width) = (scaled.point(origin), scaled.length(width));
+        let style = &UnderlineStyle {
+            thickness: scaled.length(style.thickness),
+            ..*style
+        };
         Underline {
             order: 0,
             pad: 0,
@@ -5260,6 +5365,9 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint_or_prepaint();
         if let Some(mask) = mask {
+            let mask = ContentMask {
+                bounds: self.element_scale.bounds(mask.bounds),
+            };
             let mask = mask.intersect(&self.content_mask());
             self.content_mask_stack.push(mask);
             let result = f(self);
@@ -5302,7 +5410,10 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Aspen fork: public, so an element can fade what it holds without a styled container of
+    /// its own (the client's motion, which moves and fades elements in place). This method should
+    /// only be called during the prepaint or paint phase of element drawing.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -5390,6 +5501,31 @@ impl Window {
             .last()
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Aspen fork: paints what `f` paints scaled by `scale` about `origin`, in window
+    /// coordinates, as CSS's `transform: scale()` draws an element: every quad, border, corner,
+    /// shadow, path, underline, glyph, and picture, and each content mask set within. What was laid
+    /// out is not moved: layout, hitboxes, and the accessibility tree keep the element's own bounds.
+    /// Glyphs, emoji, SVGs, and images are stretched from their rasterized size rather than drawn
+    /// again at the new one, as a browser's compositor stretches a layer while a transform
+    /// animates, so a scale held for long reads softer than text drawn at that size. Scales nest.
+    /// This method should only be called during the paint phase of element drawing.
+    pub fn with_element_scale<R>(
+        &mut self,
+        origin: Point<Pixels>,
+        scale: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if scale == 1. || !scale.is_finite() || scale <= 0. {
+            return f(self);
+        }
+        let previous = self.element_scale;
+        self.element_scale = previous.then_about(origin, scale);
+        let result = f(self);
+        self.element_scale = previous;
+        result
     }
 
     /// Obtain the current element opacity. This method should only be called during the
@@ -5652,10 +5788,14 @@ impl Window {
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let scaled = self.element_scale;
+        let bounds = scaled.bounds(bounds);
+        let corner_radii = scaled.corners(corner_radii);
         for shadow in shadows {
             if shadow.inset {
                 continue;
             }
+            let shadow = scaled.shadow(shadow);
             let shape_bounds =
                 self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
             if shape_bounds.is_empty() {
@@ -5692,12 +5832,16 @@ impl Window {
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let scaled = self.element_scale;
+        let bounds = scaled.bounds(bounds);
+        let corner_radii = scaled.corners(corner_radii);
         let element_bounds = self.cover_bounds(bounds);
         let element_corner_radii = corner_radii.scale(scale_factor);
         for shadow in shadows {
             if !shadow.inset {
                 continue;
             }
+            let shadow = scaled.shadow(shadow);
             let hole = (bounds + shadow.offset).dilate(-shadow.spread_radius);
             // Clamp at zero so a large spread can't produce negative radii, which would
             // break the SDF in the shader.
@@ -5778,15 +5922,17 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let opacity = self.element_opacity();
-        let snapped_bounds = self.snap_bounds(quad.bounds);
-        let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+        let scaled = self.element_scale;
+        let snapped_bounds = self.snap_bounds(scaled.bounds(quad.bounds));
+        let snapped_border_widths =
+            self.snap_border_widths(quad.border_widths.map(|width| scaled.length(*width)));
         let quad = Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
             background: quad.background.opacity(opacity),
             border_color: quad.border_color.opacity(opacity),
-            corner_radii: quad.corner_radii.scale(self.scale_factor()),
+            corner_radii: scaled.corners(quad.corner_radii).scale(self.scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
         };
@@ -5893,6 +6039,7 @@ impl Window {
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
         let color: Background = color.into();
+        let path = self.element_scale.path(path);
         self.next_frame.scene.insert_primitive(PaintedPath::new(
             path,
             scale_factor,
@@ -5926,6 +6073,12 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        let scaled = self.element_scale;
+        let (origin, width) = (scaled.point(origin), scaled.length(width));
+        let style = &StrikethroughStyle {
+            thickness: scaled.length(style.thickness),
+            ..*style
+        };
         let scale_factor = self.scale_factor();
         let height = style.thickness;
         let bounds = Bounds {
@@ -5995,10 +6148,13 @@ impl Window {
             self.glyph_cache
                 .resolve_glyph(params, &self.text_system, &self.sprite_atlas)?;
         if let Some(tile) = tile {
-            let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
-            };
+            let bounds = self.element_scale.device_bounds(
+                Bounds {
+                    origin: integer_origin + raster_bounds.origin.map(Into::into),
+                    size: tile.bounds.size.map(Into::into),
+                },
+                scale_factor,
+            );
             let content_mask = self.snapped_content_mask();
 
             if subpixel_rendering {
@@ -6082,10 +6238,13 @@ impl Window {
             self.glyph_cache
                 .resolve_glyph(params, &self.text_system, &self.sprite_atlas)?;
         if let Some(tile) = tile {
-            let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
-            };
+            let bounds = self.element_scale.device_bounds(
+                Bounds {
+                    origin: integer_origin + raster_bounds.origin.map(Into::into),
+                    size: tile.bounds.size.map(Into::into),
+                },
+                scale_factor,
+            );
             let content_mask = self.snapped_content_mask();
             let opacity = self.element_opacity();
 
@@ -6166,9 +6325,12 @@ impl Window {
                 .size
                 .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
         };
-        let final_bounds = svg_bounds
-            .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
-            .map_size(|size| size.ceil());
+        let final_bounds = self.element_scale.device_bounds(
+            svg_bounds
+                .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
+                .map_size(|size| size.ceil()),
+            self.scale_factor(),
+        );
 
         let sprite = MonochromeSprite {
             order: 0,
@@ -6294,8 +6456,9 @@ impl Window {
         };
 
         let content_mask = self.snapped_content_mask();
-        let corner_radii = corner_radii
-            .clamp_radii_for_quad_size(visible_bounds.size)
+        let scaled = self.element_scale;
+        let corner_radii = scaled
+            .corners(corner_radii.clamp_radii_for_quad_size(visible_bounds.size))
             .scale(self.scale_factor());
         let opacity = self.element_opacity();
 
@@ -6303,7 +6466,7 @@ impl Window {
             order: 0,
             pad: 0,
             grayscale: grayscale.into(),
-            bounds: visible_bounds_snapped,
+            bounds: scaled.device_bounds(visible_bounds_snapped, self.scale_factor()),
             content_mask,
             corner_radii,
             tile: sub_tile,
@@ -6325,7 +6488,7 @@ impl Window {
 
         self.invalidator.debug_assert_paint();
 
-        let bounds = self.snap_bounds(bounds);
+        let bounds = self.snap_bounds(self.element_scale.bounds(bounds));
         let content_mask = self.snapped_content_mask();
         self.next_frame.scene.insert_primitive(PaintSurface {
             order: 0,

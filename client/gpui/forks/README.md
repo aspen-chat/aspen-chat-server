@@ -140,6 +140,16 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     the scale wherever the animation was written, so the client's own motion and gpui-kit's follow
     one setting. 0.3.0 runs each animation for the duration written into it; its only switch is
     `reduce_motion`, which stops them all.
+  - `Window::with_element_opacity` is public, so an element fades what it holds while moving it in
+    place (`with_element_offset`, already public), as the client's motion does, without a styled
+    container of its own. 0.3.0 keeps it to the crate's own elements.
+  - What an element paints can be drawn scaled about a point (`Window::with_element_scale`), as
+    CSS's `transform: scale()` draws it: every quad, border, corner, shadow, path, underline, glyph,
+    and picture, and every content mask set within, while layout, hitboxes, and the accessibility
+    tree keep the element's own bounds. Glyphs and pictures are stretched from the size they were
+    rasterized at, as a browser's compositor stretches a layer while a transform animates, so the
+    atlas gains no entry per frame of an animation. The client's motion pops and grows elements
+    with it. 0.3.0 has no transform of an element beyond an SVG's own.
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
