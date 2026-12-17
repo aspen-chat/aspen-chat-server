@@ -387,7 +387,8 @@ struct Opening {
 }
 
 /// The video decoders this build has: the WebRTC library's VP8, VP9, and AV1 where it links it,
-/// and on Linux OpenH264's H.264 where a library is there (`h264`).
+/// on Linux OpenH264's H.264 where a library is there (`h264`), and on macOS VideoToolbox's
+/// H.264 and HEVC.
 fn decoders(cx: &App) -> Arc<dyn VideoDecoders> {
     let mut decoders: Vec<Arc<dyn VideoDecoders>> =
         vec![Arc::new(aspen_client_webrtc::LibraryDecoders)];
@@ -395,6 +396,8 @@ fn decoders(cx: &App) -> Arc<dyn VideoDecoders> {
     decoders.extend(crate::h264::decoders(cx));
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
+    #[cfg(target_os = "macos")]
+    decoders.push(Arc::new(aspen_client_media::videotoolbox::VideoToolbox));
     Arc::new(Chain(decoders))
 }
 

@@ -78,6 +78,8 @@ mac:
   sign: ./scripts/sign-mac.mjs
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # The GPUI client's bundle gives macOS the same reasons (`USAGE_DESCRIPTIONS` in
+  # `client/gpui/desktop/macos/bundle.py`, held by `scripts/check_lockstep.py usage-descriptions`).
   extendInfo:
     NSMicrophoneUsageDescription: Aspen uses the microphone in voice calls.
     NSCameraUsageDescription: Aspen shows your camera to a call when you turn it on.

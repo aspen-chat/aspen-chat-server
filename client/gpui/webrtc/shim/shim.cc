@@ -2,8 +2,6 @@
 
 #include "shim.h"
 
-#include <glib.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -63,16 +61,8 @@
 #include "modules/video_coding/codecs/vp8/include/vp8.h"
 #include "modules/video_coding/codecs/vp9/include/vp9.h"
 #include "modules/video_coding/include/video_error_codes.h"
-#include "modules/desktop_capture/desktop_capture_options.h"
-#include "modules/desktop_capture/desktop_capture_types.h"
 #include "modules/desktop_capture/desktop_capturer.h"
 #include "modules/desktop_capture/desktop_frame.h"
-#include "modules/desktop_capture/linux/wayland/base_capturer_pipewire.h"
-#include "modules/desktop_capture/linux/wayland/shared_screencast_stream.h"
-#include "modules/portal/portal_request_response.h"
-#include "modules/video_capture/video_capture.h"
-#include "modules/video_capture/video_capture_defines.h"
-#include "modules/video_capture/video_capture_factory.h"
 #include "pc/video_track_source.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/units/time_delta.h"
@@ -83,6 +73,7 @@
 #include "libyuv/convert.h"
 #include "libyuv/convert_argb.h"
 #include "libyuv/planar_functions.h"
+#include "platform.h"
 
 namespace {
 
@@ -1195,25 +1186,18 @@ class FrameSource : public webrtc::VideoTrackSource {
   webrtc::VideoBroadcaster broadcaster_;
 };
 
-// A camera through WebRTC's capture module (V4L2 on Linux), captured while the source lives: the
-// last track of it gone, the module stops and its thread is joined.
+// A camera (`aspen_platform::OpenCamera`), captured while the source lives: the last track of it
+// gone, the camera stops and its thread is joined, before the broadcaster it delivers to goes.
 class CameraSource : public FrameSource, public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
  public:
-  explicit CameraSource(webrtc::scoped_refptr<webrtc::VideoCaptureModule> module)
-      : module_(std::move(module)) {
-    module_->RegisterCaptureDataCallback(this);
-  }
-  ~CameraSource() override {
-    module_->StopCapture();
-    module_->DeRegisterCaptureDataCallback();
-  }
-  bool Start(const webrtc::VideoCaptureCapability& capability) {
-    return module_->StartCapture(capability) == 0;
+  bool Open(const std::string& device, std::string* error) {
+    camera_ = aspen_platform::OpenCamera(device, this, error);
+    return camera_ != nullptr;
   }
   void OnFrame(const webrtc::VideoFrame& frame) override { Deliver(frame); }
 
  private:
-  webrtc::scoped_refptr<webrtc::VideoCaptureModule> module_;
+  std::unique_ptr<aspen_platform::Camera> camera_;
 };
 
 // Frames made here rather than by a camera, for checks: a grey ramp with a white bar that moves
@@ -1315,26 +1299,10 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
 }  // namespace
 
 namespace {
-// WebRTC's PipeWire capturer, remembering how the portal answered, so a picker the user closed is
-// told apart from a failure.
-class PortalCapturer : public webrtc::BaseCapturerPipeWire {
- public:
-  explicit PortalCapturer(const webrtc::DesktopCaptureOptions& options)
-      : BaseCapturerPipeWire(options, webrtc::CaptureType::kAnyScreenContent) {}
-  void OnScreenCastRequestResult(webrtc::xdg_portal::RequestResponse result,
-                                 uint32_t stream_node_id,
-                                 int fd) override {
-    response = result;
-    BaseCapturerPipeWire::OnScreenCastRequestResult(result, stream_node_id, fd);
-  }
-  webrtc::xdg_portal::RequestResponse response = webrtc::xdg_portal::RequestResponse::kUnknown;
-};
-
-// A screen, or a window, the user picks in the desktop's own picker (xdg-desktop-portal's
-// ScreenCast, its frames over PipeWire), captured on a thread of its own up to `AWR_SCREEN_FPS`
-// while the source lives. The portal answers through D-Bus calls whose replies are dispatched on
-// the thread's default GLib main context, which that thread makes and iterates. What becomes of the share is told to `events` (`awr_share_state`), and
-// `awr_share_done` lets Rust free `events` once the thread is joined.
+// A screen, or a window, the user picks in the system's own picker (`aspen_platform::OpenScreen`),
+// captured on a thread of its own up to `AWR_SCREEN_FPS` while the source lives. What becomes of
+// the share is told to `events` (`awr_share_state`), and `awr_share_done` lets Rust free `events`
+// once the thread is joined.
 class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callback {
  public:
   explicit ScreenSource(void* events) : FrameSource(/*screencast=*/true), events_(events) {
@@ -1363,32 +1331,22 @@ class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callbac
 
  private:
   void Run() {
-    GMainContext* context = g_main_context_new();
-    g_main_context_push_thread_default(context);
-    {
-      webrtc::DesktopCaptureOptions options;
-      options.set_allow_pipewire(true);
-      options.set_screencast_stream(webrtc::SharedScreenCastStream::CreateDefault());
-      PortalCapturer capturer(options);
-      capturer.SetMaxFrameRate(AWR_SCREEN_FPS);
-      capturer.Start(this);
-      const auto period = std::chrono::microseconds(1'000'000 / AWR_SCREEN_FPS);
-      auto next = std::chrono::steady_clock::now();
-      while (!stop_ && !ended_) {
-        while (g_main_context_iteration(context, 0)) {
-        }
-        capturer.CaptureFrame();
-        next += period;
-        std::this_thread::sleep_until(next);
-      }
-      if (ended_) {
-        Tell(capturer.response == webrtc::xdg_portal::RequestResponse::kUserCancelled
-                 ? AWR_SHARE_DECLINED
-                 : AWR_SHARE_ENDED);
-      }
+    std::unique_ptr<aspen_platform::Screen> screen = aspen_platform::OpenScreen(AWR_SCREEN_FPS);
+    if (screen == nullptr) {
+      Tell(AWR_SHARE_ENDED);
+      return;
     }
-    g_main_context_pop_thread_default(context);
-    g_main_context_unref(context);
+    screen->Start(this);
+    const auto period = std::chrono::microseconds(1'000'000 / AWR_SCREEN_FPS);
+    auto next = std::chrono::steady_clock::now();
+    while (!stop_ && !ended_) {
+      screen->CaptureFrame();
+      next += period;
+      std::this_thread::sleep_until(next);
+    }
+    if (ended_) {
+      Tell(!started_ && screen->Declined() ? AWR_SHARE_DECLINED : AWR_SHARE_ENDED);
+    }
   }
 
   void Show(const webrtc::DesktopFrame& frame) {
@@ -1506,12 +1464,16 @@ AwrFactory* awr_factory_create(int32_t audio,
     return nullptr;
   }
   deps.audio_processing_builder = webrtc::CustomAudioProcessing(made->apm);
-  deps.video_encoder_factory = std::make_unique<webrtc::VideoEncoderFactoryTemplate<
-      webrtc::LibvpxVp8EncoderTemplateAdapter, webrtc::LibvpxVp9EncoderTemplateAdapter,
-      webrtc::LibaomAv1EncoderTemplateAdapter>>();
-  deps.video_decoder_factory = std::make_unique<webrtc::VideoDecoderFactoryTemplate<
-      webrtc::LibvpxVp8DecoderTemplateAdapter, webrtc::LibvpxVp9DecoderTemplateAdapter,
-      webrtc::Dav1dDecoderTemplateAdapter>>();
+  deps.video_encoder_factory =
+      aspen_platform::VideoEncoders(std::make_unique<webrtc::VideoEncoderFactoryTemplate<
+                                        webrtc::LibvpxVp8EncoderTemplateAdapter,
+                                        webrtc::LibvpxVp9EncoderTemplateAdapter,
+                                        webrtc::LibaomAv1EncoderTemplateAdapter>>());
+  deps.video_decoder_factory =
+      aspen_platform::VideoDecoders(std::make_unique<webrtc::VideoDecoderFactoryTemplate<
+                                        webrtc::LibvpxVp8DecoderTemplateAdapter,
+                                        webrtc::LibvpxVp9DecoderTemplateAdapter,
+                                        webrtc::Dav1dDecoderTemplateAdapter>>());
   webrtc::EnableMedia(deps);
   made->factory = webrtc::CreateModularPeerConnectionFactory(std::move(deps));
   if (made->factory == nullptr) {
@@ -2064,49 +2026,14 @@ void awr_track_destroy(AwrTrack* track) {
 }
 
 int32_t awr_cameras(void* out) {
-  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
-      webrtc::VideoCaptureFactory::CreateDeviceInfo());
-  if (info == nullptr) {
-    return 0;
-  }
-  const uint32_t count = info->NumberOfDevices();
-  for (uint32_t i = 0; i < count; ++i) {
-    char name[webrtc::kVideoCaptureDeviceNameLength] = {};
-    char id[webrtc::kVideoCaptureUniqueNameLength] = {};
-    if (info->GetDeviceName(i, name, sizeof(name), id, sizeof(id)) != 0) {
-      continue;
-    }
-    awr_device(out, static_cast<int32_t>(i), name, strnlen(name, sizeof(name)), id,
-               strnlen(id, sizeof(id)));
-  }
-  return 1;
+  return aspen_platform::ListCameras(out) ? 1 : 0;
 }
 
 AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error) {
-  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
-      webrtc::VideoCaptureFactory::CreateDeviceInfo());
-  if (info == nullptr) {
-    set(error, "cameras cannot be listed");
-    return nullptr;
-  }
-  const std::string unique = text(device);
-  auto module = webrtc::VideoCaptureFactory::Create(unique.c_str());
-  if (module == nullptr) {
-    set(error, "the camera could not be opened");
-    return nullptr;
-  }
-  webrtc::VideoCaptureCapability wanted;
-  wanted.width = AWR_CAMERA_WIDTH;
-  wanted.height = AWR_CAMERA_HEIGHT;
-  wanted.maxFPS = AWR_CAMERA_FPS;
-  wanted.videoType = webrtc::VideoType::kI420;
-  webrtc::VideoCaptureCapability capability;
-  if (info->GetBestMatchedCapability(unique.c_str(), wanted, capability) < 0) {
-    capability = wanted;
-  }
-  auto source = webrtc::make_ref_counted<CameraSource>(module);
-  if (!source->Start(capability)) {
-    set(error, "the camera would not start");
+  auto source = webrtc::make_ref_counted<CameraSource>();
+  std::string why;
+  if (!source->Open(text(device), &why)) {
+    set(error, why);
     return nullptr;
   }
   factory->signaling->BlockingCall(
@@ -2129,6 +2056,10 @@ AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
     return nullptr;
   }
   return new AwrTrack{track};
+}
+
+int32_t awr_screen_picker_available(void) {
+  return aspen_platform::ScreenPickerAvailable() ? 1 : 0;
 }
 
 AwrTrack* awr_factory_screen(AwrFactory* factory,

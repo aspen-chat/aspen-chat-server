@@ -1129,6 +1129,36 @@ jobs:
           name: webrtc-ios
           path: webrtc-ios.tar.gz
 
+  # The GPUI client's macOS library, on a Mac from the iOS checkout, whose dependency tree holds
+  # macOS's as well: Apple silicon, at three jobs for the runner's 7 GB, as the iOS build. Its
+  # directory travels as a tar, as the iOS framework does.
+  webrtc-macos:
+    name: WebRTC (macOS) — the GPUI client's library at the pinned milestone
+    runs-on: macos-26
+    timeout-minutes: 150
+    outputs:
+      key: ${{ steps.store.outputs.key }}
+      found: ${{ steps.store.outputs.found }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/webrtc-cache
+        id: store
+        with:
+          platform: macos
+          file: webrtc-macos.tar.gz
+          path: webrtc-macos.tar.gz
+      - name: Build it
+        if: steps.store.outputs.found == 'false'
+        run: |
+          df -h "$HOME"
+          python3 scripts/webrtc_build.py --root "$HOME/webrtc-build" build --platform macos --jobs 3
+          df -h "$HOME"
+          tar -C target/webrtc -czf webrtc-macos.tar.gz macos-arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webrtc-macos
+          path: webrtc-macos.tar.gz
+
   # What `main` built of WebRTC, stored for every later run, of any branch or pull request, to
   # fetch (`.github/actions/webrtc-cache`). Only this job holds the store's write credentials,
   # through the `r2-webrtc-cache` environment, which only `main` may use: the builds run Google's
@@ -1137,11 +1167,12 @@ jobs:
   # matters.
   webrtc-publish:
     name: WebRTC — stored for later runs
-    needs: [webrtc-android, webrtc-ios]
+    needs: [webrtc-android, webrtc-ios, webrtc-macos]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       ((needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false') ||
-      (needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'))
+      (needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false') ||
+      (needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false'))
     environment: r2-webrtc-cache
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1170,6 +1201,14 @@ jobs:
       - name: Store the iOS build
         if: needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'
         run: aws s3 cp ios/webrtc-ios.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-ios.outputs.key }}/webrtc-ios.tar.gz"
+      - uses: actions/download-artifact@v8
+        if: needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false'
+        with:
+          name: webrtc-macos
+          path: macos
+      - name: Store the macOS build
+        if: needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false'
+        run: aws s3 cp macos/webrtc-macos.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-macos.outputs.key }}/webrtc-macos.tar.gz"
 
   # The call engine built for the simulator and for devices on the WebRTC framework, its Swift
   # bindings checked against the engine built for the Mac, and the app and its UI tests built for

@@ -2,8 +2,9 @@
 //! from.
 //!
 //! A player is handed its build's decoders ([`VideoDecoders`]): the WebRTC library's libvpx and
-//! dav1d for VP8, VP9, and AV1 where the app links it, and on Linux Cisco's OpenH264 for H.264
-//! ([`crate::openh264`]). A codec none of them decodes leaves the file unplayable (`Status::Failed`
+//! dav1d for VP8, VP9, and AV1 where the app links it, on Linux OpenH264 for H.264
+//! ([`crate::openh264`]), and on macOS VideoToolbox for H.264 and HEVC
+//! ([`crate::videotoolbox`]). A codec none of them decodes leaves the file unplayable (`Status::Failed`
 //! with `PlayFailure::NoDecoder`, naming the codec), and the app says what becomes of it.
 
 pub use symphonia::core::codecs::video::VideoCodecParameters;
@@ -252,6 +253,48 @@ fn leb128(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// `count` NAL units from `record` at `at`, each led by its length in two bytes, as a decoder
+/// configuration record holds them; and where the next field starts.
+fn counted_units(record: &[u8], mut at: usize, count: usize) -> Option<(Vec<&[u8]>, usize)> {
+    let mut units = Vec::with_capacity(count);
+    for _ in 0..count {
+        let length = record.get(at..at + 2)?;
+        let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
+        units.push(record.get(at + 2..at + 2 + length)?);
+        at += 2 + length;
+    }
+    Some((units, at))
+}
+
+/// The parameter sets of an AVCDecoderConfigurationRecord (ISO/IEC 14496-15, 5.3.3.1): its
+/// sequence parameter sets, then its picture parameter sets, each a NAL unit; `None` where the
+/// record is malformed.
+pub fn avc_parameter_sets(record: &[u8]) -> Option<Vec<&[u8]>> {
+    let count = usize::from(record.get(5)? & 0x1f);
+    let (mut units, at) = counted_units(record, 6, count)?;
+    let (pictures, _) = counted_units(record, at + 1, usize::from(*record.get(at)?))?;
+    units.extend(pictures);
+    Some(units)
+}
+
+/// The parameter sets of an HEVCDecoderConfigurationRecord (ISO/IEC 14496-15, 8.3.3.1): the NAL
+/// units of its arrays, in their order (video, sequence, and picture parameter sets, and SEI);
+/// `None` where the record is malformed.
+pub fn hevc_parameter_sets(record: &[u8]) -> Option<Vec<&[u8]>> {
+    let arrays = *record.get(22)?;
+    let mut at = 23;
+    let mut units = Vec::new();
+    for _ in 0..arrays {
+        // `array_completeness`, a reserved bit, and `NAL_unit_type`, then `numNalus`.
+        let count = record.get(at + 1..at + 3)?;
+        let count = usize::from(u16::from_be_bytes([count[0], count[1]]));
+        let (array, next) = counted_units(record, at + 3, count)?;
+        units.extend(array);
+        at = next;
+    }
+    Some(units)
+}
+
 /// An H.264 decoder configuration record's parameter sets, and the packets of the track,
 /// rewritten from lengths to Annex B start codes, as OpenH264 takes them.
 pub mod annex_b {
@@ -259,38 +302,13 @@ pub mod annex_b {
 
     const START: [u8; 4] = [0, 0, 0, 1];
 
-    /// The parameter sets of an AVCDecoderConfigurationRecord (ISO/IEC 14496-15, 5.3.3.1), in
-    /// Annex B; empty where the record is malformed.
+    /// The parameter sets of an AVCDecoderConfigurationRecord ([`super::avc_parameter_sets`]),
+    /// in Annex B; empty where the record is malformed.
     pub fn avc_parameter_sets(record: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        let Some(&count) = record.get(5) else {
-            return out;
-        };
-        let mut at = 6;
-        let take = |count: usize, at: &mut usize, out: &mut Vec<u8>| -> bool {
-            for _ in 0..count {
-                let Some(length) = record.get(*at..*at + 2) else {
-                    return false;
-                };
-                let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
-                let Some(unit) = record.get(*at + 2..*at + 2 + length) else {
-                    return false;
-                };
-                out.extend_from_slice(&START);
-                out.extend_from_slice(unit);
-                *at += 2 + length;
-            }
-            true
-        };
-        if !take(usize::from(count & 0x1f), &mut at, &mut out) {
-            return Vec::new();
-        }
-        let Some(&pps) = record.get(at) else {
-            return Vec::new();
-        };
-        at += 1;
-        if !take(usize::from(pps), &mut at, &mut out) {
-            return Vec::new();
+        for unit in super::avc_parameter_sets(record).unwrap_or_default() {
+            out.extend_from_slice(&START);
+            out.extend_from_slice(unit);
         }
         out
     }
@@ -346,6 +364,52 @@ mod tests {
             "flashes-hevc.mov",
         ] {
             assert_eq!(keys(name, 2), [true, false], "{name}");
+        }
+    }
+
+    /// A fixture's video track's decoder configuration record.
+    fn record(name: &str) -> Vec<u8> {
+        let opened = open_fixture(name);
+        let video = opened.info.video.unwrap();
+        let params = match opened
+            .format
+            .tracks()
+            .iter()
+            .find(|track| track.id == video.id)
+            .and_then(|track| track.codec_params.clone())
+        {
+            Some(CodecParameters::Video(params)) => params,
+            _ => panic!("no video"),
+        };
+        params.extra_data[0].data.to_vec()
+    }
+
+    #[test]
+    fn a_records_parameter_sets_are_its_units_in_order() {
+        // An SPS (7) and a PPS (8).
+        let avc = record("sync-h264.mp4");
+        let units = avc_parameter_sets(&avc).unwrap();
+        let kinds: Vec<u8> = units.iter().map(|unit| unit[0] & 0x1f).collect();
+        assert_eq!(kinds, [7, 8]);
+        // A VPS (32), an SPS (33), a PPS (34), and x265's SEI (39).
+        let hevc = record("flashes-hevc.mov");
+        let units = hevc_parameter_sets(&hevc).unwrap();
+        let kinds: Vec<u8> = units.iter().map(|unit| (unit[0] >> 1) & 0x3f).collect();
+        assert_eq!(kinds, [32, 33, 34, 39]);
+        // A record cut short anywhere before its last unit's end is malformed, never read past
+        // its end. (What follows the units, as High profile's chroma format does, is not read.)
+        for name in ["sync-h264.mp4", "flashes-hevc.mov"] {
+            let whole = record(name);
+            let read = if name.ends_with(".mp4") {
+                avc_parameter_sets
+            } else {
+                hevc_parameter_sets
+            };
+            let last = *read(&whole).unwrap().last().unwrap();
+            let end = last.as_ptr() as usize - whole.as_ptr() as usize + last.len();
+            for length in 0..end {
+                assert_eq!(read(&whole[..length]), None, "{name} cut to {length}");
+            }
         }
     }
 

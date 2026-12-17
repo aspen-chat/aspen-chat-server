@@ -1044,14 +1044,14 @@ impl Calls {
         self.game = None;
         let choice = cx
             .try_global::<CallScreen>()
-            .map_or(ScreenChoice::Portal, |screen| screen.0);
+            .map_or(ScreenChoice::System, |screen| screen.0);
         self.share_serial += 1;
         let serial = self.share_serial;
         match choice {
             ScreenChoice::Pattern => self.open_share(serial, choice, content, cx),
-            ScreenChoice::Portal => {
+            ScreenChoice::System => {
                 cx.spawn(async move |calls, cx| {
-                    let offered = portal_shares_screens().await;
+                    let offered = picker_shares_screens().await;
                     let _ = calls.update(cx, |calls, cx| {
                         // Another share asked for since, or the call left, decides instead.
                         if calls.share_serial != serial || !connected(calls.state.status) {
@@ -1557,11 +1557,12 @@ impl Calls {
     }
 }
 
-/// Whether the desktop's portal shares screens or windows (xdg-desktop-portal's ScreenCast, which
-/// `ScreenChoice::Portal` captures through). A desktop where no portal answers, or whose portal
-/// has no ScreenCast or offers it nothing to share, has no way to share a screen.
+/// Whether the system's picker shares screens or windows (`ScreenChoice::System`). On Linux that
+/// is xdg-desktop-portal's ScreenCast: a desktop where no portal answers, or whose portal has no
+/// ScreenCast or offers it nothing to share, has no way to share a screen. On macOS it is
+/// ScreenCaptureKit's picker, which macOS has from 14.
 #[cfg(target_os = "linux")]
-async fn portal_shares_screens() -> bool {
+async fn picker_shares_screens() -> bool {
     use ashpd::desktop::screencast::{Screencast, SourceType};
     let types = match Screencast::new().await {
         Ok(portal) => portal.available_source_types().await,
@@ -1577,8 +1578,8 @@ async fn portal_shares_screens() -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn portal_shares_screens() -> bool {
-    true
+async fn picker_shares_screens() -> bool {
+    aspen_client_webrtc::screen_picker_available()
 }
 
 #[cfg(test)]
