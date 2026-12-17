@@ -61,10 +61,14 @@ const FOCUSED_SHARE: f32 = 0.6;
 #[cfg(calls)]
 const THUMBNAIL: Size<Pixels> = size(px(160.), px(90.));
 
+/// `channel`'s call, `bar` under it: the call bar, given where one pane shows at a time and the
+/// sidebar holding it is not beside the call (`CallStage`'s narrow `CallBar`). A voice channel's
+/// call given the bar leaves Leave Call to it (`leaveInBar`); a DM's keeps its own.
 pub fn screen(
     sync: &Sync,
     channel: ChannelId,
     #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    bar: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -147,6 +151,8 @@ pub fn screen(
     #[cfg(not(calls))]
     let _ = &join;
     #[cfg(calls)]
+    let leave_in_bar = bar.is_some() && !dm;
+    #[cfg(calls)]
     let in_this_call = {
         let held = calls.read(cx);
         held.channel() == Some(channel) && super::live::connected(held.state().status)
@@ -194,7 +200,7 @@ pub fn screen(
                     .flatten();
                 screen
                     .children(share_problem)
-                    .children(actions(sync, calls, channel, &join, cx))
+                    .children(actions(sync, calls, channel, &join, leave_in_bar, cx))
                     .children(screens(&video, calls, community, sync, window, cx))
             }
             #[cfg(not(calls))]
@@ -266,17 +272,26 @@ pub fn screen(
                 screen
             }
         })
-        .into_any_element()
+        .map(|screen| match bar {
+            Some(bar) => v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(screen)
+                .child(bar)
+                .into_any_element(),
+            None => screen.into_any_element(),
+        })
 }
 
 /// A DM's call above its messages (`DmCall.tsx`), while one is under way there or the user is in
 /// it or joining it: the same screen a voice channel's call shows, no taller than a little over
-/// half the pane, so the conversation stays in view. No one moderates it: its people hold no
-/// community permission.
+/// half the pane, so the conversation stays in view, with `bar` under it as [`screen`] says. No
+/// one moderates it: its people hold no community permission.
 pub fn dm_call(
     sync: &Sync,
     channel: ChannelId,
     #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    bar: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -284,7 +299,7 @@ pub fn dm_call(
     let here = calls.read(cx).channel() == Some(channel);
     #[cfg(not(calls))]
     let here = false;
-    if !here && sync.store().channel_voice(channel).participants.is_empty() {
+    if !here && bar.is_none() && sync.store().channel_voice(channel).participants.is_empty() {
         return None;
     }
     let tokens = cx.tokens();
@@ -304,6 +319,7 @@ pub fn dm_call(
                 channel,
                 #[cfg(calls)]
                 calls,
+                bar,
                 window,
                 cx,
             ))
@@ -311,14 +327,16 @@ pub fn dm_call(
     )
 }
 
-/// Leave Call while the user is in this call or joining it, or `join` while they may join it;
-/// nothing for someone without Join voice, whom the server would refuse.
+/// Leave Call while the user is in this call or joining it, unless `leave_in_bar` leaves it to
+/// the call bar under the call, or `join` while they may join it; nothing for someone without
+/// Join voice, whom the server would refuse.
 #[cfg(calls)]
 fn actions(
     sync: &Sync,
     calls: &Entity<super::live::Calls>,
     channel: ChannelId,
     join: &str,
+    leave_in_bar: bool,
     cx: &App,
 ) -> Option<AnyElement> {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -333,6 +351,9 @@ fn actions(
     let here = held.channel() == Some(channel) && underway;
     let calls = calls.clone();
     let button = if here {
+        if leave_in_bar {
+            return None;
+        }
         Button::new("voice-leave")
             .danger()
             .icon(Icon::PhoneDisconnect)

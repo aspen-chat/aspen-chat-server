@@ -1247,58 +1247,6 @@ impl Render for Home {
         if !self.belongs_nowhere() {
             self.join = None;
         }
-        let main = match (&self.conversation, &self.missing, &self.invite) {
-            _ if let Some(personal) = &personal => personal.clone().into_any_element(),
-            (_, _, Some(invite)) => invite.clone().into_any_element(),
-            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
-            (Some(conversation), None, None) => {
-                let call = self.channel.filter(|_| self.dms).and_then(|channel| {
-                    crate::calls::screen::dm_call(
-                        &self.sync,
-                        channel,
-                        #[cfg(calls)]
-                        &self.calls,
-                        window,
-                        cx,
-                    )
-                });
-                // Above a DM, the plugins that read DMs (`DmPluginNotice`).
-                let notice = self
-                    .channel
-                    .filter(|_| self.dms)
-                    .filter(|channel| self.sync.store().channel(*channel).is_some_and(is_dm))
-                    .and_then(|_| crate::plugins::drawn::dm_notice(&self.sync.store(), cx));
-                if call.is_none() && notice.is_none() {
-                    conversation.clone().into_any_element()
-                } else {
-                    v_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .children(call)
-                        .children(notice)
-                        .child(conversation.clone())
-                        .into_any_element()
-                }
-            }
-            (None, None, None) if self.dms => self.dms_index(cx),
-            (None, None, None) if self.belongs_nowhere() => {
-                let join = self.join_form(window, cx);
-                let hatches = self.shown.is_none().then(|| self.escape_hatches());
-                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
-            }
-            (None, None, None) => match (&self.plugin, self.voice_channel()) {
-                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
-                (None, Some(channel)) => crate::calls::screen::screen(
-                    &self.sync,
-                    channel,
-                    #[cfg(calls)]
-                    &self.calls,
-                    window,
-                    cx,
-                ),
-                (None, None) => div().flex_1().into_any_element(),
-            },
-        };
         // The call bar and the full-screen picture are of the user's call, wherever it is.
         #[cfg(calls)]
         let in_call = self.call_in_progress(cx).and_then(|(domain, calls)| {
@@ -1339,6 +1287,79 @@ impl Render for Home {
         });
         #[cfg(not(calls))]
         let full_screen: Option<AnyElement> = None;
+        // On a window too narrow for a list and a channel side by side, one of them is shown:
+        // the list at a community's index or among the DMs with none open, otherwise what is
+        // open, the whole width, the rail included (`useOnePane`).
+        let one_pane =
+            !crate::layout::medium_window(window) && self.admin.is_none() && personal.is_none();
+        // There the sidebar holding the call bar is not beside the channel open, so the bar of
+        // its call, from the moment Join is pressed, shows under the call instead.
+        #[cfg(calls)]
+        let (call_bar, bar_below) = if one_pane
+            && self
+                .channel
+                .is_some_and(|open| self.calls.read(cx).place() == Some(open))
+        {
+            (None, call_bar)
+        } else {
+            (call_bar, None)
+        };
+        #[cfg(not(calls))]
+        let bar_below: Option<AnyElement> = None;
+        let main = match (&self.conversation, &self.missing, &self.invite) {
+            _ if let Some(personal) = &personal => personal.clone().into_any_element(),
+            (_, _, Some(invite)) => invite.clone().into_any_element(),
+            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
+            (Some(conversation), None, None) => {
+                let call = self.channel.filter(|_| self.dms).and_then(|channel| {
+                    crate::calls::screen::dm_call(
+                        &self.sync,
+                        channel,
+                        #[cfg(calls)]
+                        &self.calls,
+                        bar_below,
+                        window,
+                        cx,
+                    )
+                });
+                // Above a DM, the plugins that read DMs (`DmPluginNotice`).
+                let notice = self
+                    .channel
+                    .filter(|_| self.dms)
+                    .filter(|channel| self.sync.store().channel(*channel).is_some_and(is_dm))
+                    .and_then(|_| crate::plugins::drawn::dm_notice(&self.sync.store(), cx));
+                if call.is_none() && notice.is_none() {
+                    conversation.clone().into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .children(call)
+                        .children(notice)
+                        .child(conversation.clone())
+                        .into_any_element()
+                }
+            }
+            (None, None, None) if self.dms => self.dms_index(cx),
+            (None, None, None) if self.belongs_nowhere() => {
+                let join = self.join_form(window, cx);
+                let hatches = self.shown.is_none().then(|| self.escape_hatches());
+                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
+            }
+            (None, None, None) => match (&self.plugin, self.voice_channel()) {
+                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
+                (None, Some(channel)) => crate::calls::screen::screen(
+                    &self.sync,
+                    channel,
+                    #[cfg(calls)]
+                    &self.calls,
+                    bar_below,
+                    window,
+                    cx,
+                ),
+                (None, None) => div().flex_1().into_any_element(),
+            },
+        };
         let admin = self.admin.as_ref().map(|(admin, _)| admin.clone());
         let (sidebar_header, channel_list, header, main, width, edge) = match admin {
             Some(admin) => {
@@ -1367,11 +1388,6 @@ impl Render for Home {
                 (sidebar_header, channel_list, header, main, width, edge)
             }
         };
-        // On a window too narrow for a list and a channel side by side, one of them is shown:
-        // the list at a community's index or among the DMs with none open, otherwise what is
-        // open, the whole width, the rail included (`useOnePane`).
-        let one_pane =
-            !crate::layout::medium_window(window) && self.admin.is_none() && personal.is_none();
         // On one pane an open thread's panel is the page in its channel's place, the whole width
         // with no edge to drag (`ThreadPanel`); beside its channel it is complementary.
         let thread_alone = one_pane && self.thread.is_some();

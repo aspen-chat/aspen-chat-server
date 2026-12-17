@@ -169,6 +169,7 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
     Some(
         v_flex()
             .id("call-bar")
+            .test_support()
             .role(Role::Region)
             .aria_label(tr::voice::call_bar_label())
             .flex_none()

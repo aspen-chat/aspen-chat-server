@@ -2002,7 +2002,10 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     events), so it shows whether or not the reader is in the call, in the order and to the limit
     `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
     the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
-  - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
+  - the call bar above the account's footer while a call is joined or failing (`calls::bar`), or,
+    where one pane shows at a time and the channel list is not beside the channel open, under the
+    call of that channel from the moment Join is pressed (`Calls::place`, a join that could not
+    start included), a voice channel's call screen then leaving Leave Call to it (`leaveInBar`): its
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
     lets the user send them, and leave; under them, why the microphone, the camera, or the screen is
     not sent (`microphoneUnsent`, `cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`,

@@ -316,9 +316,9 @@ pub struct Calls {
     applied: Option<Applied>,
     engine: Option<CallEngine>,
     state: CallState,
-    /// What the call bar says in place of a call when the engine could not start (the log says
-    /// why), until the next join or a leave.
-    unavailable: Option<String>,
+    /// The channel a join was asked for when the engine could not start, and what the call bar
+    /// says in place of its call (the log says why), until the next join or a leave.
+    unavailable: Option<(ChannelId, String)>,
     /// The gain each person's voice and share's sound in the call was last given, so a snapshot
     /// tells the engine only of those it has not heard of and a change of volume only of what
     /// changed.
@@ -460,7 +460,14 @@ impl Calls {
 
     /// Why this build or machine cannot join calls, after a join found it could not.
     pub fn unavailable(&self) -> Option<&str> {
-        self.unavailable.as_deref()
+        self.unavailable.as_ref().map(|(_, reason)| reason.as_str())
+    }
+
+    /// The channel whose call the call bar is of: the call's, or the one a join that could not
+    /// start was asked for.
+    pub fn place(&self) -> Option<ChannelId> {
+        self.channel()
+            .or_else(|| self.unavailable.as_ref().map(|(channel, _)| *channel))
     }
 
     /// The channel of the call the user is in, joining, or failed to join.
@@ -491,11 +498,14 @@ impl Calls {
             && let Err(reason) = self.start(cx)
         {
             log::warn!("the call engine could not start: {reason}");
-            self.unavailable = Some(if aspen_client_webrtc::AVAILABLE {
-                tr::voice::calls_failed_to_start()
-            } else {
-                tr::voice::calls_unavailable()
-            });
+            self.unavailable = Some((
+                channel,
+                if aspen_client_webrtc::AVAILABLE {
+                    tr::voice::calls_failed_to_start()
+                } else {
+                    tr::voice::calls_unavailable()
+                },
+            ));
             cx.notify();
             return;
         }

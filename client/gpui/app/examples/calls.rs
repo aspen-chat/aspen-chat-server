@@ -37,13 +37,13 @@ use aspen_gpui::calls::engine::CallEngine;
 use aspen_gpui::calls::live::{CallAudio, CallCamera, CallDevices, CallScreen, Devices};
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
     click_label, click_within, double_click, in_scope, linger, press, save, settle, settle_on,
-    shows_within, sign_in, within,
+    shows_within, sign_in, sign_in_at, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -62,6 +62,10 @@ const SILENCE: Duration = Duration::from_millis(1500);
 /// How many frames of a video the far side must receive, a second's worth of the pattern's 30 a
 /// second.
 const FRAMES: usize = 30;
+
+/// A window too narrow for the channel list beside a channel (`medium_screen`), so one pane
+/// shows at a time.
+const NARROW: Size<Pixels> = size(px(600.), px(720.));
 
 /// The loudest a side has played.
 #[derive(Default)]
@@ -191,6 +195,47 @@ fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
         );
     })
     .unwrap();
+}
+
+/// Where one pane shows at a time, the channel list holding the call bar is not beside the call,
+/// so the bar shows under the call from the moment the channel is pressed, and the call screen
+/// leaves Leave Call to it: `name` joins Lounge in a window of their own too narrow for both.
+fn one_pane(cx: &mut HeadlessAppContext, io: &Io, origin: &str, name: &str, screens: &Path) {
+    let narrow = sign_in_at(cx, io, origin, name, NARROW);
+    settle_on(
+        cx,
+        narrow,
+        "the channel list or the way back to it",
+        |window| {
+            window.try_find_by_label("Lounge").is_some()
+                || window.try_find_by_label(&tr::back_to_channels()).is_some()
+        },
+    );
+    let at_a_channel = cx
+        .update_window(narrow, |_, window, _| {
+            window.try_find_by_label("Lounge").is_none()
+        })
+        .unwrap();
+    if at_a_channel {
+        click_label(cx, narrow, &tr::back_to_channels());
+    }
+    click_label(cx, narrow, "Lounge");
+    settle_on(cx, narrow, "the call bar under the call", |window| {
+        in_scope(window, "main", &tr::voice::call_bar_label()).is_some()
+    });
+    shows(cx, narrow, &tr::voice::connected());
+    cx.update_window(narrow, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label(&tr::voice::leave_call_button())
+                .is_none(),
+            "the call screen offers Leave Call beside the call bar's"
+        );
+    })
+    .unwrap();
+    save(cx, narrow, screens, "11-one-pane");
+    click_label(cx, narrow, &tr::voice::leave());
+    gone(cx, narrow, &tr::voice::call_bar_label());
 }
 
 /// A camera the drivers' device list holds (`CallDevices`): the pattern stands in for each.
@@ -616,5 +661,7 @@ fn main() {
     sidebar_gone(&mut cx, window, &tr::profile::show(&first));
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &screens, "10-left");
+
+    one_pane(&mut cx, &io, &origin, &first, &screens);
     println!("calls driver passed");
 }
