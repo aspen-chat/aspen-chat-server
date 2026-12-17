@@ -412,6 +412,30 @@ fn main() {
         "the newest row's actions put away while the picker is open",
         |window| !actions_of(window, history.newest),
     );
+    // The picker is modal: the pointer over another row meanwhile engages nothing.
+    cx.update_window(window, |_, window, cx| {
+        let row = row_bounds(window, history.newest).expect("the newest row is drawn");
+        let above = point(row.center().x, row.top() - px(24.));
+        assert!(
+            list_bounds(window).contains(&above),
+            "the point above the newest row is in the list: {above:?}"
+        );
+        window.pointer_move(above, None, cx);
+    })
+    .unwrap();
+    linger(&mut cx, window, Duration::from_millis(300));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find_all_by_label(&tr::message_actions_label())
+                .is_empty(),
+            "no row's actions show while the picker is open"
+        );
+        let away = list_bounds(window).origin - point(px(40.), px(0.));
+        window.pointer_move(away, None, cx);
+    })
+    .unwrap();
     press(&mut cx, window, "escape");
     awaited(&mut cx, window, &directory, "the picker closed", |window| {
         window.find_all_by_role(Role::Dialog).is_empty()

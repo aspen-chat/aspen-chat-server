@@ -3,7 +3,8 @@
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
 //! channel moved by keyboard gliding to its new place, a channel's menu arriving from above and
-//! fading out where it rested once dismissed, the pins popover fading out as it closes, the
+//! fading out where it rested once dismissed, the pins popover fading out as it closes, a
+//! submenu fading out where it was as the pointer moves to another row of its menu, the
 //! member drawer sliding in and out of a medium window, a deleted message's space closing and an
 //! arrival held until it has closed, a reaction chip popping in and its count popping as it grows,
 //! a mention badge popping as it grows, a file attached growing into the tray, the device's reduced
@@ -25,7 +26,9 @@ use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
+use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
+use aspen_wire::user::UserOnlineStatus;
 use aspen_wire::{ChannelId, MessageId};
 use futures::executor::block_on;
 use gpui_kit::base::SystemReducedMotion;
@@ -83,6 +86,7 @@ fn main() {
     a_channel_moved_glides(&mut cx, window, &directory);
     a_menu_arrives_from_its_side(&mut cx, window, &directory);
     a_popover_leaves_before_it_goes(&mut cx, window, &directory);
+    a_closed_submenu_fades_out(&mut cx, window, &directory);
     the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
     a_thread_is_the_page_on_one_pane(
         &mut cx,
@@ -447,6 +451,68 @@ fn a_popover_leaves_before_it_goes(
     save(cx, window, directory, "popover-leaving");
     advance(cx, window, 100);
     assert_eq!(popover(cx), None, "the popover has gone once it left");
+}
+
+/// The status menu's Away submenu, closed by the pointer moving to Online, fades out where it
+/// was before it goes, as a menu does.
+fn a_closed_submenu_fades_out(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    let hour = duration_name(DURATIONS[0]);
+    // The row of the status menu named `name`, which the menu's opener and the member list do
+    // not share: it lies within the first menu drawn.
+    let row = |cx: &mut HeadlessAppContext, name: &str| {
+        let menu = menu_bounds(cx, window).expect("the status menu is open");
+        cx.update_window(window, |_, window, _| {
+            let mut rows: Vec<_> = window
+                .find_all_by_label(name)
+                .into_iter()
+                .map(|element| element.bounds())
+                .filter(|bounds| menu.contains(&bounds.center()))
+                .collect();
+            assert_eq!(rows.len(), 1, "the status menu has one row named {name}");
+            rows.remove(0)
+        })
+        .unwrap()
+    };
+    let submenu = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window
+                .try_find_by_label(&hour)
+                .map(|element| element.bounds())
+        })
+        .unwrap()
+    };
+    click_label(
+        cx,
+        window,
+        &tr::presence::change(status_name(UserOnlineStatus::Online)),
+    );
+    settled(cx, window);
+    let away = row(cx, &status_name(UserOnlineStatus::Away)).center();
+    cx.update_window(window, |_, window, cx| window.pointer_move(away, None, cx))
+        .unwrap();
+    settled(cx, window);
+    let rest = submenu(cx).expect("hovering Away opens its submenu");
+    let online = row(cx, &status_name(UserOnlineStatus::Online)).center();
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(online, None, cx)
+    })
+    .unwrap();
+    advance(cx, window, 80);
+    assert_eq!(
+        submenu(cx),
+        Some(rest),
+        "the closed submenu is leaving where it was"
+    );
+    save(cx, window, directory, "submenu-leaving");
+    advance(cx, window, 100);
+    assert_eq!(submenu(cx), None, "the submenu has gone once it left");
+    press(cx, window, "escape");
+    settled(cx, window);
+    assert_eq!(menu_bounds(cx, window), None, "the status menu closed");
 }
 
 /// Where the open menu is drawn, if one is.

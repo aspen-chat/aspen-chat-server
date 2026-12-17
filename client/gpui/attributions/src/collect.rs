@@ -44,9 +44,10 @@ pub struct Shipped<'a> {
     pub app: &'a str,
     /// Whether the app plays the sounds of the Aspen Sound Effects Pack (the desktop's calls).
     pub sounds: bool,
-    /// Whether the app draws text it falls back for from the faces the TypeScript client ships
-    /// (Linux's, `aspen_gpui::fonts`): its Fontsource packages and Noto Color Emoji.
-    pub fallback_fonts: bool,
+    /// The system the binary is built for, as Cargo names it (`CARGO_CFG_TARGET_OS`), which
+    /// decides whether the faces the app falls back to are listed
+    /// ([`draws_fallback_fonts`](crate::draws_fallback_fonts)).
+    pub target_os: &'a str,
     /// Whether the app offers to download Cisco's build of OpenH264 (Linux's, `aspen_gpui::h264`),
     /// whose licence asks its text be shown where licensing information is.
     pub openh264: bool,
@@ -80,7 +81,7 @@ pub fn list(
     let (app_crates, versions) = crates(&metadata, &places, &[shipped.app])?;
     let mut app = app_crates;
     app.extend(assets(&places, shipped.sounds, &mut read)?);
-    if shipped.fallback_fonts {
+    if crate::draws_fallback_fonts(shipped.target_os) {
         app.extend(fallback_fonts(&places, &mut read)?);
     }
     if shipped.openh264 {

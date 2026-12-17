@@ -89,16 +89,19 @@ Without it the app shares screens without a game's sound. No package carries it 
 
 ### The GPUI client's fonts
 
-On Linux the GPUI desktop client falls back to the faces the TypeScript client ships, read from
-their files (`client/docs/architecture/gpui-client.md`, The fonts), and does not start without them.
-A Linux build ships them in `fonts/` beside the app's executable: the Fontsource packages
-`client/packages/app/fallbackFonts.json` names, and Noto Sans, laid out as
+On Linux, FreeBSD, and macOS the GPUI desktop client falls back to the faces the TypeScript client
+ships, read from their files (`client/docs/architecture/gpui-client.md`, The fonts), and does not
+start without them. A Linux build ships them in `fonts/` beside the app's executable: the Fontsource
+packages `client/packages/app/fallbackFonts.json` names, and Noto Sans, laid out as
 `client/packages/app/node_modules` holds them (`fonts/@fontsource-variable/noto-sans/index.css` and
 its `files/`), and `client/packages/app/fonts/noto-color-emoji/` as `fonts/noto-color-emoji/`. The
 app reads each package's stylesheets and `files/*.woff2` and the emoji build's `manifest.json` and
 COLRv1 WOFF2; each `LICENSE` ships with them. `ASPEN_FONTS` names another directory laid out the
-same way. The attributions page lists them, with their OFL-1.1 licence, in a Linux build alone
-(`fallback_fonts` in `client/gpui/attributions/src/collect.rs`).
+same way. The macOS bundle (`client/gpui/desktop/macos/bundle.py`) does not carry them yet, so the
+app reads them from the checkout it was built from. The attributions page lists them, with their
+OFL-1.1 licence, in every build that draws them: the app and its build script read the one decision
+(`draws_fallback_fonts` in `client/gpui/attributions/src/lib.rs`), and the app's text checks hold it
+to the platform's text system.
 
 ### Servers
 

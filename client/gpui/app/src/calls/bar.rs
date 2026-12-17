@@ -244,7 +244,7 @@ pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement
     if !held.sharing() {
         return Some(share_offered(
             button,
-            held.share_offer(),
+            held.share_offer()?,
             calls,
             |button, label| button.ghost().label(label),
         ));
@@ -425,26 +425,33 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
             })
             .into_any_element()
     });
-    let share = (connected && state.grants.share_screen).then(|| {
-        let button = Button::new("call-share")
-            .ghost()
-            .w_full()
-            .icon(Icon::Screencast);
-        if !held.sharing() {
-            return share_offered(button, held.share_offer(), calls, |button, label| {
-                button.accessibility_label(label.clone()).tooltip(label)
-            });
-        }
-        let calls = calls.clone();
-        let label = tr::voice::stop_sharing();
-        button
-            .text_color(tokens.accent)
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .toggled(true)
-            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
-            .into_any_element()
-    });
+    let share = (connected && state.grants.share_screen)
+        .then(|| {
+            let button = Button::new("call-share")
+                .ghost()
+                .w_full()
+                .icon(Icon::Screencast);
+            if !held.sharing() {
+                return Some(share_offered(
+                    button,
+                    held.share_offer()?,
+                    calls,
+                    |button, label| button.accessibility_label(label.clone()).tooltip(label),
+                ));
+            }
+            let calls = calls.clone();
+            let label = tr::voice::stop_sharing();
+            Some(
+                button
+                    .text_color(tokens.accent)
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .toggled(true)
+                    .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
+                    .into_any_element(),
+            )
+        })
+        .flatten();
     let leave = {
         let calls = calls.clone();
         Button::new("call-leave")

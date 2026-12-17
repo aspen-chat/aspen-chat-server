@@ -404,7 +404,12 @@ it (see `message-rendering/markdown.md`):
   styles give them. Highlighting runs off the UI thread, and the last 256 blocks' runs are kept
   (`app::code_colours`), the block drawn plainly until its runs come.
 - **Tables** draw only the cells a row was written with, each with its own border laid a pixel over
-  its neighbours', as the TypeScript client's collapsed borders are drawn.
+  its neighbours', as the TypeScript client's collapsed borders are drawn. A table fills the line,
+  its columns sharing it equally, where the TypeScript client's is as wide as what its columns hold.
+- **A code block that ends a message** is as wide as what it holds, as the TypeScript client's is in
+  its `.message-after-row`, and what follows the text (the edited mark, a grouped message's time)
+  sits beside it, level with its foot, or under it where the line has no room
+  (`markdown::Block::AfterRow`); after a table, which fills the line, it is under the table.
 - **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
   every address, Markdown or bare, is text.
 - **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
@@ -483,12 +488,14 @@ and holds the view by the row at its top and an offset into it. It does what the
   faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
   drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
   saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
-  block's top, or under the block where the line has no room, drawn `invisible` while unseen. Where
-  it would reach under the actions it is drawn just below them, measured from where the actions were
-  last drawn (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and
-  `top`) that changes no layout. The rows driver holds this: hovering a grouped poll, its time
-  beside the card under the actions and then under the card, moves neither its row nor the row
-  above. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
+  block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
+  beside the code block that ends it, level with its foot, or under the block or a table (see How a
+  message's text is drawn). Where it would reach under the actions it is drawn just below them,
+  measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
+  where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
+  hovering a grouped poll, its time beside the card under the actions and then under the card, moves
+  neither its row nor the row above, and its time beside a short code block and under a long one and
+  a table. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
   Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
   view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
   screen at a time.
@@ -890,6 +897,9 @@ checks every request itself.
 - **Reports.** A message's menu offers Report message to anyone but its author
   (`MessageActions.report`); `manage::report::open_report` takes a profile or a nickname too, for
   the profile card to offer. The categories are read as the dialog opens, in the reader's language.
+  A report goes through the `Sync` of the deployment whose message, profile, or nickname it is, so
+  another deployment's message is reported there; `app/examples/accounts.rs` reports one and checks
+  that deployment holds the report and the home holds no such message.
 - **Warnings** are drawn in place of their message's body (`manage::warning`): what they are about,
   read with the warning, or read again (`Sync::ensure_warned`) when the warning came by event.
 - **Name colours.** A name takes the colour of its highest role that has one, and a deployment
@@ -1045,9 +1055,10 @@ Embedded Framework), in a helper process, `aspen-browser`, so the app never link
 spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
 shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
 on phones the view says the page cannot be shown here and offers the system's browser
-(`embed::unavailable`), as does a desktop whose helper is missing or will not start; a page with no
-address of its own there (a plugin's view, a mail) says what brings the helper back instead. Phones
-are to host the same shell in their system web view.
+(`embed::unavailable`), as does a desktop whose helper is missing or will not start, which on macOS
+is every page until the bundle carries the helper (see macOS); a page with no address of its own
+there (a plugin's view, a mail) says what brings the helper back instead. Phones are to host the
+same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -1666,12 +1677,13 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   `Positioner`, `Popup`, tooltips, and `Arriving` follow). Closed, each fades out where it rested
   over the fast duration on the curve things leave along, as `[data-exiting]` fades it
   (`PopupDeparture`): a popover keeps drawing its content, a dropdown or context menu keeps its menu
-  (built when it opens, and again when it opens after being dismissed), and the tooltip overlay
-  keeps the tooltip it hid, each through a `Departure` started as it closes, while it takes no press
-  and blocks nothing beyond itself; opening it again ends the leaving at once. Popovers, menus, and
+  (built when it opens, and again when it opens after being dismissed), a submenu whose item loses
+  the selection keeps its menu (`PopupMenu::note_submenu_departure`), and the tooltip overlay keeps
+  the tooltip it hid, each through a `Departure` started as it closes, while it takes no press and
+  blocks nothing beyond itself; opening it again ends the leaving at once. Popovers, menus, and
   tooltips are built only once opened, as `OnceOpen` builds them, so a row holds none until then.
-  Not yet as the TypeScript client moves: a submenu goes the moment it or its menu closes, and
-  gpui-kit's select lists, which the app does not use, have no exit.
+  The motion driver holds the menu, the popover, and the submenu leaving. Not yet as the TypeScript
+  client moves: gpui-kit's select lists, which the app does not use, have no exit.
 
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It
@@ -1911,11 +1923,13 @@ other's.
   publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
-  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop),
-  with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A package it
-  cannot attribute fails the build. The list is packed with deflate and included in the binary,
-  unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's own
-  Chromium notices are not crates and are not listed yet.
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop;
+  and on Linux, FreeBSD, and macOS the faces the app falls back to, where one decision,
+  `aspen_attributions::draws_fallback_fonts`, says both that the app draws them and that the list
+  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A
+  package it cannot attribute fails the build. The list is packed with deflate and included in the
+  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
+  own Chromium notices are not crates and are not listed yet.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2164,8 +2178,12 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   then stopped whole, as stopping, the voice server refusing either, or the helper's end stops it.
   `--example capture` drives all of it against the real helper and a PipeWire daemon of the driver's
   own, which a player plays a tone into, and requires the far side to receive the picture and hear
-  the tone. Windows' and macOS's game capture, a picture of the helper's own sent on the capture
-  connection through libobs, is the shell's alone: this app has no call engine there.
+  the tone. The game capture the Electron shell has on Windows and macOS, a window's or an
+  application's picture the helper captures through libobs and sends on the capture connection, is
+  the shell's alone. On macOS this app shares a game as on Linux, its picture from
+  ScreenCaptureKit's picker as motion, with the sound of an application the helper hears where it
+  offers one; the bundle carries no helper yet, so without `ASPEN_CAPTURE` the control shares the
+  screen alone.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
@@ -2179,18 +2197,24 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
   and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
   draw, without the buttons that join. What calls differ in is read from `calls::CAPABILITIES`
-  (whether the build makes calls, chooses the microphone and speakers, and sets how loud the
-  microphone is sent, the TypeScript client's `Call.hasAudioDeviceChoice` and
-  `Call.hasInputVolume`): a profile card's Call, Settings' Audio and video and its search, and the
-  call bar's device menus; `calls/mod.rs` alone answers it from the build, which
-  `app/tests/rules.rs` holds by refusing `cfg!(calls)` anywhere else. The engine's state is read by
-  name too: every `voice_client::state` enum the app decides on is matched with each variant named,
-  never compared with one variant, `matches!`, `if let`, or given an arm for the rest, which
-  `app/tests/rules.rs` also refuses, reading the enums from the engine's source.
-  `calls::live::Calls` holds one engine for each deployment each signed-in account uses, started on
-  the first join, and the latest `CallState`; the user is in one call at a time across them all, so
-  joining one leaves whichever other they are in (`calls::live`'s `Held`). It is drawn in three
-  places:
+  (whether the build makes calls, captures a screen, chooses the microphone and speakers, and sets
+  how loud the microphone is sent, the TypeScript client's `Call.hasScreenCapture`,
+  `Call.hasAudioDeviceChoice`, and `Call.hasInputVolume`): a profile card's Call, the share control
+  (which offers nothing where it would share the screen alone and the call captures none), Settings'
+  Audio and video and its search, and the call bar's device menus. The call engine answers it
+  (`calls::engine::CallEngine::CAPABILITIES`, from what its WebRTC can do,
+  `aspen_client_webrtc::CAPABILITIES`: all of it where the library is linked, none where it is not),
+  and a build without the engine has none; `app/tests/rules.rs` refuses `cfg!(calls)` anywhere, so
+  nothing answers it from the build. `Call.playsOwnSounds` has no counterpart: the engine gives
+  every call cue to the observer `calls::live` gives it, which plays it through the call's WebRTC
+  (`calls::sounds`), and the app has no sound path of its own for a call, so nothing branches on it.
+  The engine's state is read by name too: every `voice_client::state` enum the app decides on is
+  matched with each variant named, never compared with one variant, `matches!`, `if let`, or given
+  an arm for the rest, which `app/tests/rules.rs` also refuses, reading the enums from the engine's
+  source. `calls::live::Calls` holds one engine for each deployment each signed-in account uses,
+  started on the first join, and the latest `CallState`; the user is in one call at a time across
+  them all, so joining one leaves whichever other they are in (`calls::live`'s `Held`). It is drawn
+  in three places:
   - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
     store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
     events), so it shows whether or not the reader is in the call, in the order and to the limit
@@ -2325,15 +2349,16 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   list of devices, and is given each choice as it changes (`Calls::preferences_changed`); a camera
   on moves to the one chosen, its track replaced on the sender already sending it with no new offer
   (`CallEngine::swap_camera`, the engine's `replace_source`, as `voice.ts`'s `#swapCamera` does), so
-  those watching it never see it stop. PulseAudio gives its devices no id, so a microphone or
-  speaker is known by its name, and a name two devices share chooses neither but the system's
-  default, since the two cannot be told apart. `--example calls` drives it against a deployment with
-  a second account in the call, which sends the app a camera and counts the frames of the app's
-  camera and share it receives, opens the microphone's arrow and Settings' Audio and video, opens
-  the other's menu from their row's and tile's dots, measures the camera tiles, plugs in a camera
-  while the camera's arrow is open, chooses another camera while the other watches the app's, and
-  makes the share full screen by a double click and by F. Drivers list the devices through the
-  `CallDevices` global, so no device of the machine is read.
+  those watching it never see it stop; one the sender will not take stops the camera, said under the
+  call bar as the camera not sent. PulseAudio gives its devices no id, so a microphone or speaker is
+  known by its name, and a name two devices share chooses neither but the system's default, since
+  the two cannot be told apart. `--example calls` drives it against a deployment with a second
+  account in the call, which sends the app a camera and counts the frames of the app's camera and
+  share it receives, opens the microphone's arrow and Settings' Audio and video, opens the other's
+  menu from their row's and tile's dots, measures the camera tiles, plugs in a camera while the
+  camera's arrow is open, chooses another camera while the other watches the app's, and makes the
+  share full screen by a double click and by F. Drivers list the devices through the `CallDevices`
+  global, so no device of the machine is read.
 
   The microphone is closed as the call is left, with the leave sound already playing: the shim's
   `CallAdm` keeps its playout running for the sounds (`PlayForCues`) whether or not it records, so

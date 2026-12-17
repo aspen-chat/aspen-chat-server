@@ -41,7 +41,9 @@ platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android l
   is sent, and `replace_source` for a camera or a screen, put the new track on the source's sender
   (`replaceTrack`, on the capture connection for an external source) with no signalling and no new
   offer, as the web client's `#swapCamera` does; a source still waiting for its section is given the
-  new track by the offer that brings it, and one not sent is not started.
+  new track by the offer that brings it, and one not sent is not started. A sender that will not
+  take the camera or screen stops the source, refused in `source_refused` with WebRTC's reason, as a
+  `send` the voice server refuses does, since the track replaced was already let go.
 - **Files are streams, never whole.** A transfer's file is read and written through `Files`,
   `FileSource`, and `FileSink` (`src/files.rs`), by references the platform gave the page: a picked
   file is opened anew for each transfer of it and read `CHUNK_BYTES` at a time as the channel takes

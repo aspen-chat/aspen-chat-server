@@ -154,7 +154,7 @@ pub struct Refusal {
     pub retry_after_seconds: Option<u64>,
 }
 
-/// A source the voice server refused to take, and why.
+/// A source the voice server refused to take, or this device's WebRTC would not send, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRefusal {
@@ -360,7 +360,8 @@ pub struct CallState {
     /// The voice server refused to unmute or undeafen the user, who stays as `muted` and
     /// `deafened` show, until they try again, dismiss it, or the call ends.
     pub state_refused: Option<Refusal>,
-    /// The voice server refused a source the client asked to send, until the next is asked.
+    /// A source the client asked to send that the voice server refused, or that this device's
+    /// WebRTC would not take in place of the one sent (`replace_source`), until the next is asked.
     pub source_refused: Option<SourceRefusal>,
     /// Why the call ended without the user asking, until they acknowledge it; `null` otherwise.
     pub ended_reason: Option<EndedReason>,

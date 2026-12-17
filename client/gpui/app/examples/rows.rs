@@ -7,8 +7,9 @@
 //! smaller window, and the one-pane layout of a narrow one; then how a message's text and files
 //! are drawn: code highlighted in a fence and in a text file, a table's short rows, a link drawn
 //! as a chip offering its address by right click and long press, and a covered file's ID copied
-//! over its cover; and a grouped message's time under the pointer, after its words, and beside a
-//! poll level with the card or dropped below the message's actions. Saves a screen of each state:
+//! over its cover; and a grouped message's time under the pointer, after its words, beside a
+//! poll level with the card or dropped below the message's actions, beside a code block or under
+//! one too wide for it, and under a table. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -1203,6 +1204,82 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
         "the time has no room beside the card, so it is under it: {time:?}, {card:?}"
     );
     assert_unmoved(cx, narrowest, polled, words, still);
+
+    // After a code block, the time sits beside it where the two fit on the line and goes under
+    // it where they do not, as `.message-after-row` wraps, the block as wide as what it holds
+    // until the line is too narrow for it; a table fills the line, so the time is under it.
+    // A group of their own after `third`'s word, short enough to stay one group within its
+    // share of the list.
+    post(third, *channel, "Blocks next.");
+    post(me, *channel, "The head of a group of blocks.");
+    let short = post(me, *channel, "```\nshort\n```");
+    let table = post(me, *channel, "| a | b |\n| - | - |\n| 1 | 2 |");
+    let long = post(
+        me,
+        *channel,
+        &format!(
+            "```\n{}\n```",
+            "a line far wider than the window ".repeat(4)
+        ),
+    );
+    settle(cx, wide, "the code blocks and the table", |window| {
+        [short, long, table]
+            .iter()
+            .all(|&message| after_row(window, message).is_some())
+    });
+    let placed = cx
+        .update_window(wide, |_, window, cx| {
+            window.render_frame(cx);
+            [short, long, table].map(|message| {
+                let (block, time) = after_row(window, message).unwrap();
+                (
+                    block.bounds(),
+                    time.bounds(),
+                    row_of(window, message).unwrap().bounds(),
+                )
+            })
+        })
+        .unwrap();
+    shot(cx, wide, "time-after-blocks");
+    let (block, time, row) = placed[0];
+    assert!(
+        block.size.width < row.size.width / 2.,
+        "the short code block is as wide as what it holds: {block:?} in {row:?}"
+    );
+    assert!(
+        time.left() >= block.right(),
+        "the time is beside the short code: {time:?} after {block:?}"
+    );
+    assert!(
+        (time.bottom() - block.bottom()).abs() <= px(1.),
+        "the time is level with the short code's foot: {time:?} beside {block:?}"
+    );
+    for (what, (block, time, _)) in [("long code", placed[1]), ("table", placed[2])] {
+        assert!(
+            time.top() >= block.bottom(),
+            "the time goes under the {what}, too wide for it beside: {time:?} under {block:?}"
+        );
+        assert!(
+            (time.left() - block.left()).abs() <= px(1.),
+            "the time starts where the {what} does: {time:?} under {block:?}"
+        );
+    }
+}
+
+/// The block a grouped `message` ends with and its time beside or under it, seen or keeping its
+/// room (`aspen_gpui::markdown`'s `Block::AfterRow`).
+fn after_row(window: &Window, message: MessageId) -> Option<(ElementSnapshot, ElementSnapshot)> {
+    let row = row_id(message);
+    let found = |id: ElementId| {
+        window
+            .elements()
+            .into_iter()
+            .find(|element| element.path().contains(&row) && element.path().last() == Some(&id))
+    };
+    Some((
+        found("after-row-block".into())?,
+        found(("after-time", 0usize).into())?,
+    ))
 }
 
 /// Where `message`'s row and `above`'s are drawn with the pointer at `away`, over neither.

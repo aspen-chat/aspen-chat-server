@@ -22,8 +22,7 @@ fn main() {
         &Shipped {
             app: &env("CARGO_PKG_NAME"),
             sounds: desktop,
-            // Only Linux's text system reads them (`aspen_gpui::fonts`).
-            fallback_fonts: matches!(os.as_str(), "linux" | "freebsd"),
+            target_os: &os,
             // Only Linux's build offers Cisco's OpenH264 (`aspen_gpui::h264`).
             openh264: os == "linux",
             beside,

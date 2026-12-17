@@ -1070,6 +1070,9 @@ impl Call {
 
     /// `Command::ReplaceSource`: the sender takes `track` at once where it has a section, and the
     /// next offer gives it `track` where it has none yet, as it would have given the one replaced.
+    /// A sender that will not take it stops the source, refused with WebRTC's reason, as a `send`
+    /// the voice server refuses does (`unsent`): the platform let the track replaced go, so
+    /// nothing it could still carry is what the user chose.
     async fn replace_source(&mut self, source: MediaSource, track: TrackId) {
         if source == MediaSource::Microphone {
             self.set_microphone(Some(track)).await;
@@ -1090,8 +1093,15 @@ impl Call {
                 .clone()
                 .zip(live.sending_transceiver(source))
         };
-        if let Some((peer, transceiver)) = sender {
-            let _ = peer.pc.replace_track(transceiver, Some(track)).await;
+        let Some((peer, transceiver)) = sender else {
+            return;
+        };
+        if let Err(error) = peer.pc.replace_track(transceiver, Some(track)).await {
+            let refusal = Refusal {
+                detail: format!("WebRTC could not send it: {error}"),
+                retry_after_seconds: None,
+            };
+            self.unsent(vec![source], refusal).await;
         }
     }
 
@@ -1128,6 +1138,29 @@ impl Call {
     async fn stop_share(&mut self) {
         self.stop_source(MediaSource::Screen).await;
         self.stop_source(MediaSource::ScreenAudio).await;
+    }
+
+    /// Stops `sources`, which cannot be sent, each as the user would stop it, and shows why as
+    /// `source_refused`. The share stops whole where its picture, or its sound on the capture
+    /// connection, is among them (`stops_share`), refused as the share's picture.
+    async fn unsent(&mut self, sources: Vec<MediaSource>, refusal: Refusal) {
+        let whole = sources
+            .iter()
+            .any(|&source| stops_share(&self.state.sources, source));
+        for source in sources {
+            self.stop_source(source).await;
+            self.state.source_refused = Some(SourceRefusal {
+                source,
+                refusal: refusal.clone(),
+            });
+        }
+        if whole {
+            self.stop_share().await;
+            self.state.source_refused = Some(SourceRefusal {
+                source: MediaSource::Screen,
+                refusal,
+            });
+        }
     }
 
     /// Closes the capture connection once no external source is sent or asked for.
@@ -2204,29 +2237,11 @@ impl Call {
             }
             // The source named, which the server would not take or, its capture connection
             // failed, has stopped; or, with none named, every source waiting (`refused_sources`).
-            // Each stops as the user would stop it, so one the server took after all stops there
-            // too, and the capture connection goes with the last external source. The share
-            // stops whole where its picture, or its sound on the capture connection, is refused
-            // (`stops_share`), refused as the share's picture.
+            // Each stops as the user would stop it (`unsent`), so one the server took after all
+            // stops there too, and the capture connection goes with the last external source.
             Some("send") => {
                 let stopped = refused_sources(&self.state.sources, source);
-                let whole = stopped
-                    .iter()
-                    .any(|&stopped| stops_share(&self.state.sources, stopped));
-                for stopped in stopped {
-                    self.stop_source(stopped).await;
-                    self.state.source_refused = Some(SourceRefusal {
-                        source: stopped,
-                        refusal: refusal.clone(),
-                    });
-                }
-                if whole {
-                    self.stop_share().await;
-                    self.state.source_refused = Some(SourceRefusal {
-                        source: MediaSource::Screen,
-                        refusal,
-                    });
-                }
+                self.unsent(stopped, refusal).await;
             }
             // An offer or acceptance the server would not take, which the page shows as the
             // file's failure.
