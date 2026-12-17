@@ -13,8 +13,7 @@
 //!   the mark away.
 //! - **Rings**: a call in a DM on the other deployment rings the app while it shows the home;
 //!   accepting shows that deployment's DM and joins its call there. A build without the WebRTC
-//!   library cannot call, and says the step was not run, or fails where `ASPEN_WEBRTC_REQUIRED`
-//!   is set.
+//!   library cannot call, and fails here, as the other call drivers do.
 //! - **Status**: what the user chooses to show from the user bar's menu is set on both
 //!   deployments, and so is going back to online.
 //! - **DMs**: the DMs of both deployments show in one list, the most recently active first, the
@@ -350,10 +349,8 @@ fn main() {
     })))))
     .expect("opening the DM")
     .id;
-    if support::calls_for("rings") {
-        rings(&mut cx, window, &directory, &io, &host_far, &host, far_dm);
-        println!("rings: every step held");
-    }
+    rings(&mut cx, window, &directory, &io, &host_far, &host, far_dm);
+    println!("rings: every step held");
 
     dms(
         &mut cx,
