@@ -338,7 +338,11 @@ fn main() {
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::scheduled::none()).is_some()
     });
-    assert!(scheduled().is_empty(), "the deployment let it go");
+    // The deployment publishes the cancellation before it commits, so the list can empty before
+    // a read of the deployment sees the row gone.
+    support::drive::settle_on(&mut cx, window, "the deployment letting it go", |_| {
+        scheduled().is_empty()
+    });
     press(&mut cx, window, "escape");
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::scheduled::count(1)).is_none()
