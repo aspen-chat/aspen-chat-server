@@ -29,7 +29,17 @@ pub struct Io {
     pub(crate) runtime: Arc<tokio::runtime::Runtime>,
     pub(crate) http: reqwest::Client,
     tls: Arc<rustls::ClientConfig>,
+    /// Told of each request as it is sent (`Io::watched`).
+    watcher: Option<Arc<RequestWatcher>>,
+    /// Asked of each file read from storage whether it waits (`Io::holding_media`).
+    media_gate: Option<Arc<MediaGate>>,
 }
+
+/// What a driver is told of each request the app sends ([`Io::watched`]).
+type RequestWatcher = dyn Fn(&Request) + Send + Sync;
+
+/// What a driver answers of each file the app reads from storage ([`Io::holding_media`]).
+type MediaGate = dyn Fn(&str) -> Option<oneshot::Receiver<()>> + Send + Sync;
 
 impl Io {
     /// A moment as this device's clock shows it, in the time zone it is set to then.
@@ -70,7 +80,32 @@ impl Io {
             runtime: Arc::new(runtime),
             http,
             tls: Arc::new(tls),
+            watcher: None,
+            media_gate: None,
         })
+    }
+
+    /// This handle, telling `watcher` of each request sent through it before it goes, for a
+    /// driver to check what the app asks of a deployment. Other handles to the runtime are not
+    /// watched.
+    pub fn watched(self, watcher: impl Fn(&Request) + Send + Sync + 'static) -> Io {
+        Io {
+            watcher: Some(Arc::new(watcher)),
+            ..self
+        }
+    }
+
+    /// This handle, asking `gate` of each file read from storage through it (`MediaReader`)
+    /// whether the read waits, for a driver to see what stands in for a file meanwhile: a read
+    /// `gate` answers with a receiver begins once the receiver is answered or dropped.
+    pub fn holding_media(
+        self,
+        gate: impl Fn(&str) -> Option<oneshot::Receiver<()>> + Send + Sync + 'static,
+    ) -> Io {
+        Io {
+            media_gate: Some(Arc::new(gate)),
+            ..self
+        }
     }
 
     /// Runs `work` on the runtime; the future answers once it has, and dropping it stops the work.
@@ -149,6 +184,9 @@ impl<T> Drop for AbortOnDrop<T> {
 
 impl Transport for Io {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
+        if let Some(watcher) = &self.watcher {
+            watcher(&request);
+        }
         let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
             .expect("an HTTP method's name is a method");
         let sending = self.run(exchange(
@@ -386,7 +424,12 @@ impl MediaReader for Io {
         mut enough: Enough,
     ) -> LocalBoxFuture<'static, Result<MediaRead, Unanswered>> {
         let http = self.http.clone();
+        let held = self.media_gate.as_ref().and_then(|gate| gate(&url));
         let reading = self.run(async move {
+            if let Some(held) = held {
+                // Answered or dropped, the read goes on either way.
+                let _ = held.await;
+            }
             let unanswered = |error: reqwest::Error| Unanswered {
                 cause: error.to_string(),
             };

@@ -541,8 +541,13 @@ What differs from the TypeScript client:
   of fixed height (`app::foot`).
 
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
-again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
-the message text size and spacing written from another device, and the rows right to left under
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, the
+message text size and spacing written from another device, reading back by gentle strokes through
+short lines a little longer than the store's window in a tall window (no message in view leaves the
+list, nothing moves while the reader rests, and nothing newer is read, which it watches through
+`Io::watched`), a text file's card growing from its skeleton as its lines arrive (held back through
+`Io::holding_media` until the skeleton is seen), keeping the list at its end at the latest and the
+row at the top of the view in place when the card lies above it, and the rows right to left under
 `ar-XB`. `app/examples/rows.rs` drives the runs: a block from another device collapsing two runs and
 breaking the groups around them, the Tab stop and Up and Down across them, a run growing at the foot
 and read to its newest, a link into a run opening it, Hide and Show, and a blocked starter at the
