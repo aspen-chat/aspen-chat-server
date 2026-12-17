@@ -1876,6 +1876,15 @@ other's.
   as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
   each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
   its own says what zooms it instead. The title bar's strip grows with it.
+- **The menu bar** (`app::menu_bar`, on macOS): the menus every Mac app has, as the Electron app's
+  default menu offers them, with Settings… (⌘,) added and its reload, developer, speech, and help
+  items left out: the app menu (About Aspen, Settings…, Services, Hide Aspen, Hide Others, Show All,
+  Quit Aspen), File's Close Window, Edit's Undo, Redo, Cut, Copy, Paste, and Select All (the inputs'
+  own actions, taken by the input focused, with the shortcuts it binds), View's zoom steps and
+  Toggle Full Screen, and Window's Minimize and Zoom, in the reader's language and set again when it
+  changes. Close Window does what the title bar's close button does. Quit asks first while messages
+  still send, as the tray's does, and works with the window hidden in the Dock. About and Settings
+  are the account in front's, greyed out while none is signed in.
 - **Running in the background** (`app::background`, as
   [Running in the background](background-and-tray.md) describes the Electron app's): closing the
   window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and

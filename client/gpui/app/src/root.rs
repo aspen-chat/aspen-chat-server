@@ -27,6 +27,7 @@ use futures::channel::mpsc;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -793,7 +794,26 @@ impl Render for Root {
             None => px(0.),
         };
         gpui_kit::component::set_title_bar_height(window, strip_height, cx);
-        v_flex()
+        // The menu bar's About and Settings are the account in front's, once it is in.
+        let front_home = match &self.screen {
+            Screen::Home {
+                shown: Shown::App(home),
+                ..
+            } => Some(home.clone()),
+            _ => None,
+        };
+        crate::menu_bar::on_window_actions(v_flex())
+            .when_some(front_home, |root, home| {
+                let about = home.clone();
+                root.on_action(move |_: &crate::menu_bar::About, window, cx| {
+                    about.update(cx, |home, cx| home.open_about(window, cx))
+                })
+                .on_action(
+                    move |_: &crate::menu_bar::OpenSettings, window, cx| {
+                        home.update(cx, |home, cx| home.open_settings(window, cx))
+                    },
+                )
+            })
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

@@ -113,6 +113,8 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        aspen_gpui::menu_bar::install(cx);
         aspen_gpui::about::install(&shipped::SHIPPED, cx);
         if let Err(error) = aspen_gpui::fonts::install(cx) {
             log::error!("{error}");

@@ -93,4 +93,6 @@ fn show(choice: &str, cx: &mut App) {
     direction.set_global(cx);
     // What the kit's own dialogs, sheets, and notifications name their Close buttons.
     gpui_kit::component::set_close_label(tr::close(), cx);
+    // The menu bar's words, which no window draws.
+    crate::menu_bar::refresh(cx);
 }
