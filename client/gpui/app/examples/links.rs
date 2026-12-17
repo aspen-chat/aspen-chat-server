@@ -436,6 +436,13 @@ fn links_in_messages(
     })
     .unwrap();
     addressed(cx, window, &path(general));
+    every_own_scroll_leaves_a_link(
+        cx,
+        window,
+        &format!("{}/messages/{}", path(general), far_back.0),
+        &path(general),
+        directory,
+    );
 
     // A link to a channel opens it at its newest messages.
     click_role_starting(cx, window, Role::ListBoxOption, "random");
@@ -613,6 +620,166 @@ fn links_in_messages(
         "a link to the home's dashboard opens nothing in the browser"
     );
     save(cx, window, directory, "link-to-dashboard");
+}
+
+/// A message row wholly in view and where it stands: what tells that the list moved.
+fn a_drawn_row(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+) -> (ElementId, Bounds<Pixels>) {
+    cx.update_window(window, |_, window, _| {
+        let elements = window.elements();
+        let list = elements
+            .iter()
+            .find(|element| element.path().last() == Some(&ElementId::Name("messages".into())))
+            .expect("the message list")
+            .bounds();
+        elements
+            .into_iter()
+            .find_map(|element| match element.path().last() {
+                Some(ElementId::Name(name))
+                    if name.starts_with("message-")
+                        && element.bounds().top() >= list.top()
+                        && element.bounds().bottom() <= list.bottom() =>
+                {
+                    Some((ElementId::Name(name.clone()), element.bounds()))
+                }
+                _ => None,
+            })
+    })
+    .unwrap()
+    .expect("the list draws a message wholly in view")
+}
+
+/// Where the row `id` stands now, `None` once it is not drawn.
+fn row_bounds(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    id: &ElementId,
+) -> Option<Bounds<Pixels>> {
+    cx.update_window(window, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find(|element| element.path().last() == Some(id))
+            .map(|element| element.bounds())
+    })
+    .unwrap()
+}
+
+/// Waits until `row` stands somewhere other than where it stood: the list moved.
+fn moved_from(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    (id, from): &(ElementId, Bounds<Pixels>),
+    by: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while row_bounds(cx, window, id) == Some(*from) {
+        assert!(Instant::now() < deadline, "{by} never moved the list");
+        linger(cx, window, Duration::from_millis(50));
+    }
+}
+
+/// The linked message leaves the address on each of the reader's own ways of moving the list
+/// (the scrollbar, Page Down, and the arrow keys moving focus past the view), and not while the
+/// list stays put, though its files load and focus moves within the view.
+fn every_own_scroll_leaves_a_link(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    linked: &str,
+    unlinked: &str,
+    directory: &Path,
+) {
+    let reopen = |cx: &mut HeadlessAppContext| {
+        click_role_starting(cx, window, Role::ListBoxOption, "random");
+        settle(cx, window, |window| shows_box(window, "random"));
+        click_role_starting(cx, window, Role::Link, &tr::reports::jump_to_message());
+        settle(cx, window, |window| shows_box(window, "general"));
+        addressed(cx, window, linked);
+        linger(cx, window, Duration::from_millis(1500));
+        addressed(cx, window, linked);
+    };
+    // Focus in a row the list draws whole, by a press on its empty end.
+    let focus_a_row = |cx: &mut HeadlessAppContext| {
+        let (_, row) = a_drawn_row(cx, window);
+        // Clear of the scrollbar, which stands over the rows' ends.
+        let at = point(row.right() - px(40.), row.bottom() - px(4.));
+        cx.update_window(window, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+        })
+        .unwrap();
+        linger(cx, window, Duration::from_millis(300));
+        let focused = cx
+            .update_window(window, |_, window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .filter(|element| element.try_focused().ok().flatten() == Some(true))
+                    .map(|element| format!("{:?}", element.path()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert!(
+            focused.iter().any(|path| path.contains("Name(\"message-")),
+            "focus is not in a row but in {focused:?}"
+        );
+        addressed(cx, window, linked);
+    };
+
+    // The scrollbar pressed and dragged up.
+    reopen(cx);
+    let from = a_drawn_row(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let list = window
+            .elements()
+            .into_iter()
+            .find(|element| element.path().last() == Some(&ElementId::Name("messages".into())))
+            .expect("the message list")
+            .bounds();
+        let x = list.right() - px(5.);
+        window.drag(
+            point(x, list.center().y),
+            point(x, list.top() + px(20.)),
+            cx,
+        )
+    })
+    .unwrap();
+    moved_from(cx, window, &from, "the scrollbar's drag");
+    save(cx, window, directory, "link-left-by-the-scrollbar");
+    addressed(cx, window, unlinked);
+
+    // Page Down, from the row focus is in.
+    reopen(cx);
+    focus_a_row(cx);
+    let from = a_drawn_row(cx, window);
+    support::drive::press(cx, window, "pagedown");
+    moved_from(cx, window, &from, "Page Down");
+    addressed(cx, window, unlinked);
+
+    // Down moves focus a row at a time; the link holds while the rows are in view, and goes
+    // once the list moves to show the one focused.
+    reopen(cx);
+    focus_a_row(cx);
+    let from = a_drawn_row(cx, window);
+    let mut presses = 0;
+    loop {
+        support::drive::press(cx, window, "down");
+        linger(cx, window, Duration::from_millis(300));
+        if row_bounds(cx, window, &from.0) != Some(from.1) {
+            break;
+        }
+        assert_eq!(
+            support::drive::shown_path(cx, window).as_deref(),
+            Some(linked),
+            "focus moving within the view kept the link"
+        );
+        presses += 1;
+        assert!(presses < 40, "Down never moved the list");
+    }
+    addressed(cx, window, unlinked);
 }
 
 /// Clicks the element of `role` whose label starts with `start`, once one shows.

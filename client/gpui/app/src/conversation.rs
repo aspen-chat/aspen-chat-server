@@ -57,7 +57,7 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -186,6 +186,8 @@ pub struct Conversation {
     /// The message a link or a jump led to, flashed as it comes into view and held out until
     /// the reader scrolls (`highlightId` in `MessageList.tsx`).
     linked: Option<MessageId>,
+    /// Set when the scrollbar moves the list, which only the reader does (`SteeredList`).
+    steered_by_bar: Rc<Cell<bool>>,
     /// When each message that arrived while the reader was here began rising into place
     /// (`arriving_since`), kept for the messages in the window.
     arriving: RefCell<HashMap<MessageId, Instant>>,
@@ -441,6 +443,7 @@ impl Conversation {
             hosts,
             navigate,
             linked: None,
+            steered_by_bar: Rc::default(),
             head: None,
             arriving: RefCell::default(),
             departing: Vec::new(),
@@ -880,6 +883,17 @@ impl Conversation {
         self.linked
     }
 
+    /// The reader moved the list themselves: by the wheel, a finger, the scrollbar, a key, or
+    /// assistive technology's scrolling, which moves them on from a linked message
+    /// (`steered` in `listScroller.ts`). Nothing else does: layout, files arriving, and the
+    /// list's own moves leave it.
+    fn steered(&mut self, cx: &mut Context<Self>) {
+        if self.linked.take().is_some() {
+            cx.emit(LeftLinked);
+            cx.notify();
+        }
+    }
+
     /// Brings `message`, which a link to it names, into view and flashes it.
     pub fn show_linked(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.jump_to(message, cx);
@@ -1219,7 +1233,7 @@ impl Conversation {
                             .focus_in
                             .and_then(|row| conversation.ids.iter().position(|id| *id == row))
                     {
-                        conversation.list.scroll_to_reveal_item(at);
+                        conversation.reveal_by_key(at, cx);
                     }
                     cx.notify();
                 }
@@ -1335,7 +1349,7 @@ impl Conversation {
             if let Some(focus) = self.row_focus.get(&self.ids[to]) {
                 focus.focus(window, cx);
             }
-            self.list.scroll_to_reveal_item(to);
+            self.reveal_by_key(to, cx);
             // Watched at once, before a page already on its way can land.
             self.watched.set(self.watched.get().max(Some(self.ids[to])));
             if to != at {
@@ -1361,6 +1375,16 @@ impl Conversation {
         cx.notify();
     }
 
+    /// Brings the row at `at`, which the keyboard moved focus to, into view: the reader's own
+    /// move where the list had to scroll for it.
+    fn reveal_by_key(&mut self, at: usize, cx: &mut Context<Self>) {
+        let before = self.list.scroll_px_offset_for_scrollbar();
+        self.list.scroll_to_reveal_item(at);
+        if self.list.scroll_px_offset_for_scrollbar() != before {
+            self.steered(cx);
+        }
+    }
+
     /// Scrolls the list a screen `way`, as Page Up and Page Down, and assistive technology's
     /// scrolling, ask.
     fn scroll_page(&mut self, way: Heading, window: &mut Window, cx: &mut Context<Self>) {
@@ -1370,6 +1394,7 @@ impl Conversation {
             Heading::Newer => page,
         });
         self.heading = Some(way);
+        self.steered(cx);
         self.note_seen_soon(window, cx);
         cx.notify();
     }
@@ -1506,6 +1531,7 @@ impl Conversation {
             return;
         }
         self.jumping = true;
+        self.steered(cx);
         cx.notify();
         cx.defer_in(window, |conversation, _, cx| {
             conversation.list.scroll_to_end();
@@ -2640,6 +2666,42 @@ impl Conversation {
     }
 }
 
+/// The message list as its scrollbar moves it. Every move the scrollbar makes is the reader's
+/// (a drag, a press on the track, the wheel over the bar), and each is noted in `steered` for
+/// the next draw, which the scrollbar asks for, to act on.
+#[derive(Clone)]
+struct SteeredList {
+    list: ListState,
+    steered: Rc<Cell<bool>>,
+}
+
+impl ScrollbarHandle for SteeredList {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        ScrollbarHandle::viewport_bounds(&self.list)
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        ScrollbarHandle::offset(&self.list)
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.steered.set(true);
+        ScrollbarHandle::set_offset(&self.list, offset);
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        ScrollbarHandle::content_size(&self.list)
+    }
+
+    fn start_drag(&self) {
+        ScrollbarHandle::start_drag(&self.list);
+    }
+
+    fn end_drag(&self) {
+        ScrollbarHandle::end_drag(&self.list);
+    }
+}
+
 /// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ending {
@@ -2929,6 +2991,10 @@ impl Conversation {
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.close_departing(window, cx);
+        // The scrollbar draws the list again after each move it makes.
+        if self.steered_by_bar.take() {
+            self.steered(cx);
+        }
         if !self.measure(window) {
             // Nothing is grouped until the list has been laid out once.
             cx.defer_in(window, |_, _, cx| cx.notify());
@@ -2997,11 +3063,7 @@ impl Render for Conversation {
                     })
                     // Seen before the list takes it: which way the reader's wheel moved them.
                     .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, cx| {
-                        // The reader's own scroll moves on from a linked message.
-                        if conversation.linked.take().is_some() {
-                            cx.emit(LeftLinked);
-                            cx.notify();
-                        }
+                        conversation.steered(cx);
                         let moved = event.delta.pixel_delta(px(20.)).y;
                         if moved != px(0.) {
                             conversation.heading = Some(if moved > px(0.) {
@@ -3021,7 +3083,10 @@ impl Render for Conversation {
                         )
                     })
                     .child(messages)
-                    .child(Scrollbar::vertical(&self.list))
+                    .child(Scrollbar::vertical(&SteeredList {
+                        list: self.list.clone(),
+                        steered: self.steered_by_bar.clone(),
+                    }))
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx)))
                     // Toasts drop in over the top of a channel's messages (`Toasts` in
                     // `ChannelScreen`); a thread beside it leaves them to the channel.

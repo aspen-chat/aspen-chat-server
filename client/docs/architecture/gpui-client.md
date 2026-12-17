@@ -1183,11 +1183,16 @@ address follows what is shown (`Home::follow_page_address`, through `core::route
 replaced rather than pushed, while the account is in front, so a reload, an address shared, and a
 flow that leaves the page come back to it; a screen a link opened in place of a channel leaves the
 address at the link's. A channel a link opened around a message keeps the message in the address
-(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`, which the reader's
-wheel lets go of, telling the home by `LeftLinked`) and no thread is open beside it, as the web
-client's route does; the links driver reads the address through `Root::shown_path`. Another
-deployment's route opens in the app, as a link to it does. The page is served by the deployment at
-every route, so its script is named from the root (`web/index.html`).
+(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`) and no thread is
+open beside it, as the web client's route does. Every move of the reader's own lets go of it,
+telling the home by `LeftLinked` (`Conversation::steered`, `steered` in `listScroller.ts`): the
+wheel or a finger, the scrollbar (through `SteeredList`, the list as the scrollbar moves it), Page
+Up and Down and assistive technology's scrolling, a row key or Tab whose focus moved the view, and
+Jump to latest; layout, files arriving, and focus moving within the view do not. The links driver
+reads the address through `Root::shown_path` and holds the wheel, the scrollbar, Page Down, and Down
+letting go, and the link kept while the list stays put. Another deployment's route opens in the app,
+as a link to it does. The page is served by the deployment at every route, so its script is named
+from the root (`web/index.html`).
 
 ### Links the system hands the app
 
