@@ -556,6 +556,18 @@ fn moving_a_channel_by_keyboard(
     until_held(cx, window, "random moved down one", top_level, |names| {
         names == &expected
     });
+    // One press is one move: nothing follows it once the list has heard of the first.
+    linger(cx, window, Duration::from_millis(1500));
+    assert_eq!(top_level(), expected, "one Alt+Down moved random once");
+    let before = top_level();
+    press(cx, window, "alt-up");
+    let mut back = before;
+    back.swap(at, at + 1);
+    until_held(cx, window, "random moved back up one", top_level, |names| {
+        names == &back
+    });
+    linger(cx, window, Duration::from_millis(1500));
+    assert_eq!(top_level(), back, "one Alt+Up moved random once");
 }
 
 /// A channel's drag handle picks it up, as a screen reader presses it: the arrows alone then move
@@ -581,6 +593,32 @@ fn carrying_a_channel_by_its_handle(
     until_held(cx, window, "random carried up one", top_level, |names| {
         names == &expected
     });
+    // Alt with an arrow moves a row carried as it moves one not carried: once.
+    let carried = top_level();
+    press(cx, window, "alt-down");
+    let mut down_one = carried.clone();
+    down_one.swap(at - 1, at);
+    until_held(
+        cx,
+        window,
+        "random carried down one by Alt+Down",
+        top_level,
+        |names| names == &down_one,
+    );
+    linger(cx, window, Duration::from_millis(1500));
+    assert_eq!(
+        top_level(),
+        down_one,
+        "one Alt+Down moved the carried row once"
+    );
+    press(cx, window, "up");
+    until_held(
+        cx,
+        window,
+        "random carried up one again",
+        top_level,
+        |names| names == &expected,
+    );
     linger(cx, window, Duration::from_millis(300));
     press(cx, window, "enter");
     linger(cx, window, Duration::from_millis(300));
