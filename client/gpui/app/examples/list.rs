@@ -28,7 +28,7 @@ use aspen_client_io::Io;
 use aspen_wire::{ChannelId, MessageId};
 use futures::executor::block_on;
 use gpui_kit::base::LayoutDirection;
-use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use image::ImageFormat;
 use serde_json::json;
@@ -191,15 +191,47 @@ fn main() {
     .unwrap();
     shot(&mut cx, window, &directory, "draft-grew");
 
-    // The rows are one stop of the Tab key, at the newest row in view: Tab from the window's
-    // start reaches no other row itself first, though it passes through the controls in the rows
-    // drawn above it, as in the TypeScript client. The row focus last went into, the reply whose
-    // line was clicked, is far below the view, so it is not the stop.
-    cx.update_window(window, |_, window, cx| window.blur(cx))
-        .unwrap();
+    // Shift+Tab back from the message box reaches the newest row drawn at the last of its
+    // actions, though they were not drawn, through the button standing in for them; on back
+    // through them is the row itself, which is then the list's one stop of the Tab key.
+    let newest_drawn = cx
+        .update_window(window, |_, window, _| {
+            message_rows(window)
+                .into_iter()
+                .max_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap())
+                .map(|(id, _)| id)
+        })
+        .unwrap()
+        .expect("a row is drawn");
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !actions_of(window, newest_drawn),
+            "the newest row's actions are not drawn before the keyboard reaches them"
+        );
+    })
+    .unwrap();
+    let mut presses = 0;
+    let reached = loop {
+        press(&mut cx, window, "shift-tab");
+        settle(&mut cx, window, |_| true);
+        if let Some(reached) = cx
+            .update_window(window, |_, window, _| focused_in_row(window))
+            .unwrap()
+        {
+            break reached;
+        }
+        presses += 1;
+        assert!(presses < 20, "Shift+Tab never reached a row");
+    };
+    assert_eq!(
+        reached,
+        (newest_drawn, Some(tr::more_message_actions())),
+        "Shift+Tab into the newest row reached the last of its actions"
+    );
+    shot(&mut cx, window, &directory, "shift-tab-last-action");
     let mut presses = 0;
     let stop = loop {
-        press(&mut cx, window, "tab");
+        press(&mut cx, window, "shift-tab");
         settle(&mut cx, window, |_| true);
         if let Some(row) = cx
             .update_window(window, |_, window, _| focused_row_itself(window))
@@ -208,22 +240,11 @@ fn main() {
             break row;
         }
         presses += 1;
-        assert!(presses < 200, "Tab never reached a row");
+        assert!(presses < 20, "Shift+Tab never reached the row itself");
     };
-    let newest_in_view = cx
-        .update_window(window, |_, window, _| {
-            let view = list_bounds(window);
-            message_rows(window)
-                .into_iter()
-                .filter(|(_, row)| row.top() < view.bottom() && row.bottom() > view.top())
-                .max_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap())
-                .map(|(id, _)| id)
-        })
-        .unwrap();
     assert_eq!(
-        Some(stop),
-        newest_in_view,
-        "the Tab stop is the newest row in view"
+        stop, newest_drawn,
+        "Shift+Tab went back through the row to it"
     );
     awaited(
         &mut cx,
@@ -263,6 +284,43 @@ fn main() {
         &directory,
         "the row below focused",
         |window| focused_row_in(window) == Some(stop),
+    );
+    // Tab on from the row above, through its actions, reaches the first of the stop's, which
+    // were put away as focus left it; Shift+Tab from there goes back to the row itself.
+    press(&mut cx, window, "up");
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the row above focused again",
+        |window| focused_row_in(window) == Some(order[at - 1]) && !actions_of(window, stop),
+    );
+    let mut presses = 0;
+    let reached = loop {
+        press(&mut cx, window, "tab");
+        settle(&mut cx, window, |_| true);
+        let reached = cx
+            .update_window(window, |_, window, _| focused_in_row(window))
+            .unwrap();
+        if reached.as_ref().is_some_and(|(row, _)| *row == stop) {
+            break reached;
+        }
+        presses += 1;
+        assert!(presses < 20, "Tab never reached the row below");
+    };
+    assert_eq!(
+        reached,
+        Some((stop, Some(tr::add_reaction()))),
+        "Tab into a row reached the first of its actions"
+    );
+    shot(&mut cx, window, &directory, "tab-first-action");
+    press(&mut cx, window, "shift-tab");
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the row itself focused from its first action",
+        |window| focused_row_itself(window) == Some(stop),
     );
     press(&mut cx, window, "home");
     awaited(
@@ -307,6 +365,71 @@ fn main() {
     awaited(&mut cx, window, &directory, "the menu closed", |window| {
         window.find_all_by_role(Role::Menu).is_empty()
     });
+
+    // What an action opened gives focus back to its button as it closes, though the pointer
+    // left the row meanwhile and its actions were put away.
+    let opener = cx
+        .update_window(window, |_, window, cx| {
+            let row = row_bounds(window, history.newest).expect("the newest row is drawn");
+            window.pointer_move(row.center(), None, cx);
+            window.render_frame(cx);
+            let react = window
+                .find_all_by_label(&tr::add_reaction())
+                .into_iter()
+                .find(|button| button.path().contains(&row_id(history.newest)))
+                .expect("the newest row offers Add reaction under the pointer");
+            support::drive::click(window, &react, cx);
+            react.bounds()
+        })
+        .unwrap();
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the reaction picker",
+        |window| !window.find_all_by_role(Role::Dialog).is_empty(),
+    );
+    cx.update_window(window, |_, window, cx| {
+        let away = list_bounds(window).origin - point(px(40.), px(0.));
+        window.pointer_move(away, None, cx);
+    })
+    .unwrap();
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the newest row's actions put away while the picker is open",
+        |window| !actions_of(window, history.newest),
+    );
+    press(&mut cx, window, "escape");
+    awaited(&mut cx, window, &directory, "the picker closed", |window| {
+        window.find_all_by_role(Role::Dialog).is_empty()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        let holding = window
+            .elements()
+            .into_iter()
+            .filter(|element| element.try_focused().ok().flatten() == Some(true))
+            .map(|element| format!("{:?} {:?}", element.path(), element.label()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            focused_in_row(window),
+            Some((history.newest, Some(tr::add_reaction()))),
+            "focus went back to the button that opened the picker; it is on {holding:?}"
+        );
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, _| {
+        let react = window
+            .find_all_by_label(&tr::add_reaction())
+            .into_iter()
+            .find(|button| button.path().contains(&row_id(history.newest)))
+            .expect("the button that opened the picker is drawn again");
+        assert_eq!(react.bounds(), opener, "the button is where it was");
+    })
+    .unwrap();
+    shot(&mut cx, window, &directory, "focus-returned");
 
     // A message being edited offers no menu.
     awaited(
@@ -606,6 +729,23 @@ fn focused_row_itself(window: &Window) -> Option<MessageId> {
             .any(|other| other.len() > path.len() && other.starts_with(path));
         (!inner).then_some(row)
     })
+}
+
+/// The message row focus is in, with the label of what holds it inside the row (`None` for the
+/// row itself).
+fn focused_in_row(window: &Window) -> Option<(MessageId, Option<String>)> {
+    let holding: Vec<ElementSnapshot> = window
+        .elements()
+        .into_iter()
+        .filter(|element| element.try_focused().ok().flatten() == Some(true))
+        .collect();
+    let deepest = holding.iter().max_by_key(|element| element.path().len())?;
+    let row = deepest.path().iter().rev().find_map(row_message)?;
+    let inner = row_message(deepest.path().last()?).is_none();
+    Some((
+        row,
+        inner.then(|| deepest.label().map(str::to_owned)).flatten(),
+    ))
 }
 
 /// Whether `message`'s row shows its actions.

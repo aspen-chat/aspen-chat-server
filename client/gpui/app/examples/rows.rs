@@ -7,7 +7,8 @@
 //! smaller window, and the one-pane layout of a narrow one; then how a message's text and files
 //! are drawn: code highlighted in a fence and in a text file, a table's short rows, a link drawn
 //! as a chip offering its address by right click and long press, and a covered file's ID copied
-//! over its cover. Saves a screen of each state:
+//! over its cover; and a grouped message's time under the pointer, after its words, and beside a
+//! poll level with the card or dropped below the message's actions. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -220,6 +221,7 @@ fn main() {
     let tagged = member_list(&mut cx, window, &cast);
     member_list_narrower(&mut cx, &io, &cast, tagged);
     rendering(&mut cx, &io, window, &cast);
+    continuation_times(&mut cx, &io, &cast);
     println!(
         "rows: every step passed; screens in {}",
         directory.display()
@@ -824,6 +826,239 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
     settle(cx, window, "the chip's menu closed", |window| {
         !shows(window, &copy_link)
     });
+}
+
+/// A message continuing its author's group shows its time after what it ends with while the
+/// pointer is over it: after the last word of its text, and beside a poll level with the card's
+/// top, or, where that would reach under the message's actions, just below their bottom edge.
+fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
+    let Cast {
+        origin,
+        me,
+        third,
+        channel,
+        ..
+    } = cast;
+    post(me, *channel, "The head of a group of times.");
+    let words = post(me, *channel, "Grouped words.");
+    let polled = match block_on(me.client.call(operations::create_poll(
+        channel,
+        &request(json!({
+            "question": "Which time?",
+            "options": [{ "label": "Now" }, { "label": "Later" }],
+            "multipleChoice": false,
+            "allowWriteIns": false,
+            "anonymous": false,
+            "durationSeconds": 3600,
+        })),
+    )))
+    .expect("opening a poll")
+    {
+        operations::CreatePollAnswer::Status201(poll) => poll.message_id,
+        operations::CreatePollAnswer::Status202(_) => panic!("the poll was held"),
+    };
+
+    // Seen by `third`, whom the app has not signed in yet: `me` has signed in as often as the
+    // deployment lets one name in ten minutes. Wide enough that the card and its time end well
+    // before the actions.
+    let wide = sign_in_at(cx, io, origin, &third.name, size(px(1600.), px(900.)));
+    settle(cx, wide, "the grouped words and the poll", |window| {
+        row_of(window, words).is_some() && poll_card(window, polled).is_some()
+    });
+    let away = point(px(200.), px(600.));
+    cx.update_window(wide, |_, window, cx| window.pointer_move(away, None, cx))
+        .unwrap();
+    settle(cx, wide, "no row under the pointer", |window| {
+        !actions_of(window, words) && time_of(window, polled).is_none()
+    });
+    shot(cx, wide, "time-not-shown");
+    let still = cx.capture_screenshot(wide).unwrap();
+    let (row, scale) = cx
+        .update_window(wide, |_, window, _| {
+            (
+                row_of(window, words).unwrap().bounds(),
+                window.scale_factor(),
+            )
+        })
+        .unwrap();
+    hover(cx, wide, words);
+    settle(cx, wide, "the grouped words' actions", |window| {
+        actions_of(window, words)
+    });
+    linger(cx, wide, Duration::from_millis(300));
+    let pointed = cx.capture_screenshot(wide).unwrap();
+    let bar = cx
+        .update_window(wide, |_, window, _| {
+            actions(window, words).unwrap().bounds()
+        })
+        .unwrap();
+    // The row holds nothing but the words, so whatever the pointer draws in it short of the
+    // actions (and of the scroll bar over the end of the rows) is the time.
+    let short_of_bar = |x: f32, _: f32| px(x) < bar.left();
+    let ends_at = ink(&still, row, scale, short_of_bar)
+        .map(|(x, _)| x)
+        .max_by(f32::total_cmp)
+        .expect("the grouped words are drawn");
+    let appeared: Vec<_> = ink(&pointed, row, scale, |x, y| {
+        short_of_bar(x, y) && differs(&still, &pointed, x, y, scale)
+    })
+    .collect();
+    shot(cx, wide, "time-after-text");
+    assert!(
+        !appeared.is_empty(),
+        "the time appeared in the grouped words' row"
+    );
+    let elsewhere: Vec<_> = appeared
+        .iter()
+        .filter(|(x, _)| *x <= ends_at)
+        .take(8)
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "the time follows the words, ending at {ends_at} in {row:?}, and nothing else in the row \
+         changed, but {elsewhere:?} did"
+    );
+
+    hover(cx, wide, polled);
+    settle(cx, wide, "the poll's time", |window| {
+        time_of(window, polled).is_some() && actions_of(window, polled)
+    });
+    linger(cx, wide, Duration::from_millis(300));
+    let (time, card, bar) = cx
+        .update_window(wide, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                time_of(window, polled).unwrap().bounds(),
+                poll_card(window, polled).unwrap().bounds(),
+                actions(window, polled).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    shot(cx, wide, "time-beside-poll");
+    assert!(time.left() >= card.right(), "the time is beside the card");
+    assert!(
+        time.right() <= bar.left(),
+        "on a wide window the time ends before the actions"
+    );
+    assert!(
+        (time.top() - card.top()).abs() <= px(6.),
+        "the time is level with the card's top: {time:?} beside {card:?}"
+    );
+
+    // On a window narrower by as much as brings the actions 20 pixels over the time, which
+    // stays where it is beside the card (the panes either side of the list keep their widths),
+    // the time drops below them.
+    let narrower = bar.left() - time.left() - px(20.);
+    let narrow = sign_in_at(
+        cx,
+        io,
+        origin,
+        &third.name,
+        size(px(1600.) - narrower, px(900.)),
+    );
+    settle(cx, narrow, "the poll on a narrower window", |window| {
+        poll_card(window, polled).is_some()
+    });
+    hover(cx, narrow, polled);
+    settle(cx, narrow, "the poll's time under its actions", |window| {
+        time_of(window, polled).is_some() && actions_of(window, polled)
+    });
+    linger(cx, narrow, Duration::from_millis(300));
+    let (time, card, bar) = cx
+        .update_window(narrow, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                time_of(window, polled).unwrap().bounds(),
+                poll_card(window, polled).unwrap().bounds(),
+                actions(window, polled).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    shot(cx, narrow, "time-below-actions");
+    assert!(time.left() >= card.right(), "the time is beside the card");
+    assert!(
+        time.right() > bar.left() && time.left() < bar.right(),
+        "the time reaches under the actions, which this step needs: {time:?}, {bar:?}"
+    );
+    assert!(
+        time.top() >= bar.bottom() + px(2.) - px(0.5),
+        "the time starts just below the actions: {time:?} under {bar:?}"
+    );
+}
+
+/// Moves the pointer onto the middle of `message`'s row.
+fn hover(cx: &mut HeadlessAppContext, window: AnyWindowHandle, message: MessageId) {
+    cx.update_window(window, |_, window, cx| {
+        let row = row_of(window, message).expect("the row is drawn").bounds();
+        window.pointer_move(row.center(), None, cx);
+    })
+    .unwrap();
+}
+
+/// `message`'s actions, where they are drawn.
+fn actions(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    in_row(window, message, &tr::message_actions_label())
+}
+
+fn actions_of(window: &Window, message: MessageId) -> bool {
+    actions(window, message).is_some()
+}
+
+/// The time a grouped `message` shows after a block.
+fn time_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    let id = ElementId::Name(format!("time-{}", message.0).into());
+    window
+        .elements()
+        .into_iter()
+        .find(|element| element.path().last() == Some(&id))
+}
+
+/// The card of the poll `message` shows, which asks "Which time?".
+fn poll_card(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    in_row(window, message, &tr::poll::label("Which time?"))
+}
+
+/// The points of `within`, in the window's pixels, of `image` (drawn at `scale`) that differ from
+/// the colour at its top right corner, which is the ground, and that `keep` keeps.
+fn ink(
+    image: &image::RgbaImage,
+    within: Bounds<Pixels>,
+    scale: f32,
+    keep: impl Fn(f32, f32) -> bool,
+) -> impl Iterator<Item = (f32, f32)> {
+    let at = |value: Pixels| (f32::from(value) * scale) as u32;
+    let (left, top, right, bottom) = (
+        at(within.left()),
+        at(within.top()),
+        at(within.right()).min(image.width()) - 1,
+        at(within.bottom()).min(image.height()) - 1,
+    );
+    let ground = *image.get_pixel(right, top);
+    (top..=bottom)
+        .flat_map(move |y| (left..=right).map(move |x| (x, y)))
+        .filter(move |(x, y)| distance(*image.get_pixel(*x, *y), ground) > 60)
+        .map(move |(x, y)| (x as f32 / scale, y as f32 / scale))
+        .filter(move |(x, y)| keep(*x, *y))
+}
+
+/// Whether the pixel at `x`, `y` (the window's) differs between `before` and `after`.
+fn differs(
+    before: &image::RgbaImage,
+    after: &image::RgbaImage,
+    x: f32,
+    y: f32,
+    scale: f32,
+) -> bool {
+    let (x, y) = ((x * scale) as u32, (y * scale) as u32);
+    distance(*before.get_pixel(x, y), *after.get_pixel(x, y)) > 60
+}
+
+fn distance(a: image::Rgba<u8>, b: image::Rgba<u8>) -> u32 {
+    a.0.iter()
+        .zip(b.0)
+        .take(3)
+        .map(|(a, b)| u32::from(a.abs_diff(b)))
+        .sum()
 }
 
 /// Where general's message box is, which must show.
