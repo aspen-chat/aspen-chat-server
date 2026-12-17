@@ -650,22 +650,29 @@ impl Settings {
             output,
             _devices,
         } = &self.audio;
+        let capabilities = crate::calls::CAPABILITIES;
         section("settings-audio", tr::settings::audio(), cx)
-            .child(anchor(
-                Setting::UserAudioMicrophone,
-                device_select(Kind::Microphone, &self.sync, calls, cx),
-                cx,
-            ))
-            .child(anchor(
-                Setting::UserAudioInputVolume,
-                volume(tr::voice::input_volume(), input, cx),
-                cx,
-            ))
-            .child(anchor(
-                Setting::UserAudioSpeaker,
-                device_select(Kind::Speaker, &self.sync, calls, cx),
-                cx,
-            ))
+            .when(capabilities.audio_device_choice, |section| {
+                section.child(anchor(
+                    Setting::UserAudioMicrophone,
+                    device_select(Kind::Microphone, &self.sync, calls, cx),
+                    cx,
+                ))
+            })
+            .when(capabilities.input_volume, |section| {
+                section.child(anchor(
+                    Setting::UserAudioInputVolume,
+                    volume(tr::voice::input_volume(), input, cx),
+                    cx,
+                ))
+            })
+            .when(capabilities.audio_device_choice, |section| {
+                section.child(anchor(
+                    Setting::UserAudioSpeaker,
+                    device_select(Kind::Speaker, &self.sync, calls, cx),
+                    cx,
+                ))
+            })
             .child(anchor(
                 Setting::UserAudioOutputVolume,
                 volume(tr::voice::output_volume(), output, cx),
@@ -1410,7 +1417,7 @@ impl Render for Settings {
         let query = self.search.read(cx).value().to_string();
         let found = (!query.trim().is_empty()).then(|| {
             let context = crate::settings_search::index::UserContext {
-                calls: cfg!(calls),
+                call: crate::calls::CAPABILITIES,
                 other_servers: self.other_servers.read(cx).any(),
                 title_bar: crate::title_bar::CHOOSABLE,
                 system_notifications: crate::notify::OFFERED,

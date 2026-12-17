@@ -307,17 +307,25 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
         .accessibility_label(label.clone())
         .tooltip(label.clone())
         .named_menu(label.clone(), move |menu, _, cx| {
-            calls.update(cx, |calls, cx| calls.list_devices(cx));
-            let offered = choices(kind, &sync, calls.read(cx));
-            let menu = with_choices(
-                menu.accessibility_label(label.clone()).label(kind.label()),
-                kind,
-                offered,
-                &sync,
-                &calls,
-            );
+            let capabilities = super::CAPABILITIES;
+            let lists = match kind {
+                Kind::Microphone | Kind::Speaker | Kind::NotificationSpeaker => {
+                    capabilities.audio_device_choice
+                }
+                Kind::Camera => true,
+            };
+            let menu = menu.accessibility_label(label.clone()).label(kind.label());
+            let menu = if lists {
+                calls.update(cx, |calls, cx| calls.list_devices(cx));
+                let offered = choices(kind, &sync, calls.read(cx));
+                with_choices(menu, kind, offered, &sync, &calls)
+            } else {
+                menu
+            };
             let volume_of = match kind {
-                Kind::Microphone => Some((INPUT_VOLUME, tr::voice::input_volume())),
+                Kind::Microphone => capabilities
+                    .input_volume
+                    .then(|| (INPUT_VOLUME, tr::voice::input_volume())),
                 Kind::Speaker => Some((OUTPUT_VOLUME, tr::voice::output_volume())),
                 Kind::NotificationSpeaker | Kind::Camera => None,
             };

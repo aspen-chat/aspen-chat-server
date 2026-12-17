@@ -257,8 +257,9 @@ impl Setting {
 
 /// What decides which of Settings' controls this build and account offer.
 pub struct UserContext {
-    /// A build with calls, which chooses the microphone, speaker, and camera.
-    pub calls: bool,
+    /// What this build's calls offer: Audio and video where it makes calls at all, and the
+    /// microphone, speaker, and input volume where its calls take them.
+    pub call: crate::calls::Capabilities,
     /// The account signs in at other servers, which Settings lists.
     pub other_servers: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
@@ -323,7 +324,15 @@ fn appearance() -> Vec<String> {
 }
 
 fn with_calls(context: &UserContext) -> super::Availability {
-    offered_if(context.calls)
+    offered_if(context.call.calls)
+}
+
+fn with_audio_device_choice(context: &UserContext) -> super::Availability {
+    offered_if(context.call.calls && context.call.audio_device_choice)
+}
+
+fn with_input_volume(context: &UserContext) -> super::Availability {
+    offered_if(context.call.calls && context.call.input_volume)
 }
 
 fn with_system_notifications(context: &UserContext) -> super::Availability {
@@ -465,7 +474,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         ..user(Setting::UserAudio, tr::settings::audio, nowhere)
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_audio_device_choice),
         ..user(
             Setting::UserAudioMicrophone,
             tr::settings::microphone,
@@ -473,7 +482,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_input_volume),
         ..user(
             Setting::UserAudioInputVolume,
             tr::voice::input_volume,
@@ -481,7 +490,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_audio_device_choice),
         ..user(Setting::UserAudioSpeaker, tr::settings::speaker, audio)
     },
     Entry {

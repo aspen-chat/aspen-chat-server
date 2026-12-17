@@ -134,8 +134,7 @@ pub fn screen(
     #[cfg(calls)]
     let in_this_call = {
         let held = calls.read(cx);
-        held.channel() == Some(channel)
-            && held.state().status == voice_client::state::CallStatus::Connected
+        held.channel() == Some(channel) && super::live::connected(held.state().status)
     };
     #[cfg(calls)]
     let measured = super::links::Tiles::default();
@@ -309,7 +308,13 @@ fn actions(
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use voice_client::state::CallStatus;
     let held = calls.read(cx);
-    let here = held.channel() == Some(channel) && held.state().status != CallStatus::Failed;
+    let underway = match held.state().status {
+        CallStatus::Idle | CallStatus::Joining | CallStatus::Connected | CallStatus::Rejoining => {
+            true
+        }
+        CallStatus::Failed => false,
+    };
+    let here = held.channel() == Some(channel) && underway;
     let calls = calls.clone();
     let button = if here {
         Button::new("voice-leave")

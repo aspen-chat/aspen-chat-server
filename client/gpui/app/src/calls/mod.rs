@@ -32,6 +32,28 @@ mod sounds;
 #[cfg(calls)]
 pub mod video;
 
+/// What the calls this build makes differ in (the TypeScript client's `Call.hasAudioDeviceChoice`
+/// and `Call.hasInputVolume`), which whatever offers one of them reads rather than asking which
+/// platform runs. The call engine is the desktops' alone (`cfg(calls)`), whose WebRTC lists and
+/// opens devices by id and sets how loud the microphone is sent; a build without it makes no calls
+/// and offers none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// The user can start, ring, and join calls.
+    pub calls: bool,
+    /// The microphone and the speakers are chosen from the devices listed.
+    pub audio_device_choice: bool,
+    /// How loud the microphone is sent can be set.
+    pub input_volume: bool,
+}
+
+/// This build's calls' [`Capabilities`].
+pub const CAPABILITIES: Capabilities = Capabilities {
+    calls: cfg!(calls),
+    audio_device_choice: cfg!(calls),
+    input_volume: cfg!(calls),
+};
+
 /// Whether the user may join `channel`'s call, as Join voice in it decides; joining otherwise is
 /// refused by the server, so neither the channel's Join nor pressing it in the list offers it.
 #[cfg(calls)]

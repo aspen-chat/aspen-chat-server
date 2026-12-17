@@ -351,7 +351,7 @@ fn call(cx: &App) -> Option<(Entity<crate::calls::live::Calls>, TrayCall)> {
             let tray = TrayCall {
                 muted: state.muted,
                 can_mute: !state.server_muted
-                    && (state.grants.speak || state.status != CallStatus::Connected),
+                    && (state.grants.speak || !crate::calls::live::connected(state.status)),
             };
             in_call.then(|| (calls.clone(), tray))
         })

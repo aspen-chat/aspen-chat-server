@@ -259,6 +259,18 @@ fn dismiss(
         .is_some_and(|refusal| refusal.source == source.media())
 }
 
+/// Whether the call is joined with its media flowing, the one status in which the user may send,
+/// watch, and be offered what the call carries; joining, rejoining, a failure, and no call are
+/// not.
+pub fn connected(status: CallStatus) -> bool {
+    match status {
+        CallStatus::Connected => true,
+        CallStatus::Idle | CallStatus::Joining | CallStatus::Rejoining | CallStatus::Failed => {
+            false
+        }
+    }
+}
+
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
 /// at a time, so joining one leaves whichever other they are in (`accounts.md`).
 #[derive(Default)]
@@ -436,7 +448,14 @@ impl Calls {
 
     /// Joins `channel`'s call, unless the user is already in it or joining it.
     pub fn join(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
-        if self.channel() == Some(channel) && self.state.status != CallStatus::Failed {
+        let underway = match self.state.status {
+            CallStatus::Idle
+            | CallStatus::Joining
+            | CallStatus::Connected
+            | CallStatus::Rejoining => true,
+            CallStatus::Failed => false,
+        };
+        if self.channel() == Some(channel) && underway {
             return;
         }
         self.unavailable = None;
@@ -516,7 +535,7 @@ impl Calls {
 
     /// Whether the user may offer files to the call they are connected to (Transfer files).
     pub fn can_transfer(&self) -> bool {
-        self.state.status == CallStatus::Connected && self.state.grants.transfer_files
+        connected(self.state.status) && self.state.grants.transfer_files
     }
 
     /// The call's files: offers, this device's transfers, everyone's links, and a file command
@@ -796,9 +815,7 @@ impl Calls {
     /// Whether the call's videos show, and so are watched: the user is connected to the call
     /// whose screen shows.
     pub fn video_shown(&self) -> bool {
-        self.state.status == CallStatus::Connected
-            && self.stage.is_some()
-            && self.stage == self.channel()
+        connected(self.state.status) && self.stage.is_some() && self.stage == self.channel()
     }
 
     /// Whether the user's camera is sent, or asked to be.
@@ -906,9 +923,7 @@ impl Calls {
                     let offered = portal_shares_screens().await;
                     let _ = calls.update(cx, |calls, cx| {
                         // Another share asked for since, or the call left, decides instead.
-                        if calls.share_serial != serial
-                            || calls.state.status != CallStatus::Connected
-                        {
+                        if calls.share_serial != serial || !connected(calls.state.status) {
                             return;
                         }
                         if offered {
@@ -1000,7 +1015,7 @@ impl Calls {
         let Some(engine) = &self.engine else {
             return;
         };
-        if self.state.status == CallStatus::Connected {
+        if connected(self.state.status) {
             let store = self.sync.store();
             let watched: Vec<WatchedVideo> = if shown {
                 self.state
@@ -1244,7 +1259,14 @@ impl Calls {
                 engine.observe(state);
             }
         }
-        let left = state.channel != self.state.channel || state.status == CallStatus::Idle;
+        let ended = match state.status {
+            CallStatus::Idle => true,
+            CallStatus::Joining
+            | CallStatus::Connected
+            | CallStatus::Rejoining
+            | CallStatus::Failed => false,
+        };
+        let left = state.channel != self.state.channel || ended;
         if state.ended_reason.is_none() {
             self.end_shown = false;
         }

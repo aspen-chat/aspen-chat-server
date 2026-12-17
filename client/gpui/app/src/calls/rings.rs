@@ -123,7 +123,7 @@ impl Rings {
                 source.calls.as_ref().is_some_and(|calls| {
                     let calls = calls.read(cx);
                     calls.channel().is_some_and(|channel| {
-                        calls.state().status == voice_client::state::CallStatus::Connected
+                        super::live::connected(calls.state().status)
                             && rings_another(&source.sync, channel)
                     })
                 })

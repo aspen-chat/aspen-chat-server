@@ -1982,10 +1982,19 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
   and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
-  draw, without the buttons that join. `calls::live::Calls` holds one engine for each deployment
-  each signed-in account uses, started on the first join, and the latest `CallState`; the user is in
-  one call at a time across them all, so joining one leaves whichever other they are in
-  (`calls::live`'s `Held`). It is drawn in three places:
+  draw, without the buttons that join. What calls differ in is read from `calls::CAPABILITIES`
+  (whether the build makes calls, chooses the microphone and speakers, and sets how loud the
+  microphone is sent, the TypeScript client's `Call.hasAudioDeviceChoice` and
+  `Call.hasInputVolume`): a profile card's Call, Settings' Audio and video and its search, and the
+  call bar's device menus; `calls/mod.rs` alone answers it from the build, which
+  `app/tests/rules.rs` holds by refusing `cfg!(calls)` anywhere else. The engine's state is read by
+  name too: every `voice_client::state` enum the app decides on is matched with each variant named,
+  never compared with one variant, `matches!`, `if let`, or given an arm for the rest, which
+  `app/tests/rules.rs` also refuses, reading the enums from the engine's source.
+  `calls::live::Calls` holds one engine for each deployment each signed-in account uses, started on
+  the first join, and the latest `CallState`; the user is in one call at a time across them all, so
+  joining one leaves whichever other they are in (`calls::live`'s `Held`). It is drawn in three
+  places:
   - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
     store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
     events), so it shows whether or not the reader is in the call, in the order and to the limit

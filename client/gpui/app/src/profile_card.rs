@@ -888,8 +888,7 @@ impl Render for ProfileCard {
         // here too.
         let blocked = self.sync.store().blocked(self.user);
         let confirming = self.confirming_block && !blocked;
-        // Calls are a feature of builds with the call engine.
-        let call = reach.call && cfg!(calls);
+        let call = reach.call && crate::calls::CAPABILITIES.calls;
         let actions = reach.block_and_report.then(|| {
             v_flex()
                 .gap_2()

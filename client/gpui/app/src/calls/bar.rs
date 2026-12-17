@@ -6,7 +6,7 @@
 //! microphone, the camera, or the screen is not sent, each until it is dismissed.
 
 use super::devices::{self, Kind};
-use super::live::{Calls, CameraFailure, ShareFailure, Unsent, UnsentSource};
+use super::live::{self, Calls, CameraFailure, ShareFailure, Unsent, UnsentSource};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
@@ -83,7 +83,7 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             (status, detail)
         }
     };
-    let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
+    let connected = live::connected(state.status) && held.unavailable().is_none();
     let channel = held.channel();
     // Named by what it reads, as a link is by its text.
     let place_label = match &detail {
@@ -209,7 +209,7 @@ fn share_failure_text(failure: ShareFailure) -> String {
 /// user is in its call, as under the call bar, until dismissed.
 pub(crate) fn share_problem(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
     let held = calls.read(cx);
-    if held.state().status != CallStatus::Connected {
+    if !live::connected(held.state().status) {
         return None;
     }
     let text = share_failure_text(held.share_failure()?);
@@ -231,7 +231,7 @@ pub(crate) fn share_problem(calls: &Entity<Calls>, cx: &App) -> Option<AnyElemen
 pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
     let held = calls.read(cx);
     let state = held.state();
-    let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
+    let connected = live::connected(state.status) && held.unavailable().is_none();
     if !connected || !state.grants.share_screen {
         return None;
     }
@@ -297,8 +297,8 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     let held = calls.read(cx);
     let state = held.state();
     let (muted, deafened) = (state.muted, state.deafened);
-    let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
-    let listening_only = !state.grants.speak && state.status == CallStatus::Connected;
+    let connected = live::connected(state.status) && held.unavailable().is_none();
+    let listening_only = !state.grants.speak && live::connected(state.status);
     let mute: AnyElement = if state.server_muted {
         mark(
             Icon::MicrophoneSlash,

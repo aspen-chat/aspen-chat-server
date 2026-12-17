@@ -117,6 +117,11 @@ icu_segmenter = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Reads a saved QR code back, as a scanner would.
 rqrr = "0.11"
+# The rules checks (`tests/rules.rs`) parse the app's sources whole (MIT OR Apache-2.0), with each
+# finding's line.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full", "visit"] }
 serde = "1"
 serde_json = "1"
 # The sign-in driver's authenticator: RFC 6238 codes from the secret Sign-in and security shows,
