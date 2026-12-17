@@ -302,7 +302,12 @@ impl DeferredMenu {
             )
             .snap_to_window_with_margin(px(8.))
             .anchor(self.anchor)
-            .child(self.menu_view.clone())
+            // Aspen fork: it arrives from the side its anchor hangs it on.
+            .child(gpui_base::Arriving::from_anchor(
+                "context-menu-arrival",
+                self.anchor,
+                self.menu_view.clone(),
+            ))
     }
 
     /// Covers the window, so that what is behind the open menu does not

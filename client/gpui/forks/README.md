@@ -140,6 +140,16 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     the scale wherever the animation was written, so the client's own motion and gpui-kit's follow
     one setting. 0.3.0 runs each animation for the duration written into it; its only switch is
     `reduce_motion`, which stops them all.
+  - `Window::with_element_opacity` is public, so an element fades what it holds while moving it in
+    place (`with_element_offset`, already public), as the client's motion does, without a styled
+    container of its own. 0.3.0 keeps it to the crate's own elements.
+  - What an element paints can be drawn scaled about a point (`Window::with_element_scale`), as
+    CSS's `transform: scale()` draws it: every quad, border, corner, shadow, path, underline, glyph,
+    and picture, and every content mask set within, while layout, hitboxes, and the accessibility
+    tree keep the element's own bounds. Glyphs and pictures are stretched from the size they were
+    rasterized at, as a browser's compositor stretches a layer while a transform animates, so the
+    atlas gains no entry per frame of an animation. The client's motion pops and grows elements with
+    it. 0.3.0 has no transform of an element beyond an SVG's own.
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
@@ -571,7 +581,19 @@ rm Cargo.lock
   (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
   upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
   thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
-  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused.
+  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused. An
+  element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
+  marker passes `a11y_role` and `write_a11y_info` through), so a sheet's surface, marked directly,
+  stays a dialog to assistive technology; upstream's marker drops them, which hides any element it
+  marks that is not wrapped in another element first. Every popover, menu, select list, and tooltip
+  arrives from the side it opened on, by one rule, as the TypeScript client's `[data-placement]`
+  rule moves them (`src/arrival.rs`): while the application sets the global `PopupArrival`
+  (duration, distance, curve), a `Positioner` given `arrives` draws its popup from that distance off
+  its resolved side (or its anchor's, when anchored by a corner), fading in, at the reader's
+  animation speed and at once where `reduce_motion` holds, restarting each time it is drawn after a
+  frame without it. `Popup` (so `Popover`) and the tooltip overlay arrive so; a tooltip switched to
+  from another moves as its renderer moves it, and arrives only when shown afresh. `Arriving` does
+  the same for a popup GPUI's `anchored` places. Upstream's popups appear in place.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -581,20 +603,22 @@ rm Cargo.lock
 
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
   moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
-  tell a control's right click and a selection apart, or if the client moves off gpui-kit.
+  tell a control's right click and a selection apart, and moves its popups in from the side they
+  open on, or if the client moves off gpui-kit.
 
 ### Running its tests
 
 The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
 keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
 client's fonts, and the `a11y` example reads a menu's popover back as a screen reader does. The
-crate's own unit tests run here, with their `test-support` feature; the input's and the popover's
-are the ones its changes touch:
+crate's own unit tests run here, with their `test-support` feature; the input's, the popover's, and
+the popups' arrival's are the ones its changes touch, and the `motion` example checks a menu
+arriving in the app:
 
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival::
 rm Cargo.lock
 ```
 
@@ -836,6 +860,18 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     where the system asks for less motion (gpui-base's `SystemReducedMotion`, above) though the
     application keeps the flag for its own setting, as the web client's skeletons stop under
     `prefers-reduced-motion`. 1.0.0 reads the flag alone.
+  - A sheet slides its whole size in from its edge over the theme's slow duration on the curve
+    things move along (`Sheet::motion_transition`) and, closed, slides back out before it goes, as
+    the TypeScript client's drawer does; the window state keeps the closed sheet
+    (`WindowState::closing_sheet`) drawn, without its dim's press or its surface's occlusion, until
+    its presence has gone, as it keeps a closing dialog. Where the device reduces motion
+    (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
+    pixels over 150 ms as it opens and removes it at once when it closes.
+  - Where the application sets gpui-base's `PopupArrival` (above), a select list's dropdown
+    (`dropdown_popup`), a context menu, a submenu (from the inline end), and the touch selection's
+    edit menu arrive from the side they open on, as every other popup does, and a tooltip shown
+    afresh adds no motion of its own to its positioner's. 1.0.0 slides a dropdown 8 pixels from
+    above whichever side it lands on and a tooltip 4 pixels from below, and shows menus in place.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -845,16 +881,19 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
   placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
-  opened it, shows its notifications within a region the app draws, and stops a skeleton's pulse
-  where the system reduces motion, as above.
+  opened it, shows its notifications within a region the app draws, stops a skeleton's pulse where
+  the system reduces motion, slides a sheet its whole size in and out, and moves its popups in from
+  the side they open on, as above.
 
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
 not compile here. Run them with the fork's changed sources, and gpui-base's changes they call, laid
 over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain. gpui-base's window selection
-calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the change the
-context menu calls in it is applied as a patch, from the commit that made it:
+calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the changes the
+context menu and the sheet's accessibility need in it are applied as patches, from the commits that
+made them; the sheet follows the device's reduced motion through `reduce_motion.rs`, copied whole
+with its new name exported:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
@@ -876,6 +915,21 @@ sed -i 's/    ReduceMotionPreference, apply_system_reduce_motion,/    ReduceMoti
   <gpui-kit>/crates/base/src/lib.rs
 git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
+git show ':/GPUI client: slide sheets' -- client/gpui/forks/gpui-base/src/text_selection.rs \
+  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
+cp client/gpui/forks/gpui-base/src/{positioner.rs,tooltip.rs,popup.rs} <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-component/src/tooltip.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/touch_selection/edit_menu.rs \
+  <gpui-kit>/crates/component/src/touch_selection/
+# The arrival's speed and fade are the gpui fork's; the tests here set no arrival.
+sed -e 's/\.div_f32(cx\.motion_scale())//' \
+  -e 's/window\.with_element_opacity(\*opacity, |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
+  client/gpui/forks/gpui-base/src/arrival.rs > <gpui-kit>/crates/base/src/arrival.rs
+perl -0pi -e 's/window\.with_element_opacity\(\*opacity, \|window\| \{\n(.*?)\n        \}\);/$1/s' \
+  <gpui-kit>/crates/base/src/positioner.rs
+sed -i -e 's/^pub mod animation;/pub mod animation;\nmod arrival;/' \
+  -e 's/^pub use popup::{/pub use arrival::{Arriving, PopupArrival};\npub use popup::{/' \
+  <gpui-kit>/crates/base/src/lib.rs
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```
 

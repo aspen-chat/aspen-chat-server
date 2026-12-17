@@ -18,7 +18,7 @@
 //! Menu key or Shift+F10 opens the menu of the row focused.
 
 use super::dms::{RoundEntry, round_entry};
-use super::marks::{mention_badge, unread_dot};
+use super::marks::{framed_badge, unread_dot};
 use super::rows::{RowKey, Rows, drag_handle, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
@@ -31,6 +31,7 @@ use crate::joining::{AddStep, open_add_community};
 use crate::manage::menus::{self, LevelOf};
 use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
+use crate::motion::{self, Appear, Glides};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -64,6 +65,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The rail's width, and its rows'.
@@ -82,6 +84,11 @@ pub(super) struct RailState {
     drop_at: Option<(String, Side)>,
     /// The folder whose menu is open from its options button.
     menu_open: Option<String>,
+    /// The rows, which glide to new places as the rail's order changes.
+    glides: Glides,
+    /// The folders the reader opened here since the rail was first drawn, whose communities
+    /// drop into place as they appear.
+    opened_here: HashSet<String>,
 }
 
 /// What a row of the rail is dragged by.
@@ -122,6 +129,8 @@ enum Row {
         shown: Shown,
         /// The open folder it stands in: its tint, and whether it is that folder's last.
         band: Option<(FolderColor, bool)>,
+        /// Whether it is in a folder the reader opened here, and drops into place.
+        dropping: bool,
     },
     Folder {
         folder: RailFolder,
@@ -273,6 +282,7 @@ impl Home {
                 RailUnit::Community(place) => rows.push(Row::Community {
                     shown: shown(place),
                     band: None,
+                    dropping: false,
                 }),
                 RailUnit::Folder { folder, entries } => {
                     let members: Vec<Shown> = entries.iter().map(|place| shown(place)).collect();
@@ -283,6 +293,7 @@ impl Home {
                             .any(|m| current.as_deref() == Some(m.key.as_str()));
                     let open = folder.open;
                     let color = folder.color;
+                    let dropping = self.rail.opened_here.contains(&folder.id);
                     rows.push(Row::Folder {
                         marks: folder_marks(open, &each),
                         folder,
@@ -295,6 +306,7 @@ impl Home {
                             Row::Community {
                                 shown,
                                 band: Some((color, at == last)),
+                                dropping,
                             }
                         }));
                     }
@@ -389,6 +401,11 @@ impl Home {
             ..FolderChange::default()
         };
         if let Some(layout) = self.rail_change(|units| Some(update_folder(units, id, &change))) {
+            if open {
+                self.rail.opened_here.remove(id);
+            } else {
+                self.rail.opened_here.insert(id.to_owned());
+            }
             self.save_rail(layout, false, window, cx);
         }
     }
@@ -615,6 +632,7 @@ impl Home {
         let rows = self.rail_rows();
         let keys: Vec<String> = rows.iter().map(Row::key).collect();
         self.rail.rows.retain(&keys);
+        self.rail.glides.order(keys.iter().cloned());
         if !cx.has_active_drag() {
             self.rail.drop_at = None;
         }
@@ -635,7 +653,20 @@ impl Home {
                     .rail
                     .rows
                     .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
-                self.rail_row(row, at, count, &focus, current.as_deref(), window, cx)
+                let dropping = matches!(row, Row::Community { dropping: true, .. });
+                let row = self.rail_row(row, at, count, &focus, current.as_deref(), window, cx);
+                let row = if dropping {
+                    motion::appear(
+                        SharedString::from(format!("rail-drop-{key}")),
+                        Appear::Drop,
+                        row,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    row
+                };
+                self.rail.glides.row(key, row).into_any_element()
             })
             .collect();
         v_flex()
@@ -1016,7 +1047,11 @@ impl Home {
             ))
             .children(ring(current, focused, drop_on, true, tokens.accent))
             .when(shown.domain.is_some(), |tile| tile.child(foreign_mark(cx)))
-            .children(corner_badge(shown.marks.tags, cx))
+            .child(corner_badge(
+                SharedString::from(format!("tags-{}", shown.key)),
+                shown.marks.tags,
+                cx,
+            ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1105,7 +1140,11 @@ impl Home {
             .when(marks.unread, |tile| tile.child(unread_dot(cx)))
             .child(face)
             .children(ring(current, focused, drop_on, false, tokens.accent))
-            .children(corner_badge(marks.tags, cx))
+            .child(corner_badge(
+                SharedString::from(format!("tags-{}", folder.id)),
+                marks.tags,
+                cx,
+            ))
             .child(
                 div()
                     .absolute()
@@ -1176,18 +1215,24 @@ pub(super) fn ring(
     )
 }
 
-/// The count of a tile's unread tags over its bottom end corner, ringed in the rail's colour.
-pub(super) fn corner_badge(count: i64, cx: &App) -> Option<Div> {
-    let badge = mention_badge(count, cx)?;
-    Some(
-        div()
-            .absolute()
-            .bottom(px(-4.))
-            .inset_e(px(-4.), cx)
-            .rounded_full()
-            .border_2()
-            .border_color(cx.tokens().surface_rail)
-            .child(badge),
+/// The count of a tile's unread tags over its bottom end corner, ringed in the rail's colour
+/// (`mention_badge`, named `id` among the tile's children).
+pub(super) fn corner_badge(id: impl Into<ElementId>, count: i64, cx: &App) -> AnyElement {
+    let ring = cx.tokens().surface_rail;
+    framed_badge(
+        id,
+        count,
+        |badge| {
+            div()
+                .absolute()
+                .bottom(px(-4.))
+                .inset_e(px(-4.), cx)
+                .rounded_full()
+                .border_2()
+                .border_color(ring)
+                .child(badge)
+        },
+        cx,
     )
 }
 

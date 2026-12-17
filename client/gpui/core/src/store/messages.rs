@@ -88,6 +88,13 @@ impl RecordStore {
         self.departures.get(&message).copied()
     }
 
+    /// Whether a message was deleted (`departed_at`) no more than `within` milliseconds ago, by
+    /// the store's clock, which stamped it.
+    pub fn departed_within(&self, message: MessageId, within: i64) -> bool {
+        self.departed_at(message)
+            .is_some_and(|at| (self.now)() - at <= within)
+    }
+
     // Windows
 
     /// Replaces a channel's window with a read of its history. `since` is as `ingest`'s. A read

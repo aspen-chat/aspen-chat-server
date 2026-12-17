@@ -99,42 +99,49 @@ impl Home {
             window,
             cx,
         );
+        // The pane slides in from the inline end as it opens (`MemberList`).
+        let pane = v_flex()
+            .id("member-pane")
+            .role(Role::Complementary)
+            .aria_label(tr::members_label())
+            .relative()
+            .w(px(self.members_pane.width(&self.sync)))
+            .h_full()
+            .flex_none()
+            .bg(tokens.surface_raised)
+            .border_s(px(1.), cx)
+            .border_color(tokens.line)
+            // The pane's title, heard and not seen, heads its groups as the drawer's title
+            // does: a landmark is named by the heading it opens with.
+            .child(
+                div()
+                    .id("member-pane-heading")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(tr::members_label())
+                    .absolute()
+                    .size_0(),
+            )
+            .child(
+                div()
+                    .id("member-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_3()
+                    .child(list),
+            )
+            .child(edge);
         Some(
-            v_flex()
-                .id("member-pane")
-                .role(Role::Complementary)
-                .aria_label(tr::members_label())
-                .relative()
-                .w(px(self.members_pane.width(&self.sync)))
-                .h_full()
-                .flex_none()
-                .bg(tokens.surface_raised)
-                .border_s(px(1.), cx)
-                .border_color(tokens.line)
-                // The pane's title, heard and not seen, heads its groups as the drawer's title
-                // does: a landmark is named by the heading it opens with.
-                .child(
-                    div()
-                        .id("member-pane-heading")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(tr::members_label())
-                        .absolute()
-                        .size_0(),
-                )
-                .child(
-                    div()
-                        .id("member-list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px_2()
-                        .py_3()
-                        .child(list),
-                )
-                .child(edge)
-                .into_any_element(),
+            crate::motion::appear(
+                "member-pane-appearing",
+                crate::motion::Appear::FromEnd,
+                pane,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 

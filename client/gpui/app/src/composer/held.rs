@@ -90,9 +90,18 @@ impl Composer {
         if entries.is_empty() {
             return None;
         }
+        // Each rises into place as it appears (`HeldMessages`' `motion-rise`).
         let rows: Vec<AnyElement> = entries
             .into_iter()
-            .map(|entry| self.held_row(entry, store, cx))
+            .map(|entry| {
+                crate::motion::appear(
+                    key("held-appearing", entry.message.id),
+                    crate::motion::Appear::Rise,
+                    self.held_row(entry, store, cx),
+                    cx,
+                )
+                .into_any_element()
+            })
             .collect();
         Some(
             v_flex()

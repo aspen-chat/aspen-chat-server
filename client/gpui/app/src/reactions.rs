@@ -20,13 +20,14 @@ use crate::fonts;
 use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
+use crate::motion::Pops;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::quick_reactions::{QUICK_REACTIONS, quick_reactions};
-use aspen_client_core::store::{EmojiReactions, RecordStore};
+use aspen_client_core::store::{EmojiReactions, Reactions, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, UserId};
@@ -58,12 +59,20 @@ pub struct Chips<'a> {
 }
 
 impl Chips<'_> {
-    /// The chips of the message's reactions; `None` when it has none.
-    pub fn draw(&self, cx: &App) -> Option<AnyElement> {
-        let reactions = self.store.reactions(self.message)?;
-        if reactions.is_empty() {
-            return None;
-        }
+    /// The chips of the message's reactions, taking no room when it has none. A chip added
+    /// while the message is drawn pops in, and its count pops each time it grows
+    /// (`Reactions.tsx`'s `fresh` and `useGrowthKey`).
+    pub fn draw(&self, cx: &App) -> AnyElement {
+        let mut pops = Pops::default();
+        let strip = self
+            .store
+            .reactions(self.message)
+            .filter(|reactions| !reactions.is_empty())
+            .map(|reactions| self.strip(reactions, &mut pops, cx));
+        pops.watch("reactions-seen", strip).into_any_element()
+    }
+
+    fn strip(&self, reactions: &Reactions, pops: &mut Pops, cx: &App) -> AnyElement {
         let (message, community, sync) = (self.message, self.community, self.sync.clone());
         // Most popular first; a stable sort keeps equally popular ones in the order first used.
         let mut entries: Vec<(&String, &EmojiReactions)> = reactions.iter().collect();
@@ -73,52 +82,63 @@ impl Chips<'_> {
             .into_iter()
             .take(VISIBLE_REACTIONS)
             .enumerate()
-            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, cx));
-        Some(
-            h_flex()
-                .id("reactions")
-                .role(Role::List)
-                .aria_label(tr::reactions_label())
-                .flex_wrap()
-                .gap_1()
-                .mt_1()
-                .children(chips)
-                .when(hidden > 0, |row| {
-                    let more = tr::more_reactions(hidden as u64);
-                    let sync = sync.clone();
-                    row.child(
-                        Button::new("more-reactions")
-                            .outline()
-                            .compact()
-                            .rounded(px(999.))
-                            .label(format!("+{hidden}"))
-                            .accessibility_label(more.clone())
-                            .tooltip(more)
-                            .on_click(move |_, window, cx| {
-                                open_reactions(message, community, None, &sync, window, cx)
-                            }),
-                    )
-                })
-                .when(self.can_react, |row| {
-                    row.child(
-                        Button::new("add-reaction")
-                            .outline()
-                            .compact()
-                            .rounded(px(999.))
-                            .icon(Icon::Smiley)
-                            .accessibility_label(tr::add_reaction())
-                            .tooltip(tr::add_reaction())
-                            .on_click(move |_, window, cx| {
-                                pick_reaction(message, community, &sync, window, cx)
-                            }),
-                    )
-                })
-                .into_any_element(),
-        )
+            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, pops, cx))
+            .collect::<Vec<_>>();
+        h_flex()
+            .id("reactions")
+            .role(Role::List)
+            .aria_label(tr::reactions_label())
+            .flex_wrap()
+            .gap_1()
+            .mt_1()
+            .children(chips)
+            .when(hidden > 0, |row| {
+                let more = tr::more_reactions(hidden as u64);
+                let sync = sync.clone();
+                row.child(
+                    Button::new("more-reactions")
+                        .outline()
+                        .compact()
+                        .rounded(px(999.))
+                        .label(format!("+{hidden}"))
+                        .accessibility_label(more.clone())
+                        .tooltip(more)
+                        .on_click(move |_, window, cx| {
+                            open_reactions(message, community, None, &sync, window, cx)
+                        }),
+                )
+            })
+            .when(self.can_react, |row| {
+                row.child(
+                    Button::new("add-reaction")
+                        .outline()
+                        .compact()
+                        .rounded(px(999.))
+                        .icon(Icon::Smiley)
+                        .accessibility_label(tr::add_reaction())
+                        .tooltip(tr::add_reaction())
+                        .on_click(move |_, window, cx| {
+                            pick_reaction(message, community, &sync, window, cx)
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
-    fn chip(&self, at: usize, emoji: &str, reactions: &EmojiReactions, cx: &App) -> AnyElement {
+    fn chip(
+        &self,
+        at: usize,
+        emoji: &str,
+        reactions: &EmojiReactions,
+        pops: &mut Pops,
+        cx: &App,
+    ) -> AnyElement {
         let store = self.store;
+        let arrived = pops.arrival(format!("chip:{emoji}"));
+        let counted = pops.count(
+            format!("count:{emoji}"),
+            u64::try_from(reactions.count).unwrap_or(0),
+        );
         let glyph = custom_id_of(emoji)
             .map(|id| Glyph::of(id, self.community, store, self.sync, self.loopback));
         let named = match &glyph {
@@ -182,16 +202,15 @@ impl Chips<'_> {
                 h_flex()
                     .gap_1()
                     .child(shown)
-                    .child(reactions.count.to_string()),
+                    .child(counted.draw(div().child(reactions.count.to_string()))),
             )
             .on_click(move |_, window, cx| {
                 toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)
             });
         // A right click shows who reacted rather than the message's menu.
-        div()
-            .id(("reaction-chip", at))
-            .child(chip)
-            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+        let chip = div().id(("reaction-chip", at)).child(chip).on_mouse_down(
+            MouseButton::Right,
+            move |_, window, cx| {
                 cx.stop_propagation();
                 open_reactions(
                     message,
@@ -201,8 +220,9 @@ impl Chips<'_> {
                     window,
                     cx,
                 )
-            })
-            .into_any_element()
+            },
+        );
+        arrived.draw(chip).into_any_element()
     }
 }
 

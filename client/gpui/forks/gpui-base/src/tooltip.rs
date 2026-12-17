@@ -202,6 +202,8 @@ pub struct TooltipOverlay {
     epoch: usize,
     had_recent_tooltip: bool,
     animation_epoch: usize,
+    /// Aspen fork: the `animation_epoch` of the tooltip last shown afresh, which keys its arrival.
+    arrival_epoch: usize,
     is_switching: bool,
     show_task: Option<Task<()>>,
     hide_task: Option<Task<()>>,
@@ -221,6 +223,7 @@ impl TooltipOverlay {
             epoch: 0,
             had_recent_tooltip: false,
             animation_epoch: 0,
+            arrival_epoch: 0,
             is_switching: false,
             show_task: None,
             hide_task: None,
@@ -340,9 +343,14 @@ impl Render for TooltipOverlay {
                 previous,
                 current: content.trigger_bounds,
             },
-            _ => TooltipTransition::Enter {
-                epoch: self.animation_epoch,
-            },
+            _ => {
+                // Aspen fork: a tooltip shown afresh arrives; one switched to from another moves
+                // as the renderer moves it.
+                self.arrival_epoch = self.animation_epoch;
+                TooltipTransition::Enter {
+                    epoch: self.animation_epoch,
+                }
+            }
         };
         let rendered = (self.renderer)(view, transition, window, cx);
         let placeholder = self
@@ -353,6 +361,10 @@ impl Render for TooltipOverlay {
             div()
                 .child(
                     TooltipPositioner::new(content.trigger_bounds)
+                        .arrives(ElementId::NamedInteger(
+                            "tooltip-arrival".into(),
+                            self.arrival_epoch as u64,
+                        ))
                         .offset(content.offset)
                         .when_some(content.preferred_placement, |this, placement| {
                             this.placement(placement)
@@ -387,6 +399,12 @@ pub struct TooltipPositioner(Positioner);
 impl TooltipPositioner {
     pub fn new(trigger_bounds: Bounds<Pixels>) -> Self {
         Self(Positioner::side(trigger_bounds).margin(WINDOW_MARGIN))
+    }
+
+    /// Aspen fork: see [`Positioner::arrives`].
+    pub fn arrives(mut self, id: impl Into<ElementId>) -> Self {
+        self.0 = self.0.arrives(id);
+        self
     }
 
     pub fn placement(mut self, placement: Placement) -> Self {

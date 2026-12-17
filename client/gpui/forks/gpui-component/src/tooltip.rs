@@ -242,6 +242,12 @@ fn render_tooltip(
                 )
                 .into_any_element()
         }
+        // Aspen fork: where the application has popups arrive by the side they open on, the
+        // positioner moves it in, so this adds no motion of its own.
+        BaseTooltipTransition::Enter { .. } if cx.has_global::<gpui_base::PopupArrival>() => div()
+            .child(content_view)
+            .on_prepaint(record_size)
+            .into_any_element(),
         BaseTooltipTransition::Enter { epoch } => EffectTransition::new(ENTER_DURATION)
             .ease(ease_out_cubic)
             .slide_y(px(4.), px(0.))

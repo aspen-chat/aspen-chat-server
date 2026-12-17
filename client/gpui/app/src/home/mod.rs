@@ -1011,7 +1011,7 @@ impl Home {
         }
     }
 
-    /// The sync's state, when it is not simply live.
+    /// The sync's state, when it is not simply live, dropping into place as it appears.
     fn status_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = match self.sync.status() {
             Status::Live | Status::Stopped => return None,
@@ -1025,27 +1025,33 @@ impl Home {
             },
         };
         let failed = self.sync.status() == Status::Failed;
+        let line = h_flex()
+            .px_3()
+            .py_1()
+            .gap_2()
+            .text_sm()
+            .bg(cx.theme().muted)
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .when(failed, |line| {
+                line.child(
+                    Button::new("sync-retry")
+                        .compact()
+                        .label(tr::saved_sign_ins::try_again())
+                        .on_click(cx.listener(|home, _, _, cx| {
+                            home.sync.start();
+                            cx.notify();
+                        })),
+                )
+            });
         Some(
-            h_flex()
-                .px_3()
-                .py_1()
-                .gap_2()
-                .text_sm()
-                .bg(cx.theme().muted)
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-                .when(failed, |line| {
-                    line.child(
-                        Button::new("sync-retry")
-                            .compact()
-                            .label(tr::saved_sign_ins::try_again())
-                            .on_click(cx.listener(|home, _, _, cx| {
-                                home.sync.start();
-                                cx.notify();
-                            })),
-                    )
-                })
-                .into_any_element(),
+            crate::motion::appear(
+                "sync-status-appearing",
+                crate::motion::Appear::Drop,
+                line,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 }
@@ -1343,36 +1349,50 @@ impl Render for Home {
                 (sidebar_header, channel_list, header, main, width, edge)
             }
         };
-        let thread = self
-            .thread
-            .clone()
-            .filter(|_| self.admin.is_none())
-            .map(|thread| {
-                let edge = self.thread_pane.edge(
-                    tr::layout::thread_panel(),
-                    &self.sync,
-                    |home: &mut Home| &mut home.thread_pane,
-                    window,
-                    cx,
-                );
-                div()
-                    .id("thread-pane")
-                    .role(Role::Complementary)
-                    .aria_label(tr::threads::heading())
-                    .relative()
-                    .w(px(self.thread_pane.width(&self.sync)))
-                    .h_full()
-                    .flex_none()
-                    .child(thread)
-                    .child(edge)
-            });
-        let members = self.members_pane(window, cx);
-        self.settle_members_drawer(window, cx);
         // On a window too narrow for a list and a channel side by side, one of them is shown:
         // the list at a community's index or among the DMs with none open, otherwise what is
         // open, the whole width, the rail included (`useOnePane`).
         let one_pane =
             !crate::layout::medium_window(window) && self.admin.is_none() && personal.is_none();
+        // On one pane an open thread's panel is the page in its channel's place, the whole width
+        // with no edge to drag (`ThreadPanel`); beside its channel it is complementary.
+        let thread_alone = one_pane && self.thread.is_some();
+        let thread = self
+            .thread
+            .clone()
+            .filter(|_| self.admin.is_none())
+            .map(|thread| {
+                let pane = div()
+                    .id("thread-pane")
+                    .aria_label(tr::threads::heading())
+                    .relative()
+                    .h_full()
+                    .child(thread);
+                let pane = if thread_alone {
+                    pane.role(Role::Main).flex_1().min_w_0()
+                } else {
+                    let edge = self.thread_pane.edge(
+                        tr::layout::thread_panel(),
+                        &self.sync,
+                        |home: &mut Home| &mut home.thread_pane,
+                        window,
+                        cx,
+                    );
+                    pane.role(Role::Complementary)
+                        .w(px(self.thread_pane.width(&self.sync)))
+                        .flex_none()
+                        .child(edge)
+                };
+                // The panel slides in from the inline end as it opens (`ThreadPanel`).
+                crate::motion::appear(
+                    "thread-pane-appearing",
+                    crate::motion::Appear::FromEnd,
+                    pane,
+                    cx,
+                )
+            });
+        let members = self.members_pane(window, cx);
+        self.settle_members_drawer(window, cx);
         let at_index = self.channel.is_none()
             && self.missing.is_none()
             && self.invite.is_none()
@@ -1439,7 +1459,7 @@ impl Render for Home {
                         .when(show_main, |sidebar| sidebar.child(edge)),
                 )
             })
-            .when(show_main, |row| {
+            .when(show_main && !thread_alone, |row| {
                 row.child(
                     v_flex()
                         .id("main")
@@ -1451,9 +1471,9 @@ impl Render for Home {
                         .children(status)
                         .child(main),
                 )
-                .children(thread)
-                .children(members)
             })
+            .when(show_main, |row| row.children(thread))
+            .when(show_main && !thread_alone, |row| row.children(members))
             .children(full_screen)
     }
 }

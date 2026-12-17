@@ -265,7 +265,8 @@ pub fn switcher(
     let tags: i64 = others.clone().map(|(_, summary)| summary.tags).sum();
     let unread = others.clone().any(|(_, summary)| summary.unread);
     let label: SharedString = tr::accounts::switch().into();
-    let mark = corner_badge(tags, cx).or_else(|| unread.then(|| others_unread(cx)));
+    let badge = corner_badge("others-tags", tags, cx);
+    let dot = (tags <= 0 && unread).then(|| others_unread(cx));
     Some(
         Button::new("account-switcher")
             .ghost()
@@ -278,7 +279,8 @@ pub fn switcher(
                 div()
                     .relative()
                     .child(front.picture(AvatarSize::Lg, cx))
-                    .children(mark),
+                    .child(badge)
+                    .children(dot),
             )
             .named_menu(label, move |popup, _, _| {
                 let count = summaries.len();
@@ -326,6 +328,7 @@ fn account_item(
 ) -> PopupMenuItem {
     let drawn = summary.clone();
     let (accounts, id) = (accounts.clone(), entry.account.id.clone());
+    let badge_id = SharedString::from(format!("tags-{id}"));
     PopupMenuItem::element(move |_, cx| {
         let tokens = cx.tokens();
         div()
@@ -352,7 +355,11 @@ fn account_item(
                             .child(drawn.line.clone()),
                     ),
             )
-            .children(super::marks::mention_badge(drawn.tags, cx))
+            .child(super::marks::mention_badge(
+                badge_id.clone(),
+                drawn.tags,
+                cx,
+            ))
     })
     .accessibility_label(summary.label())
     .checked(entry.front)

@@ -52,6 +52,7 @@ use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Icon as KitIcon;
@@ -60,10 +61,11 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use web_time::Instant;
 
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
@@ -73,6 +75,28 @@ const BESIDE_COLUMN: Rems = rems(4.);
 const AVATAR: Rems = rems(2.25);
 /// What a row keeps clear at its end, after the column its body is drawn in.
 const ROW_END: Rems = rems(1.);
+/// How long after a message arrives its row, drawn for the first time, rises into place
+/// (`MessageItem`'s `ARRIVING_MS`): long enough for the frame after the arrival, so history
+/// read in later is never taken for an arrival.
+const ARRIVING_MS: i64 = 1000;
+
+/// How long after a message is deleted its leaving may still be drawn (`departing.ts`'s
+/// `RECENT_MS`): a message that leaves the window later went with the window, not with a deletion.
+const DEPARTING_MS: i64 = 1000;
+
+/// A message deleted while shown, drawn for a moment as an empty space of its height that closes
+/// (`DepartingSpace`), so what was below it moves up into its place rather than jumping.
+struct Departing {
+    /// The message still in the window that it came after, whose row draws the space under it;
+    /// `None` when it was first, and the first row draws it above its message.
+    after: Option<MessageId>,
+    height: Pixels,
+    /// When the list left it out, after which a space never drawn is forgotten.
+    left: Instant,
+    /// When its space was first drawn, from which it closes; a slow frame drawing the list without
+    /// it does not use the closing up unseen.
+    started: Cell<Option<Instant>>,
+}
 
 /// How the list was measured when its groups were last worked out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +186,14 @@ pub struct Conversation {
     /// The message a link or a jump led to, flashed as it comes into view and held out until
     /// the reader scrolls (`highlightId` in `MessageList.tsx`).
     linked: Option<MessageId>,
+    /// When each message that arrived while the reader was here began rising into place
+    /// (`arriving_since`), kept for the messages in the window.
+    arriving: RefCell<HashMap<MessageId, Instant>>,
+    /// The messages deleted while shown whose spaces are closing (`note_departures`).
+    departing: Vec<Departing>,
+    /// Each drawn message's height as last laid out, without the head or the lines drawn with it,
+    /// which a deletion's space starts from; kept for the messages in the window.
+    heights: Rc<RefCell<HashMap<MessageId, Pixels>>>,
     /// Each message's text as read, with the content it was read from; kept for the messages
     /// in the window.
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
@@ -410,6 +442,9 @@ impl Conversation {
             navigate,
             linked: None,
             head: None,
+            arriving: RefCell::default(),
+            departing: Vec::new(),
+            heights: Rc::default(),
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
@@ -558,6 +593,81 @@ impl Conversation {
         cx.notify();
     }
 
+    /// Notes each message that leaves the list for `ids` because it was deleted just now, while
+    /// it was drawn, to be drawn as a space of its height that closes. Messages that leave because
+    /// the window moved go at once, as every one does with animations off or where the device
+    /// reduces motion.
+    fn note_departures(&mut self, ids: &[MessageId], cx: &App) {
+        if !motion::Motion::of(cx).travels() {
+            return;
+        }
+        let present: HashSet<MessageId> = ids.iter().copied().collect();
+        let store = self.sync.store();
+        let heights = self.heights.borrow();
+        let left = cx.background_executor().now();
+        let mut after = None;
+        for id in &self.ids {
+            if present.contains(id) {
+                after = Some(*id);
+                continue;
+            }
+            let Some(height) = heights.get(id).copied().filter(|height| *height > px(0.)) else {
+                continue;
+            };
+            if store.departed_within(*id, DEPARTING_MS) {
+                self.departing.push(Departing {
+                    after,
+                    height,
+                    left,
+                    started: Cell::new(None),
+                });
+            }
+        }
+    }
+
+    /// The spaces closing under the row of `after` (above the first row's message for `None`),
+    /// each as tall as it still is, starting each one's closing as it is first drawn.
+    fn departing_spaces(&self, after: Option<MessageId>, cx: &App) -> Vec<AnyElement> {
+        let now = cx.background_executor().now();
+        self.departing
+            .iter()
+            .filter(|gone| gone.after == after)
+            .filter_map(|gone| {
+                let started = gone.started.get().unwrap_or(now);
+                gone.started.set(Some(started));
+                motion::closing(started, gone.height, cx)
+            })
+            .map(|height| div().w_full().h(height).into_any_element())
+            .collect()
+    }
+
+    /// Forgets the spaces that have closed, or were never drawn, and has the rows drawing the
+    /// rest laid out again on the next frame, until all have closed.
+    fn close_departing(&mut self, window: &mut Window, cx: &App) {
+        if self.departing.is_empty() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let mut hosts = Vec::new();
+        self.departing.retain(|gone| {
+            let host = match gone.after {
+                Some(after) => self.ids.iter().position(|id| *id == after),
+                None => (!self.ids.is_empty()).then_some(0),
+            };
+            hosts.extend(host);
+            match gone.started.get() {
+                Some(started) => motion::closing(started, gone.height, cx).is_some(),
+                None => now.saturating_duration_since(gone.left).as_millis() < DEPARTING_MS as u128,
+            }
+        });
+        for host in hosts {
+            self.list.remeasure_items(host..host + 1);
+        }
+        if !self.departing.is_empty() {
+            window.request_animation_frame();
+        }
+    }
+
     /// Takes the store's window into the list, keeping what is in view where it is: each run of
     /// messages that came or went (a page read at either end, the end a full window dropped, an
     /// arrival, a deletion) is spliced in or out, so the list keeps its place by the rows that
@@ -573,6 +683,7 @@ impl Conversation {
             self.held_at_latest = at_latest;
             return;
         }
+        self.note_departures(&ids, cx);
         // At the end of a window short of the latest, a page read below comes below the view;
         // only at the latest do arrivals carry a view at the end along with them.
         if !self.held_at_latest {
@@ -629,6 +740,8 @@ impl Conversation {
                 .collect()
         };
         self.documents.get_mut().retain(|id, _| held.contains(id));
+        self.arriving.get_mut().retain(|id, _| held.contains(id));
+        self.heights.borrow_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
         self.revealed_cards.retain(|id, _| held.contains(id));
@@ -1425,30 +1538,35 @@ impl Conversation {
         });
     }
 
-    /// The pill that brings the conversation back to its newest messages (`JumpToLatest`).
+    /// The pill that brings the conversation back to its newest messages (`JumpToLatest`),
+    /// rising into place as it appears.
     fn jump_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let jumping = self.jumping;
+        let pill = Button::new("jump-to-latest")
+            .primary()
+            .rounded(px(9999.))
+            .shadow_md()
+            .loading(jumping)
+            .label(if jumping {
+                tr::jumping_to_latest()
+            } else {
+                tr::jump_to_latest()
+            })
+            .on_click(
+                cx.listener(|conversation, _, window, cx| conversation.jump_to_latest(window, cx)),
+            );
         h_flex()
             .absolute()
             .bottom_3()
             .left_0()
             .right_0()
             .justify_center()
-            .child(
-                Button::new("jump-to-latest")
-                    .primary()
-                    .rounded(px(9999.))
-                    .shadow_md()
-                    .loading(jumping)
-                    .label(if jumping {
-                        tr::jumping_to_latest()
-                    } else {
-                        tr::jump_to_latest()
-                    })
-                    .on_click(cx.listener(|conversation, _, window, cx| {
-                        conversation.jump_to_latest(window, cx)
-                    })),
-            )
+            .child(motion::appear(
+                "jump-to-latest-appearing",
+                motion::Appear::Rise,
+                pill,
+                cx,
+            ))
     }
 
     fn load_latest(&mut self, cx: &mut Context<Self>) {
@@ -1636,7 +1754,7 @@ impl Conversation {
     }
 
     fn row(&self, at: usize, cx: &App) -> AnyElement {
-        let message = self.shaped_row(at, cx);
+        let message = self.measured(at, self.shaped_row(at, cx));
         let message = match (at + 1 == self.ids.len() && self.at_latest())
             .then(|| self.unsent_rows(cx))
             .flatten()
@@ -1667,10 +1785,46 @@ impl Conversation {
                 .into_any_element(),
             _ => message,
         };
+        let id = self.ids.get(at).copied();
+        let above = if at == 0 {
+            self.departing_spaces(None, cx)
+        } else {
+            Vec::new()
+        };
+        let below = match id {
+            Some(id) => self.departing_spaces(Some(id), cx),
+            None => Vec::new(),
+        };
+        let row = if above.is_empty() && below.is_empty() {
+            row
+        } else {
+            v_flex()
+                .w_full()
+                .children(above)
+                .child(row)
+                .children(below)
+                .into_any_element()
+        };
         match (at == 0).then(|| self.head_row(cx)).flatten() {
             Some(head) => v_flex().w_full().child(head).child(row).into_any_element(),
             None => row,
         }
+    }
+
+    /// The message at `at` drawn as `message`, its height noted as it is laid out, for the space
+    /// it leaves if it is deleted while shown.
+    fn measured(&self, at: usize, message: AnyElement) -> AnyElement {
+        let Some(id) = self.ids.get(at).copied() else {
+            return message;
+        };
+        let heights = self.heights.clone();
+        div()
+            .w_full()
+            .child(message)
+            .on_prepaint(move |bounds, _, _| {
+                heights.borrow_mut().insert(id, bounds.size.height);
+            })
+            .into_any_element()
     }
 
     /// The message at `at` as its run, if it is in one, has it drawn: as itself, as nothing in a
@@ -2002,7 +2156,7 @@ impl Conversation {
                 body.children(self.linked_messages(message, &store, cx))
                     .children(crate::plugins::drawn::message_notes(message, &store, cx))
             })
-            .children(
+            .child(
                 Chips {
                     message: id,
                     store: &store,
@@ -2060,6 +2214,7 @@ impl Conversation {
             self.headed(message, community, &author, &sent, body, &store, cx)
         };
         let tags_me = store.mentions_me(message);
+        let arriving = self.arriving_since(id, store.arrived_within(id, ARRIVING_MS), cx);
         drop(store);
         let focused_in = self.focused_in(id, starter);
         let shows_actions =
@@ -2120,17 +2275,40 @@ impl Conversation {
                 ))
             });
         // A message being rewritten offers no menu, as it offers no actions.
-        if editing.is_some() {
-            return row.into_any_element();
+        let row = if editing.is_some() {
+            row.into_any_element()
+        } else {
+            let (menu_target, on_chosen, sync) =
+                (target.clone(), self.on_chosen.clone(), self.sync.clone());
+            let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
+            row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
+                let link = pointed.take().map(|link| (link, on_click.clone()));
+                message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
+            })
+            .into_any_element()
+        };
+        match arriving.filter(|_| !starter) {
+            Some(started) => {
+                motion::appearing_since(started, motion::Appear::Rise, row, cx).into_any_element()
+            }
+            None => row,
         }
-        let (menu_target, on_chosen, sync) =
-            (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        let (pointed, on_click) = (self.pointed.clone(), self.on_click.clone());
-        row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
-            let link = pointed.take().map(|link| (link, on_click.clone()));
-            message_actions::menu(popup, &menu_target, &on_chosen, &sync, link)
-        })
-        .into_any_element()
+    }
+
+    /// When the row of `id` began rising into place, while it still is: a message that came
+    /// while the reader was here (`arrived`) rises from the first frame its row is drawn, and
+    /// history arrives still (`MessageItem`'s `arriving`). Kept by the message rather than by its
+    /// row, which the list does not draw while it is out of view, so a row scrolled away and back
+    /// does not rise again.
+    fn arriving_since(&self, id: MessageId, arrived: bool, cx: &App) -> Option<Instant> {
+        let now = cx.background_executor().now();
+        let mut arriving = self.arriving.borrow_mut();
+        let started = match arriving.get(&id) {
+            Some(started) => *started,
+            None if arrived => *arriving.entry(id).or_insert(now),
+            None => return None,
+        };
+        (!motion::appeared(started, motion::Appear::Rise, now, cx)).then_some(started)
     }
 
     /// A row of the list as the keyboard and assistive technology reach it: an article, one of
@@ -2663,6 +2841,7 @@ impl Conversation {
 
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.close_departing(window, cx);
         if !self.measure(window) {
             // Nothing is grouped until the list has been laid out once.
             cx.defer_in(window, |_, _, cx| cx.notify());

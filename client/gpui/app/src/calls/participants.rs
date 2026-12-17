@@ -8,6 +8,7 @@
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
+use crate::motion;
 use crate::person_chip::name_in;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
@@ -82,27 +83,36 @@ pub fn list(
     )
 }
 
-/// A person's picture, ringed while they speak; the ring's room is kept while they do not, so
-/// nothing moves as it comes and goes.
+/// A person's picture, ringed while they speak, the ring fading in and out as they start and
+/// stop (`transition-shadow`); the ring's room is kept while they do not, so nothing moves as it
+/// comes and goes.
 pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyElement {
-    let tokens = cx.tokens();
-    div()
-        .id("ring")
-        .flex_none()
-        .rounded_full()
-        .border_2()
-        .p(px(1.))
-        .border_color(if speaking {
-            tokens.online
-        } else {
-            Rgba::default()
-        })
-        .test_support()
-        .when(speaking, |ring| {
-            ring.role(Role::Image).aria_label(tr::voice::speaking(name))
-        })
-        .child(picture)
-        .into_any_element()
+    let online = cx.tokens().online;
+    let label = speaking.then(|| tr::voice::speaking(name));
+    motion::transitioned(
+        "ring-fade",
+        if speaking { 1. } else { 0. },
+        motion::Token::Base,
+        move |lit| {
+            div()
+                .id("ring")
+                .flex_none()
+                .rounded_full()
+                .border_2()
+                .p(px(1.))
+                .border_color(Rgba {
+                    a: online.a * lit,
+                    ..online
+                })
+                .test_support()
+                .when_some(label, |ring, label| {
+                    ring.role(Role::Image).aria_label(label)
+                })
+                .child(picture)
+                .into_any_element()
+        },
+    )
+    .into_any_element()
 }
 
 /// A mark beside a person: `icon` in `color`, named `label`.

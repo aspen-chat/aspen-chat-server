@@ -2,14 +2,14 @@ use gpui_base::TestSupportExt as _;
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, DismissEvent, Edges,
-    EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, WindowControlArea, div, prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, ClickEvent, DefiniteLength, DismissEvent, Edges, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, WindowControlArea, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::{
     ElementExt as _, LayoutDirection, LogicalStyledExt as _, Sheet as BaseSheet,
-    TextSelectionScopeId, actions::Cancel,
+    TextSelectionScopeId, actions::Cancel, motion::Transition,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,17 @@ pub struct Sheet {
     children: Vec<AnyElement>,
     overlay: bool,
     overlay_closable: bool,
+    /// Aspen fork: how far in it has slid, as the window state's presence of it says.
+    pub(crate) motion: Option<SheetMotion>,
+}
+
+/// Aspen fork: a sheet's place in its slide in or out.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SheetMotion {
+    /// From 0, off its edge (or unseen where motion is reduced), to 1, in place.
+    pub(crate) visibility: f32,
+    /// Closed and on its way out: it no longer takes the pointer.
+    pub(crate) closing: bool,
 }
 
 impl Sheet {
@@ -89,7 +100,22 @@ impl Sheet {
             overlay: true,
             overlay_closable: true,
             on_close: Rc::new(|_, _, _| {}),
+            motion: None,
         }
+    }
+
+    /// Aspen fork: how a sheet slides in and out: its whole size over the theme's slow
+    /// duration, on the curve things move along, both ways, as a drawer does in the
+    /// TypeScript client; at once with animations off.
+    pub(crate) fn motion_transition(cx: &App) -> Transition {
+        let motion = cx.theme().motion_tokens();
+        let duration = if cx.reduce_motion() {
+            Duration::ZERO
+        } else {
+            motion.duration_slow
+        };
+        let easing = motion.easing_move.clone();
+        Transition::new(duration).ease(move |delta| easing.sample(delta).clamp(0., 1.))
     }
 
     /// Sets the title of the sheet.
@@ -173,6 +199,30 @@ impl RenderOnce for Sheet {
                 frame_insets.left + frame_insets.right,
                 frame_insets.top + frame_insets.bottom,
             );
+        // Aspen fork: slid by its whole size off its edge as it comes and goes, or, where the
+        // device reduces motion, faded in place.
+        let closing = self.motion.is_some_and(|motion| motion.closing);
+        let visibility = self
+            .motion
+            .map_or(1., |motion| motion.visibility.clamp(0., 1.));
+        let reduced = cx
+            .try_global::<gpui_base::SystemReducedMotion>()
+            .is_some_and(|reduced| reduced.0);
+        let extent = if placement.is_horizontal() {
+            size.width
+        } else {
+            size.height
+        };
+        let slide = if reduced {
+            px(0.)
+        } else {
+            -self
+                .size
+                .to_pixels(extent.into(), window.rem_size())
+                .min(extent)
+                * (1. - visibility)
+        };
+        let opacity = if reduced { visibility } else { 1. };
         let top = cx.theme().sheet.margin_top;
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
@@ -191,24 +241,26 @@ impl RenderOnce for Sheet {
         }
 
         // Only a shown overlay is modal: without one, presses on the app
-        // beneath the sheet must reach it.
+        // beneath the sheet must reach it. Aspen fork: nor is a closed sheet's
+        // as it slides out, whose dim fades with it.
+        let modal = self.overlay && !closing;
         let overlay = div()
             .w(size.width)
             .h(size.height)
-            .bg(overlay_color(self.overlay, cx))
+            .bg(overlay_color(self.overlay, cx).opacity(visibility))
             // The overlay covers the window title bar. Keep that strip a
             // window drag area, as the dialog backdrop is, instead of a dead
             // strip that swallows the press.
-            .when(self.overlay, |this| {
+            .when(modal, |this| {
                 this.window_control_area(WindowControlArea::Drag)
             })
-            .when(self.overlay, |this| this.occlude());
+            .when(modal, |this| this.occlude());
 
         let surface = v_flex()
             .id("sheet-content")
             .test_support()
             .absolute()
-            .occlude()
+            .when(!closing, |this| this.occlude())
             .role(Role::Dialog)
             .when_some(self.accessible_title.clone(), |this, title| {
                 this.aria_label(title)
@@ -232,11 +284,12 @@ impl RenderOnce for Sheet {
                 }
             })
             .map(|this| match self.placement {
-                Placement::Top => this.top(top).left_0().right_0().border_b_1(),
-                Placement::Right => this.top(top).right_0().bottom_0().border_l_1(),
-                Placement::Bottom => this.bottom_0().left_0().right_0().border_t_1(),
-                Placement::Left => this.top(top).left_0().bottom_0().border_r_1(),
+                Placement::Top => this.top(top + slide).left_0().right_0().border_b_1(),
+                Placement::Right => this.top(top).right(slide).bottom_0().border_l_1(),
+                Placement::Bottom => this.bottom(slide).left_0().right_0().border_t_1(),
+                Placement::Left => this.top(top).left(slide).bottom_0().border_r_1(),
             })
+            .when(opacity < 1., |this| this.opacity(opacity))
             .child(
                 // TitleBar
                 h_flex()
@@ -287,20 +340,7 @@ impl RenderOnce for Sheet {
                         .w_full()
                         .child(footer),
                 )
-            })
-            .with_animation(
-                "slide",
-                Animation::new(Duration::from_secs_f64(0.15)),
-                move |this, delta| {
-                    let y = px(-100.) + delta * px(100.);
-                    this.map(|this| match placement {
-                        Placement::Top => this.top(top + y),
-                        Placement::Right => this.right(y),
-                        Placement::Bottom => this.bottom(y),
-                        Placement::Left => this.left(y),
-                    })
-                },
-            );
+            });
         let surface = surface.text_selection_scope(selection_scope);
 
         BaseSheet::new(cx)
@@ -310,8 +350,8 @@ impl RenderOnce for Sheet {
             .h(size.height)
             .dismiss_before_y(frame_insets.top + top)
             .focus_handle(self.focus_handle)
-            .overlay_interactive(self.overlay)
-            .overlay_closable(self.overlay && self.overlay_closable)
+            .overlay_interactive(modal)
+            .overlay_closable(modal && self.overlay_closable)
             .request_close(|window, cx| window.close_sheet(cx))
             .on_close(move |event, window, cx| (self.on_close)(event, window, cx))
             .overlay(overlay)
@@ -611,5 +651,78 @@ mod tests {
             cx.update(|window, cx| window.focused(cx)).is_none(),
             "focus was restored to a trigger that is no longer rendered"
         );
+    }
+
+    /// The left edge of the probe inside the sheet, as a fresh frame draws it, or `None` once no
+    /// sheet is drawn.
+    fn probe_left(cx: &mut VisualTestContext) -> Option<Pixels> {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.debug_bounds("sheet-probe").map(|bounds| bounds.left())
+    }
+
+    fn open_probed(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.open_sheet(cx, |sheet, _, _| {
+                sheet
+                    .size(px(300.))
+                    .child(div().h(px(20.)).debug_selector(|| "sheet-probe".into()))
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// Aspen fork: a sheet slides in from its edge by its whole size and, closed, slides back
+    /// out, drawn until it has gone.
+    #[gpui::test]
+    fn a_sheet_slides_its_whole_size_in_and_out(cx: &mut TestAppContext) {
+        let (cx, _) = window(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let slow = cx.update(|_, cx| cx.theme().motion_tokens().duration_slow);
+
+        open_probed(cx);
+        let start = probe_left(cx).expect("the sheet is drawn as it opens");
+        cx.executor().advance_clock(slow / 2);
+        let midway = probe_left(cx).unwrap();
+        cx.executor().advance_clock(slow);
+        let rest = probe_left(cx).unwrap();
+        assert_eq!(start - rest, px(300.), "the sheet started its width away");
+        assert!(
+            rest < midway && midway < start,
+            "the sheet was not on its way in halfway: {midway:?} between {rest:?} and {start:?}"
+        );
+
+        cx.update(|window, cx| window.close_sheet(cx));
+        cx.run_until_parked();
+        let leaving = probe_left(cx).expect("the closed sheet is drawn as it slides out");
+        cx.executor().advance_clock(slow / 2);
+        let going = probe_left(cx).expect("the closed sheet is drawn halfway out");
+        assert!(
+            leaving < going && going < rest + px(300.),
+            "the sheet was not on its way out: {going:?} after {leaving:?}"
+        );
+        cx.executor().advance_clock(slow);
+        probe_left(cx);
+        cx.run_until_parked();
+        assert_eq!(
+            probe_left(cx),
+            None,
+            "the sheet stayed once it had slid out"
+        );
+    }
+
+    /// Aspen fork: where the device reduces motion, a sheet fades in place rather than sliding.
+    #[gpui::test]
+    fn a_sheet_stays_in_place_where_the_device_reduces_motion(cx: &mut TestAppContext) {
+        let (cx, _) = window(cx);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(gpui_base::SystemReducedMotion(true));
+        });
+        let slow = cx.update(|_, cx| cx.theme().motion_tokens().duration_slow);
+
+        open_probed(cx);
+        let start = probe_left(cx).expect("the sheet is drawn as it opens");
+        cx.executor().advance_clock(slow * 2);
+        assert_eq!(probe_left(cx), Some(start), "the sheet travelled");
     }
 }

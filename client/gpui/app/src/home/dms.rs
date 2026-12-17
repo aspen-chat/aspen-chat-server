@@ -512,7 +512,11 @@ impl Home {
                             .child(domain)
                     })),
             )
-            .children(mention_badge(i64::from(*tags), cx))
+            .child(mention_badge(
+                SharedString::from(format!("tags-{key}")),
+                i64::from(*tags),
+                cx,
+            ))
             .when(calling, |row| {
                 row.child(
                     div()
@@ -893,7 +897,7 @@ pub(super) fn round_entry(
                         .child(KitIcon::new(icon).size(px(22.))),
                 )
                 .children(ring(current, focused, false, true, tokens.accent))
-                .children(corner_badge(badge, cx)),
+                .child(corner_badge("tags", badge, cx)),
         )
         .into_any_element()
 }

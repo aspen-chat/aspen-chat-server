@@ -386,7 +386,7 @@ impl Dashboard {
                     .child(KitIcon::new(tab_icon(tab)).size(px(18.)).flex_none())
                     .child(div().flex_1().min_w_0().child(label))
                     .when(tab == AdminTab::Reports, |link| {
-                        link.children(mention_badge(reports, cx))
+                        link.child(mention_badge("reports-tags", reports, cx))
                     });
                 anchor(tab_setting(tab), link, cx)
             })

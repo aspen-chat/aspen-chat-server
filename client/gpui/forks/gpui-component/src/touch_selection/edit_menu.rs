@@ -131,6 +131,8 @@ impl RenderOnce for EditMenu {
                 .placement(Placement::Top)
                 .offset(px(8.))
                 .occlude()
+                // Aspen fork: it arrives from the side it opened on.
+                .arrives("edit-menu-arrival")
                 .child(
                     h_flex()
                         .flex_row_dir(cx)

@@ -18,6 +18,7 @@ use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::manage::menus::{self, LevelOf};
+use crate::motion::{self, Appear, Glides, Unfolding};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
@@ -43,6 +44,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct ListState {
@@ -51,6 +53,10 @@ pub(super) struct ListState {
     drop_at: Option<ChannelDrop>,
     /// The row or heading whose menu is open from its options button.
     pub(super) menu_open: Option<String>,
+    /// Each group's rows, which glide to new places as its order changes.
+    glides: HashMap<Option<CategoryId>, Glides>,
+    /// Each category's channels its unfolding revealed, which drop into place.
+    unfolding: HashMap<CategoryId, Unfolding<ChannelId>>,
 }
 
 /// Where a channel held over the list would land: in a group, by one of its channels or, held
@@ -524,6 +530,13 @@ impl Home {
             })
             .collect();
         self.list.rows.retain(&keys);
+        let categories: Vec<Option<CategoryId>> = groups.iter().map(Group::category).collect();
+        self.list
+            .glides
+            .retain(|category, _| categories.contains(category));
+        self.list
+            .unfolding
+            .retain(|category, _| categories.contains(&Some(*category)));
         let drawn: Vec<AnyElement> = groups
             .into_iter()
             .map(|group| self.group(group, arrange, window, cx))
@@ -578,6 +591,15 @@ impl Home {
             .list
             .drop_at
             .is_some_and(|drop| drop.group == category && drop.by.is_none());
+        let glides = self.list.glides.entry(category).or_default().clone();
+        glides.order(keys.iter().cloned());
+        if let Some(category) = category {
+            self.list
+                .unfolding
+                .entry(category)
+                .or_default()
+                .note(group.folded(), group.shown.iter().map(|listed| listed.id));
+        }
         let rows: Vec<AnyElement> = group
             .shown
             .iter()
@@ -590,12 +612,28 @@ impl Home {
                     .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
                 let row =
                     self.channel_row(listed, category, at, count, &focus, arrange, window, cx);
-                match self.call_participants(listed, cx) {
+                let row = match self.call_participants(listed, cx) {
                     Some(participants) => {
                         v_flex().child(row).child(participants).into_any_element()
                     }
                     None => row,
-                }
+                };
+                // The channels a category's unfolding revealed drop into place; the current
+                // channel, shown while it was folded, has nowhere to drop from.
+                let revealed = category
+                    .is_some_and(|category| self.list.unfolding[&category].revealed(&listed.id));
+                let row = if revealed && !listed.current {
+                    motion::appear(
+                        SharedString::from(format!("channel-drop-{key}")),
+                        Appear::Drop,
+                        row,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    row
+                };
+                glides.row(key, row).into_any_element()
             })
             .collect();
         let list_keys = keys.clone();
@@ -891,7 +929,11 @@ impl Home {
             .child(glyph)
             .child(div().min_w_0().truncate().child(listed.name.clone()))
             .child(div().flex_1())
-            .children(mention_badge(i64::from(*tags), cx))
+            .child(mention_badge(
+                SharedString::from(format!("tags-{key}")),
+                i64::from(*tags),
+                cx,
+            ))
             .children(bell)
             .children(handle)
             .child(menu_button);
