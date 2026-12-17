@@ -705,3 +705,54 @@ fn what_one_side_plays_is_not_sent_to_the_other() {
         hearing.close();
     });
 }
+
+/// A sound played as the call is left, the microphone closed and every connection with it,
+/// plays to its end: the playout the call ran stays up for the cue (`CallAdm::StopPlayout`),
+/// and nothing that stops the microphone stops it.
+#[test]
+fn a_sound_played_as_the_call_is_left_plays_whole() {
+    let (_, here_played) = level();
+    let (cues_here, here_cues) = levels();
+    let (heard_there, there_played) = level();
+    let here = WebRtc::new(
+        Audio::Tone {
+            hz: 440.0,
+            played: here_played,
+            cues: here_cues,
+        },
+        SPEAKER,
+    )
+    .expect("WebRTC starts");
+    let there = tone(660.0, there_played);
+    block_on(async {
+        let microphone = here.open_microphone().expect("a microphone track");
+        let theirs = there.open_microphone().expect("a microphone track");
+        let sending = Linked::new(&here, &there, MediaKind::Audio, microphone.clone()).await;
+        let hearing = Linked::new(&there, &here, MediaKind::Audio, theirs).await;
+        sending
+            .until("this side's microphone reaches the other", || {
+                *heard_there.lock().unwrap() > 0.05
+            })
+            .await;
+        hearing.until("the other side is heard here", || true).await;
+        assert!(here.recording(), "the microphone sent is not open");
+        // Six tenths of a second, at half of full scale: its root mean square is about 0.35.
+        here.play(0, &cue(880.0, 0.6), false)
+            .expect("the sound is played");
+        cues_here.lock().unwrap().clear();
+        here.close_track(&microphone);
+        sending.close();
+        hearing.close();
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !here.recording(),
+        "the microphone stayed open after the call was left"
+    );
+    let heard = cues_here.lock().unwrap().clone();
+    let sounding = heard.iter().filter(|level| **level > 0.1).count();
+    assert!(
+        sounding >= 5,
+        "the sound played for {sounding} tenths of its six: {heard:?}"
+    );
+}

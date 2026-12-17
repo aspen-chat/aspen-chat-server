@@ -1948,9 +1948,11 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
   The microphone is closed as the call is left, with the leave sound already playing: the shim's
   `CallAdm` keeps its playout running for the sounds (`PlayForCues`) whether or not it records, so
-  closing the microphone changes nothing the sound plays through. The TypeScript client holds the
-  microphone until its sounds end only because Chromium takes a page's outputs out of its echo
-  canceller's mix once the last capture closes, which this client does not do.
+  closing the microphone changes nothing the sound plays through. The loopback test
+  `a_sound_played_as_the_call_is_left_plays_whole` closes the microphone and both connections as a
+  sound starts and requires it to play to its end. The TypeScript client holds the microphone until
+  its sounds end only because Chromium takes a page's outputs out of its echo canceller's mix once
+  the last capture closes, which this client does not do.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
