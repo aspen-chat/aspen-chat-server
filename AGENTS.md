@@ -458,8 +458,10 @@ Current guidance:
 - Tests should hit a real PostgreSQL database via `docker-compose`, not mocks, to ensure database
   behavior matches production. A test that needs one takes the address of a migrated database from
   `aspen_database::test_database_url` (`DATABASE_URL`), which skips it without one, but panics where
-  `CI` is set, so CI runs every one. The tests share one database, so each writes only inside a
-  transaction it never commits (`begin_test_transaction`), or to rows of ids of its own.
+  `CI` is set, so CI runs every one. Its connections cancel a statement after a minute
+  (`TEST_SESSION_OPTIONS`), so a test that would wait for ever fails rather than leaving its locks
+  held after it is gone. The tests share one database, so each writes only inside a transaction it
+  never commits (`begin_test_transaction`), or to rows of ids of its own.
 - Run them as CI does, against the compose database migrated first (the URL is
   `docker-compose.yaml`'s), with its Valkey up for `aspen_ephemeral`'s tests and the fonts
   `scripts/svg_fonts.py` builds in `target/svg-fonts/` for the SVG renderer's:
