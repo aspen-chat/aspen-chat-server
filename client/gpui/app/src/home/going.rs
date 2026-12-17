@@ -490,15 +490,25 @@ impl Home {
         } else {
             let community = if self.dms { None } else { self.community };
             match (self.channel, community) {
-                (Some(channel), community) => {
-                    let thread = self.thread.as_ref().map(|thread| thread.read(cx).thread());
-                    Destination::Channel {
+                // A message a link led to stays in the address until the reader scrolls on
+                // from it, as the web client's route keeps it, or a thread opens beside it.
+                (Some(channel), community) => match &self.thread {
+                    Some(thread) => Destination::Channel {
                         community,
                         channel,
-                        message: self.shown_message.filter(|_| thread.is_none()),
-                        thread: thread.flatten(),
-                    }
-                }
+                        message: None,
+                        thread: thread.read(cx).thread(),
+                    },
+                    None => Destination::Channel {
+                        community,
+                        channel,
+                        message: self
+                            .conversation
+                            .as_ref()
+                            .and_then(|conversation| conversation.read(cx).linked()),
+                        thread: None,
+                    },
+                },
                 (None, Some(community)) => Destination::Community(community),
                 (None, None) if self.dms => Destination::Dms,
                 (None, None) => Destination::Home,
@@ -547,13 +557,11 @@ impl Home {
             self.missing = None;
             self.close_thread(cx);
             conversation.update(cx, |conversation, cx| conversation.show_linked(message, cx));
-            self.shown_message = Some(message);
             return;
         }
         self.linked = linked;
         self.open(channel, window, cx);
         self.linked = None;
-        self.shown_message = linked.filter(|_| channel.is_some());
     }
 
     /// What is said in place of a channel a link led to that is not there, or could not be

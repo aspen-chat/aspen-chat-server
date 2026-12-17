@@ -25,7 +25,7 @@ mod telling;
 mod user_bar;
 
 use crate::admin::Dashboard;
-use crate::conversation::{Conversation, OpenThread};
+use crate::conversation::{Conversation, LeftLinked, OpenThread};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
@@ -180,7 +180,7 @@ pub struct Home {
     personal_page: Page,
     /// The open channel's pins, listed by the header's pin control.
     pins: Entity<crate::pins::Pins>,
-    _conversation_events: Option<Subscription>,
+    _conversation_events: Vec<Subscription>,
     _thread_events: Option<Subscription>,
     /// Opens a link to the app where it leads ([`Home::go`]).
     navigate: Navigate,
@@ -201,9 +201,6 @@ pub struct Home {
     join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.
     linked: Option<MessageId>,
-    /// The message a link opened the channel shown around, which the page's address names
-    /// (`/…/messages/{id}`) until another channel or a thread is opened.
-    shown_message: Option<MessageId>,
     /// Keeps the open channel's online count current.
     presence: Option<PresenceWatch>,
     rail: RailState,
@@ -389,7 +386,7 @@ impl Home {
             personal: None,
             personal_page: Page::Activity,
             pins,
-            _conversation_events: None,
+            _conversation_events: Vec::new(),
             _thread_events: None,
             navigate,
             going: None,
@@ -399,7 +396,6 @@ impl Home {
             invite: None,
             join: None,
             linked: None,
-            shown_message: None,
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
@@ -721,7 +717,6 @@ impl Home {
             return;
         }
         self.channel = channel;
-        self.shown_message = None;
         let text = channel.filter(|channel| {
             self.sync.store().channel(*channel).is_some_and(|held| {
                 matches!(
@@ -736,13 +731,20 @@ impl Home {
             let (navigate, linked) = (self.navigate.clone(), self.linked);
             cx.new(|cx| Conversation::new(sync, io, drafts, navigate, channel, linked, window, cx))
         });
-        self._conversation_events = self.conversation.as_ref().map(|conversation| {
-            cx.subscribe_in(
-                conversation,
-                window,
-                |home, _, OpenThread(starter), window, cx| home.open_thread(*starter, window, cx),
-            )
-        });
+        self._conversation_events = match &self.conversation {
+            Some(conversation) => vec![
+                cx.subscribe_in(
+                    conversation,
+                    window,
+                    |home, _, OpenThread(starter), window, cx| {
+                        home.open_thread(*starter, window, cx)
+                    },
+                ),
+                // The page's address follows (`follow_page_address`, as the home draws).
+                cx.subscribe(conversation, |_, _, _: &LeftLinked, cx| cx.notify()),
+            ],
+            None => Vec::new(),
+        };
         let plugin = channel.filter(|channel| {
             self.sync
                 .store()
@@ -956,7 +958,6 @@ impl Home {
             home.close_thread(cx)
         }));
         self.thread = Some(thread);
-        self.shown_message = None;
         cx.notify();
     }
 

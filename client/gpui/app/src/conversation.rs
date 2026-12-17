@@ -91,6 +91,10 @@ struct ListMetrics {
 /// from it.
 pub struct OpenThread(pub MessageId);
 
+/// Tells the view holding a conversation that the reader scrolled on from the message a link
+/// led to ([`Conversation::linked`]), which the page's address names until then.
+pub struct LeftLinked;
+
 pub struct Conversation {
     this: WeakEntity<Conversation>,
     sync: Sync,
@@ -756,6 +760,11 @@ impl Conversation {
                 });
             }
         }
+    }
+
+    /// The message a link led to, until the reader scrolls on from it.
+    pub fn linked(&self) -> Option<MessageId> {
+        self.linked
     }
 
     /// Brings `message`, which a link to it names, into view and flashes it.
@@ -2562,6 +2571,8 @@ fn contents_of<'a>(message: &'a Message, store: &RecordStore, loopback: bool) ->
 
 impl EventEmitter<OpenThread> for Conversation {}
 
+impl EventEmitter<LeftLinked> for Conversation {}
+
 impl Conversation {
     /// The note a thread with no replies shows where they would be.
     fn no_replies(&self, cx: &App) -> Option<AnyElement> {
@@ -2655,6 +2666,7 @@ impl Render for Conversation {
                     .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, cx| {
                         // The reader's own scroll moves on from a linked message.
                         if conversation.linked.take().is_some() {
+                            cx.emit(LeftLinked);
                             cx.notify();
                         }
                         let moved = event.delta.pixel_delta(px(20.)).y;

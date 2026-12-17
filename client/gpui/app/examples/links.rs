@@ -2,11 +2,11 @@
 //! channel, a DM, a thread, a community, and the dashboard opening where it leads, flashing the
 //! message it names, and what is said where it leads somewhere the reader may not go; and links
 //! the system hands the app (`aspen://app/…`), to a channel, to an invite, and to no page. At a
-//! message, a channel, and a thread it checks the address the web build's page would show. Saves
-//! a PNG of each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460
-//! <directory>`. Registers accounts who share a community, so the deployment must allow
-//! registration without an invite. A development build only, since the address is plain HTTP at
-//! this machine.
+//! message, until the reader scrolls on from it, a channel, and a thread it checks the address the
+//! web build's page would show. Saves a PNG of each state:
+//! `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460 <directory>`. Registers
+//! accounts who share a community, so the deployment must allow registration without an invite. A
+//! development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -335,13 +335,22 @@ fn links_in_messages(
     settle(cx, window, |window| shows_box(window, "general"));
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "link-to-message");
-    // The address names the message until another channel is opened.
+    // The address names the message until the reader scrolls on from it.
     let path = |channel: ChannelId| format!("/communities/{}/channels/{}", community.0, channel.0);
     addressed(
         cx,
         window,
         &format!("{}/messages/{}", path(general), far_back.0),
     );
+    cx.update_window(window, |_, window, cx| {
+        window.scroll(
+            SharedString::from("messages"),
+            ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            cx,
+        )
+    })
+    .unwrap();
+    addressed(cx, window, &path(general));
 
     // A link to a channel opens it at its newest messages.
     click_role_starting(cx, window, Role::ListBoxOption, "random");
