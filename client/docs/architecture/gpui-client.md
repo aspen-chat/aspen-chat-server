@@ -668,7 +668,8 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   first, then Online and Offline, each sorted by name in the reader's language (`i18n::collate`,
   over ICU4X's collator, as `localeCompare` sorts). A row shows the person's picture and status,
   their name in their colour (plain while offline, the row dimmed), Bot for a bot, what they are up
-  to, and a mark when the reader blocked them; it opens their card and their menu. On a large window
+  to, and a mark when the reader blocked them, here or on another deployment the account uses
+  (`RecordStore::silenced`); it opens their card and their menu. On a large window
   (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
   below that, the button opens it as a drawer at the inline end. A change to a role shown apart, or
   a role shown apart given or taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the
