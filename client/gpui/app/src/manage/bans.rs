@@ -1,26 +1,36 @@
 //! Banning from a community (`BanDialog.tsx`, `BanFields.tsx`, `StandingBan.tsx`,
 //! `BulkBanDialog.tsx`): one member, with the ban already standing on them shown above what
-//! would replace it, or many at once by when they joined. A ban's reason, length, and, for a
-//! banner who also holds Manage messages, how far back the person's messages go with it, are the
-//! fields both share ([`BanFields`]).
+//! would replace it, or many at once by when they joined, which the dashboard's users directory
+//! also offers for the whole deployment. A ban's reason, length, and, for a banner who also holds
+//! Manage messages (Remove content, from the deployment), how far back the person's messages go
+//! with it, are the fields both share ([`BanFields`]).
 
 use super::{failed, hint, labelled};
+use crate::date_field::{DateField, DateFieldEvent};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::replies::person_name;
-use aspen_client_api::{CommunityBanRequestReason, CommunityBulkBanRequestReason};
-use aspen_client_core::community_settings::{
-    BanChoice, BanLength, BulkBanPreview, BulkBanWindow, DeleteWindow, skip_text,
+use crate::schedule_form::offset_of;
+use aspen_client_api::{
+    CommunityBanRequestReason, CommunityBulkBanRequestReason, DeploymentBulkBanRequestReason,
 };
+use aspen_client_core::community_settings::{
+    BanChoice, BanLength, BulkBanFrom, BulkBanPreview, BulkBanSpan, BulkBanWindow, DeleteWindow,
+    skip_text,
+};
+use aspen_client_core::composer::schedule::{local_date_time, moment_of};
 use aspen_client_core::i18n::{self, tr};
+use aspen_client_core::net::Runtime as _;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::bulk_ban::BulkBanStatus;
+use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::CommunityBan;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{BulkBanId, CommunityId, UserId};
+use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -33,12 +43,25 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// Whether the caller may delete a banned member's messages with the ban.
 fn may_delete(sync: &Sync, community: CommunityId) -> bool {
     sync.store()
         .access(community)
         .is_some_and(|access| access.has(Permissions::MANAGE_MESSAGES))
+}
+
+/// Whether the caller may delete the messages of those a bulk ban from `from` bans: Manage
+/// messages in a community, Remove content across the deployment.
+fn may_delete_from(sync: &Sync, from: BulkBanFrom) -> bool {
+    match from {
+        BulkBanFrom::Community(community) => may_delete(sync, community),
+        BulkBanFrom::Deployment => sync
+            .store()
+            .deployment_permissions()
+            .any(|held| held == DeploymentPermission::RemoveContent),
+    }
 }
 
 fn length_name(length: BanLength) -> String {
@@ -403,55 +426,146 @@ enum Step {
     Running(BulkBanId),
 }
 
-/// Bans many from a community at once, for holders of Ban members, by when they joined: a window
-/// of join times, then whom it picks, each with why a ban would pass them over, where any of
-/// them can be left out, with the ban's fields, and then how far the ban has come, which its
-/// events tell this device as the server's job bans them.
+/// The window chosen: one offered outright, or two times typed (`custom`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowChoice {
+    Last(BulkBanWindow),
+    Custom,
+}
+
+impl WindowChoice {
+    const ALL: [WindowChoice; 6] = [
+        WindowChoice::Last(BulkBanWindow::Minutes15),
+        WindowChoice::Last(BulkBanWindow::Hour),
+        WindowChoice::Last(BulkBanWindow::Hours6),
+        WindowChoice::Last(BulkBanWindow::Day),
+        WindowChoice::Last(BulkBanWindow::Week),
+        WindowChoice::Custom,
+    ];
+
+    fn name(self) -> String {
+        match self {
+            WindowChoice::Last(window) => window.name(),
+            WindowChoice::Custom => tr::bulk_ban::windows::custom(),
+        }
+    }
+}
+
+/// Told once a bulk ban the dialog started has ended, for a list that does not follow bans by
+/// events (the dashboard's users directory).
+pub type OnEnded = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Bans many at once by when they joined, from a community (for holders of Ban members) or from
+/// the deployment (for holders of Ban users): a window of join times, then whom it picks, each
+/// with why a ban would pass them over, where any of them can be left out, with the ban's
+/// fields, and then how far the ban has come, which its events tell this device as the server's
+/// job bans them.
 pub struct BulkBanDialog {
     sync: Sync,
     io: Io,
-    community: CommunityId,
+    from: BulkBanFrom,
     step: Step,
-    window: BulkBanWindow,
+    window: WindowChoice,
+    /// A custom window's first time and its end, on the reader's clock; the end may be empty.
+    starts: Entity<DateField>,
+    ends: Entity<DateField>,
     left_out: HashSet<UserId>,
     fields: Entity<BanFields>,
     busy: bool,
     error: Option<String>,
+    on_ended: Option<OnEnded>,
+    /// Whether `on_ended` was told of the ban shown.
+    told_ended: bool,
+    _typed: Vec<Subscription>,
 }
 
 impl BulkBanDialog {
     fn new(
         sync: Sync,
         io: Io,
-        community: CommunityId,
+        from: BulkBanFrom,
+        on_ended: Option<OnEnded>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let deleting = may_delete(&sync, community);
-        let fields = cx.new(|cx| BanFields::new(&sync, BanChoice::default(), deleting, window, cx));
+        let deleting = may_delete_from(&sync, from);
+        let fields = cx.new(|cx| {
+            let fields = BanFields::new(&sync, BanChoice::default(), deleting, window, cx);
+            match from {
+                BulkBanFrom::Community(_) => fields,
+                BulkBanFrom::Deployment => fields.for_deployment(),
+            }
+        });
+        let now = local_date_time(io.now_ms(), &offset_of(&io));
+        let starts = cx.new(|cx| DateField::new(tr::bulk_ban::from_label(), None, now, cx));
+        let ends = cx.new(|cx| DateField::new(tr::bulk_ban::until_label(), None, now, cx));
+        let typed = [&starts, &ends]
+            .into_iter()
+            .map(|field| {
+                cx.subscribe(field, |dialog, _, event, cx| match event {
+                    DateFieldEvent::Change => {
+                        dialog.error = None;
+                        cx.notify();
+                    }
+                })
+            })
+            .collect();
         BulkBanDialog {
             sync,
             io,
-            community,
+            from,
             step: Step::Window,
-            window: BulkBanWindow::default(),
+            window: WindowChoice::Last(BulkBanWindow::default()),
+            starts,
+            ends,
             left_out: HashSet::new(),
             fields,
             busy: false,
             error: None,
+            on_ended,
+            told_ended: false,
+            _typed: typed,
+        }
+    }
+
+    /// The window chosen, or `None` while a custom one lacks its first time.
+    fn span(&self, cx: &App) -> Option<BulkBanSpan> {
+        match self.window {
+            WindowChoice::Last(window) => Some(BulkBanSpan::Last(window)),
+            WindowChoice::Custom => {
+                let offset = offset_of(&self.io);
+                let moment = |field: &Entity<DateField>| {
+                    field
+                        .read(cx)
+                        .value()
+                        .map(|local| moment_of(local, &offset))
+                };
+                Some(BulkBanSpan::Between {
+                    from_ms: moment(&self.starts)?,
+                    until_ms: moment(&self.ends),
+                })
+            }
         }
     }
 
     /// Reads whom the window picks.
     fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(span) = self.span(cx) else {
+            return;
+        };
         if self.busy {
+            return;
+        }
+        if span.backwards() {
+            self.error = Some(tr::bulk_ban::window_backwards());
+            cx.notify();
             return;
         }
         self.busy = true;
         self.error = None;
-        let (sync, community, chosen) = (self.sync.clone(), self.community, self.window);
+        let (sync, from) = (self.sync.clone(), self.from);
         cx.spawn_in(window, async move |dialog, cx| {
-            let read = sync.bulk_ban_preview(community, chosen).await;
+            let read = sync.bulk_ban_preview(from, span).await;
             let _ = dialog.update(cx, |dialog, cx| {
                 dialog.busy = false;
                 match read {
@@ -485,20 +599,27 @@ impl BulkBanDialog {
         if self.busy || users.is_empty() {
             return;
         }
-        let deleting = may_delete(&self.sync, self.community);
-        let Some(terms) = self
-            .fields
-            .read(cx)
-            .choice(cx)
-            .terms::<CommunityBulkBanRequestReason>(deleting)
-        else {
-            return;
+        let deleting = may_delete_from(&self.sync, self.from);
+        let choice = self.fields.read(cx).choice(cx);
+        let sync = self.sync.clone();
+        let begin = match self.from {
+            BulkBanFrom::Community(community) => {
+                let Some(terms) = choice.terms::<CommunityBulkBanRequestReason>(deleting) else {
+                    return;
+                };
+                async move { sync.bulk_ban(community, users, terms).await }.boxed_local()
+            }
+            BulkBanFrom::Deployment => {
+                let Some(terms) = choice.terms::<DeploymentBulkBanRequestReason>(deleting) else {
+                    return;
+                };
+                async move { sync.bulk_ban_from_deployment(users, terms).await }.boxed_local()
+            }
         };
         self.busy = true;
         self.error = None;
-        let (sync, community) = (self.sync.clone(), self.community);
         cx.spawn_in(window, async move |dialog, cx| {
-            let begun = sync.bulk_ban(community, users, terms).await;
+            let begun = begin.await;
             let _ = dialog.update(cx, |dialog, cx| {
                 dialog.busy = false;
                 match begun {
@@ -515,32 +636,67 @@ impl BulkBanDialog {
     }
 
     fn window_step(&self, cx: &mut Context<Self>) -> Div {
-        let community = self
-            .sync
-            .store()
-            .community(self.community)
-            .map(|community| community.name.clone())
-            .unwrap_or_default();
-        let selected = BulkBanWindow::ALL
+        let about = match self.from {
+            BulkBanFrom::Community(community) => {
+                let name = self
+                    .sync
+                    .store()
+                    .community(community)
+                    .map(|community| community.name.clone())
+                    .unwrap_or_default();
+                tr::bulk_ban::community_hint(name)
+            }
+            BulkBanFrom::Deployment => tr::bulk_ban::deployment_hint(),
+        };
+        let selected = WindowChoice::ALL
             .iter()
             .position(|choice| *choice == self.window);
+        let custom = self.window == WindowChoice::Custom;
+        // Typed on the reader's own clock; each names an instant, which is what is sent.
+        let times = custom.then(|| {
+            h_flex()
+                .gap_3()
+                .flex_wrap()
+                .items_start()
+                .child(labelled(
+                    tr::bulk_ban::from_label().into(),
+                    self.starts.clone(),
+                ))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(labelled(
+                            tr::bulk_ban::until_label().into(),
+                            self.ends.clone(),
+                        ))
+                        .child(hint(tr::bulk_ban::until_hint(), cx)),
+                )
+        });
+        let ready = !custom || self.starts.read(cx).value().is_some();
         v_flex()
             .gap_3()
-            .child(hint(tr::bulk_ban::community_hint(community), cx))
+            .child(hint(about, cx))
             .child(labelled(
                 tr::bulk_ban::window_label().into(),
                 RadioGroup::vertical("bulk-ban-window")
-                    .children(BulkBanWindow::ALL.iter().enumerate().map(|(at, choice)| {
+                    .children(WindowChoice::ALL.iter().enumerate().map(|(at, choice)| {
                         Radio::new(("bulk-ban-window", at)).label(choice.name())
                     }))
                     .selected_index(selected)
-                    .on_click(cx.listener(|dialog, at: &usize, _, cx| {
-                        if let Some(choice) = BulkBanWindow::ALL.get(*at) {
+                    .on_click(cx.listener(|dialog, at: &usize, window, cx| {
+                        if let Some(choice) = WindowChoice::ALL.get(*at) {
                             dialog.window = *choice;
+                            dialog.error = None;
+                            if *choice == WindowChoice::Custom {
+                                dialog
+                                    .starts
+                                    .update(cx, |field, cx| field.focus(window, cx));
+                            }
                             cx.notify();
                         }
                     })),
             ))
+            .children(times)
             .children(failed("bulk-ban-failed", self.error.clone(), cx))
             .child(
                 h_flex().justify_end().child(
@@ -551,7 +707,7 @@ impl BulkBanDialog {
                         } else {
                             tr::bulk_ban::preview()
                         })
-                        .disabled(self.busy)
+                        .disabled(self.busy || !ready)
                         .on_click(cx.listener(|dialog, _, window, cx| dialog.preview(window, cx))),
                 ),
             )
@@ -574,9 +730,13 @@ impl BulkBanDialog {
             v_flex().child(hint(tr::bulk_ban::none(), cx))
         } else {
             let store = self.sync.store();
+            let community = match self.from {
+                BulkBanFrom::Community(community) => Some(community),
+                BulkBanFrom::Deployment => None,
+            };
             let rows = preview.rows.iter().enumerate().map(|(at, row)| {
                 let user = row.user;
-                let name = person_name(user, Some(self.community), &store).unwrap_or_default();
+                let name = person_name(user, community, &store).unwrap_or_default();
                 let mut about =
                     tr::bulk_ban::joined(when(&self.io, row.joined_at.timestamp_millis()));
                 if let Some(skip) = row.skip {
@@ -748,7 +908,20 @@ impl BulkBanDialog {
 }
 
 impl Render for BulkBanDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Step::Running(id) = self.step
+            && !self.told_ended
+            && self
+                .sync
+                .store()
+                .bulk_ban(id)
+                .is_some_and(|ban| ban.status != BulkBanStatus::Running)
+        {
+            self.told_ended = true;
+            if let Some(on_ended) = self.on_ended.clone() {
+                window.defer(cx, move |window, cx| on_ended(window, cx));
+            }
+        }
         // The step is lent out while it is drawn, as drawing it reads the rest of the dialog.
         let step = std::mem::replace(&mut self.step, Step::Window);
         let drawn = match &step {
@@ -761,16 +934,18 @@ impl Render for BulkBanDialog {
     }
 }
 
-/// Opens a bulk ban from `community`, starting from its window.
+/// Opens a bulk ban from `from`, starting from its window; `on_ended` is told once a ban it
+/// starts has ended, while the dialog is open.
 pub fn open_bulk_ban(
     sync: &Sync,
     io: &Io,
-    community: CommunityId,
+    from: BulkBanFrom,
+    on_ended: Option<OnEnded>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let (sync, io) = (sync.clone(), io.clone());
-    let dialog = cx.new(|cx| BulkBanDialog::new(sync, io, community, window, cx));
+    let dialog = cx.new(|cx| BulkBanDialog::new(sync, io, from, on_ended, window, cx));
     dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
         dialog_box
             .title(tr::bulk_ban::heading())

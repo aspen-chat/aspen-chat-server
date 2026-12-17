@@ -1,21 +1,22 @@
 //! What moderating a community asks of the deployment: its standing bans, a page at a time,
-//! banning and lifting bans, banning by join time, reading the member sample again, reporting to
-//! the deployment's moderators, and the messages warnings are about.
+//! banning and lifting bans, banning by join time (from the deployment too, for holders of Ban
+//! users), reading the member sample again, reporting to the deployment's moderators, and the
+//! messages warnings are about.
 
 use super::{LIST_PAGE, Sync};
-use crate::community_settings::{BanTerms, BulkBanPreview, BulkBanWindow};
+use crate::community_settings::{BanTerms, BulkBanFrom, BulkBanPreview, BulkBanSpan};
 use crate::net::Error;
 use crate::store::{Missing, PagedList};
 use aspen_client_api::operations::{
     self as ops, GetMessageQuery, ListCommunityMembersQuery, ReadCommunityBansQuery,
-    ReadCommunityBulkBanCandidatesQuery,
+    ReadCommunityBulkBanCandidatesQuery, ReadDeploymentBulkBanCandidatesQuery,
 };
 use aspen_client_api::{
     BulkBanCandidatePage, BulkBanInclude, CommunityBanRequest, CommunityBanRequestReason,
-    CommunityBulkBanRequest, CommunityBulkBanRequestReason, Included, MessageInclude,
-    MessageReportRequest, MessageReportRequestExplanation, NicknameReportRequest,
-    NicknameReportRequestExplanation, ProblemCode, ProfileReportRequest,
-    ProfileReportRequestExplanation,
+    CommunityBulkBanRequest, CommunityBulkBanRequestReason, DeploymentBulkBanRequest,
+    DeploymentBulkBanRequestReason, Included, MessageInclude, MessageReportRequest,
+    MessageReportRequestExplanation, NicknameReportRequest, NicknameReportRequestExplanation,
+    ProblemCode, ProfileReportRequest, ProfileReportRequestExplanation,
 };
 use aspen_wire::bulk_ban::BulkBan;
 use aspen_wire::message_enum::server_event::{
@@ -123,53 +124,66 @@ impl Sync {
         Ok(())
     }
 
-    /// A page of whom a bulk ban's window picks from a community, earliest first: the page
-    /// `cursor` asks for (the `nextCursor` of the page before, read with the same window), or the
-    /// first. Each row says why a ban by the caller would pass over the account, if it would; the
-    /// accounts are stored as they come.
+    /// A page of whom a bulk ban's window picks from a community (Ban members) or the
+    /// deployment (Ban users), earliest first: the page `cursor` asks for (the `nextCursor` of
+    /// the page before, read with the same window), or the first. Each row says why a ban by the
+    /// caller would pass over the account, if it would; the accounts are stored as they come.
     pub async fn bulk_ban_candidates(
         &self,
-        community: CommunityId,
+        banned_from: BulkBanFrom,
         from: DateTime<Utc>,
         until: Option<DateTime<Utc>>,
         cursor: Option<String>,
     ) -> Result<BulkBanCandidatePage, Error> {
         let since = self.0.runtime.now_ms();
-        let query = ReadCommunityBulkBanCandidatesQuery {
-            from,
-            until,
-            cursor,
-            include: Some(vec![BulkBanInclude::Users]),
+        let include = Some(vec![BulkBanInclude::Users]);
+        let mut page = match banned_from {
+            BulkBanFrom::Community(community) => {
+                let query = ReadCommunityBulkBanCandidatesQuery {
+                    from,
+                    until,
+                    cursor,
+                    include,
+                };
+                self.0
+                    .client
+                    .call(ops::read_community_bulk_ban_candidates(&community, &query))
+                    .await?
+            }
+            BulkBanFrom::Deployment => {
+                let query = ReadDeploymentBulkBanCandidatesQuery {
+                    from,
+                    until,
+                    cursor,
+                    include,
+                };
+                self.0
+                    .client
+                    .call(ops::read_deployment_bulk_ban_candidates(&query))
+                    .await?
+            }
         };
-        let mut page = self
-            .0
-            .client
-            .call(ops::read_community_bulk_ban_candidates(&community, &query))
-            .await?;
         let included = std::mem::take(&mut page.included);
         self.write(|store| store.ingest(included, Some(since)));
         Ok(page)
     }
 
-    /// Whom a bulk ban's window, reaching back from now on the server's clock, picks from a
-    /// community: its pages read in turn until the last, or until they hold as many as one bulk
-    /// ban may name ([`BulkBanPreview::take_page`]).
+    /// Whom a bulk ban's window picks from a community or the deployment, one offered outright
+    /// reaching back from now on the server's clock: its pages read in turn until the last, or
+    /// until they hold as many as one bulk ban may name ([`BulkBanPreview::take_page`]).
     pub async fn bulk_ban_preview(
         &self,
-        community: CommunityId,
-        window: BulkBanWindow,
+        banned_from: BulkBanFrom,
+        span: BulkBanSpan,
     ) -> Result<BulkBanPreview, Error> {
-        let now = self.0.client.server_now_ms();
         let mut preview = BulkBanPreview::default();
-        // A clock outside the calendar's range picks no one, rather than everyone since 1970.
-        let Some(from) = DateTime::from_timestamp_millis(now - window.ms()) else {
+        let Some((from, until)) = span.instants(self.0.client.server_now_ms()) else {
             return Ok(preview);
         };
-        let until = None;
         let mut cursor = None;
         loop {
             let page = self
-                .bulk_ban_candidates(community, from, until, cursor)
+                .bulk_ban_candidates(banned_from, from, until, cursor)
                 .await?;
             let max = usize::try_from(page.max_accounts).unwrap_or(0);
             if preview.take_page(page.data, max, page.next_cursor.as_deref()) {
@@ -198,6 +212,28 @@ impl Sync {
             .0
             .client
             .call(ops::bulk_ban_community_members(&community, &request))
+            .await?;
+        self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
+        Ok(bulk_ban)
+    }
+
+    /// Bans `users` from the deployment on `terms`, each as a ban of that one person from it
+    /// would, by a job on the server; stored and followed as [`Sync::bulk_ban`]'s is.
+    pub async fn bulk_ban_from_deployment(
+        &self,
+        users: Vec<UserId>,
+        terms: BanTerms<DeploymentBulkBanRequestReason>,
+    ) -> Result<BulkBan, Error> {
+        let request = DeploymentBulkBanRequest {
+            users,
+            reason: terms.reason,
+            duration_seconds: terms.duration_seconds,
+            delete_messages_seconds: terms.delete_messages_seconds,
+        };
+        let bulk_ban = self
+            .0
+            .client
+            .call(ops::bulk_ban_from_deployment(&request))
             .await?;
         self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
         Ok(bulk_ban)

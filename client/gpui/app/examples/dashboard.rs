@@ -13,8 +13,12 @@
 //! lifts the ban, finds their community and counts what banning it would reach, turns on developer
 //! mode in Settings, and reads the moderation log, its community, channel, message, and DM each
 //! named, and copies an entry's id by the ID wizard's button. The window of the account
-//! holding no role offers no dashboard. The deployment must allow registration without an
-//! invite. A development build only, since the address is plain HTTP at this machine.
+//! holding no role offers no dashboard. Then the administrator bans by join time from the users
+//! directory, over a window typed between two times, after one typed backwards is refused, the
+//! directory read again once it ends; and last opens the member's DM from their list of DMs,
+//! which the administrator's own DM list does not take in. The deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -29,7 +33,9 @@ use aspen_client_api::operations::{
     ListChannelMessagesQuery, ListReportCasesQuery, ReadModerationLogQuery,
 };
 use aspen_client_api::{ReportCase, ReportKind, ReportStatus};
-use aspen_client_core::i18n::tr;
+use aspen_client_core::composer::schedule::local_date_time;
+use aspen_client_core::i18n::{self, DateFieldPiece, tr};
+use aspen_client_core::net::Runtime as _;
 use aspen_client_io::Io;
 use aspen_wire::report::BuiltinCategory;
 use aspen_wire::{ChannelId, CommunityId, MessageId, ReportCaseId, UserId};
@@ -531,11 +537,13 @@ fn reports(
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "report-resolve");
     press_role(cx, window, &tr::reports::resolve(), Role::Button);
+    // The open dialog hides the case beneath it, so the case is gone only once the dialog is.
     settle(cx, window, "the resolved case leaving", |window| {
-        !window
-            .find_all_by_label(&tr::reports::take_action())
-            .iter()
-            .any(|element| within(element, &message_case))
+        window.try_find_by_label(&tr::reports::resolve()).is_none()
+            && !window
+                .find_all_by_label(&tr::reports::take_action())
+                .iter()
+                .any(|element| within(element, &message_case))
     });
     let resolved = cases_of(admin, member.id, ReportStatus::Resolved);
     let done = resolved
@@ -697,4 +705,179 @@ fn main() {
     })
     .unwrap();
     save(&mut cx, other, &directory, "no-dashboard");
+
+    bulk_ban(&mut cx, window, &io, &origin, &admin, &nobody, &directory);
+    open_listed_dm(&mut cx, window, &member, &pal, &directory);
+}
+
+/// The keys that type `at` into a date field, segment by segment in the app language's order.
+fn typed_keys(at: chrono::NaiveDateTime) -> Vec<String> {
+    use chrono::{Datelike, Timelike};
+    let layout = i18n::date_field_layout();
+    let mut keys = Vec::new();
+    for piece in &layout.pieces {
+        let digits = match piece {
+            DateFieldPiece::Year => format!("{:04}", at.year()),
+            DateFieldPiece::Month => format!("{:02}", at.month()),
+            DateFieldPiece::Day => format!("{:02}", at.day()),
+            DateFieldPiece::Hour if layout.day_periods.is_some() => {
+                format!("{:02}", (at.hour() + 11) % 12 + 1)
+            }
+            DateFieldPiece::Hour => format!("{:02}", at.hour()),
+            DateFieldPiece::Minute => format!("{:02}", at.minute()),
+            DateFieldPiece::DayPeriod => {
+                let periods = layout.day_periods.as_ref().expect("a twelve-hour clock");
+                let period = &periods[usize::from(at.hour() >= 12)];
+                period
+                    .chars()
+                    .next()
+                    .expect("a named half of the day")
+                    .to_lowercase()
+                    .to_string()
+            }
+            DateFieldPiece::Literal(_) => String::new(),
+        };
+        keys.extend(digits.chars().map(String::from));
+    }
+    keys
+}
+
+/// Chooses the date field named `label` and types `at` into it from its first segment, which
+/// Left reaches in a language read left to right.
+fn type_time(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    at: chrono::NaiveDateTime,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let field = window
+            .find_all_by_label(label)
+            .into_iter()
+            .last()
+            .expect("the date field");
+        support::drive::click(window, &field, cx);
+    })
+    .unwrap();
+    for _ in 0..8 {
+        support::drive::press(cx, window, "left");
+    }
+    for key in typed_keys(at) {
+        support::drive::press(cx, window, &key);
+    }
+}
+
+/// Searches the users directory for `name` alone.
+fn search_users(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    type_into(cx, window, &tr::admin::search_users(), "");
+    support::drive::press(cx, window, "ctrl-a");
+    support::drive::input(cx, window, name);
+    searched(cx, window);
+}
+
+/// Bans an account made just now by join time from the users directory, over a window typed on
+/// the reader's clock, leaving out everyone else it picks; a window typed backwards is refused
+/// first. The directory is read again once the ban ends, and shows it.
+fn bulk_ban(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    io: &Io,
+    origin: &str,
+    admin: &Person,
+    nobody: &Person,
+    directory: &Path,
+) {
+    let offset = |at: i64| io.local_time(at).offset_seconds;
+    // From the minute before it, to the minute, on the reader's clock.
+    let from = local_date_time(io.now_ms() - 60_000, &offset);
+    let fresh = Person::new(io, origin);
+    press_role(cx, window, &tr::admin::users(), Role::Link);
+    search_users(cx, window, &fresh.name);
+    shows(cx, window, &tr::deployments::ban_label(&fresh.name));
+
+    press_label(cx, window, &tr::bulk_ban::open());
+    shows(cx, window, &tr::bulk_ban::windows::custom());
+    save(cx, window, directory, "bulk-ban-deployment");
+    press_label(cx, window, &tr::bulk_ban::windows::custom());
+    type_time(cx, window, &tr::bulk_ban::from_label(), from);
+    type_time(
+        cx,
+        window,
+        &tr::bulk_ban::until_label(),
+        from - chrono::Duration::hours(1),
+    );
+    press_label(cx, window, &tr::bulk_ban::preview());
+    shows(cx, window, &tr::bulk_ban::window_backwards());
+    save(cx, window, directory, "bulk-ban-backwards");
+    type_time(
+        cx,
+        window,
+        &tr::bulk_ban::until_label(),
+        from + chrono::Duration::days(1),
+    );
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "bulk-ban-window");
+    press_label(cx, window, &tr::bulk_ban::preview());
+    shows(cx, window, &tr::bulk_ban::pick_none());
+    press_label(cx, window, &tr::bulk_ban::pick_none());
+    press_label(cx, window, &fresh.name);
+    shows(cx, window, &tr::bulk_ban::confirm(1));
+    save(cx, window, directory, "bulk-ban-deployment-preview");
+    press_label(cx, window, &tr::bulk_ban::confirm(1));
+    shows(cx, window, &tr::bulk_ban::status::done());
+    save(cx, window, directory, "bulk-ban-deployment-done");
+    block_on(admin.client.call(operations::read_user_ban(&fresh.id)))
+        .expect("the bulk ban banned the fresh account");
+    let spared = block_on(admin.client.call(operations::read_user_ban(&nobody.id)));
+    assert!(
+        spared.is_err_and(|error| error.is(ProblemCode::NotFound)),
+        "an account left out was banned"
+    );
+    // Toasts and the dialog's corner have a Close of their own.
+    press_within(cx, window, &tr::close(), "bulk-ban-close");
+    // The directory was read again as the ban ended.
+    shows(cx, window, &tr::deployments::lift_ban_label(&fresh.name));
+    save(cx, window, directory, "bulk-ban-directory");
+}
+
+/// Opens the member's DM with their pal from the member's list of DMs, which the list does not
+/// put in the store: the conversation is read as it opens.
+fn open_listed_dm(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    member: &Person,
+    pal: &Person,
+    directory: &Path,
+) {
+    search_users(cx, window, &member.name);
+    press_label(cx, window, &tr::admin::user_dms_heading(&member.name));
+    settle(cx, window, "the member's DM", |window| {
+        window
+            .find_all_by_role(Role::Link)
+            .iter()
+            .any(|link| link.label().is_some_and(|label| label.contains(&pal.name)))
+    });
+    cx.update_window(window, |_, window, cx| {
+        let link = window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| link.label().is_some_and(|label| label.contains(&pal.name)))
+            .expect("the DM's link");
+        support::drive::click(window, &link, cx);
+    })
+    .unwrap();
+    // Its one message, by the member, read as a DM link's is.
+    shows(cx, window, &tr::show_message_actions());
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !window
+                .find_all_by_role(Role::ListBoxOption)
+                .iter()
+                .any(|row| row.label().is_some_and(|label| label.contains(&pal.name))),
+            "the administrator's own DM list took in the member's DM"
+        );
+    })
+    .unwrap();
+    save(cx, window, directory, "listed-dm-open");
 }

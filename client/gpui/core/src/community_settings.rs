@@ -8,7 +8,8 @@ use crate::store::CommunityAccess;
 use aspen_wire::bulk_ban::{BulkBanCandidate, BulkBanSkip};
 use aspen_wire::message_enum::{Community, Role};
 use aspen_wire::permissions::{MODERATION, Override, Permission, Permissions, to_names};
-use aspen_wire::{RoleId, UserId};
+use aspen_wire::{CommunityId, RoleId, UserId};
+use chrono::{DateTime, Utc};
 use indexmap::IndexSet;
 
 /// Community settings' tabs, in their order (`COMMUNITY_TABS`).
@@ -611,6 +612,52 @@ impl BulkBanWindow {
     }
 }
 
+/// Where a bulk ban bans from: a community, for holders of Ban members, or the deployment, for
+/// holders of Ban users (`communityId` null in `BulkBanDialog.tsx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkBanFrom {
+    Community(CommunityId),
+    Deployment,
+}
+
+/// The window of join times a bulk ban reads: one offered outright, reaching back from now on
+/// the server's clock, or two moments the reader typed on their own clock, the end left open
+/// for until now (`custom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkBanSpan {
+    Last(BulkBanWindow),
+    Between { from_ms: i64, until_ms: Option<i64> },
+}
+
+impl BulkBanSpan {
+    /// Whether the window ends at or before it starts, which the reader is asked to correct
+    /// (`bulkBan.windowBackwards`) before anything is read.
+    pub fn backwards(self) -> bool {
+        match self {
+            BulkBanSpan::Last(_) => false,
+            BulkBanSpan::Between { from_ms, until_ms } => {
+                until_ms.is_some_and(|until| until <= from_ms)
+            }
+        }
+    }
+
+    /// The window's first instant and its end, if it has one, with `server_now_ms` ending one
+    /// offered outright; `None` for an instant outside the calendar's range, which picks no one
+    /// rather than everyone since 1970.
+    pub fn instants(self, server_now_ms: i64) -> Option<(DateTime<Utc>, Option<DateTime<Utc>>)> {
+        let (from_ms, until_ms) = match self {
+            BulkBanSpan::Last(window) => (server_now_ms - window.ms(), None),
+            BulkBanSpan::Between { from_ms, until_ms } => (from_ms, until_ms),
+        };
+        let from = DateTime::from_timestamp_millis(from_ms)?;
+        let until = match until_ms {
+            None => None,
+            Some(until) => Some(DateTime::from_timestamp_millis(until)?),
+        };
+        Some((from, until))
+    }
+}
+
 /// Whom a bulk ban's window picks, read a page at a time, earliest first, until the last page
 /// or as many as one bulk ban may name (`readPreview`), those it passes over among them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -763,6 +810,46 @@ mod tests {
             joined_at: chrono::DateTime::UNIX_EPOCH,
             skip,
         }
+    }
+
+    #[test]
+    fn a_window_reaches_back_from_the_servers_now_or_between_the_times_typed() {
+        let now = 1_800_000_000_000;
+        let at = |ms| DateTime::from_timestamp_millis(ms).unwrap();
+        assert_eq!(
+            BulkBanSpan::Last(BulkBanWindow::Hour).instants(now),
+            Some((at(now - 3_600_000), None))
+        );
+        let between = BulkBanSpan::Between {
+            from_ms: now - 10,
+            until_ms: Some(now),
+        };
+        assert_eq!(between.instants(now), Some((at(now - 10), Some(at(now)))));
+        assert!(!between.backwards());
+        let open = BulkBanSpan::Between {
+            from_ms: now,
+            until_ms: None,
+        };
+        assert_eq!(open.instants(0), Some((at(now), None)));
+        assert!(!open.backwards());
+        // An end at the start, or before it, is no window.
+        for until in [now, now - 1] {
+            let backwards = BulkBanSpan::Between {
+                from_ms: now,
+                until_ms: Some(until),
+            };
+            assert!(backwards.backwards());
+        }
+        assert!(!BulkBanSpan::Last(BulkBanWindow::Week).backwards());
+        // Beyond the calendar's range picks no one.
+        assert_eq!(
+            BulkBanSpan::Between {
+                from_ms: i64::MAX,
+                until_ms: None
+            }
+            .instants(now),
+            None
+        );
     }
 
     #[test]

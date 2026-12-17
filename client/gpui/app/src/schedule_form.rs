@@ -179,7 +179,7 @@ impl ScheduleForm {
 }
 
 /// The reader's offset from UTC at a moment, in seconds, as their device says it then.
-fn offset_of(io: &Io) -> impl Fn(i64) -> i32 + use<> {
+pub(crate) fn offset_of(io: &Io) -> impl Fn(i64) -> i32 + use<> {
     let io = io.clone();
     move |at| io.local_time(at).offset_seconds
 }

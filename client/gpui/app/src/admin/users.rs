@@ -1,8 +1,9 @@
 //! The deployment's users (`UserDirectory` in `Directories.tsx`), searched by username or
 //! display name and sortable, or only those banned, with the deployment roles each holds, bots
 //! marked, and bans shown. Those who may manage deployment roles change them here, moderators
-//! open someone's DMs, holders of Ban users ban and lift bans, and those who may manage the
-//! deployment's settings delete a bot whose owner is gone. A name opens the person's card.
+//! open someone's DMs, holders of Ban users ban and lift bans, or ban many by when they joined,
+//! and those who may manage the deployment's settings delete a bot whose owner is gone. A name
+//! opens the person's card.
 
 use super::directory::{Column, Directory, Load, Shape};
 use super::parts::{Cell, CursorLog, LoadPage, Read, Width};
@@ -13,7 +14,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
-use crate::manage::bans::{BanFields, ban_terms_line, when};
+use crate::manage::bans::{BanFields, ban_terms_line, open_bulk_ban, when};
 use crate::manage::{failed, hint};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::navigate::Navigate;
@@ -23,7 +24,7 @@ use crate::waiting;
 use aspen_client_api::UserBanRequestReason;
 use aspen_client_api::{AdminAccess, AdminUserBan, AdminUserEntry, UserBanRequest};
 use aspen_client_core::admin::{NEWEST_FIRST, RoleGiving, USERS_BY_JOINED, USERS_BY_NAME};
-use aspen_client_core::community_settings::BanChoice;
+use aspen_client_core::community_settings::{BanChoice, BulkBanFrom};
 use aspen_client_core::dms::dm_title_of;
 use aspen_client_core::i18n::{figures, tr};
 use aspen_client_core::route::Destination;
@@ -214,10 +215,16 @@ impl Users {
             .update(cx, |directory, cx| directory.reload(cx));
     }
 
-    /// The banned-only filter beside the search.
+    /// The banned-only filter beside the search, and, for holders of Ban users, Ban by join
+    /// time, after whose ban the directory is read again.
     fn controls(users: &Entity<Users>, cx: &mut App) -> AnyElement {
-        let banned_only = users.read(cx).banned_only;
+        let (banned_only, sync, io) = {
+            let users = users.read(cx);
+            (users.banned_only, users.sync.clone(), users.io.clone())
+        };
+        let may_ban = has(&sync, DeploymentPermission::BanUsers);
         let toggled = users.downgrade();
+        let ended = users.downgrade();
         h_flex()
             .gap_2()
             .child(
@@ -237,6 +244,27 @@ impl Users {
                         });
                     }),
             )
+            .when(may_ban, |controls| {
+                controls.child(
+                    Button::new("admin-users-bulk-ban")
+                        .outline()
+                        .small()
+                        .label(tr::bulk_ban::open())
+                        .on_click(move |_, window, cx| {
+                            let ended = ended.clone();
+                            open_bulk_ban(
+                                &sync,
+                                &io,
+                                BulkBanFrom::Deployment,
+                                Some(Rc::new(move |_, cx| {
+                                    let _ = ended.update(cx, |users, cx| users.reload(cx));
+                                })),
+                                window,
+                                cx,
+                            )
+                        }),
+                )
+            })
             .into_any_element()
     }
 

@@ -715,8 +715,11 @@ checks every request itself.
   as a PNG, and a GIF too large is refused.
 - **Bans.** One member is banned from the members list or the mana bar's top senders
   (`manage::bans::open_ban`), with a ban already standing on them shown above what would replace it;
-  many are banned at once by when they joined (`open_bulk_ban`), previewed first a page at a time
-  and followed until the deployment finishes.
+  many are banned at once by when they joined (`open_bulk_ban`), from a community's members or, by a
+  holder of Ban users, from the dashboard's users directory, which reads itself again once the ban
+  ends. The window is a span back from the deployment's clock or two times typed on the reader's own
+  (`community_settings::BulkBanSpan`), one typed backwards refused before anything is read; who it
+  picks is previewed first a page at a time, and the ban followed until the deployment finishes.
 - **Reports.** A message's menu offers Report message to anyone but its author
   (`MessageActions.report`); `manage::report::open_report` takes a profile or a nickname too, for
   the profile card to offer. The categories are read as the dialog opens, in the reader's language.

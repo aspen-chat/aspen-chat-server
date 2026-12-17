@@ -17,7 +17,9 @@ use crate::profile_card::Place;
 use crate::replies::person_name;
 use crate::settings_search::{Setting, anchor};
 use crate::spoken;
-use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
+use aspen_client_core::community_settings::{
+    BanChoice, BulkBanFrom, assignable_roles, member_moderation,
+};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::PagedList;
@@ -650,7 +652,14 @@ impl Render for Members {
                             .outline()
                             .label(tr::bulk_ban::open())
                             .on_click(move |_, window, cx| {
-                                open_bulk_ban(&sync, &io, community, window, cx)
+                                open_bulk_ban(
+                                    &sync,
+                                    &io,
+                                    BulkBanFrom::Community(community),
+                                    None,
+                                    window,
+                                    cx,
+                                )
                             }),
                     )
                     .child(hint(tr::bulk_ban::open_hint(), cx))
