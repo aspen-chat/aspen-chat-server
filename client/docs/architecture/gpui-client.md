@@ -1341,8 +1341,10 @@ own); another deployment's link, an invite among them, opens on that deployment,
 first as a route there does; and a link naming no route of the app says there is nothing there, with
 a way home, as `NotFound` does.
 
-Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
-none yet; until then a link reaches the app only on its command line.
+Registering the scheme with the system is packaging's. The macOS bundle claims it in its
+`Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
+starting it first when it is not running and never starting a second; the other desktops have no
+package yet, so there a link reaches the app only on its command line.
 
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
 message linked to, and saves a screen of where each leads and of what each link finds; then hands
@@ -1912,7 +1914,14 @@ other's.
   the Dock keeps the app instead (`background::Keeper::Dock`): closing the window always hides it,
   as a Mac app's window closes without quitting, with nothing told and no choice offered, and the
   Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no window is visible).
-  Windows has neither hiding nor a tray yet, so its window closes.
+  Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
+  `SMAppService.mainAppService`, macOS 13 and later), which System Settings' Login Items lists by
+  the bundle's name, offered in any app bundle and read back from the system, so one the reader
+  turned off there reads as off; turning it on where the reader had turned it off there opens Login
+  Items, where only they can allow it. A launch at sign-in is told apart, while the app finishes
+  launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`, as the Electron app's
+  `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has neither hiding nor a
+  tray yet, so its window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -2369,6 +2378,29 @@ picture at its time (see Media). The fourteenth, `gpui_platform_android`, is GPU
 platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
 each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
 `forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+
+## macOS
+
+`desktop/macos/bundle.py` builds `aspen-desktop` and the app bundle around it, `Aspen GPUI.app`,
+beside the executable in the target directory. The bundle is the app's identity on the Mac: its
+`Info.plist`, written by the script, names it Aspen GPUI, `com.aspen-chat.client.gpui` (the Android
+app's id with a hyphen, since a bundle identifier takes no underscore, as the Electron app's
+`com.aspen-chat.client` does), claims `aspen://` (`CFBundleURLTypes`), lists the app's languages
+from the TypeScript client's catalogue, and asks for macOS 12, the floor the build targets too
+(`MACOSX_DEPLOYMENT_TARGET`). Its icon is the Electron app's `packages/desktop/build/icon-mac.png`,
+which `scripts/export_icons.py` draws on macOS's grid, made into an `.icns` by `sips` and
+`iconutil`. It is signed ad hoc, which seals the `Info.plist` and names no developer; a Developer ID
+signature and notarization are not done yet. Several things work only from the bundle: GPUI's system
+notifications, which it posts only from a process with a bundle identifier, as
+`UNUserNotificationCenter` requires, opening at sign-in, and links the system hands the app.
+
+- **The Dock and the menu bar**: see The shell around the app.
+- **The vault's key** is kept in the login keychain (`apple-native-keyring-store`'s `keychain`
+  store), as `io::native_profile` says.
+- **The clipboard** is GPUI's: text, pictures copied as PNG (`public.png`, which other apps paste),
+  and files a Finder copy holds, attached as the composer's paste attaches them.
+- **Not yet on macOS**: calls, which need WebRTC built for macOS, and the browser helper, which CEF
+  loads from a bundle of helper apps inside the app's, which the script does not lay out yet.
 
 ## Android
 

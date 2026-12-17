@@ -1,6 +1,7 @@
 //! The desktop shell's side of running in the background (`aspen_gpui::background`):
 //! `background.json` in the profile, the tray on Linux (`tray`) and the Dock on macOS, and
-//! opening at sign-in through the XDG autostart entry (`autostart`).
+//! opening at sign-in through the XDG autostart entry (`autostart`) or macOS's login items
+//! (`login_item`).
 
 use aspen_gpui::background::{Keeper, Kept, Shell, Tray, TrayAction};
 use futures::channel::mpsc;
@@ -70,9 +71,11 @@ fn written(kept: Kept) -> Vec<u8> {
         .expect("booleans serialize")
 }
 
-/// Whether this build offers opening at sign-in: an installed one, since a development build
-/// would register an executable `cargo` replaces, and not the Flatpak, whose autostart the
-/// Background portal keeps.
+/// Whether this build offers opening at sign-in on Linux: an installed one, since a development
+/// build would register an executable `cargo` replaces, and not the Flatpak, whose autostart the
+/// Background portal keeps. On macOS any app bundle offers it (`login_item`), since the login
+/// item is the bundle, which `desktop/macos/bundle.py` rebuilds where it was.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn login_choosable() -> bool {
     !cfg!(debug_assertions) && std::env::var_os("FLATPAK_ID").is_none()
 }
@@ -113,12 +116,14 @@ impl Shell for DesktopShell {
     }
 
     fn opens_at_login(&self) -> Option<bool> {
-        if !login_choosable() {
-            return None;
-        }
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        return crate::autostart::file().map(|file| crate::autostart::is_set(&file));
-        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        return login_choosable()
+            .then(crate::autostart::file)
+            .flatten()
+            .map(|file| crate::autostart::is_set(&file));
+        #[cfg(target_os = "macos")]
+        return crate::login_item::is_set();
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
         None
     }
 
@@ -129,7 +134,9 @@ impl Shell for DesktopShell {
             crate::autostart::set(&file, open, aspen_client_io::native_profile::APP_NAME)
                 .map_err(|error| format!("{}: {error}", file.display()))
         }
-        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        #[cfg(target_os = "macos")]
+        return crate::login_item::set(open);
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
         {
             let _ = open;
             Err("this platform's sign-in items are not written yet".to_owned())
