@@ -230,6 +230,7 @@ flowchart TB
         fork_gpui_component[/"gpui-component<br/>Close named in the app's language,<br/>icon buttons' tooltips their names,<br/>overlays below the title bar"/]
         fork_accesskit_atspi[/"accesskit_atspi_common<br/>landmarks, disabled controls,<br/>and live regions said to AT-SPI"/]
         fork_platform_apple[/"gpui_platform_apple<br/>shaped as on Linux,<br/>drawn by Core Text"/]
+        fork_platform_macos[/"gpui_platform_macos<br/>AppKit windows hidden<br/>in the Dock and shown again"/]
         fork_platform_linux[/"gpui_platform_linux<br/>Wayland and X11 windows<br/>hidden and shown again"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
@@ -261,7 +262,9 @@ flowchart TB
     gpui_kit -- "through gpui_platform's<br/>web backend" --> fork_renderer
     gpui_kit -- "through gpui_platform's<br/>Linux backend" --> fork_platform_linux
     fork_platform_linux --> fork_renderer
-    gpui_kit -- "through gpui_platform's<br/>macOS and iOS backends" --> fork_platform_apple
+    gpui_kit -- "through gpui_platform's<br/>macOS backend" --> fork_platform_macos
+    fork_platform_macos --> fork_platform_apple
+    gpui_kit -- "through gpui_platform's<br/>iOS backend" --> fork_platform_apple
     gpui_desktop -- "its run-time shaders" --> fork_platform_apple
     gpui_app -- "the text checks on macOS" --> fork_platform_apple
     fork_platform_apple -- "its text system,<br/>without the renderer" --> fork_renderer
@@ -272,7 +275,7 @@ flowchart TB
     fork_cosmic --> fork_harfrust
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
     fork_platform_android --> fork_renderer & fork_accesskit_android
-    gpui_kit & fork_gpui_base & fork_gpui_component & fork_renderer & fork_platform_linux & fork_platform_apple & fork_platform_android --> fork_gpui
+    gpui_kit & fork_gpui_base & fork_gpui_component & fork_renderer & fork_platform_linux & fork_platform_macos & fork_platform_apple & fork_platform_android --> fork_gpui
 ```
 
 - `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and
