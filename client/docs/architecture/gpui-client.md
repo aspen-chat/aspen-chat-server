@@ -1092,10 +1092,11 @@ state.
   A group left here closes to the DMs with none open, as `DmHeader`'s Leave goes to them; a DM taken
   away while open (a group left on another device) says in its place that it is not found, as
   `ChannelScreen` does (`Home::leaving_dm`). Older DMs are read a page at a time, of every
-  deployment with more, from a button at the list's foot. On `foreignDmJoined` the app signs in at
-  that deployment if it has not and reads the DM (`Home::read_foreign_dm`). A DM's message box
-  closes with a note where its other person is blocked (with Unblock beside it) or is the system
-  account.
+  deployment with more, as the list's end comes into view and again after each page while it stays
+  there, or from the button there; after a failed read only the button reads again (`OlderDms`). On
+  `foreignDmJoined` the app signs in at that deployment if it has not and reads the DM
+  (`Home::read_foreign_dm`). A DM's message box closes with a note where its other person is blocked
+  (with Unblock beside it) or is the system account.
 - **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
   thread's own conversation and message box, its starter, drawn by the parent conversation, heading
   the replies as the first row of the same scrolling list once the window reaches the thread's

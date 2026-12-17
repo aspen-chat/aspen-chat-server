@@ -220,6 +220,9 @@ pub struct Home {
     list: ListState,
     /// Reading the page of DMs after those listed.
     older_dms: Option<Task<()>>,
+    /// Whether the last read of older DMs failed for some deployment: the list's end then reads
+    /// the next page only when pressed, not again each time it is drawn in view.
+    older_dms_failed: bool,
     /// The channel list's width.
     pane: Pane,
     /// Opens a channel just made from a dialog of `manage`.
@@ -414,6 +417,7 @@ impl Home {
             admin_focus: cx.focus_handle(),
             list: ListState::default(),
             older_dms: None,
+            older_dms_failed: false,
             pane: Pane::new(CHANNEL_LIST, Edge::End, cx),
             thread_pane: Pane::new(THREAD_PANEL, Edge::Start, cx),
             members: None,

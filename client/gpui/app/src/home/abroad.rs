@@ -121,6 +121,7 @@ impl Home {
         self.dms = false;
         self.join = None;
         self.older_dms = None;
+        self.older_dms_failed = false;
         self.list = ListState::default();
         let (sync, io, navigate) = (self.sync.clone(), self.io.clone(), self.navigate.clone());
         self.pins = cx.new(|cx| crate::pins::Pins::new(sync, io, navigate, cx));

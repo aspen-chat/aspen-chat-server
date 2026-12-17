@@ -336,20 +336,43 @@ impl Home {
             .collect();
         let older = (!complete).then(|| {
             let loading = self.older_dms.is_some();
-            Button::new("dms-older")
-                .ghost()
-                .small()
-                .w_full()
-                .label(if loading {
-                    tr::dms::loading_older()
-                } else {
-                    tr::dms::older()
-                })
-                .disabled(loading)
-                .on_click(cx.listener(|home, _, window, cx| home.load_older_dms(window, cx)))
+            // The next page is read as the list's end is drawn in view, and again after each page
+            // while it stays there (`OlderDms`), unless the last read failed.
+            let on_sight = (!loading && !self.older_dms_failed).then(|| {
+                let home = cx.entity().downgrade();
+                canvas(
+                    move |bounds, window, cx| {
+                        if window.content_mask().bounds.intersects(&bounds) {
+                            window.defer(cx, move |window, cx| {
+                                let _ = home.update(cx, |home, cx| home.load_older_dms(window, cx));
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            });
+            div().relative().w_full().children(on_sight).child(
+                Button::new("dms-older")
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .label(if loading {
+                        tr::dms::loading_older()
+                    } else {
+                        tr::dms::older()
+                    })
+                    .disabled(loading)
+                    .on_click(cx.listener(|home, _, window, cx| {
+                        home.older_dms_failed = false;
+                        home.load_older_dms(window, cx)
+                    })),
+            )
         });
         v_flex()
             .id("dms")
+            .test_support()
             .role(Role::Navigation)
             .aria_label(tr::dms::label())
             .flex_1()
@@ -409,6 +432,7 @@ impl Home {
                 home.older_dms = None;
                 for (sync, read) in syncs.iter().zip(reads) {
                     if let Err(error) = read {
+                        home.older_dms_failed = true;
                         say_failure(sync, &error, window, cx);
                     }
                 }

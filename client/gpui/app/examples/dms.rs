@@ -1,8 +1,9 @@
 //! Drives DMs, threads, reactions, and blocking headlessly against a running deployment,
 //! checking what the deployment holds after each change and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example dms -- http://127.0.0.1:19100 <directory>`.
-//! Registers four accounts who share a community, so the deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! Registers four accounts who share a community, and a dozen more who start enough group DMs
+//! with one of them to fill more than a page, so the deployment must allow registration without
+//! an invite. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -19,10 +20,11 @@ use aspen_client_api::operations::{
 use aspen_client_core::emoji::data;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Client;
+use aspen_client_core::sync::DM_PAGE;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
-use aspen_wire::{ChannelId, MessageId, UserId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -160,6 +162,7 @@ fn main() {
     );
     thread_first_read(&mut cx, window, &pal, seeded.channel, &directory);
     blocking(&mut cx, window, &me, &pal, &directory);
+    older_dms_on_sight(&mut cx, &io, &origin, &community, &invite.code, &directory);
 }
 
 /// A request as JSON names its fields.
@@ -834,6 +837,63 @@ fn thread_first_read(
     save(cx, window, directory, "thread-read");
     click_label(cx, window, &tr::threads::close());
     settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
+}
+
+/// Someone in more DMs than a page holds: the list's end, scrolled into view, reads the next
+/// page without being pressed (`OlderDms`), and the list then holds them all.
+fn older_dms_on_sight(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    community: &CommunityId,
+    invite: &str,
+    directory: &Path,
+) {
+    let crowded = Person::new(io, origin, support::register(io, origin));
+    // Each makes as many groups as the deployment lets one person make at once.
+    const EACH: usize = 10;
+    let wanted = DM_PAGE as usize + 1;
+    let makers: Vec<Person> = (0..wanted.div_ceil(EACH))
+        .map(|_| Person::new(io, origin, support::register(io, origin)))
+        .collect();
+    for joining in std::iter::once(&crowded).chain(&makers) {
+        block_on(joining.client.call(operations::join_community(
+            community,
+            &request(json!({ "inviteCode": invite })),
+        )))
+        .expect("joining");
+    }
+    for made in 0..wanted {
+        let (maker, other) = (
+            &makers[made / EACH],
+            &makers[(made / EACH + 1) % makers.len()],
+        );
+        block_on(maker.client.call(operations::open_dm(&request(json!({
+            "recipients": [crowded.id, other.id],
+        })))))
+        .expect("starting a group");
+    }
+    let window = sign_in(cx, io, origin, &crowded.name);
+    settle(cx, window, |window| shows_box(window, "general"));
+    open_dms(cx, window);
+    let rows = |window: &Window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .filter(|row| within(row, "dm-rows"))
+            .count()
+    };
+    let older = tr::dms::older();
+    // The first page, and any DM read beside it, until the list's end is in view.
+    settle(cx, window, |window| {
+        rows(window) >= DM_PAGE as usize && !window.find_all_by_label(&older).is_empty()
+    });
+    save(cx, window, directory, "dms-first-page");
+    support::drive::reveal_in(cx, window, &older, |window| window.try_find("dms"));
+    settle(cx, window, |window| {
+        rows(window) == wanted && window.find_all_by_label(&older).is_empty()
+    });
+    save(cx, window, directory, "dms-every-page");
 }
 
 /// Blocking the other person from their DM's menu, the DM's box then saying so, and unblocking
