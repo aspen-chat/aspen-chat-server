@@ -629,10 +629,11 @@ jobs:
   # open real windows, and the app bundle `desktop/macos/bundle.py` assembles, unsigned. Every crate
   # compiles its Metal shaders at run time here, as the gpui-component fork's dev-dependencies ask,
   # and the bundle does too, so the job needs no Metal Toolchain, which Xcode leaves to a download
-  # of its own. The browser helper's frame tests are left out: CEF on macOS loads its framework
-  # from an app bundle's layout, which the helper is not packaged in yet. The doc tests are
-  # `gpui-client`'s, and the drivers in `app/examples` are linted, not linked; nothing here is
-  # debugged, so the build leaves out debug information to fit a Mac runner's smaller disk.
+  # of its own. The browser helper's frame tests run last, against the helper inside the bundle:
+  # CEF on macOS loads its framework and helper apps from an app bundle's layout, which only the
+  # bundle has. The doc tests are `gpui-client`'s, and the drivers in `app/examples` are linted,
+  # not linked; nothing here is debugged, so the build leaves out debug information to fit a Mac
+  # runner's smaller disk.
   gpui-macos:
     name: GPUI client (macOS) — lint, test, the platform fork's tests, and the app bundle
     needs: servers
@@ -684,6 +685,10 @@ jobs:
           cp Cargo.lock forks/gpui_platform_macos/
           (cd forks/gpui_platform_macos && cargo test --features runtime_shaders,test-support)
       - run: python3 desktop/macos/bundle.py --runtime-shaders
+      - name: The browser helper's frame tests, against the helper in the bundle
+        env:
+          ASPEN_BROWSER: ${{ github.workspace }}/client/gpui/target/debug/Aspen GPUI.app/Contents/Frameworks/aspen-browser.app/Contents/MacOS/aspen-browser
+        run: cargo test --locked -p aspen-browser --test frames
       - run: df -h "$HOME"
 
   # The GPUI client's Android app (`client/gpui/android`), built by `build.py` for both ABIs it

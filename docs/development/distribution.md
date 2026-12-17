@@ -76,8 +76,12 @@ the helper, in the layout CEF's binary distribution has: on Linux `libcef.so`, t
 `locales/` (the helper finds `libcef.so` through its run path, `$ORIGIN`), and `chrome-sandbox`
 set-uid root where unprivileged user namespaces are off, or the helper cannot run sandboxed; on
 Windows the same files as DLLs beside the executables; on macOS the helper as an app bundle of its
-own inside the app's, with `Chromium Embedded Framework.framework` and CEF's helper apps, which is
-not built yet. CEF's standard build is shipped, which plays no H.264.
+own inside the app's, `Contents/Frameworks/aspen-browser.app`, with
+`Chromium Embedded Framework.framework` and CEF's helper apps (`aspen-browser Helper.app` and its
+`(GPU)`, `(Renderer)`, `(Plugin)`, and `(Alerts)` variants) in its own `Contents/Frameworks`, which
+`client/gpui/desktop/macos/bundle.py` lays out and signs. CEF's framework needs macOS 13, so on
+macOS 12 the helper does not start and the app shows its pages' notice instead. CEF's standard build
+is shipped, which plays no H.264.
 
 ### The GPUI client's capture helper
 

@@ -1070,9 +1070,17 @@ are to host the same shell in their system web view.
   deployment's view loads; a framed page may not reach them itself. The app's language is
   Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
-  On Windows the helper runs unsandboxed until it is started through a bootstrap executable; macOS
-  needs the helper in an app bundle of its own, with CEF's framework and helper apps, which is not
-  built yet.
+  On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
+  macOS the helper is an app bundle of its own inside the app's
+  (`Contents/Frameworks/aspen-browser.app`), with CEF's framework and the helper apps Chromium
+  starts its subprocesses from in its own `Contents/Frameworks` (`desktop/macos/bundle.py`): the
+  browser loads the framework from there and names its bundle to CEF, which would otherwise look in
+  the outermost bundle, the app's; each subprocess enters its sandbox and loads the framework from
+  three levels up (`browser/src/mac.rs`). The browser's `NSApplication` speaks Chromium's
+  `CrAppProtocol` and `CrAppControlProtocol` and keeps out of the Dock by its activation policy,
+  since CEF reads `LSUIElement` as marking a subprocess. CEF's framework needs macOS 13, so on macOS
+  12 the helper does not start and the app shows the notice of a desktop whose helper will not
+  start.
 - **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
   H.264 does not play inline in a card. The owner has decided H.264 on the desktops: Cisco's
   OpenH264 on Linux, VideoToolbox on macOS, and Media Foundation on Windows, licensing alone never a
@@ -2496,9 +2504,11 @@ notifications, which it posts only from a process with a bundle identifier, as
   (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
   `scripts/check_lockstep.py usage-descriptions` holds). A Developer ID signature will need the
   hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
+- **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
+  CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
+  floor.
 - **Not yet on macOS**: sharing a screen on macOS 12 and 13, which have no system picker and need a
-  picker of the app's own, and the browser helper, which CEF loads from a bundle of helper apps
-  inside the app's, which the script does not lay out yet.
+  picker of the app's own.
 
 ## Android
 

@@ -21,3 +21,9 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 cef = { version = "=158.1.1", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
+# The browser process's `NSApplication`, which speaks Chromium's protocols (`src/mac.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }

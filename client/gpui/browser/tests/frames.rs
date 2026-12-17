@@ -1,7 +1,8 @@
 //! Runs the helper as the app does and checks what it draws: a page's frame arrives with the
 //! page's colours, a resize draws at the new size, frames wait for the app to take the last one,
 //! and the helper exits once the app closes its input. A plugin's view says `hello` with the
-//! app's context, its port carries messages both ways, and its leaving is told.
+//! app's context, its port carries messages both ways, and its leaving is told. The helper is the
+//! one cargo built, or the one `ASPEN_BROWSER` names.
 
 use aspen_browser_protocol::{Command, Event, Page, Size, VERSION, ViewId};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -20,7 +21,11 @@ struct Helper {
 
 impl Helper {
     fn start() -> Helper {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_aspen-browser"))
+        // On macOS CEF runs only from an app bundle, so there the test runs the helper
+        // `desktop/macos/bundle.py` laid out, named by `ASPEN_BROWSER`.
+        let helper = std::env::var_os("ASPEN_BROWSER")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_aspen-browser").into());
+        let mut child = std::process::Command::new(helper)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

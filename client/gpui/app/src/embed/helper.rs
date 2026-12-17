@@ -1,7 +1,8 @@
 //! The desktop's browser: the helper process `aspen-browser` (`client/gpui/browser`), which draws
 //! each view off screen with CEF and sends its frames back. The app starts the helper when a view
-//! first opens, from beside its own executable (or `ASPEN_BROWSER`, for development), and lets it
-//! go a while after the last view closes by closing its input, which ends it.
+//! first opens, from beside its own executable (on macOS, from inside its bundle; or from
+//! `ASPEN_BROWSER`, for development), and lets it go a while after the last view closes by closing
+//! its input, which ends it.
 //!
 //! Each helper is spoken to by two threads: one writes the app's commands to its input, the
 //! other reads its events, making each frame an image GPUI can draw, and hands them to a task
@@ -309,13 +310,21 @@ fn event_view(event: &Event) -> ViewId {
     }
 }
 
-/// Where the helper is: `ASPEN_BROWSER`, or beside the app's executable.
+/// Where the helper is: `ASPEN_BROWSER`, or beside the app's executable; on macOS, in the app bundle
+/// of its own that CEF needs, inside the app's (`Contents/Frameworks/aspen-browser.app`, laid out by
+/// `desktop/macos/bundle.py`).
 fn helper_path() -> std::io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(HELPER_VARIABLE) {
         return Ok(PathBuf::from(path));
     }
     let app = std::env::current_exe()?;
-    Ok(app.with_file_name(format!("aspen-browser{}", std::env::consts::EXE_SUFFIX)))
+    #[cfg(target_os = "macos")]
+    let helper = app.parent().map_or_else(PathBuf::new, |macos| {
+        macos.join("../Frameworks/aspen-browser.app/Contents/MacOS/aspen-browser")
+    });
+    #[cfg(not(target_os = "macos"))]
+    let helper = app.with_file_name(format!("aspen-browser{}", std::env::consts::EXE_SUFFIX));
+    Ok(helper)
 }
 
 /// A helper just started.
