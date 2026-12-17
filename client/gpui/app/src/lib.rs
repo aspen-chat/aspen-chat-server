@@ -36,6 +36,8 @@ mod files;
 pub mod fonts;
 mod foot;
 mod gallery;
+#[cfg(all(calls, target_os = "linux"))]
+pub mod h264;
 pub mod handoff;
 mod home;
 pub mod icons;

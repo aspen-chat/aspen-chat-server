@@ -24,6 +24,8 @@ fn main() {
             sounds: desktop,
             // Only Linux's text system reads them (`aspen_gpui::fonts`).
             fallback_fonts: matches!(os.as_str(), "linux" | "freebsd"),
+            // Only Linux's build offers Cisco's OpenH264 (`aspen_gpui::h264`).
+            openh264: os == "linux",
             beside,
         },
     )

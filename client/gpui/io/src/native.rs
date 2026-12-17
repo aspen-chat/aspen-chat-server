@@ -373,6 +373,61 @@ impl Io {
 }
 
 impl Io {
+    /// Reads the file at `url`, from outside any deployment (Cisco's OpenH264), whole and up to
+    /// `most` bytes, telling `progress` on the UI thread of the bytes read so far and the length
+    /// the answer declares, as they arrive.
+    pub fn download(
+        &self,
+        url: String,
+        most: usize,
+        mut progress: impl FnMut(u64, Option<u64>) + 'static,
+    ) -> LocalBoxFuture<'static, Result<Vec<u8>, crate::DownloadFailure>> {
+        use crate::DownloadFailure;
+        let http = self.http.clone();
+        let (counted, mut read) = mpsc::unbounded::<(u64, Option<u64>)>();
+        let reading = self.run(async move {
+            let unanswered = |error: reqwest::Error| DownloadFailure::Unanswered(error.to_string());
+            let mut response = http.get(&url).send().await.map_err(unanswered)?;
+            if !response.status().is_success() {
+                return Err(DownloadFailure::Refused(response.status().as_u16()));
+            }
+            let length = response.content_length();
+            if length.is_some_and(|length| length > most as u64) {
+                return Err(DownloadFailure::TooLong);
+            }
+            let mut body = Vec::with_capacity(length.map_or(0, |length| length as usize));
+            while let Some(chunk) = response.chunk().await.map_err(unanswered)? {
+                if body.len() + chunk.len() > most {
+                    return Err(DownloadFailure::TooLong);
+                }
+                body.extend_from_slice(&chunk);
+                let _ = counted.unbounded_send((body.len() as u64, length));
+            }
+            Ok(body)
+        });
+        async move {
+            let mut reading = Box::pin(reading);
+            let done = loop {
+                match futures::future::select(read.next(), reading).await {
+                    futures::future::Either::Left((Some((got, length)), rest)) => {
+                        progress(got, length);
+                        reading = rest;
+                    }
+                    futures::future::Either::Left((None, rest)) => break rest.await,
+                    futures::future::Either::Right((done, _)) => break done,
+                }
+            };
+            done.unwrap_or_else(|| {
+                Err(DownloadFailure::Unanswered(
+                    "the download's task ended".into(),
+                ))
+            })
+        }
+        .boxed_local()
+    }
+}
+
+impl Io {
     /// Saves the file at `url` from a deployment's storage to `path`, read without credentials
     /// and written as it arrives, so a file of any size is never held whole. What was written of
     /// a file that fails partway is removed.

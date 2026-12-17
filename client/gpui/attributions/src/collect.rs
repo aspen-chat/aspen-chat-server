@@ -47,6 +47,9 @@ pub struct Shipped<'a> {
     /// Whether the app draws text it falls back for from the faces the TypeScript client ships
     /// (Linux's, `aspen_gpui::fonts`): its Fontsource packages and Noto Color Emoji.
     pub fallback_fonts: bool,
+    /// Whether the app offers to download Cisco's build of OpenH264 (Linux's, `aspen_gpui::h264`),
+    /// whose licence asks its text be shown where licensing information is.
+    pub openh264: bool,
     /// Packages of the workspace shipped beside the app (the browser helper), listed as
     /// [`PartKind::Desktop`].
     pub beside: &'a [&'a str],
@@ -79,6 +82,21 @@ pub fn list(
     app.extend(assets(&places, shipped.sounds, &mut read)?);
     if shipped.fallback_fonts {
         app.extend(fallback_fonts(&places, &mut read)?);
+    }
+    if shipped.openh264 {
+        let dir = places.workspace.join("media/openh264");
+        read.push(dir.clone());
+        app.push(Found {
+            name: "OpenH264 Video Codec provided by Cisco Systems, Inc.".to_owned(),
+            // The release is whichever the reader's device downloads or its system installed.
+            version: None,
+            license: "BSD-2-Clause".to_owned(),
+            url: Some("https://www.openh264.org".to_owned()),
+            dir,
+            depth: 0,
+            // Cisco's text for its binary: the BSD licence and the patent licence's conditions.
+            declared: Some("BINARY_LICENSE.txt".to_owned()),
+        });
     }
     let mut parts = vec![(PartKind::App, app)];
     if !shipped.beside.is_empty() {

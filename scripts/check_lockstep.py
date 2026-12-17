@@ -41,7 +41,7 @@ name it does not know is refused.
 - `settings-search-ids`: every setting the GPUI client's settings search finds (`Setting` in
   `client/gpui/app/src/settings_search/index.rs`) is named by an id of the TypeScript client's
   indexes (`client/packages/app/src/features/settings-search/`), so both clients call one setting
-  one thing.
+  one thing, or is listed in `GPUI_ONLY_SETTINGS` with its reason.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1029,6 +1029,19 @@ TS_INDEX = re.compile(r"\bsettingIndex<[^\n]*>\(\)\(\[\n(.*?)^\]\);$", re.MULTIL
 TS_INDEX_ID = re.compile(r'^\s*(?:\{\s*)?id: "([^"]+)",|^\s*\w+\("([^"]+)",')
 
 
+class GpuiOnly:
+    """Why a setting of the GPUI client's has no counterpart in the TypeScript client."""
+
+    BROWSER_PROVIDES = "what the setting controls, the TypeScript client's browser engine provides itself"
+
+
+# GPUI settings no TypeScript index has, by id, with their reasons.
+GPUI_ONLY_SETTINGS: dict[str, str] = {
+    # OpenH264 on Linux: Chromium and WebKit play H.264 themselves.
+    "user.audio.h264": GpuiOnly.BROWSER_PROVIDES,
+}
+
+
 def gpui_setting_ids() -> list[str]:
     """The id of each variant of the GPUI client's `Setting`, which its strum name is."""
     enum = GPUI_SETTING_ENUM.search(read(GPUI_SETTINGS))
@@ -1075,13 +1088,24 @@ def settings_search_ids() -> None:
     """The settings search finds the same settings in both clients by the same ids: a reader of
     either client's index, or of the anchors, finds the setting the other means, and a setting
     one client adds under a new name is caught before the two diverge."""
-    known = typescript_setting_ids()
+    known, gpui = typescript_setting_ids(), gpui_setting_ids()
     findings = [
         f"{named(GPUI_SETTINGS)}: `{setting}` is no id of the TypeScript client's settings search "
         f"({named(TS_SETTINGS)}): name it by the id the TypeScript client's index gives the same setting, "
-        "or add the setting there first"
-        for setting in gpui_setting_ids()
-        if setting not in known
+        "add the setting there first, or list it in `GPUI_ONLY_SETTINGS` with its reason"
+        for setting in gpui
+        if setting not in known and setting not in GPUI_ONLY_SETTINGS
+    ]
+    findings += [
+        f"`{setting}` is listed in `GPUI_ONLY_SETTINGS`, but the TypeScript client's settings search has it; "
+        "take it out"
+        for setting in GPUI_ONLY_SETTINGS
+        if setting in known
+    ]
+    findings += [
+        f"`{setting}` is listed in `GPUI_ONLY_SETTINGS`, but the GPUI client has no such setting; take it out"
+        for setting in GPUI_ONLY_SETTINGS
+        if setting not in gpui
     ]
     finish(findings)
 

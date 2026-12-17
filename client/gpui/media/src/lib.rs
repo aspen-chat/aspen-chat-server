@@ -5,7 +5,8 @@
 //! its length needs until it is played ([`probe`]), then demuxed by Symphonia and decoded: its
 //! sound by Symphonia's decoders and Opus's ([`audio`]), its picture by the decoders the app
 //! hands it ([`video`]): the WebRTC library's libvpx and dav1d where the app links it, and on
-//! Linux Cisco's OpenH264 ([`openh264`]). What is heard is the clock
+//! Linux OpenH264, the system's package's or Cisco's build ([`openh264`]). What is heard is the
+//! clock
 //! ([`output`]): each picture is shown when the sound beside it is heard, so the two stay in step
 //! whatever the speaker's delay ([`player`]).
 //!

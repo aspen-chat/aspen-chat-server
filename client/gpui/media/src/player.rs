@@ -19,7 +19,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::video::VideoCodecParameters;
+use symphonia::core::codecs::video::{VideoCodecId, VideoCodecParameters};
 use symphonia::core::formats::{FormatReader, SeekMode, SeekTo};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{Time, TimeBase};
@@ -84,6 +84,10 @@ pub enum PlayFailure {
     Read(Failure),
     /// The file was read, and this build cannot play it.
     Unplayable(String),
+    /// The file's picture is in `codec`, which none of the decoders this build was handed opens,
+    /// so the file is not played, as a browser that cannot decode a video's picture does not
+    /// play it.
+    NoDecoder { codec: VideoCodecId, why: String },
 }
 
 impl std::fmt::Display for PlayFailure {
@@ -91,6 +95,7 @@ impl std::fmt::Display for PlayFailure {
         match self {
             PlayFailure::Read(failure) => failure.fmt(f),
             PlayFailure::Unplayable(why) => f.write_str(why),
+            PlayFailure::NoDecoder { why, .. } => f.write_str(why),
         }
     }
 }
@@ -475,9 +480,12 @@ impl Worker {
                             last_painted: None,
                             before: None,
                         }),
-                        // A picture that cannot be shown makes the whole file unplayable, as
-                        // a browser that cannot decode a video's picture does not play it.
-                        Err(why) => return Err(PlayFailure::Unplayable(why)),
+                        Err(why) => {
+                            return Err(PlayFailure::NoDecoder {
+                                codec: params.codec,
+                                why,
+                            });
+                        }
                     },
                     _ => {
                         return Err(PlayFailure::Unplayable(
@@ -1114,7 +1122,8 @@ mod tests {
         );
         assert!(matches!(
             opened(&player).status,
-            Status::Failed(PlayFailure::Unplayable(_))
+            Status::Failed(PlayFailure::NoDecoder { codec, .. })
+                if codec == crate::video::codecs::CODEC_ID_VP9
         ));
     }
 

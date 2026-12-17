@@ -4,7 +4,7 @@
 //! A player is handed its build's decoders ([`VideoDecoders`]): the WebRTC library's libvpx and
 //! dav1d for VP8, VP9, and AV1 where the app links it, and on Linux Cisco's OpenH264 for H.264
 //! ([`crate::openh264`]). A codec none of them decodes leaves the file unplayable (`Status::Failed`
-//! with `PlayFailure::Unplayable`), and the app says what becomes of it.
+//! with `PlayFailure::NoDecoder`, naming the codec), and the app says what becomes of it.
 
 pub use symphonia::core::codecs::video::VideoCodecParameters;
 /// The codecs a track may name, which a build's decoders choose by.
