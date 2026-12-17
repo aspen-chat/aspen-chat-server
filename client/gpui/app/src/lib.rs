@@ -63,6 +63,8 @@ mod person_chip;
 mod person_menu;
 mod personal;
 mod pins;
+#[cfg(calls)]
+mod players;
 pub mod plugin_channel;
 mod plugins;
 mod polls;

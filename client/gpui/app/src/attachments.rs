@@ -17,6 +17,8 @@ use crate::fonts::CodeFont;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
+#[cfg(calls)]
+use crate::players;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -26,6 +28,8 @@ use aspen_client_core::media::{
     self as sorting, Held, INLINE_IMAGE_LIMIT, MAX_PICTURE_HEIGHT, Picture, Shown, Sorted,
     TextFile, kept_room, split_inline,
 };
+#[cfg(calls)]
+use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
@@ -85,6 +89,12 @@ pub struct MediaDrawing<'a> {
     pub waits: &'a Waits,
     /// Whether each file offers to copy its id: while the ID wizard is on (`copy_id::on`).
     pub ids: bool,
+    /// The view drawing the message, which the players of its sounds and videos belong to.
+    #[cfg(calls)]
+    pub owner: AnyWeakEntity,
+    /// The speaker its sounds and videos play through (`sounds::media_output`).
+    #[cfg(calls)]
+    pub output: DeviceChoice,
 }
 
 /// How the store holds each of `message`'s attachments, asking for those it lacks.
@@ -240,12 +250,19 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
                 .into_any_element(),
         );
     }
-    for file in files.iter().chain(sounds) {
+    for file in files {
         let chip = beside(
             chip(drawing, file, cx),
             controls(drawing, file.id, false, cx),
         );
         items.push(item(drawing, file, chip));
+    }
+    for sound in sounds {
+        let player = beside(
+            sound_player(drawing, sound, cx),
+            controls(drawing, sound.id, false, cx),
+        );
+        items.push(item(drawing, sound, player));
     }
     for text in texts {
         let card = text_card(drawing, text, cx);
@@ -296,6 +313,7 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
             .id("attachments")
             .role(Role::List)
             .aria_label(tr::attachments_label())
+            .flex_row_dir(cx)
             .w_full()
             .min_w_0()
             .mt_1()
@@ -499,6 +517,27 @@ fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
         );
     }
     chip.into_any_element()
+}
+
+/// A sound: its player where this build plays sounds (`InlineAudio`), covered as a spoiler's
+/// where it is one, and otherwise the file to save.
+fn sound_player(drawing: &MediaDrawing, sound: &Shown, cx: &App) -> AnyElement {
+    #[cfg(calls)]
+    if players::AVAILABLE {
+        if covered(drawing, sound) {
+            let still = players::StillSound::new(sound, drawing.column).into_any_element();
+            return spoiler_cover(drawing, sound.id, still, false, None, cx);
+        }
+        return players::SoundPlayer::new(players::Playing {
+            owner: drawing.owner.clone(),
+            file: sound.clone(),
+            output: drawing.output.clone(),
+            column: drawing.column,
+            fallback: chip(drawing, sound, cx),
+        })
+        .into_any_element();
+    }
+    chip(drawing, sound, cx)
 }
 
 /// A chip as it is drawn under a cover: its look and room, and nothing to press or hear.
@@ -726,26 +765,53 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         return spoiler_cover(drawing, video.id, room, false, Some(blurred), cx);
     }
     let url = video.download_url.clone();
-    Button::new(SharedString::from(format!("play-{}", video.id.0)))
+    // Where the build does not play it, or cannot, the system's browser does.
+    let in_browser = Button::new(SharedString::from(format!("play-{}", video.id.0)))
         .text()
         .w(px(width))
         .h(px(height))
         .rounded(px(6.))
         .accessibility_label(tr::play_video(&label))
         .child(
-            div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted)
-                .child(picture(seen))
+            poster_face(cx)
+                .child(picture(seen.clone()))
                 .child(play_mark()),
         )
         .on_click(move |_, _, cx| cx.open_url(&url))
-        .into_any_element()
+        .into_any_element();
+    #[cfg(calls)]
+    if players::AVAILABLE {
+        let poster = match seen {
+            Seen::Ready(image) => Some(image),
+            Seen::Reading | Seen::Failed => None,
+        };
+        return players::VideoPlayer::new(
+            players::Playing {
+                owner: drawing.owner.clone(),
+                file: video.clone(),
+                output: drawing.output.clone(),
+                column: drawing.column,
+                fallback: in_browser,
+            },
+            (width, height),
+            poster,
+        )
+        .into_any_element();
+    }
+    in_browser
+}
+
+/// The frame a video's poster, and its player, are drawn in.
+pub fn poster_face(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
 }
 
 /// The round play control drawn over a poster.

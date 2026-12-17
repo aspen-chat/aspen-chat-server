@@ -1,0 +1,391 @@
+//! Drives the players of the sounds and videos messages carry headlessly against a running
+//! deployment, saving each state as a PNG: sounds at rest, one described, one with a long name,
+//! one of unknown length, one covered as a spoiler, and one that cannot be played; a sound
+//! playing, muted, scrubbed by the keyboard, and played to its end; the same right to left; and
+//! a video by its poster, then playing in the poster's room.
+//! `cargo run -p aspen_gpui --example media -- http://127.0.0.1:19060 <directory>`.
+//! Registers an account to sign in with, so the deployment must allow registration without an
+//! invite. The app's speaker is a tone's factory (`support::drive::app`), which measures what the
+//! players play rather than playing it, so the drive proves sound is heard without a sound card.
+//! The video is made with `ffmpeg`, and left out where it is not on `PATH`. A development build
+//! only, since the address is plain HTTP at this machine.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::UserPreferencesPatch;
+use aspen_client_api::operations::{self, CreateMessageAnswer};
+use aspen_client_core::i18n::{MIRRORED, tr};
+use aspen_client_core::net::Client;
+use aspen_client_core::preferences::{AccountValue, LANGUAGE, PreferenceStore};
+use aspen_client_io::Io;
+use aspen_wire::{AttachmentId, ChannelId};
+use futures::executor::block_on;
+use gpui_kit::base::LayoutDirection;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use support::drive::{click, click_label, linger, save, settle, shows_box};
+use support::upload;
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_bytes!(concat!("../../media/tests/fixtures/", $name)).to_vec()
+    };
+}
+
+/// The loudest tenth of a second the players' speaker has played since the drive last looked,
+/// as a root mean square from 0 to 1 in thousandths.
+static LOUDEST: AtomicU64 = AtomicU64::new(0);
+
+/// A tenth of a second's level the tone fixtures reach, well over the silence between sounds.
+const HEARD: f64 = 0.05;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    SCREENS.set(directory.clone()).unwrap();
+    let io = Io::new().unwrap();
+    let name = support::register(&io, &origin);
+    let me = support::signed_in(&io, &origin, &name);
+    let channel = community(&me);
+
+    let mut cx = support::drive::app();
+    // What the players play is measured, each tenth of a second, through the cues it is mixed
+    // into.
+    cx.update(|cx| {
+        cx.set_global(aspen_gpui::calls::live::CallAudio(
+            aspen_client_webrtc::Audio::Tone {
+                hz: 440.,
+                played: Arc::new(|_| {}),
+                cues: Arc::new(|level| {
+                    LOUDEST.fetch_max((level * 1000.) as u64, Ordering::Relaxed);
+                }),
+            },
+        ));
+    });
+    let window = support::drive::sign_in(&mut cx, &io, &origin, &name);
+    until(&mut cx, window, "general's message box", |window| {
+        shows_box(window, "general")
+    });
+
+    // Sounds at rest: each its own player, read only for its length.
+    let tone = upload(
+        &me,
+        &io,
+        fixture!("tone.opus"),
+        "tone.opus",
+        "audio/ogg",
+        json!({}),
+    );
+    let described = upload(
+        &me,
+        &io,
+        fixture!("tone.mp3"),
+        "tone.mp3",
+        "audio/mpeg",
+        json!({ "description": "A steady tone" }),
+    );
+    let long = upload(
+        &me,
+        &io,
+        fixture!("tone.wav"),
+        "a-recording-whose-name-runs-on-well-past-the-room-a-player-is-given-in-a-message.wav",
+        "audio/wav",
+        json!({}),
+    );
+    post(&me, channel, "Three sounds", &[tone, described, long]);
+    shows(&mut cx, window, &tr::audio::play("tone.opus"));
+    shows(&mut cx, window, &tr::audio::play("A steady tone"));
+    // The length is read before anything plays.
+    until(&mut cx, window, "tone.opus's length", |window| {
+        position(window, "tone.opus").value() == Some(&tr::audio::position("0:00", "0:02"))
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "sounds");
+
+    // Playing: heard through the speaker, the control turned to pause.
+    LOUDEST.store(0, Ordering::Relaxed);
+    click_label(&mut cx, window, &tr::audio::play("tone.opus"));
+    shows(&mut cx, window, &tr::audio::pause("tone.opus"));
+    until(&mut cx, window, "tone.opus heard", |_| {
+        LOUDEST.load(Ordering::Relaxed) as f64 / 1000. > HEARD
+    });
+    linger(&mut cx, window, Duration::from_millis(700));
+    save(&mut cx, window, &directory, "sound-playing");
+    // Played to its end: the control replays it, and the position stays at the end.
+    shows(&mut cx, window, &tr::audio::replay("tone.opus"));
+    until(&mut cx, window, "tone.opus at its end", |window| {
+        position(window, "tone.opus").value() == Some(&tr::audio::position("0:02", "0:02"))
+    });
+    save(&mut cx, window, &directory, "sound-ended");
+
+    // Muted, the speaker hears nothing of it; unmuted at its level, it is heard again.
+    // The sound is two seconds long, so nothing is saved while it plays.
+    click_label(&mut cx, window, &tr::audio::mute_title("tone.opus"));
+    shows(&mut cx, window, &tr::audio::unmute_title("tone.opus"));
+    save(&mut cx, window, &directory, "sound-muted");
+    click_label(&mut cx, window, &tr::audio::replay("tone.opus"));
+    shows(&mut cx, window, &tr::audio::pause("tone.opus"));
+    linger(&mut cx, window, Duration::from_millis(200));
+    LOUDEST.store(0, Ordering::Relaxed);
+    linger(&mut cx, window, Duration::from_millis(500));
+    let muted = LOUDEST.load(Ordering::Relaxed) as f64 / 1000.;
+    assert!(muted < HEARD / 5., "a muted player was heard at {muted}");
+    click_label(&mut cx, window, &tr::audio::unmute_title("tone.opus"));
+    LOUDEST.store(0, Ordering::Relaxed);
+    until(&mut cx, window, "tone.opus heard again", |_| {
+        LOUDEST.load(Ordering::Relaxed) as f64 / 1000. > HEARD
+    });
+    shows(&mut cx, window, &tr::audio::replay("tone.opus"));
+
+    // The position by the keyboard: a tenth of a second a step in a sound under ten seconds,
+    // the player moved there at once.
+    cx.update_window(window, |_, window, cx| {
+        let slider = position(window, "tone.opus");
+        click(window, &slider, cx);
+    })
+    .unwrap();
+    linger(&mut cx, window, Duration::from_millis(200));
+    cx.update_window(window, |_, window, cx| window.press("home", cx))
+        .unwrap();
+    until(&mut cx, window, "tone.opus back at its start", |window| {
+        position(window, "tone.opus").value() == Some(&tr::audio::position("0:00", "0:02"))
+    });
+    for _ in 0..10 {
+        cx.update_window(window, |_, window, cx| window.press("right", cx))
+            .unwrap();
+    }
+    until(&mut cx, window, "tone.opus a second in", |window| {
+        position(window, "tone.opus").value() == Some(&tr::audio::position("0:01", "0:02"))
+    });
+    save(&mut cx, window, &directory, "sound-scrubbed");
+
+    // A sound of unknown length cannot be scrubbed until it has played to its end; a covered
+    // one is heard only as its cover; one that cannot be played is a file to save.
+    let unknown = upload(
+        &me,
+        &io,
+        fixture!("unknown-length.webm"),
+        "unknown-length.webm",
+        "audio/webm",
+        json!({}),
+    );
+    let secret = upload(
+        &me,
+        &io,
+        fixture!("tone.flac"),
+        "secret.flac",
+        "audio/flac",
+        json!({ "spoiler": true }),
+    );
+    let broken = upload(
+        &me,
+        &io,
+        b"not a sound at all".to_vec(),
+        "broken.mp3",
+        "audio/mpeg",
+        json!({}),
+    );
+    post(&me, channel, "Odd sounds", &[unknown, secret, broken]);
+    shows(&mut cx, window, &tr::audio::play("unknown-length.webm"));
+    shows(&mut cx, window, &tr::reveal_spoiler_card());
+    until(&mut cx, window, "broken.mp3 as a file", |window| {
+        window.try_find_by_label("broken.mp3").is_some()
+            && window
+                .try_find_by_label(&tr::audio::play("broken.mp3"))
+                .is_none()
+    });
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(
+            position(window, "unknown-length.webm").disabled(),
+            Some(true),
+            "a sound of unknown length is scrubbed"
+        );
+        assert!(
+            window
+                .try_find_by_label(&tr::audio::play("secret.flac"))
+                .is_none(),
+            "a covered sound is heard"
+        );
+    })
+    .unwrap();
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "sounds-odd");
+    click_label(&mut cx, window, &tr::audio::play("unknown-length.webm"));
+    shows(&mut cx, window, &tr::audio::replay("unknown-length.webm"));
+    until(
+        &mut cx,
+        window,
+        "unknown-length.webm scrubbed once ended",
+        |window| position(window, "unknown-length.webm").disabled() != Some(true),
+    );
+    click_label(&mut cx, window, &tr::reveal_spoiler_card());
+    shows(&mut cx, window, &tr::audio::play("secret.flac"));
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "sounds-odd-revealed");
+
+    // A video by its poster, then playing in the poster's room.
+    if let Some(video) = video() {
+        let clip = upload(&me, &io, video, "clip.webm", "video/webm", json!({}));
+        wait_for_previews(&me, &[clip]);
+        post(&me, channel, "A clip", &[clip]);
+        shows(&mut cx, window, &tr::play_video("clip.webm"));
+        linger(&mut cx, window, Duration::from_secs(1));
+        save(&mut cx, window, &directory, "video-poster");
+        click_label(&mut cx, window, &tr::play_video("clip.webm"));
+        shows(&mut cx, window, &tr::audio::pause("clip.webm"));
+        linger(&mut cx, window, Duration::from_millis(800));
+        save(&mut cx, window, &directory, "video-playing");
+        shows(&mut cx, window, &tr::audio::replay("clip.webm"));
+        save(&mut cx, window, &directory, "video-ended");
+    }
+
+    // Right to left: the players mirrored, the replay arrow turning the other way.
+    right_to_left(&mut cx, window, &me);
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "sounds-rtl");
+}
+
+/// The position slider of the player of `title`.
+fn position(window: &Window, title: &str) -> gpui_kit::test::ElementSnapshot {
+    window.find_by_label(&tr::audio::seek(title))
+}
+
+/// Writes the mirrored pseudo-locale as the reader's language, and waits for the layout to turn.
+fn right_to_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Client) {
+    block_on(me.call(operations::update_preferences(
+        &"@me".to_owned(),
+        &UserPreferencesPatch(PreferenceStore::patch(&[AccountValue::new(
+            &LANGUAGE,
+            &MIRRORED.to_owned(),
+        )])),
+    )))
+    .expect("writing the language");
+    let started = Instant::now();
+    while !cx.update(|cx| LayoutDirection::global(cx).is_rtl()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the layout never turned right to left"
+        );
+        linger(cx, window, Duration::from_millis(50));
+    }
+}
+
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Makes a community of the reader's own, returning the text channel it starts with.
+fn community(me: &Client) -> ChannelId {
+    let name = format!("Media {}", fastrand::u16(..));
+    let community = block_on(me.call(operations::create_community(&request(
+        json!({ "name": name }),
+    ))))
+    .expect("making the community");
+    support::default_channel(&community)
+}
+
+/// Waits until the server has made the previews of `attachments`.
+fn wait_for_previews(me: &Client, attachments: &[AttachmentId]) {
+    let started = Instant::now();
+    for attachment in attachments {
+        loop {
+            let record =
+                block_on(me.call(operations::get_attachment(attachment))).expect("reading it");
+            if record.preview.is_some() {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(90),
+                "no preview of {} was made",
+                record.file_name
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+/// Sends `content` with `attachments`, waiting out a message held for its previews.
+fn post(me: &Client, channel: ChannelId, content: &str, attachments: &[AttachmentId]) {
+    let posted = block_on(me.call(operations::create_message(
+        &channel,
+        &request(json!({ "content": content, "attachments": attachments })),
+    )))
+    .expect("posting");
+    if let CreateMessageAnswer::Status202(held) = posted {
+        panic!("{content:?} was held: {held:?}");
+    }
+}
+
+/// Where the screens go, and the screen of a drive that is stuck.
+static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs the app until something labelled `label` is drawn.
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    until(cx, window, &format!("{label:?} drawn"), |window| {
+        !window.find_all_by_label(label).is_empty()
+    });
+}
+
+/// Runs the app until `done` holds, saving the screen and naming what it holds when it does not
+/// within half a minute.
+fn until(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    let started = Instant::now();
+    let mut held = false;
+    settle(cx, window, |window| {
+        held = done(window);
+        held || started.elapsed() > Duration::from_secs(30)
+    });
+    if !held {
+        save(cx, window, SCREENS.get().unwrap(), "stuck");
+        cx.update_window(window, |_, window, _| {
+            for element in window.elements() {
+                if let Some(label) = element.label() {
+                    println!("{:?} {label:?} {:?}", element.role(), element.value());
+                }
+            }
+        })
+        .unwrap();
+        panic!("waited in vain for {what}");
+    }
+}
+
+/// Three seconds of a test pattern with a tone as VP9 and Opus in WebM, where `ffmpeg` is on
+/// `PATH`.
+fn video() -> Option<Vec<u8>> {
+    let made = SCREENS
+        .get()
+        .unwrap()
+        .join(format!("clip-{}.webm", fastrand::u32(..)));
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=3:size=640x360:rate=25")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
+        .args(["-c:v", "libvpx-vp9", "-b:v", "500k", "-c:a", "libopus"])
+        .args(["-pix_fmt", "yuv420p", "-y"])
+        .arg(&made)
+        .status()
+        .is_ok_and(|status| status.success());
+    let video = status.then(|| std::fs::read(&made).ok()).flatten();
+    let _ = std::fs::remove_file(&made);
+    if video.is_none() {
+        println!("no video: ffmpeg made none");
+    }
+    video
+}

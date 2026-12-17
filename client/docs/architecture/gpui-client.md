@@ -24,6 +24,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
+| `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
 | `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
@@ -552,7 +553,8 @@ What differs from the TypeScript client:
   shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
   What lies under a cover is drawn with no ids, so assistive technology hears only the button that
   reveals it.
-- **Playing.** A video file opens in the system's browser and does not play inline yet. A link to a
+- **Playing.** Sounds and videos play in place where the build has a speaker for them, and otherwise
+  a sound is a file to save and a video opens in the system's browser (see Media). A link to a
   player the TypeScript client frames plays in its card: pressing play swaps the provider's player
   in for the poster (`embed::player`), so nothing reaches the provider before the reader asks, and
   the player stays while the conversation holds its message.
@@ -568,6 +570,75 @@ What differs from the TypeScript client:
   and rising into the space above, centred on the room, so it never makes its line taller.
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
+
+## Media
+
+The sounds and videos messages carry play in place (`InlineAudio` and `InlineVideo` in
+`Attachments.tsx`) on the desktops whose build links the WebRTC library (`players::AVAILABLE`, which
+is `aspen_client_webrtc::AVAILABLE`): Linux today. Elsewhere a sound is drawn as a file to save and
+a video's poster opens it in the system's browser, as before a player existed; the web build and the
+phones play neither in place yet.
+
+**The player** (`media`, `aspen_client_media`) reads a file from the deployment's storage a range at
+a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in blocks of
+256 KiB with the last 64 kept, so the demuxer's small reads and looks back cost one request each. A
+file is read only as far as its length needs until it is played, and then only as far as it has
+played; storage that answers with the whole file is read whole, up to 64 MiB. Symphonia demuxes MP4
+and QuickTime (through the fork `symphonia-format-isomp4`, which reads composition offsets, sync
+samples, and edit lists, see Forks), Matroska and WebM, Ogg, WAV, FLAC, and MP3, and decodes AAC,
+MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is mixed to stereo (ITU-R
+BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay taken off. A video's
+pictures are decoded by what the app hands the player: the WebRTC library's libvpx and dav1d for
+VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room it is drawn in before
+it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux the crate also decodes
+H.264 through Cisco's OpenH264 (`media::openh264`), loaded at run time only where its SHA-256 is one
+of Cisco's releases; the app does not fetch it yet (see Codecs below), so an H.264 video, pressed,
+opens in the system's browser instead (`Players::hand_off`).
+
+**Picture and sound in step.** The clock is what the speaker has heard: what the player's ring has
+handed the audio device, less what the device still holds (`Ring::heard`, the device's playout delay
+asked every 500 ms). Each picture is shown when the clock reaches it, so a picture is never shown
+before its sound is heard, whatever the speaker's delay; a file with no sound, or whose sound has
+ended, keeps time by the system's clock. `aspen_client_media`'s and `aspen_client_webrtc`'s tests
+measure it: fixtures (`media/tests/fixtures/make.sh`) flash white with a beep at 0.5, 1.5, and 2.5
+s, played through a speaker holding 60 ms, and each flash's picture must be shown within 10 ms of
+its beep being heard, for H.264 (where `ASPEN_OPENH264` names Cisco's library), VP8, VP9, and AV1.
+
+**The speaker.** A player's sound is a stream mixed into a WebRTC factory's cues, the path the app's
+sounds take (`WebRtc::media_speaker`, `sounds::media_speaker`): through the joined call's factory
+while the call plays to the speaker the voice chat chooses (`AUDIO_OUTPUT`), so its echo canceller
+hears the player and the call does not send it, and otherwise through a factory kept for the
+players. Players play to the voice chat's speaker, where the TypeScript client's `<audio>` and
+`<video>` play to the system's default: an open question for the owner.
+
+**In the app** (`players`): a sound is drawn as its player from the first: its name, which saves it;
+a mute control and a volume; play, pause, or replay (its arrow turning against the reading
+direction); the position; and the time played against the length. Drawing it opens its player, which
+reads only what tells its length. It is as wide as its name needs from 24 rem, or the column where
+that is narrower. The position moves the player when it is let go, and by the keyboard a second a
+step, or a tenth under ten seconds (`core::media::playing::scrub_steps`); a sound whose length is
+not known cannot be scrubbed until it has played to its end. Each player starts at the volume last
+chosen in any, zero drawn as muted, and unmuting from zero gives full volume
+(`core::media::playing::Volume`). A video is its poster until pressed, then plays in the poster's
+room, its picture drawn each frame while it plays and its controls along its foot, drawn whether or
+not the pointer is over it. A spoiler covers the player as it covers a file, reading nothing until
+revealed. A file that cannot be read, or a sound this build cannot decode, is the file to save.
+
+A player belongs to the view that drew it (by the view's entity and the attachment, `players::Key`):
+one scrolled out of the list plays on, and goes when its view does, as switching channels makes a
+new conversation. One neither playing nor drawn for a minute is let go, and at most 32 are kept.
+While one plays the windows are drawn again four times a second for its time, as a browser's
+`timeupdate` comes.
+
+`app/examples/media.rs` drives sounds and a video against a deployment and saves each state: sounds
+at rest, playing (heard through a tone factory's cues), ended, muted and heard again, scrubbed by
+the keyboard, of unknown length, covered and revealed, and unplayable; a video by its poster,
+playing, and ended; and the sounds right to left. The accessibility audit (`--example a11y`) reads a
+sound's player through AT-SPI.
+
+What remains: macOS and Windows have no speaker for a player (the WebRTC library is linked on Linux
+alone), nor a decoder of H.264 (VideoToolbox and Media Foundation, as decided); the web build would
+play through the browser's own `<audio>` and `<video>`; the phones play neither.
 
 ## The message box's tools
 
@@ -904,7 +975,12 @@ are to host the same shell in their system web view.
   needs the helper in an app bundle of its own, with CEF's framework and helper apps, which is not
   built yet.
 - **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
-  H.264 does not play inline; the owner's decision on H.264 licensing is deferred.
+  H.264 does not play inline in a card. The owner has decided H.264 on the desktops: Cisco's
+  OpenH264 on Linux, VideoToolbox on macOS, and Media Foundation on Windows, licensing alone never a
+  reason to rework a codec; attachments play through the app's own player (see Media), CEF serving
+  embeds and plugins' views alone. Cisco's binary must be a separate download to the reader's device
+  that the reader can turn off, with Cisco named where it is turned on: where and when the app asks
+  is the owner's to decide, so the app does not fetch it yet.
 - **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
   tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
   helper passes CEF's accessibility tree on.
@@ -2019,7 +2095,7 @@ not fork is listed in its `KNOWN`, with the reason, and the run fails when one i
 
 ## Forks
 
-Twelve crates are built from copies under `client/gpui/forks/`. Eleven are put in place of the
+Thirteen crates are built from copies under `client/gpui/forks/`. Twelve are put in place of the
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
@@ -2043,10 +2119,13 @@ disabled, which way a sorted heading sorts, which nodes are in a live region, an
 and `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
 tooltips are their names, whose overlays start below the title bar the app draws, whose context
 menus open where and as a browser's do, whose dialogs can show beside what opened them, and whose
-toasts show in a region the app draws. The twelfth, `gpui_platform_android`, is GPUI's Android
-platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
-each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+toasts show in a region the app draws; and `symphonia-format-isomp4`, which reads an MP4's
+composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
+late, plays each picture at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
 
 ## Android
 
