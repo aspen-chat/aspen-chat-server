@@ -37,8 +37,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     whatever changes around or inside it, until a scroll lets it go (a message jumped to).
     `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
     bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
-    when the move waits until the top item is measured. `ListState::laid_out_scroll_top` says where
-    the last layout put the top of the view, which `logical_scroll_top` does not say of a list
+    when the move waits until the top item is measured, and judges changes of height within 250 ms
+    of one another as one, by what they lost or gained in all. `ListState::laid_out_scroll_top` says
+    where the last layout put the top of the view, which `logical_scroll_top` does not say of a list
     aligned to its bottom and pinned to its end (it answers the item count), and `bounds_for_item`,
     `item_is_above_viewport`, and `item_is_below_viewport` answer from it, `bounds_for_item` for
     items above the view too once measured. `ListState::hold_end` turns a list pinned to its end

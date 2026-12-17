@@ -88,7 +88,30 @@ struct StateInner {
     stretch: Stretch,
     /// Aspen fork: how far the last layout drew the items from their places for the stretch.
     drawn_stretch: Pixels,
+    /// Aspen fork: the burst of resizes the view is in, if any.
+    resizing: Option<Resizing>,
 }
+
+/// Aspen fork: changes of the view's height that follow one another within [`RESIZE_BURST`] are
+/// one change, judged by the height lost or gained across them all, as the TypeScript client's
+/// `observeViewport` judges them: a keyboard's come in steps, and judging each alone would keep
+/// the bottom edge through one and the view's top through the next, moving what is in view by
+/// the step.
+#[derive(Clone, Copy, Debug)]
+struct Resizing {
+    /// The height before the burst's first change.
+    from: Pixels,
+    /// How far the bottom edge has been kept: what the burst has lost so far, or nothing while
+    /// it has gained.
+    kept: Pixels,
+    /// When its last change was laid out, on the wall clock, as the TypeScript client's timer
+    /// counts: where the app is driven headless the executor's clock stands still, and every
+    /// resize would be of one burst.
+    at: Instant,
+}
+
+/// How soon a change of height must follow the last to be of its burst (`RESIZE_BURST_MS`).
+const RESIZE_BURST: Duration = Duration::from_millis(250);
 
 /// Aspen fork: what a list does when the reader scrolls past one of its ends, as the platform's
 /// own scroll views do. The platform is decided by the application, in one place.
@@ -429,6 +452,7 @@ impl ListState {
             overscroll: Overscroll::Stops,
             stretch: Stretch::default(),
             drawn_stretch: px(0.),
+            resizing: None,
         })))
     }
 
@@ -454,6 +478,8 @@ impl ListState {
     /// view's bottom edge where it was in the content, so what stood just above whatever took the
     /// height (a message box growing) stays in view; gaining height keeps the view's top, and the
     /// new room shows what lies below. A list pinned to its end stays at its end either way.
+    /// Changes of height within 250 ms of one another are judged as one, by what they lost or
+    /// gained in all.
     pub fn shrinking_keeps_bottom_edge(self) -> Self {
         self.0.borrow_mut().shrink_keeps_bottom = true;
         self
@@ -1889,16 +1915,34 @@ impl Element for List {
                 .map(|(last_bounds, last_padding)| {
                     last_bounds.size.width - last_padding.along(Axis::Horizontal)
                 });
-        // Aspen fork: losing height while scrolled keeps the view's bottom edge.
-        if state.shrink_keeps_bottom
-            && state.centred.is_none()
-            && state.scroll_anchor.is_some()
-            && !state.follow_state.is_following()
-            && let Some(last) = state.last_layout_bounds
+        // Aspen fork: losing height while scrolled keeps the view's bottom edge, judged across
+        // a burst of resizes (`Resizing`).
+        if let Some(last) = state.last_layout_bounds
             && last.size.width == bounds.size.width
-            && bounds.size.height < last.size.height
+            && bounds.size.height != last.size.height
         {
-            state.shift_anchor(last.size.height - bounds.size.height);
+            let now = Instant::now();
+            let mut resizing = state
+                .resizing
+                .filter(|resizing| now.saturating_duration_since(resizing.at) < RESIZE_BURST)
+                .unwrap_or(Resizing {
+                    from: last.size.height,
+                    kept: px(0.),
+                    at: now,
+                });
+            let keep = (resizing.from - bounds.size.height).max(px(0.));
+            let by = keep - resizing.kept;
+            resizing.kept = keep;
+            resizing.at = now;
+            state.resizing = Some(resizing);
+            if state.shrink_keeps_bottom
+                && state.centred.is_none()
+                && state.scroll_anchor.is_some()
+                && !state.follow_state.is_following()
+                && by != px(0.)
+            {
+                state.shift_anchor(by);
+            }
         }
 
         if last_item_width
@@ -4238,6 +4282,91 @@ mod test {
             );
         }
         assert_eq!(state.laid_out_scroll_top(), list_offset(18, 0.));
+    }
+
+    #[gpui::test]
+    fn test_aspen_resized_in_steps(cx: &mut TestAppContext) {
+        use super::RESIZE_BURST;
+        use std::time::Duration;
+        let cx = cx.add_empty_window();
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        let draw = |state: &ListState, height: f32, cx: &mut VisualTestContext| {
+            painted.borrow_mut().clear();
+            let painted = painted.clone();
+            draw_list(
+                state,
+                height,
+                move |index| painted_item(index, 100., &painted),
+                cx,
+            );
+        };
+        // Bursts are timed on the wall clock, so steps apart are slept between, and steps of a
+        // burst follow at once.
+        let apart = || std::thread::sleep(RESIZE_BURST + Duration::from_millis(50));
+
+        // Pinned to its end, the list stays there through every step, in a burst or apart.
+        let pinned =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        for (height, wait) in [
+            (600., true),
+            (450., false),
+            (350., false),
+            (500., true),
+            (600., false),
+        ] {
+            if wait {
+                apart();
+            }
+            draw(&pinned, height, cx);
+            assert_eq!(
+                painted
+                    .borrow()
+                    .last()
+                    .map(|(index, _, bottom)| (*index, *bottom)),
+                Some((19, px(height))),
+                "pinned at {height}px"
+            );
+        }
+
+        // Scrolled back, a view losing height in steps keeps its bottom edge through them all,
+        // and gaining it in steps keeps its top.
+        let state =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        state.scroll_to(list_offset(5, 0.));
+        draw(&state, 600., cx);
+        apart();
+        for height in [450., 350.] {
+            draw(&state, height, cx);
+        }
+        assert_eq!(state.laid_out_scroll_top(), list_offset(7, 50.));
+        apart();
+        for height in [500., 600.] {
+            draw(&state, height, cx);
+        }
+        assert_eq!(state.laid_out_scroll_top(), list_offset(7, 50.));
+
+        // Steps of a burst are judged as one by what they lost in all: losing 300 pixels and
+        // then gaining 50 keeps the bottom edge of the 250 lost. Apart, each is judged alone,
+        // and the view keeps its top through the gain.
+        for (wait, top) in [(false, list_offset(7, 50.)), (true, list_offset(8, 0.))] {
+            let state = ListState::new(20, crate::ListAlignment::Bottom, px(0.))
+                .shrinking_keeps_bottom_edge();
+            state.scroll_to(list_offset(5, 0.));
+            draw(&state, 600., cx);
+            apart();
+            draw(&state, 300., cx);
+            assert_eq!(state.laid_out_scroll_top(), list_offset(8, 0.));
+            if wait {
+                apart();
+            }
+            draw(&state, 350., cx);
+            assert_eq!(
+                state.laid_out_scroll_top(),
+                top,
+                "a gain {} after losing 300 pixels",
+                if wait { "apart" } else { "within the burst" }
+            );
+        }
     }
 
     #[gpui::test]

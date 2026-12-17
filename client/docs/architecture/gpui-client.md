@@ -435,7 +435,11 @@ and holds the view by the row at its top and an offset into it. It does what the
   below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
   message) is held in the middle of the view through every layout until the reader scrolls (the gpui
   fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
-  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`), changes of height
+  within 250 ms of one another judged as one, by what they lost or gained in all, as
+  `observeViewport` judges them, so a keyboard coming in steps moves nothing by a step. A list
+  pinned to its end stays there through every step: the pin is the list's want of an anchor, which
+  only a scroll gives it. The gpui fork's tests resize a list in steps, within a burst and apart.
 - **Past its ends.** What scrolling past an end does is decided once, by system, in
   `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
   finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
@@ -531,7 +535,6 @@ What differs from the TypeScript client:
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
   oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
   looking at.
-- **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
   text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
