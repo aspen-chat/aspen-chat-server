@@ -26,8 +26,8 @@ const UPLOAD_CHUNK_BYTES: usize = 256 << 10;
 /// another handle to the same runtime.
 #[derive(Clone)]
 pub struct Io {
-    runtime: Arc<tokio::runtime::Runtime>,
-    http: reqwest::Client,
+    pub(crate) runtime: Arc<tokio::runtime::Runtime>,
+    pub(crate) http: reqwest::Client,
     tls: Arc<rustls::ClientConfig>,
 }
 

@@ -251,7 +251,7 @@ flowchart TB
     gpui_desktop -- "build script" --> gpui_attributions
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell
-    gpui_io --> gpui_core & gpui_voice_client
+    gpui_io --> gpui_core & gpui_media & gpui_voice_client
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
     gpui_webrtc --> gpui_voice_client & gpui_media & libwebrtc

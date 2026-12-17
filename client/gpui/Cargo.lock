@@ -747,6 +747,7 @@ dependencies = [
  "apple-native-keyring-store",
  "aspen_client_api",
  "aspen_client_core",
+ "aspen_client_media",
  "aspen_wire",
  "async-trait",
  "base64 0.22.1",

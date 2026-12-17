@@ -12,6 +12,8 @@ futures = "0.3"
 log = "0.4"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The ranges of files a media player reads (`ranges`).
+aspen_client_media = { path = "../media" }
 async-trait = "0.1"
 base64 = "0.22"
 # The device's time zone, for showing times as its clock does.
