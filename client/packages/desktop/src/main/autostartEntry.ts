@@ -18,11 +18,12 @@ export function execArgument(argument: string): string {
 }
 
 /**
- * The entry for `executable`, named `name` in the session's list of what starts with it. The
- * escapes of a string value (`\s`, `\n`, `\t`, `\r`, `\\`) apply to `Exec` after its own
- * quoting, so each backslash the quoting wrote is doubled again.
+ * The entry for `executable`, named `name` in the session's list of what starts with it and
+ * shown with the icon named `icon`, the deb's. The escapes of a string value (`\s`, `\n`, `\t`,
+ * `\r`, `\\`) apply to `Exec` after its own quoting, so each backslash the quoting wrote is
+ * doubled again.
  */
-export function autostartEntry(executable: string, name: string): string {
+export function autostartEntry(executable: string, name: string, icon = "aspen"): string {
   const exec = `${execArgument(executable)} ${BACKGROUND_ARG}`.replace(/\\/g, "\\\\");
   const label = name.replace(/[\r\n]/g, " ");
   return [
@@ -30,7 +31,7 @@ export function autostartEntry(executable: string, name: string): string {
     "Type=Application",
     `Name=${label}`,
     `Exec=${exec}`,
-    "Icon=aspen",
+    `Icon=${icon}`,
     "Terminal=false",
     "X-GNOME-Autostart-enabled=true",
     "",

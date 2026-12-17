@@ -33,14 +33,15 @@ fn exec_argument(argument: &str) -> String {
     quoted
 }
 
-/// The entry for `executable`, named `name` in the session's list of what starts with it. The
-/// escapes of a string value (`\s`, `\n`, `\t`, `\r`, `\\`) apply to `Exec` after its own
-/// quoting, so each backslash the quoting wrote is doubled again.
-pub fn entry(executable: &str, name: &str) -> String {
+/// The entry for `executable`, named `name` in the session's list of what starts with it and
+/// shown with the icon named `icon`. The escapes of a string value (`\s`, `\n`, `\t`, `\r`,
+/// `\\`) apply to `Exec` after its own quoting, so each backslash the quoting wrote is doubled
+/// again.
+pub fn entry(executable: &str, name: &str, icon: &str) -> String {
     let exec = format!("{} {BACKGROUND_ARG}", exec_argument(executable)).replace('\\', "\\\\");
     let label = name.replace(['\r', '\n'], " ");
     format!(
-        "[Desktop Entry]\nType=Application\nName={label}\nExec={exec}\nIcon=aspen\n\
+        "[Desktop Entry]\nType=Application\nName={label}\nExec={exec}\nIcon={icon}\n\
          Terminal=false\nX-GNOME-Autostart-enabled=true\n"
     )
 }
@@ -88,7 +89,8 @@ pub fn set(file: &Path, open: bool, name: &str) -> std::io::Result<()> {
     if let Some(directory) = file.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    std::fs::write(file, entry(executable, name))
+    // The packages install the app's icons under its id (`desktop/linux/package.py`).
+    std::fs::write(file, entry(executable, name, crate::APP_ID))
 }
 
 #[cfg(test)]
@@ -107,7 +109,7 @@ mod tests {
         for case in cases {
             let text = |key: &str| case[key].as_str().expect(key).to_owned();
             assert_eq!(
-                entry(&text("executable"), &text("name")),
+                entry(&text("executable"), &text("name"), &text("icon")),
                 text("entry"),
                 "{}",
                 text("description")
@@ -129,6 +131,10 @@ mod tests {
         let written = std::fs::read_to_string(&file).expect("read");
         assert!(
             written.contains(&format!(" {BACKGROUND_ARG}\n")),
+            "{written}"
+        );
+        assert!(
+            written.contains(&format!("\nIcon={}\n", crate::APP_ID)),
             "{written}"
         );
         set(&file, false, "Aspen GPUI").expect("removed");

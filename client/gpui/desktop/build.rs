@@ -12,9 +12,10 @@ fn main() {
     let out = PathBuf::from(env("OUT_DIR"));
     let target = env("TARGET");
     let os = env("CARGO_CFG_TARGET_OS");
-    // Calls, whose cues are the sound pack's, and the browser helper are the desktop's alone.
+    // Calls, whose cues are the sound pack's, are the desktop's alone.
     let desktop = matches!(os.as_str(), "linux" | "macos" | "windows" | "freebsd");
-    let beside: &[&str] = if desktop { &["aspen-browser"] } else { &[] };
+    let beside = aspen_attributions::helpers::read(&repository, &os)
+        .unwrap_or_else(|error| panic!("reading the helpers the app ships: {error}"));
     let listed = collect::list(
         &PathBuf::from(env("CARGO")),
         &workspace,
@@ -26,7 +27,9 @@ fn main() {
             fallback_fonts: matches!(os.as_str(), "linux" | "freebsd"),
             // Only Linux's build offers Cisco's OpenH264 (`aspen_gpui::h264`).
             openh264: os == "linux",
-            beside,
+            beside: &beside,
+            // The Linux Flatpak runs the browser helper through it (`desktop/linux`).
+            zypak: os == "linux",
         },
     )
     .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));
@@ -55,6 +58,10 @@ fn main() {
         issues = info.issues,
     );
     std::fs::write(out.join("shipped.rs"), shipped).expect("OUT_DIR is writable");
+    println!(
+        "cargo::rerun-if-changed={}",
+        repository.join(aspen_attributions::helpers::LIST).display()
+    );
     for path in listed.read.iter().chain(&info.read) {
         println!("cargo::rerun-if-changed={}", path.display());
     }

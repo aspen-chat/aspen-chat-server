@@ -85,7 +85,9 @@ A Linux build of the GPUI desktop client ships the Electron shell's capture help
 (`client/packages/desktop/native/capture`, built in its own workspace as `pnpm build:native` builds
 it), beside the app's executable, where the app looks for it
 (`client/docs/architecture/gpui-client.md`, Calls). It links PipeWire and libopus and no libobs.
-Without it the app shares screens without a game's sound. No package carries it yet.
+Without it the app shares screens without a game's sound. The Linux packages carry it, and the
+attributions page lists its crates (`client/gpui/desktop/helpers.json` names each helper a build
+ships, which the packaging and the attributions both read).
 
 ### The GPUI client's fonts
 
@@ -99,6 +101,45 @@ app reads each package's stylesheets and `files/*.woff2` and the emoji build's `
 COLRv1 WOFF2; each `LICENSE` ships with them. `ASPEN_FONTS` names another directory laid out the
 same way. The attributions page lists them, with their OFL-1.1 licence, in a Linux build alone
 (`fallback_fonts` in `client/gpui/attributions/src/collect.rs`).
+
+### The GPUI client's Linux packages
+
+`client/gpui/desktop/linux/package.py` makes the GPUI desktop client's Linux packages, x86_64 only,
+and `check.py` beside it checks them; CI builds and checks both on every run (`ci.yml`'s
+`gpui-linux-packages`) and keeps them as an artifact. Nothing is signed or published yet: no tag
+releases them and no repository holds them.
+
+| Package                                     | Installs                                                                                                                                                       |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `aspen-gpui` `.deb`                         | `/opt/aspen-gpui`, `/usr/bin/aspen-gpui`, the desktop entry, the AppStream metadata, and the icons; its dependencies are `dpkg-shlibdeps`'s, from the binaries |
+| `aspen-gpui` `.rpm`                         | the same files; its dependencies are rpmbuild's, from the binaries' sonames                                                                                    |
+| `com.aspen_chat.client.gpui` Flatpak bundle | `/app/aspen-gpui`, from the Electron app's runtime and base app (`desktop/linux/com.aspen_chat.client.gpui.yml`)                                               |
+
+Each installs beside the Electron app without clashing: its own names, directory, desktop entry
+(`aspen-gpui.desktop`, `com.aspen_chat.client.gpui.desktop` in the Flatpak), and icon name. The
+desktop entry and the AppStream metadata are made from the Electron app's
+(`client/packages/desktop/flatpak/`), with the GPUI client's name, id, and executable, so the two
+apps describe Aspen alike. The entry claims `aspen://` (`MimeType=x-scheme-handler/aspen;`); the app
+never claims it at run time. `/opt/aspen-gpui` holds the executable, the helpers
+([browser](#the-gpui-clients-browser) and [capture](#the-gpui-clients-capture-helper)), CEF's files,
+and the [fonts](#the-gpui-clients-fonts). OpenH264 is never shipped.
+
+The binaries are built in a Debian 12 container (`desktop/linux/Dockerfile`, with clang and lld from
+apt.llvm.org for the WebRTC library's C++), so they need glibc 2.36 and run on Debian 12, Ubuntu
+24.04, Fedora 37, and newer, the same floor as the servers' baseline builds
+(`scripts/baseline_build.py`). `check.py` installs the `.deb` on Debian 12 and 13 and Ubuntu 24.04
+and the `.rpm` on Fedora 43, each in a throwaway container, where the app must start with every
+library found. The binaries and CEF's libraries ship without their symbols and debug information, as
+Debian's `dh_strip` leaves a package. A package build needs the WebRTC library (`ASPEN_WEBRTC_DIR`,
+built by CI's `webrtc-linux`); one without it fails rather than build an app without calls.
+
+The `.deb` and `.rpm` make `chrome-sandbox` set-uid root only where the kernel gives unprivileged
+processes no user namespaces, and install an AppArmor profile for the browser helper where AppArmor
+restricts them (Ubuntu 24.04), as the Electron app's packages do for it. In the Flatpak the browser
+helper runs through zypak, taken from the base app at the commit `sources.json` pins, which keeps
+Chromium's sandbox inside Flatpak's; the attributions page of a Linux build lists zypak. The app's
+window and tray name `$FLATPAK_ID` inside the Flatpak and `aspen-gpui` elsewhere, matching the
+desktop entry each installs.
 
 ### Servers
 
@@ -224,6 +265,8 @@ deployment and account for the stores' reviewers, and calls that keep running in
   GitHub release once the whole run passes (`ci.yml`).
 - Android `versionCode` from the CI run number (`android-builds.md`).
 - The site, kept in a repository of its own, whose download page can read `releases.json`.
+- The GPUI desktop client's `.deb`, `.rpm`, and Flatpak bundle, built and checked in CI, unsigned
+  and unpublished ([The GPUI client's Linux packages](#the-gpui-clients-linux-packages)).
 
 Only the Windows installer and the Flatpak are published to R2. The macOS dmgs carry the OBS
 Project's libraries as the Windows installer does, and a release of them must publish the source

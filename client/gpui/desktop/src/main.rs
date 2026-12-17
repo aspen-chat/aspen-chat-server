@@ -23,12 +23,23 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
-/// The app's id on the desktop, which its desktop entries are named by (`aspen-gpui.desktop`,
-/// apart from the Electron app's `aspen`, since both may be installed side by side). Its window
-/// carries it as the Wayland app id and the X11 class, so the desktop matches the window to its
-/// entry, and on Wayland the window asks for the activation token that lets the tray and a
-/// second launch raise it (`background::reveal`) under it; the tray item is known by it too.
+/// The app's id on the desktop, which its desktop entries and icons are named by
+/// (`aspen-gpui.desktop`, apart from the Electron app's `aspen`, since both may be installed side
+/// by side; `desktop/linux/package.py` installs them). Inside the Flatpak they are named by the
+/// Flatpak's id instead ([`app_id`]).
 const APP_ID: &str = "aspen-gpui";
+
+/// The id the window and the tray item carry: the Flatpak's own (`com.aspen_chat.client.gpui`)
+/// inside one, whose desktop entry is named by it, else [`APP_ID`]. The window carries it as the
+/// Wayland app id and the X11 class, so the desktop matches the window to its entry, and on
+/// Wayland the window asks for the activation token that lets the tray and a second launch raise
+/// it (`background::reveal`) under it.
+fn app_id() -> String {
+    std::env::var("FLATPAK_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| APP_ID.to_owned())
+}
 
 /// What reaches the window from outside it: a link to open, or `None` to come to the front.
 type Handed = Option<String>;
@@ -40,6 +51,10 @@ enum Arrival {
 }
 
 fn main() {
+    #[cfg(not(target_os = "ios"))]
+    if answered_of_build() {
+        return;
+    }
     #[cfg(not(target_os = "ios"))]
     let data_dir = aspen_client_io::native_profile::data_dir();
     #[cfg(not(target_os = "ios"))]
@@ -141,7 +156,7 @@ fn main() {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
             show: !hidden,
             focus: !hidden,
-            app_id: Some(APP_ID.to_owned()),
+            app_id: Some(app_id()),
             ..aspen_gpui::title_bar::window_options(&*profile.storage)
         };
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -179,6 +194,44 @@ fn main() {
     });
 }
 
+/// Answers a launch whose one argument asks about the build alone, on standard output and before
+/// anything else of the app starts, and says whether it did: `--version`, and `--attributions`,
+/// every package the build ships as the Open Source Attributions page lists them, texts and all,
+/// as JSON (`aspen_attributions::Attributions`), which the Linux packages' check reads
+/// (`desktop/linux/check.py`).
+#[cfg(not(target_os = "ios"))]
+fn answered_of_build() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    let (Some(arg), None) = (args.next(), args.next()) else {
+        return false;
+    };
+    let shipped = &shipped::SHIPPED;
+    match arg.to_str() {
+        Some("--version") => {
+            let commit = match (shipped.commit, shipped.modified) {
+                (Some(commit), false) => commit.to_owned(),
+                (Some(commit), true) => format!("{commit}, modified"),
+                (None, _) => "no commit named".to_owned(),
+            };
+            println!(
+                "{APP_ID} {} ({commit}; GPUI {})",
+                aspen_gpui::about::VERSION,
+                shipped.gpui
+            );
+            true
+        }
+        Some("--attributions") => {
+            let listed = aspen_attributions::Attributions::unpack(shipped.attributions)
+                .expect("the build packed its own list");
+            serde_json::to_writer(std::io::stdout().lock(), &listed)
+                .expect("standard output takes the list");
+            println!();
+            true
+        }
+        _ => false,
+    }
+}
+
 /// The icon X11 reads from the window (`_NET_WM_ICON`): the canopy mark's 128 px export, which
 /// the window switcher and task bar scale down. Wayland finds a window's icon through its app id
 /// and the launcher entry of that name instead.
@@ -213,4 +266,100 @@ fn application() -> Application {
 #[cfg(target_os = "ios")]
 fn application() -> Application {
     Application::with_platform(gpui_platform_ios::current_platform(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use aspen_attributions::{Attributions, PartKind};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    /// Every crate `cargo tree` says `package` of the workspace at `workspace` links on this
+    /// machine, by name and version, but those of this repository other than the forks.
+    fn crates_of(repository: &Path, workspace: &Path, package: &str) -> BTreeSet<(String, String)> {
+        let output = std::process::Command::new(env!("CARGO"))
+            .args([
+                "tree",
+                "--locked",
+                "--offline",
+                "--edges",
+                "normal",
+                "--prefix",
+                "none",
+            ])
+            .args(["--format", "{p}", "--package", package, "--manifest-path"])
+            .arg(workspace.join("Cargo.toml"))
+            .output()
+            .expect("cargo runs");
+        assert!(
+            output.status.success(),
+            "cargo tree of {package}: {}\nIf its crates are not downloaded yet: cargo fetch \
+             --locked --manifest-path {}",
+            String::from_utf8_lossy(&output.stderr),
+            workspace.join("Cargo.toml").display()
+        );
+        let repository = repository.canonicalize().expect("the checkout is there");
+        let forks = repository.join("client/gpui/forks");
+        String::from_utf8(output.stdout)
+            .expect("cargo writes text")
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.splitn(3, ' ');
+                let name = words.next()?.to_owned();
+                let version = words.next()?.strip_prefix('v')?.to_owned();
+                // A package at a path is written with its directory: `(/…/desktop)`.
+                let path = words
+                    .next()
+                    .and_then(|rest| rest.strip_prefix('('))
+                    .and_then(|rest| rest.split(')').next())
+                    .filter(|rest| rest.starts_with('/'))
+                    .map(|rest| Path::new(rest).canonicalize().expect("the path is there"));
+                match path {
+                    Some(path) if path.starts_with(&repository) && !path.starts_with(&forks) => {
+                        None
+                    }
+                    _ => Some((name, version)),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_attributions_list_every_crate_of_each_helper_shipped() {
+        let listed = Attributions::unpack(crate::shipped::SHIPPED.attributions)
+            .expect("the build packed its own list");
+        let desktop = listed
+            .parts
+            .iter()
+            .filter(|part| part.kind == PartKind::Desktop)
+            .flat_map(|part| &part.packages)
+            .map(|package| {
+                (
+                    package.name.clone(),
+                    package.version.clone().unwrap_or_default(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let helpers = aspen_attributions::helpers::read(&repository, std::env::consts::OS)
+            .expect("the helpers' list reads");
+        for helper in helpers {
+            let crates = crates_of(
+                &repository,
+                &repository.join(&helper.workspace),
+                &helper.package,
+            );
+            assert!(
+                !crates.is_empty(),
+                "{} is built from no crate",
+                helper.package
+            );
+            let missing = crates.difference(&desktop).collect::<Vec<_>>();
+            assert!(
+                missing.is_empty(),
+                "the attributions leave out crates {} ships: {missing:?}",
+                helper.executable
+            );
+        }
+    }
 }

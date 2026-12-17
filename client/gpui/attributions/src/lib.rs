@@ -7,6 +7,7 @@
 
 pub mod build_info;
 pub mod collect;
+pub mod helpers;
 mod license_files;
 
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,8 @@ pub struct Attributions {
 pub enum PartKind {
     /// The app the window draws: the client's own binary.
     App,
-    /// What the desktop app ships beside it: the browser helper.
+    /// What the desktop app ships beside it: its helpers ([`helpers`]) and, in the Linux
+    /// Flatpak, zypak.
     Desktop,
 }
 

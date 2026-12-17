@@ -49,7 +49,12 @@ fn attributions() -> &'static [u8] {
             sounds: true,
             fallback_fonts: cfg!(any(target_os = "linux", target_os = "freebsd")),
             openh264: cfg!(target_os = "linux"),
-            beside: &["aspen-browser"],
+            beside: &aspen_attributions::helpers::read(
+                &workspace.join("../.."),
+                std::env::consts::OS,
+            )
+            .expect("reading the helpers the desktop app ships"),
+            zypak: cfg!(target_os = "linux"),
         },
     )
     .expect("listing what the desktop app ships");

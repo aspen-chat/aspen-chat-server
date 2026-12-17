@@ -99,10 +99,12 @@ The crate links `libwebrtc_objc.a` with `static:+whole-archive`, and compiles th
 `.github/workflows/ci.yml` builds the phones' artifacts in a job per platform, `webrtc-android` on
 `ubuntu-24.04` and `webrtc-ios` on `macos-26`, which the Android and iOS jobs wait for and take them
 from as the artifacts `webrtc-android` (`libwebrtc.aar`) and `webrtc-ios` (`WebRTC.xcframework` as
-`webrtc-ios.tar.gz`, since an artifact keeps no file modes), and the macOS desktop library in
-`webrtc-macos` on `macos-26` (`macos-arm64/` as `webrtc-macos.tar.gz`), which no job takes yet: the
-GPUI client's jobs build it without WebRTC, on Linux as on macOS. Each job first fetches the build
-from Aspen's own store of them (`.github/actions/webrtc-cache`): the Cloudflare R2 bucket
+`webrtc-ios.tar.gz`, since an artifact keeps no file modes), the Linux desktop library in
+`webrtc-linux` on `ubuntu-24.04` (`linux-x64/` as `webrtc-linux.tar.gz`), which the GPUI client's
+Linux packages (`gpui-linux-packages`) are built with, and the macOS desktop library in
+`webrtc-macos` on `macos-26` (`macos-arm64/` as `webrtc-macos.tar.gz`), which no job takes yet. The
+GPUI client's lint and test jobs build without WebRTC, on Linux as on macOS. Each job first fetches
+the build from Aspen's own store of them (`.github/actions/webrtc-cache`): the Cloudflare R2 bucket
 `aspen-webrtc`, which anyone reads at `https://webrtc-cache.aspen-chat.com/`, keyed
 `webrtc/<platform>/<WEBRTC_BRANCH>-<hash of this script and its patches>/<file>`. A fetch takes
 seconds; only a key the store lacks is built, which happens when the pin, the script, or a patch has
@@ -115,6 +117,7 @@ stored:
 | Platform | Runner                                                    | The checkout                                                                                                                                 | The build                                                                         |
 | -------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Android  | 4 cores, 16 GB, root disk ~20 GB free, `/mnt` ~66 GB free | 40 GB without history, 1.4 GB of `depot_tools`, 2 GB of output: on `/mnt` (`--root /mnt/webrtc-build`), after a check that it has 50 GB free | 4.7 minutes on 32 cores here; the runner's four are allowed 150 for the whole job |
+| Linux    | as Android's                                              | The Android checkout, fetched again in the job, on `/mnt` likewise                                                                           | a minute and a half on 24 jobs here; 150 for the job                              |
 | iOS      | 3 cores (M1), 7 GB, ~170 GB free                          | About 30 GB, in `~/webrtc-build`                                                                                                             | `--jobs 3`, as on an 8 GB M1 (about 17 minutes); 150 for the job                  |
 | macOS    | 3 cores (M1), 7 GB, ~170 GB free                          | The iOS checkout, fetched again in the job                                                                                                   | `--jobs 3`, as on an 8 GB M1 (about 7 minutes); 150 for the job                   |
 

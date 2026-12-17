@@ -84,7 +84,20 @@ release (`release`).
   wrapper with CMake and Ninja; apt installs Ninja and the libraries `libcef.so` links, and the job
   lets unprivileged processes make user namespaces
   (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and Chromium's
-  sandbox, under which the helper's tests run, needs.
+  sandbox, under which the helper's tests run, needs. The desktop app's build script lists the
+  crates of the capture helper it ships from that helper's own workspace, offline, so the job
+  fetches that workspace's crates first (`cargo fetch --locked`).
+- The GPUI client's Linux packages (`gpui-linux-packages`): `client/gpui/desktop/linux/package.py`
+  builds the desktop app and its helpers in release, with calls, in the Debian 12 image of
+  `client/gpui/desktop/linux/Dockerfile` (with the WebRTC library `webrtc-linux` made, and
+  `ASPEN_WEBRTC_REQUIRED` set, so a build without it fails), makes a `.deb` and an `.rpm` in that
+  image, and makes a Flatpak bundle on the runner with flatpak-builder, on the runtime and base app
+  the Electron app's Flatpak uses, the base app at the commit `sources.json` pins. Then
+  `client/gpui/desktop/linux/check.py` checks each package's files, desktop entry, metadata, and
+  attributions, installs the `.deb` and `.rpm` in Debian, Ubuntu, and Fedora containers, where the
+  app must start with every library found, and runs the Flatpak with no display, sound, or network.
+  The packages are kept as an artifact, unsigned ([Distribution](distribution.md)). Its Rust cache
+  is the release build's target directory, `client/gpui/targets/packaging/debian12`.
 - The GPUI client for macOS (`gpui-macos`), on `macos-26`: `cargo clippy -- -D warnings` and its
   library, binary, and integration tests (its text checks among them), built without debug
   information to fit a Mac runner's disk; the doc tests are `gpui-client`'s, and the drivers are
@@ -98,13 +111,15 @@ release (`release`).
   `x86_64` and `arm64-v8a` without debug information, with the NDK that script names (installed by
   the runner's `sdkmanager`) and cargo-ndk, and kept as an artifact. It is the only build of the
   Android platform fork for Android, since `aspen-android` is empty on Linux.
-- Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS and the GPUI client's
-  macOS desktop on `macos-26` by `scripts/webrtc_build.py` at the milestone it pins, in a job per
-  platform (`webrtc-android`, `webrtc-ios`, `webrtc-macos`), the first two of which the Android and
-  iOS jobs wait for, each fetched from Aspen's store of them in R2 (`aspen-webrtc`), keyed by that
+- Google's WebRTC built from source for Android and the GPUI client's Linux desktop on
+  `ubuntu-24.04` and for iOS and the GPUI client's macOS desktop on `macos-26` by
+  `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
+  `webrtc-linux`, `webrtc-ios`, `webrtc-macos`), which the Android, iOS, and GPUI Linux packages'
+  jobs wait for, each fetched from Aspen's store of them in R2 (`aspen-webrtc`), keyed by that
   milestone and the script's text, built only when the store lacks it, stored by `webrtc-publish`
   from `main` alone, and kept as artifacts ([WebRTC builds](webrtc-build.md)). No job takes the
-  macOS library yet; the GPUI client's jobs build without WebRTC.
+  macOS library yet; the GPUI client's lint and test jobs build without WebRTC, and only its Linux
+  packages are built with it.
 - The call engine (`voice_client/`) built on them for every target the apps ship by the two
   `call_engine.py` scripts, its Kotlin bindings checked on the JVM
   (`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the Mac (`swift.sh`).
