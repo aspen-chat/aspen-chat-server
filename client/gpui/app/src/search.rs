@@ -27,12 +27,11 @@ use aspen_client_core::route::Destination;
 use aspen_client_core::search::{SourceResults, merge, position_time};
 use aspen_client_core::sync::{GiveUp, MessageSearch, Sync};
 use aspen_client_io::Io;
-use aspen_client_markup::mask_spoilers;
-use aspen_client_markup::reply_preview::decode_tags;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{
     Button, ButtonVariants as _, Toggle, ToggleGroup, ToggleVariants as _,
@@ -458,8 +457,9 @@ impl SearchPanel {
     }
 
     /// One message found on the deployment `searched` is of: who wrote it and when, where (on
-    /// which deployment, for another than the home), and its text with its tags as names and each
-    /// spoiler as a word for one, going to it in place (in its thread, for a reply) on its
+    /// which deployment, for another than the home), and its text as a line of it reads elsewhere
+    /// (`composer::line_of`: tags and custom emoji as names, each spoiler as a word for one), going
+    /// to it in place (in its thread, for a reply) on its
     /// deployment.
     fn result(&self, searched: &Searched, message: &Message, cx: &App) -> AnyElement {
         let tokens = cx.tokens();
@@ -468,22 +468,7 @@ impl SearchPanel {
         let place = channel_place(&store, message.channel_id, searched.domain.as_deref());
         let author = crate::replies::person_name(message.author, place.community, &store)
             .unwrap_or_else(tr::unknown_user);
-        // Spoilers first: a name may hold what would read as a marker.
-        let text = decode_tags(
-            &mask_spoilers(&message.content, &tr::replies::spoiler()),
-            |id| {
-                uuid::Uuid::parse_str(id)
-                    .ok()
-                    .and_then(|id| store.user(UserId::from(id)))
-                    .map(|user| user.name.clone())
-            },
-            |id| {
-                uuid::Uuid::parse_str(id)
-                    .ok()
-                    .and_then(|id| store.role(id.into()))
-                    .map(|role| role.name.clone())
-            },
-        );
+        let text = crate::composer::line_of(&message.content, &store, place.community);
         let name_color =
             crate::manage::colors::name_color(sync, message.author, place.community, cx);
         drop(store);
@@ -534,7 +519,13 @@ impl SearchPanel {
                             .child(place.line.clone()),
                     )
                     .when(!text.is_empty(), |row| {
-                        row.child(div().line_clamp(3).whitespace_normal().child(text))
+                        row.child(
+                            div()
+                                .line_clamp(3)
+                                .whitespace_normal()
+                                .child(text.clone())
+                                .test_text(text),
+                        )
                     })
                     .when(message.kind == MessageKind::Poll, |row| {
                         row.child(div().text_color(tokens.ink_muted).child(tr::search::poll()))

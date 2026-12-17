@@ -68,6 +68,7 @@ pub fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
 
 /// A community `seed_community` made.
 pub struct Seeded {
+    pub community: CommunityId,
     /// The text channel holding the conversation.
     pub channel: ChannelId,
     /// The conversation's last message.
@@ -132,7 +133,11 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     for (who, emoji) in [(&owner, "👍"), (&other, "👍"), (&other, "🚀")] {
         block_on(who.call(operations::add_reaction(&newest, &emoji.to_owned()))).expect("reacting");
     }
-    Seeded { channel, newest }
+    Seeded {
+        community,
+        channel,
+        newest,
+    }
 }
 
 /// Posts `content` to `channel` as `name`, signed in afresh, and answers the message.

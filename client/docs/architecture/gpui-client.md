@@ -1086,16 +1086,17 @@ with its Anyone option. Enter in a field searches. A deployment reads only so fa
 request, so a round that found nothing is asked again from where it read to
 (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching beside it;
 a search given up or failed part way keeps where it had read to, and Show older goes on from there.
-Each result is a plain-text preview, its spoilers masked before its tags are read as names
-(`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
-(`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
-its thread. A search of all servers asks each at once (whom tagging the reader names being the
-reader's account on each), puts their results in one list through `core::search::merge`, which shows
-nothing older than where a deployment with more to give has read to, names the deployment of each of
-another's and goes there, the home's by its name among deployments, which `Home::go` takes as the
-home, and says which failed by domain; Show older asks again of each with more to give.
-`--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
-audits the dialog with its results.
+Each result is a plain-text preview, written as every line of a message shown elsewhere is
+(`composer::line_of`: its spoilers masked before its tags and custom emoji are read as names),
+clamped to three lines, with where it was said (`aspen_client_core::place`), and going to it closes
+the dialog and opens it in place, a reply in its thread. A search of all servers asks each at once
+(whom tagging the reader names being the reader's account on each), puts their results in one list
+through `core::search::merge`, which shows nothing older than where a deployment with more to give
+has read to, names the deployment of each of another's and goes there, the home's by its name among
+deployments, which `Home::go` takes as the home, and says which failed by domain; Show older asks
+again of each with more to give. `--example personal` searches by words, a result naming its custom
+emoji, and by whom they tag, and goes to a result; `--example a11y` audits the dialog with its
+results.
 
 ## Links
 
