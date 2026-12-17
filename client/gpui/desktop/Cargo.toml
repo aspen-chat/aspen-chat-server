@@ -33,8 +33,9 @@ interprocess = "2.4"
 # `background.json`, which the shell keeps in the profile.
 serde_json = "1"
 
-# The tray: a StatusNotifierItem on the session bus, and its icon decoded from the PNGs the
-# Electron app's tray shows. ksni speaks D-Bus through zbus on async-io, not tokio.
+# The tray: a StatusNotifierItem on the session bus, and its icon and the window's on X11 decoded
+# from the PNGs the Electron app's tray and window show. ksni speaks D-Bus through zbus on
+# async-io, not tokio.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }

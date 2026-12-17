@@ -127,6 +127,11 @@ fn main() {
             app_id: Some(APP_ID.to_owned()),
             ..aspen_gpui::title_bar::window_options(&*profile.storage)
         };
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let options = WindowOptions {
+            icon: window_icon(),
+            ..options
+        };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             aspen_gpui::background::attach(window, cx);
             cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
@@ -155,6 +160,18 @@ fn main() {
             cx.activate(true);
         }
     });
+}
+
+/// The icon X11 reads from the window (`_NET_WM_ICON`): the canopy mark's 128 px export, which
+/// the window switcher and task bar scale down. Wayland finds a window's icon through its app id
+/// and the launcher entry of that name instead.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    const PNG: &[u8] = include_bytes!("../../../packages/desktop/build/icons/128x128.png");
+    image::load_from_memory_with_format(PNG, image::ImageFormat::Png)
+        .inspect_err(|error| log::error!("the window's icon could not be decoded: {error}"))
+        .ok()
+        .map(|decoded| std::sync::Arc::new(decoded.into_rgba8()))
 }
 
 #[cfg(not(target_os = "ios"))]

@@ -1662,7 +1662,9 @@ other's.
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), as its Wayland app id and X11 class,
   which names its desktop entries and the tray item too: the desktop matches the window to its entry
   by it, and on Wayland the window asks for the XDG activation token that lets the tray and a second
-  launch raise it only under one. Opening at sign-in is the XDG autostart entry `aspen-gpui.desktop`
+  launch raise it only under one. On X11 it also carries the 128 px PNG of
+  `packages/desktop/build/icons/` as its icon (`window_icon`); on Wayland its icon is its desktop
+  entry's. Opening at sign-in is the XDG autostart entry `aspen-gpui.desktop`
   (`desktop/src/autostart.rs`, the same text as the Electron app's,
   `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
   starting the app with `--background`, which opens its window hidden. Settings shows both choices,
