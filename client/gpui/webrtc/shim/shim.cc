@@ -46,6 +46,9 @@
 #include "api/video/video_frame.h"
 #include "api/video/video_rotation.h"
 #include "api/video/video_sink_interface.h"
+#include "api/video/color_space.h"
+#include "api/video/encoded_image.h"
+#include "api/video_codecs/video_decoder.h"
 #include "api/video_codecs/video_decoder_factory_template.h"
 #include "api/video_codecs/video_decoder_factory_template_dav1d_adapter.h"
 #include "api/video_codecs/video_decoder_factory_template_libvpx_vp8_adapter.h"
@@ -56,6 +59,10 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "modules/audio_device/include/test_audio_device.h"
 #include "modules/audio_mixer/audio_mixer_impl.h"
+#include "modules/video_coding/codecs/av1/dav1d_decoder.h"
+#include "modules/video_coding/codecs/vp8/include/vp8.h"
+#include "modules/video_coding/codecs/vp9/include/vp9.h"
+#include "modules/video_coding/include/video_error_codes.h"
 #include "modules/desktop_capture/desktop_capture_options.h"
 #include "modules/desktop_capture/desktop_capture_types.h"
 #include "modules/desktop_capture/desktop_capturer.h"
@@ -251,6 +258,11 @@ struct SpeakerTiming {
 // pulls, before they start. A cue whose output has not started within `start_limit` of being
 // given is dropped rather than heard late, and one `end_grace` past its length without ending
 // (an output that stalled) counts as ended, so it holds no place and keeps no playout open.
+//
+// The streams beside them (`awr_factory_add_stream`) are a media player's sound, pulled from Rust
+// (`awr_stream_pull`) as the device asks, while active, and mixed in with the cues. They wait for a
+// waking device as the cues do, taking nothing until it has woken, so a player's clock, which is
+// what has been taken, waits with them.
 class Cues {
  public:
   static constexpr size_t kMaxPlayingPerSound = 2;
@@ -282,7 +294,36 @@ class Cues {
   bool Idle() {
     std::lock_guard<std::mutex> held(mutex_);
     Prune(Clock::now());
-    return playing_.empty();
+    return playing_.empty() && !AnyStreamActive();
+  }
+
+  // Adds a stream, inactive, pulled with `context`; answers its id.
+  uint64_t AddStream(void* context) {
+    std::lock_guard<std::mutex> held(mutex_);
+    const uint64_t id = ++last_id_;
+    streams_.push_back(Stream{id, context, false});
+    return id;
+  }
+
+  void SetStreamActive(uint64_t id, bool active) {
+    std::lock_guard<std::mutex> held(mutex_);
+    for (Stream& stream : streams_) {
+      if (stream.id == id) {
+        stream.active = active;
+      }
+    }
+    if (active) {
+      idle_since_.reset();
+    } else {
+      NoteIdle(Clock::now());
+    }
+  }
+
+  // Removes a stream; once this answers, its context is pulled no more.
+  void RemoveStream(uint64_t id) {
+    std::lock_guard<std::mutex> held(mutex_);
+    std::erase_if(streams_, [id](const Stream& stream) { return stream.id == id; });
+    NoteIdle(Clock::now());
   }
 
   // Whether no cue has played for `keep_awake`, after which a playout kept for the cues alone
@@ -291,7 +332,7 @@ class Cues {
     std::lock_guard<std::mutex> held(mutex_);
     const auto now = Clock::now();
     Prune(now);
-    return playing_.empty() && idle_since_.has_value() &&
+    return playing_.empty() && !AnyStreamActive() && idle_since_.has_value() &&
            now - *idle_since_ >= timing_.keep_awake;
   }
 
@@ -316,8 +357,9 @@ class Cues {
       meter_.Add(0, frames, ms);
       return;
     }
+    const double streamed = MixStreams(frame);
     if (playing_.empty() || frame->sample_rate_hz() <= 0) {
-      meter_.Add(0, frames, ms);
+      meter_.Add(streamed, frames, ms);
       return;
     }
     const size_t channels = frame->num_channels();
@@ -353,7 +395,7 @@ class Cues {
     std::erase_if(playing_,
                   [](const Cue& cue) { return !cue.looped && cue.position >= cue.samples.size(); });
     NoteIdle(now);
-    meter_.Add(level, frames, ms);
+    meter_.Add(level + streamed, frames, ms);
   }
 
  private:
@@ -362,6 +404,48 @@ class Cues {
   // A gap this long in what the device pulls (it pulls every ten milliseconds while it plays)
   // means it stopped taking output, and is woken again before the next cue.
   static constexpr std::chrono::milliseconds kAsleepAfter{200};
+
+  struct Stream {
+    uint64_t id;
+    void* context;
+    bool active;
+  };
+
+  bool AnyStreamActive() const {
+    return std::any_of(streams_.begin(), streams_.end(),
+                       [](const Stream& stream) { return stream.active; });
+  }
+
+  // Adds what the active streams give to `frame`, under `mutex_`; answers the sum of the squares
+  // of their first channel, for the meter.
+  double MixStreams(webrtc::AudioFrame* frame) {
+    if (!AnyStreamActive() || frame->sample_rate_hz() <= 0) {
+      return 0;
+    }
+    const size_t frames = frame->samples_per_channel();
+    const size_t channels = frame->num_channels();
+    pulled_.assign(frames * channels, 0.0f);
+    mixed_.assign(frames * channels, 0.0f);
+    for (const Stream& stream : streams_) {
+      if (!stream.active) {
+        continue;
+      }
+      awr_stream_pull(stream.context, pulled_.data(), frames, channels, frame->sample_rate_hz());
+      for (size_t at = 0; at < pulled_.size(); ++at) {
+        mixed_[at] += pulled_[at];
+      }
+    }
+    int16_t* samples = frame->mutable_data();
+    double level = 0;
+    for (size_t at = 0; at < mixed_.size(); ++at) {
+      const double value = mixed_[at] * 32768.0;
+      if (at % channels == 0) {
+        level += mixed_[at] * mixed_[at];
+      }
+      samples[at] = static_cast<int16_t>(std::clamp(samples[at] + value, -32768.0, 32767.0));
+    }
+    return level;
+  }
 
   struct Cue {
     uint64_t id;
@@ -394,13 +478,17 @@ class Cues {
 
   // Marks when the cues fell idle; under `mutex_`.
   void NoteIdle(Clock::time_point now) {
-    if (playing_.empty() && !idle_since_.has_value()) {
+    if (playing_.empty() && !AnyStreamActive() && !idle_since_.has_value()) {
       idle_since_ = now;
     }
   }
 
   std::mutex mutex_;
   std::vector<Cue> playing_;
+  std::vector<Stream> streams_;
+  // What a stream gave, and all of them together, reused from pull to pull.
+  std::vector<float> pulled_;
+  std::vector<float> mixed_;
   uint64_t last_id_ = 0;
   Meter meter_;
   const SpeakerTiming timing_;
@@ -1496,6 +1584,42 @@ void awr_factory_stop_playing(AwrFactory* factory, uint64_t id) {
   factory->cues->Stop(id);
 }
 
+uint64_t awr_factory_add_stream(AwrFactory* factory, void* context) {
+  return factory->cues->AddStream(context);
+}
+
+int32_t awr_factory_stream_active(AwrFactory* factory, uint64_t stream, int32_t active) {
+  if (active == 0) {
+    factory->cues->SetStreamActive(stream, false);
+    return 1;
+  }
+  return factory->network->BlockingCall([&]() -> int32_t {
+    factory->cues->SetStreamActive(stream, true);
+    // Asked each time, as for a cue: the call may have stopped a playout kept for the cues.
+    if (!factory->adm->PlayForCues()) {
+      RTC_LOG(LS_WARNING) << "a media stream could not start playing";
+      factory->cues->SetStreamActive(stream, false);
+      return 0;
+    }
+    if (!factory->cue_playout) {
+      factory->cue_playout = true;
+      StopCuesWhenDone(factory);
+    }
+    return 1;
+  });
+}
+
+void awr_factory_remove_stream(AwrFactory* factory, uint64_t stream) {
+  factory->cues->RemoveStream(stream);
+}
+
+int32_t awr_factory_playout_delay_ms(AwrFactory* factory) {
+  return factory->network->BlockingCall([&]() -> int32_t {
+    uint16_t delay = 0;
+    return factory->adm->PlayoutDelay(&delay) == 0 ? delay : -1;
+  });
+}
+
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
   webrtc::AudioOptions options;
   options.echo_cancellation = true;
@@ -2048,3 +2172,136 @@ void awr_sink_destroy(AwrSink* sink) {
 }
 
 }  // extern "C"
+
+namespace {
+
+// H.273's matrix coefficients as `awr_decoded` names them: 1 BT.709, 6 BT.601, 9 BT.2020, and -1
+// where the stream does not say or says another.
+int32_t matrix_of(const std::optional<webrtc::ColorSpace>& color) {
+  if (!color.has_value()) {
+    return -1;
+  }
+  switch (color->matrix()) {
+    case webrtc::ColorSpace::MatrixID::kBT709:
+      return 1;
+    case webrtc::ColorSpace::MatrixID::kBT470BG:
+    case webrtc::ColorSpace::MatrixID::kSMPTE170M:
+      return 6;
+    case webrtc::ColorSpace::MatrixID::kBT2020_NCL:
+    case webrtc::ColorSpace::MatrixID::kBT2020_CL:
+      return 9;
+    case webrtc::ColorSpace::MatrixID::kRGB:
+    case webrtc::ColorSpace::MatrixID::kUnspecified:
+    case webrtc::ColorSpace::MatrixID::kFCC:
+    case webrtc::ColorSpace::MatrixID::kSMPTE240M:
+    case webrtc::ColorSpace::MatrixID::kYCOCG:
+    case webrtc::ColorSpace::MatrixID::kSMPTE2085:
+    case webrtc::ColorSpace::MatrixID::kCDNCLS:
+    case webrtc::ColorSpace::MatrixID::kCDCLS:
+    case webrtc::ColorSpace::MatrixID::kBT2100_ICTCP:
+      return -1;
+  }
+  return -1;
+}
+
+// Hands each picture a decoder gives to Rust, stamped with the timestamp its packet was given.
+class DecodedToRust : public webrtc::DecodedImageCallback {
+ public:
+  // Where the pictures of the packet being decoded go; set only while it is.
+  void* context = nullptr;
+  // Each packet's RTP timestamp, which the decoder carries to its pictures, and its own.
+  std::deque<std::pair<uint32_t, int64_t>> stamps;
+
+  int32_t Decoded(webrtc::VideoFrame& frame) override {
+    int64_t pts = 0;
+    for (const auto& [rtp, stamp] : stamps) {
+      if (rtp == frame.rtp_timestamp()) {
+        pts = stamp;
+      }
+    }
+    const auto buffer = frame.video_frame_buffer()->ToI420();
+    if (buffer == nullptr || context == nullptr) {
+      return 0;
+    }
+    const auto& color = frame.color_space();
+    const bool full = color.has_value() && color->range() == webrtc::ColorSpace::RangeID::kFull;
+    awr_decoded(context, pts, buffer->width(), buffer->height(), buffer->DataY(),
+                buffer->StrideY(), buffer->DataU(), buffer->StrideU(), buffer->DataV(),
+                buffer->StrideV(), matrix_of(color), full ? 1 : 0);
+    return 0;
+  }
+};
+
+}  // namespace
+
+struct AwrDecoder {
+  std::unique_ptr<webrtc::VideoDecoder> decoder;
+  DecodedToRust callback;
+  uint32_t next_rtp = 0;
+};
+
+AwrDecoder* awr_decoder_create(int32_t codec) {
+  const webrtc::Environment env = webrtc::CreateEnvironment();
+  std::unique_ptr<webrtc::VideoDecoder> decoder;
+  webrtc::VideoCodecType type;
+  switch (codec) {
+    case AWR_CODEC_VP8:
+      decoder = webrtc::CreateVp8Decoder(env);
+      type = webrtc::kVideoCodecVP8;
+      break;
+    case AWR_CODEC_VP9:
+      decoder = webrtc::VP9Decoder::Create();
+      type = webrtc::kVideoCodecVP9;
+      break;
+    case AWR_CODEC_AV1:
+      decoder = webrtc::CreateDav1dDecoder(env);
+      type = webrtc::kVideoCodecAV1;
+      break;
+    default:
+      return nullptr;
+  }
+  if (decoder == nullptr) {
+    return nullptr;
+  }
+  webrtc::VideoDecoder::Settings settings;
+  settings.set_codec_type(type);
+  settings.set_number_of_cores(static_cast<int>(std::max(1u, std::thread::hardware_concurrency())));
+  if (!decoder->Configure(settings)) {
+    return nullptr;
+  }
+  auto made = std::make_unique<AwrDecoder>();
+  made->decoder = std::move(decoder);
+  made->decoder->RegisterDecodeCompleteCallback(&made->callback);
+  return made.release();
+}
+
+int32_t awr_decoder_decode(AwrDecoder* decoder,
+                           const uint8_t* data,
+                           size_t len,
+                           int64_t pts,
+                           int32_t key,
+                           void* context) {
+  // A packet's pictures come out within its decode, with the stamps of packets not long before.
+  constexpr size_t kStampsKept = 64;
+  webrtc::EncodedImage image;
+  image.SetEncodedData(webrtc::EncodedImageBuffer::Create(data, len));
+  const uint32_t rtp = ++decoder->next_rtp;
+  image.SetRtpTimestamp(rtp);
+  image.SetFrameType(key != 0 ? webrtc::VideoFrameType::kVideoFrameKey
+                              : webrtc::VideoFrameType::kVideoFrameDelta);
+  decoder->callback.stamps.emplace_back(rtp, pts);
+  while (decoder->callback.stamps.size() > kStampsKept) {
+    decoder->callback.stamps.pop_front();
+  }
+  decoder->callback.context = context;
+  const int32_t result = decoder->decoder->Decode(image, /*render_time_ms=*/0);
+  decoder->callback.context = nullptr;
+  return result == WEBRTC_VIDEO_CODEC_OK || result == WEBRTC_VIDEO_CODEC_NO_OUTPUT ? 1 : 0;
+}
+
+void awr_decoder_destroy(AwrDecoder* decoder) {
+  if (decoder != nullptr) {
+    decoder->decoder->Release();
+  }
+  delete decoder;
+}

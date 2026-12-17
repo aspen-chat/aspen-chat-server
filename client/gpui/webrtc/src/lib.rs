@@ -151,7 +151,7 @@ pub struct Playing(pub(crate) std::num::NonZeroU64);
 pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
 
 #[cfg(webrtc_linked)]
-pub use linked::{VideoWatch, WebRtc};
+pub use linked::{LibraryDecoders, VideoWatch, WebRtc};
 
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(webrtc_linked);
@@ -233,7 +233,14 @@ mod unlinked {
         pub fn set_input_volume(&self, _gain: f64) {
             match *self {}
         }
+
+        pub fn media_speaker(&self) -> aspen_client_media::player::OpenSpeaker {
+            match *self {}
+        }
     }
+
+    /// This build has the library's decoders of none of the codecs.
+    pub use aspen_client_media::video::NoVideo as LibraryDecoders;
 
     #[async_trait]
     impl PeerConnectionFactory for WebRtc {
@@ -249,4 +256,4 @@ mod unlinked {
 }
 
 #[cfg(not(webrtc_linked))]
-pub use unlinked::{VideoWatch, WebRtc};
+pub use unlinked::{LibraryDecoders, VideoWatch, WebRtc};

@@ -802,6 +802,7 @@ dependencies = [
 name = "aspen_client_webrtc"
 version = "0.1.0"
 dependencies = [
+ "aspen_client_media",
  "async-trait",
  "cc",
  "futures",

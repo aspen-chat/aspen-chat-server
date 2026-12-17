@@ -4,12 +4,18 @@ use crate::{
     Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
     ShareEvents, ShareState, Speaker, VideoFrame,
 };
+use aspen_client_media::output::{Ring, Speaker as MediaSpeaker};
+use aspen_client_media::player::OpenSpeaker;
+use aspen_client_media::video::codecs::{CODEC_ID_AV1, CODEC_ID_VP8, CODEC_ID_VP9};
+use aspen_client_media::video::{
+    Color, Image, Matrix, Planes, VideoCodecParameters, VideoDecoder, VideoDecoders, is_key,
+};
 use async_trait::async_trait;
 use futures::channel::oneshot;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use voice_client::peer_connection::{
@@ -39,6 +45,13 @@ mod ffi {
     pub struct AwrTrack {
         _opaque: [u8; 0],
     }
+    #[repr(C)]
+    pub struct AwrDecoder {
+        _opaque: [u8; 0],
+    }
+    pub const AWR_CODEC_VP8: i32 = 0;
+    pub const AWR_CODEC_VP9: i32 = 1;
+    pub const AWR_CODEC_AV1: i32 = 2;
     #[repr(C)]
     pub struct AwrSink {
         _opaque: [u8; 0],
@@ -257,6 +270,23 @@ mod ffi {
             context: *mut c_void,
         ) -> *mut AwrSink;
         pub fn awr_sink_destroy(sink: *mut AwrSink);
+
+        pub fn awr_factory_add_stream(factory: *mut AwrFactory, context: *mut c_void) -> u64;
+        pub fn awr_factory_stream_active(factory: *mut AwrFactory, stream: u64, active: i32)
+        -> i32;
+        pub fn awr_factory_remove_stream(factory: *mut AwrFactory, stream: u64);
+        pub fn awr_factory_playout_delay_ms(factory: *mut AwrFactory) -> i32;
+
+        pub fn awr_decoder_create(codec: i32) -> *mut AwrDecoder;
+        pub fn awr_decoder_decode(
+            decoder: *mut AwrDecoder,
+            data: *const u8,
+            len: usize,
+            pts: i64,
+            key: i32,
+            context: *mut c_void,
+        ) -> i32;
+        pub fn awr_decoder_destroy(decoder: *mut AwrDecoder);
     }
 }
 
@@ -499,6 +529,88 @@ extern "C" fn awr_share_done(events: *mut c_void) {
 }
 
 struct Sharing(ShareEvents);
+
+/// `context` is a `Streamed`.
+#[unsafe(no_mangle)]
+extern "C" fn awr_stream_pull(
+    context: *mut c_void,
+    samples: *mut f32,
+    frames: usize,
+    channels: usize,
+    rate: i32,
+) {
+    // SAFETY: the stream keeps its `Streamed` until `awr_factory_remove_stream` has answered,
+    // after which the shim pulls with it no more.
+    let streamed = unsafe { &*context.cast::<Streamed>() };
+    // SAFETY: the shim's buffer of `frames * channels` samples, alive through this call.
+    let out = unsafe { std::slice::from_raw_parts_mut(samples, frames * channels) };
+    let delay = u64::try_from(streamed.delay_ms.load(Ordering::Relaxed))
+        .ok()
+        .map(Duration::from_millis);
+    streamed
+        .ring
+        .pull(out, channels, u32::try_from(rate).unwrap_or(0), delay);
+}
+
+/// `context` is the `Vec<Image>` a decode collects into.
+#[unsafe(no_mangle)]
+extern "C" fn awr_decoded(
+    context: *mut c_void,
+    pts: i64,
+    width: i32,
+    height: i32,
+    y: *const u8,
+    y_stride: i32,
+    u: *const u8,
+    u_stride: i32,
+    v: *const u8,
+    v_stride: i32,
+    matrix: i32,
+    full_range: i32,
+) {
+    // SAFETY: `Decoder::decode` hands its `Vec<Image>` for the length of the call this is made
+    // within.
+    let images = unsafe { &mut *context.cast::<Vec<Image>>() };
+    let (Ok(width), Ok(height), Ok(y_stride), Ok(u_stride), Ok(v_stride)) = (
+        u32::try_from(width),
+        u32::try_from(height),
+        usize::try_from(y_stride),
+        usize::try_from(u_stride),
+        usize::try_from(v_stride),
+    ) else {
+        return;
+    };
+    let chroma_rows = height.div_ceil(2) as usize;
+    // SAFETY: the shim's I420 planes, each its stride by its rows, alive through this call.
+    let plane = |data: *const u8, stride: usize, rows: usize| unsafe {
+        std::slice::from_raw_parts(data, stride * rows).to_vec()
+    };
+    let guessed = Color::guessed(height);
+    let matrix = match matrix {
+        1 => Matrix::Bt709,
+        6 => Matrix::Bt601,
+        9 => Matrix::Bt2020,
+        // -1: the stream does not say, or says one no decoder here converts.
+        _ => guessed.matrix,
+    };
+    images.push(Image {
+        pts,
+        width,
+        height,
+        planes: Planes::I420 {
+            y: plane(y, y_stride, height as usize),
+            y_stride,
+            u: plane(u, u_stride, chroma_rows),
+            u_stride,
+            v: plane(v, v_stride, chroma_rows),
+            v_stride,
+        },
+        color: Color {
+            matrix,
+            full_range: full_range != 0,
+        },
+    });
+}
 
 struct Completion(oneshot::Sender<Result<String, String>>);
 
@@ -883,11 +995,107 @@ impl WebRtc {
         unsafe { ffi::awr_factory_use_device(self.call.raw, i32::from(recording), index) != 0 }
     }
 
+    /// What opens a media player's speaker on this factory: its sound mixed into what the
+    /// factory plays, through the speakers `use_device` chose, as the cues of `play` are, and
+    /// heard by the echo canceller, so a call's microphone does not send it.
+    pub fn media_speaker(&self) -> OpenSpeaker {
+        let factory = self.call.clone();
+        Arc::new(move |ring: Arc<Ring>| {
+            let streamed = Box::new(Streamed {
+                ring,
+                delay_ms: Arc::new(AtomicI64::new(-1)),
+            });
+            // SAFETY: a live factory; `streamed` outlives the stream (`MediaStream`'s drop).
+            let id = unsafe {
+                ffi::awr_factory_add_stream(factory.raw, (&raw const *streamed).cast_mut().cast())
+            };
+            (id != 0).then(|| {
+                Box::new(MediaStream {
+                    factory: factory.clone(),
+                    id,
+                    streamed,
+                    asking: Mutex::new(None),
+                }) as Box<dyn MediaSpeaker>
+            })
+        })
+    }
+
     /// Whether the microphone device is open, which it is only while a call sends a microphone
     /// track (`open_microphone` makes the track, and opens nothing).
     pub fn recording(&self) -> bool {
         // SAFETY: a live factory.
         unsafe { ffi::awr_factory_recording(self.call.raw) != 0 }
+    }
+}
+
+/// What a media stream is pulled with: the player's ring, and the device's delay as last asked
+/// (`-1` where it did not say), which cannot be asked on the device's own thread, as the audio
+/// device module holds its lock there.
+struct Streamed {
+    ring: Arc<Ring>,
+    delay_ms: Arc<AtomicI64>,
+}
+
+/// How often a playing stream asks its device's delay, which changes when the device does.
+const DELAY_ASKED_EVERY: Duration = Duration::from_millis(500);
+
+/// A media player's sound, mixed into what a factory plays (`WebRtc::media_speaker`).
+struct MediaStream {
+    factory: Arc<Factory>,
+    id: u64,
+    streamed: Box<Streamed>,
+    /// Stops the thread asking the device's delay while the stream plays.
+    asking: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl MediaStream {
+    fn stop_asking(&self) {
+        if let Some(stop) = self.asking.lock().expect("asking lock").take() {
+            stop.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl MediaSpeaker for MediaStream {
+    fn set_active(&self, active: bool) {
+        if active {
+            let mut asking = self.asking.lock().expect("asking lock");
+            if asking.is_none() {
+                let stop = Arc::new(AtomicBool::new(false));
+                *asking = Some(stop.clone());
+                let factory = self.factory.clone();
+                let delay = self.streamed.delay_ms.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("aspen-media-delay".into())
+                    .spawn(move || {
+                        while !stop.load(Ordering::Acquire) {
+                            // SAFETY: a live factory, which the thread holds.
+                            let ms = unsafe { ffi::awr_factory_playout_delay_ms(factory.raw) };
+                            delay.store(i64::from(ms), Ordering::Relaxed);
+                            std::thread::sleep(DELAY_ASKED_EVERY);
+                        }
+                    });
+                if let Err(error) = spawned {
+                    log::warn!("the speaker's delay cannot be asked: {error}");
+                }
+            }
+        } else {
+            self.stop_asking();
+        }
+        // SAFETY: a live factory, and a stream of it.
+        let started =
+            unsafe { ffi::awr_factory_stream_active(self.factory.raw, self.id, i32::from(active)) };
+        if active && started == 0 {
+            log::warn!("the speakers could not start for a media player's sound");
+        }
+    }
+}
+
+impl Drop for MediaStream {
+    fn drop(&mut self) {
+        self.stop_asking();
+        // SAFETY: a live factory; once this answers, `streamed` is pulled with no more.
+        unsafe { ffi::awr_factory_remove_stream(self.factory.raw, self.id) };
     }
 }
 
@@ -1607,5 +1815,92 @@ impl DataChannel for Channel {
     fn close(&self) {
         // SAFETY: a live channel.
         unsafe { ffi::awr_dc_close(self.raw) }
+    }
+}
+
+/// The library's own video decoders, outside any call: libvpx's VP8 and VP9, and dav1d's AV1.
+pub struct LibraryDecoders;
+
+impl VideoDecoders for LibraryDecoders {
+    fn open(&self, params: &VideoCodecParameters) -> Result<Box<dyn VideoDecoder>, String> {
+        let codec = match params.codec {
+            CODEC_ID_VP8 => ffi::AWR_CODEC_VP8,
+            CODEC_ID_VP9 => ffi::AWR_CODEC_VP9,
+            CODEC_ID_AV1 => ffi::AWR_CODEC_AV1,
+            other => return Err(format!("no decoder here reads {other}")),
+        };
+        let raw = Decoder::start(codec)?;
+        Ok(Box::new(Decoder {
+            raw,
+            codec,
+            params: params.clone(),
+        }))
+    }
+}
+
+struct Decoder {
+    raw: *mut ffi::AwrDecoder,
+    codec: i32,
+    params: VideoCodecParameters,
+}
+
+// SAFETY: the library's decoder is used from one thread at a time, which may be any.
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    fn start(codec: i32) -> Result<*mut ffi::AwrDecoder, String> {
+        // SAFETY: any codec number; the shim answers null for one it lacks.
+        let raw = unsafe { ffi::awr_decoder_create(codec) };
+        if raw.is_null() {
+            Err("the video decoder did not start".into())
+        } else {
+            Ok(raw)
+        }
+    }
+}
+
+impl VideoDecoder for Decoder {
+    fn decode(&mut self, packet: &[u8], pts: i64) -> Result<Vec<Image>, String> {
+        let mut images: Vec<Image> = Vec::new();
+        let key = is_key(&self.params, packet);
+        // SAFETY: a live decoder; `images` is the `Vec<Image>` `awr_decoded` writes, for the
+        // length of this call.
+        let decoded = unsafe {
+            ffi::awr_decoder_decode(
+                self.raw,
+                packet.as_ptr(),
+                packet.len(),
+                pts,
+                i32::from(key),
+                (&raw mut images).cast(),
+            )
+        };
+        if decoded == 0 {
+            return Err("a packet did not decode".into());
+        }
+        Ok(images)
+    }
+
+    fn flush(&mut self) -> Vec<Image> {
+        // libvpx and dav1d, as the library drives them, give each picture with its packet.
+        Vec::new()
+    }
+
+    fn reset(&mut self) {
+        match Decoder::start(self.codec) {
+            Ok(raw) => {
+                // SAFETY: made by `awr_decoder_create`, destroyed once.
+                unsafe { ffi::awr_decoder_destroy(self.raw) };
+                self.raw = raw;
+            }
+            Err(why) => log::warn!("a video decoder could not start again: {why}"),
+        }
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        // SAFETY: made by `awr_decoder_create`, destroyed once.
+        unsafe { ffi::awr_decoder_destroy(self.raw) };
     }
 }

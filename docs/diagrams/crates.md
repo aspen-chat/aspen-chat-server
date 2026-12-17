@@ -254,7 +254,7 @@ flowchart TB
     gpui_io --> gpui_core & gpui_voice_client
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
-    gpui_webrtc --> gpui_voice_client & libwebrtc
+    gpui_webrtc --> gpui_voice_client & gpui_media & libwebrtc
     gpui_media -- "through symphonia" --> fork_isomp4
     gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
