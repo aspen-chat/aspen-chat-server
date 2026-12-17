@@ -545,12 +545,24 @@ fn reports(
                 .iter()
                 .any(|element| within(element, &message_case))
     });
-    let resolved = cases_of(admin, member.id, ReportStatus::Resolved);
-    let done = resolved
-        .iter()
-        .find(|case| case.id == reported.message_case)
-        .and_then(|case| case.resolution.as_ref())
-        .expect("the message's case was not resolved");
+    let started = std::time::Instant::now();
+    let done = loop {
+        let resolved = cases_of(admin, member.id, ReportStatus::Resolved)
+            .into_iter()
+            .find(|case| case.id == reported.message_case)
+            .and_then(|case| case.resolution);
+        if let Some(done) = resolved {
+            break done;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            let open = cases_of(admin, member.id, ReportStatus::Open)
+                .iter()
+                .any(|case| case.id == reported.message_case);
+            save(cx, window, directory, "report-unresolved");
+            panic!("the message's case was not resolved; still open: {open}");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
     assert_eq!(done.warning.as_deref(), Some(warning));
     assert_eq!(done.deleted_message, Some(true));
     let gone = block_on(member.client.call(operations::get_message(
