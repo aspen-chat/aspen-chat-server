@@ -1334,7 +1334,8 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   Nothing of the system account's is offered. The card opens below what was pressed, at its start,
   or above it where there is no room below, as the TypeScript client's `ProfilePopover` does
   ("bottom start"): beside the control pressed from the keyboard, at the pointer otherwise (a tag,
-  and the person menu's Profile, open it at the point). A person in a call's list opens it beside
+  and the person menu's Profile, open it at the point); where neither side has room for the whole
+  card, it stays whole within the window, over the point. A person in a call's list opens it beside
   their whole row from the pointer too (the row's bounds as last painted), as `ProfilePopover` is
   anchored to the row. The TypeScript client places that card at the row's end (`placement="end"`);
   this one opens below the row, since `Dialog::beside` places only below or above. It is a dialog
