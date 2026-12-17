@@ -37,6 +37,11 @@ platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android l
   `participantState`. Holding is never rate limited, releasing is, and a refused release leaves the
   call on hold like a refused unmute. The layers keep no mute or deafen of their own around a hold:
   the server keeps them.
+- **A device changed is a track replaced.** `set_microphone` with another track while the microphone
+  is sent, and `replace_source` for a camera or a screen, put the new track on the source's sender
+  (`replaceTrack`, on the capture connection for an external source) with no signalling and no new
+  offer, as the web client's `#swapCamera` does; a source still waiting for its section is given the
+  new track by the offer that brings it, and one not sent is not started.
 - **Files are streams, never whole.** A transfer's file is read and written through `Files`,
   `FileSource`, and `FileSink` (`src/files.rs`), by references the platform gave the page: a picked
   file is opened anew for each transfer of it and read `CHUNK_BYTES` at a time as the channel takes

@@ -123,6 +123,13 @@ pub enum Command {
         external: bool,
     },
     StopSource(MediaSource),
+    /// Sends `track` in place of the one `source` is sent from (a camera chosen anew), on the
+    /// sender it already has, with no new offer; a source not sent stays unsent. A microphone
+    /// given here is `SetMicrophone`.
+    ReplaceSource {
+        source: MediaSource,
+        track: TrackId,
+    },
     /// The videos to show, replacing what was watched before.
     SetWatched(Vec<WatchedVideo>),
     /// How loud `user`'s voice (`microphone`) or the sound of what they share (`screenAudio`) is
@@ -704,6 +711,7 @@ impl Call {
                 external,
             } => self.start_source(source, track, external).await,
             Command::StopSource(source) => self.stop_source(source).await,
+            Command::ReplaceSource { source, track } => self.replace_source(source, track).await,
             Command::SetWatched(video) => self.set_watched(video).await,
             Command::SetUserVolume { user, source, gain } => {
                 self.volumes
@@ -973,6 +981,33 @@ impl Call {
         }
         self.state.source_refused = None;
         self.request_source(source, track, external).await;
+    }
+
+    /// `Command::ReplaceSource`: the sender takes `track` at once where it has a section, and the
+    /// next offer gives it `track` where it has none yet, as it would have given the one replaced.
+    async fn replace_source(&mut self, source: MediaSource, track: TrackId) {
+        if source == MediaSource::Microphone {
+            self.set_microphone(Some(track)).await;
+            return;
+        }
+        let Some(sending) = self.state.sources.iter_mut().find(|s| s.source == source) else {
+            return;
+        };
+        sending.track = track.clone();
+        let external = sending.external;
+        let Some(live) = &self.live else {
+            return;
+        };
+        let sender = if external {
+            live.capture_sender(source)
+        } else {
+            live.connection
+                .clone()
+                .zip(live.sending_transceiver(source))
+        };
+        if let Some((peer, transceiver)) = sender {
+            let _ = peer.pc.replace_track(transceiver, Some(track)).await;
+        }
     }
 
     /// Stops sending `source`: its sender carries nothing from now, and the server takes its

@@ -982,6 +982,114 @@ async fn a_camera_is_sent_with_its_encodings_and_stopped() {
     assert!(a.received().is_empty());
 }
 
+/// A camera chosen anew is sent on the camera's sender with no new offer (`#swapCamera`), and
+/// one replaced before its section comes is what the offer gives that section.
+#[tokio::test(start_paused = true)]
+async fn a_camera_is_replaced_on_its_sender_without_signalling() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    let pc = w.pcs.latest();
+    w.send(Command::StartSource {
+        source: MediaSource::Camera,
+        track: TrackId("camera-1".to_string()),
+        external: false,
+    });
+    settle().await;
+    a.received();
+    pc.ops();
+    // Replaced while its section is asked for, the offer gives it the new one.
+    let second = TrackId("camera-2".to_string());
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Camera,
+        track: second.clone(),
+    });
+    settle().await;
+    assert!(pc.ops().is_empty(), "no sender has the camera yet");
+    assert!(a.received().is_empty());
+    a.offer(
+        2,
+        vec![
+            slot("0", 0),
+            sending("1", MediaSource::Microphone),
+            sending("2", MediaSource::Camera),
+        ],
+    );
+    settle().await;
+    assert!(
+        pc.ops()
+            .contains(&Op::ReplaceTrack("2".to_string(), Some(second.clone())))
+    );
+    a.received();
+    // Replaced while sent, the sender takes it at once.
+    let third = TrackId("camera-3".to_string());
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Camera,
+        track: third.clone(),
+    });
+    settle().await;
+    assert_eq!(
+        pc.ops(),
+        vec![Op::ReplaceTrack("2".to_string(), Some(third.clone()))]
+    );
+    assert!(
+        a.received().is_empty(),
+        "replacing a camera needs no signalling"
+    );
+    let state = w.state();
+    let camera = state
+        .sources
+        .iter()
+        .find(|s| s.source == MediaSource::Camera)
+        .expect("the camera is still sent");
+    assert_eq!(camera.track, third);
+    // A camera not sent is not started by a replacement.
+    w.send(Command::StopSource(MediaSource::Camera));
+    settle().await;
+    pc.ops();
+    a.received();
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Camera,
+        track: TrackId("camera-4".to_string()),
+    });
+    settle().await;
+    assert!(pc.ops().is_empty());
+    assert!(a.received().is_empty());
+    assert!(
+        !w.state()
+            .sources
+            .iter()
+            .any(|s| s.source == MediaSource::Camera)
+    );
+}
+
+/// A screen replaced while shared from outside goes on the capture connection's sender.
+#[tokio::test(start_paused = true)]
+async fn a_shared_screen_is_replaced_on_the_capture_connection() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    let call_pc = w.pcs.latest();
+    start_share(&w);
+    settle().await;
+    a.capture_offer(1, share_sections());
+    settle().await;
+    let capture_pc = w.pcs.latest();
+    capture_pc.ops();
+    call_pc.ops();
+    a.received();
+    let other = TrackId("share-video-2".to_string());
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Screen,
+        track: other.clone(),
+    });
+    settle().await;
+    assert_eq!(
+        capture_pc.ops(),
+        vec![Op::ReplaceTrack("0".to_string(), Some(other))]
+    );
+    assert!(call_pc.ops().is_empty());
+    assert!(a.received().is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_screen_is_sent_as_picture_and_sound_and_a_source_without_its_grant_is_refused_here() {
     let w = World::new(0.5);

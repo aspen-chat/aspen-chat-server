@@ -123,6 +123,12 @@ impl Engine {
         self.send(Command::StopSource(source));
     }
 
+    /// Sends `track` as `source` in place of the track it is sent from, with no new offer
+    /// (`Command::ReplaceSource`).
+    pub fn replace_source(&self, source: MediaSource, track: TrackId) {
+        self.send(Command::ReplaceSource { source, track });
+    }
+
     pub fn set_watched(&self, video: Vec<WatchedVideo>) {
         self.send(Command::SetWatched(video));
     }
