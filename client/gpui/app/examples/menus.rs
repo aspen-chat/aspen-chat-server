@@ -386,8 +386,13 @@ fn tags(
     });
     save(cx, window, directory, "tag-card");
     // The card hangs from the point, as `ProfilePopover` does.
-    cx.update_window(window, |_, window, _| {
-        support::drive::assert_beside(window, Bounds::new(at, Size::default()));
+    cx.update_window(window, |_, window, cx| {
+        support::drive::assert_beside(
+            window,
+            Bounds::new(at, Size::default()),
+            support::drive::Beside::Below,
+            cx,
+        );
     })
     .unwrap();
     press(cx, window, "escape");

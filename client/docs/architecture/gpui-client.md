@@ -1348,12 +1348,14 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   or above it where there is no room below, as the TypeScript client's `ProfilePopover` does
   ("bottom start"): beside the control pressed from the keyboard, at the pointer otherwise (a tag,
   and the person menu's Profile, open it at the point); where neither side has room for the whole
-  card, it stays whole within the window, over the point. A person in a call's list opens it beside
-  their whole row from the pointer too (the row's bounds as last painted), as `ProfilePopover` is
-  anchored to the row. The TypeScript client places that card at the row's end (`placement="end"`);
-  this one opens below the row, since `Dialog::beside` places only below or above. It is a dialog
-  shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing, closes
-  on a press outside, and keeps the focus, so it opens alike from inside another dialog.
+  card, it stays whole within the window, over the point. A person in a call's list opens it at the
+  end of their whole row, from the pointer too (the row's bounds as last painted), centred on the
+  row, or at its start where there is no room at its end, as `ProfilePopover` is anchored to the row
+  with `placement="end"` (`profile_card::open_beside_row`, over the fork's `Dialog::beside_end`);
+  the row stays uncovered, so pressing it again is a press outside, which closes the card. It is a
+  dialog shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing,
+  closes on a press outside without passing the press on, and keeps the focus, so it opens alike
+  from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers

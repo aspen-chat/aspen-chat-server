@@ -513,27 +513,70 @@ pub fn within(element: &ElementSnapshot, id: &str) -> bool {
     })
 }
 
-/// Asserts that the open dialog shown beside `opener` (`Dialog::beside`, a point being bounds of
-/// no size) is where `gpui_base::Positioner::side` puts it: below `opener` at its start, or above
-/// it where there is no room below, and where neither side has room for all of it, whole within
-/// the window, which is the positioner's clamp.
-pub fn assert_beside(window: &Window, opener: Bounds<Pixels>) {
+/// Which side of what opened it a dialog shows on (`Dialog::beside` and `Dialog::beside_end`).
+#[derive(Debug, Clone, Copy)]
+pub enum Beside {
+    /// Below it at its start, or above it where there is no room below: a menu's or a tag's
+    /// card (`placement="bottom start"`).
+    Below,
+    /// At its end, centred on it, or at its start where there is no room at its end: a list
+    /// row's card (`placement="end"`).
+    End,
+}
+
+/// Asserts that the open dialog shown beside `opener` (a point being bounds of no size) is where
+/// `gpui_base::Positioner::side` puts it on the side `beside` names, and where neither that side
+/// nor the opposite one has room for all of it, whole within the window, which is the
+/// positioner's clamp. The end is the right in a language read left to right.
+pub fn assert_beside(window: &Window, opener: Bounds<Pixels>, beside: Beside, cx: &App) {
     // The dialog's name is on its layer, which covers the window; its surface is what was placed.
     let card = window.find("surface").bounds();
     let viewport = window.viewport_size();
     let gap = px(8.);
-    let below = card.top() >= opener.bottom() && card.top() - opener.bottom() <= gap;
-    let above = card.bottom() <= opener.top() && opener.top() - card.bottom() <= gap;
-    let fits_below = opener.bottom() + gap + card.size.height <= viewport.height;
-    let fits_above = card.size.height + gap <= opener.top();
-    let placed = if fits_below || fits_above {
-        below || above
-    } else {
-        card.top() >= px(0.) && card.bottom() <= viewport.height
+    let within = card.top() >= px(0.)
+        && card.bottom() <= viewport.height
+        && card.left() >= px(0.)
+        && card.right() <= viewport.width;
+    let placed = match beside {
+        Beside::Below => {
+            let below = card.top() >= opener.bottom() && card.top() - opener.bottom() <= gap;
+            let above = card.bottom() <= opener.top() && opener.top() - card.bottom() <= gap;
+            let fits_below = opener.bottom() + gap + card.size.height <= viewport.height;
+            let fits_above = card.size.height + gap <= opener.top();
+            let sided = if fits_below || fits_above {
+                below || above
+            } else {
+                within
+            };
+            sided && (card.left() - opener.left()).abs() <= gap
+        }
+        Beside::End => {
+            let right = card.left() >= opener.right() && card.left() - opener.right() <= gap;
+            let left = card.right() <= opener.left() && opener.left() - card.right() <= gap;
+            let fits_right = opener.right() + gap + card.size.width <= viewport.width;
+            let fits_left = card.size.width + gap <= opener.left();
+            let (end, fits_end, start, fits_start) = if base::LayoutDirection::global(cx).is_rtl() {
+                (left, fits_left, right, fits_right)
+            } else {
+                (right, fits_right, left, fits_left)
+            };
+            let sided = if fits_end {
+                end
+            } else if fits_start {
+                start
+            } else {
+                within
+            };
+            // Centred on the opener, or, where the window's edge holds it in, still beside the
+            // whole of it.
+            let centred = (card.center().y - opener.center().y).abs() <= px(1.)
+                || (within && card.top() <= opener.top() && card.bottom() >= opener.bottom());
+            sided && centred
+        }
     };
     assert!(
-        placed && (card.left() - opener.left()).abs() <= gap,
-        "the dialog {card:?} is not beside {opener:?} in a window of {viewport:?}"
+        placed,
+        "the dialog {card:?} is not {beside:?} {opener:?} in a window of {viewport:?}"
     );
 }
 

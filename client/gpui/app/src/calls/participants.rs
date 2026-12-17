@@ -152,9 +152,9 @@ fn row(
         channel: Some(participant.channel),
     };
     let card_sync = sync.clone();
-    // The card opens beside the whole row, from the pointer and the keyboard alike, as the web
-    // client anchors its `ProfilePopover` to the row rather than the name. The row's bounds are
-    // those it was last painted at.
+    // The card opens at the end of the whole row, from the pointer and the keyboard alike, as the
+    // web client anchors its `ProfilePopover` to the row with `placement="end"`. The row's bounds
+    // are those it was last painted at.
     let placed = Rc::new(Cell::new(Bounds::default()));
     let anchor = placed.clone();
     let person = div()
@@ -171,7 +171,7 @@ fn row(
         .role(Role::Button)
         .aria_label(tr::profile::show(&name))
         .on_click(move |_, window, cx| {
-            profile_card::open(&card_sync, user, place, anchor.get(), window, cx)
+            profile_card::open_beside_row(&card_sync, user, place, anchor.get(), window, cx)
         })
         .child(ringed(
             avatar(&name, icon, AvatarSize::Sm, sync, cx),

@@ -840,8 +840,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - `Dialog::beside` shows a dialog as a popover over what opened it, below it at its start or above
     where there is no room below, leaving the window undimmed; it closes on a press outside and
     keeps the focus as any dialog does, so a person's card opens by their name or at the point their
-    menu opened, as the web client's popover does. 1.0.0 places every dialog in the window's middle
-    over a dim.
+    menu opened, as the web client's popover does. `Dialog::beside_end` shows one at the end of what
+    opened it, centred on it, or at its start where there is no room at its end, as a list row's
+    card does (`placement="end"`). 1.0.0 places every dialog in the window's middle over a dim.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
     it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
     channel's messages; while none is drawn they show in the window's layer. 1.0.0 shows them only

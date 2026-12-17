@@ -37,8 +37,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click_label, click_within, double_click, in_scope, linger, press, save, settle, shows_within,
-    sign_in,
+    click_label, click_within, double_click, in_scope, linger, press, save, settle, settle_on,
+    shows_within, sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -133,11 +133,14 @@ fn count_frames(
 }
 
 /// Presses `name` in the sidebar's list of who is in the call, at the middle of their name, and
-/// checks their card opens beside their row (`support::drive::assert_beside`).
+/// checks their card opens at the end of their row, centred on it
+/// (`support::drive::assert_beside`), as `ProfilePopover`'s `placement="end"` does; pressing the
+/// name again closes the card rather than opening it again. It is left open.
 fn card_beside_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     let label = tr::profile::show(name);
-    let row = cx
-        .update_window(window, |_, window, cx| {
+    let card = tr::profile::card_label(name);
+    let press_name = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| {
             let person = window.within(SIDEBAR).find_by_label(&label);
             let path = person.path();
             let row = window
@@ -152,10 +155,26 @@ fn card_beside_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &
             window.pointer_up(at, MouseButton::Left, cx);
             row
         })
-        .unwrap();
-    shows(cx, window, &tr::profile::card_label(name));
-    cx.update_window(window, |_, window, _| {
-        support::drive::assert_beside(window, row);
+        .unwrap()
+    };
+    press_name(cx);
+    shows(cx, window, &card);
+    press_name(cx);
+    settle_on(cx, window, "the card closing on a second press", |window| {
+        window.try_find_by_label(&card).is_none()
+    });
+    linger(cx, window, Duration::from_millis(500));
+    assert!(
+        cx.update_window(window, |_, window, _| window
+            .try_find_by_label(&card)
+            .is_none())
+            .unwrap(),
+        "the second press opened the card again"
+    );
+    let row = press_name(cx);
+    shows(cx, window, &card);
+    cx.update_window(window, |_, window, cx| {
+        support::drive::assert_beside(window, row, support::drive::Beside::End, cx);
     })
     .unwrap();
 }
