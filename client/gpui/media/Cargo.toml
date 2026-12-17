@@ -11,11 +11,9 @@ description = "Plays the sounds and videos messages carry, on the desktops: thei
 # the decoders they hand a player.
 testing = []
 
-[dependencies]
-log = "0.4"
-
 # The web build plays files through the browser's own elements, so the crate is empty there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+log = "0.4"
 # Containers and the sounds in them (MPL-2.0): MP4 and QuickTime, Matroska and WebM, Ogg, WAV, FLAC,
 # and MP3, the containers a deployment serves to be played (`app::attachment::INLINE_TYPES`), and
 # AAC, MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM sound. Its demuxers hand over
