@@ -349,10 +349,9 @@ fn tags(
     general_box: &str,
     directory: &Path,
 ) {
-    pal.post(
-        general,
-        &format!("<@{}> can you look at the menus?", me.id.0),
-    );
+    // Short enough that the grouped message's time, laid out unseen after it, fits on its line
+    // whatever the hour, so its line is the one `newest_text` aims at.
+    pal.post(general, &format!("<@{}> can you look?", me.id.0));
     arrives(cx, window);
     let at = cx
         .update_window(window, |_, window, _| {
@@ -413,7 +412,9 @@ fn links(
     general_box: &str,
     directory: &Path,
 ) {
-    let address = "https://example.com/menus-check";
+    // Short enough that the grouped message's time, laid out unseen after it, fits on its line
+    // whatever the hour, so its line is the one `newest_text` aims at.
+    let address = "https://example.com/menus";
     pal.post(general, &format!("{address} has the list"));
     arrives(cx, window);
     let at = cx
@@ -456,7 +457,7 @@ fn links(
     // Elsewhere in the message, no link item is offered.
     let beside = cx
         .update_window(window, |_, window, _| {
-            newest_text(window, general_box, px(330.))
+            newest_text(window, general_box, px(260.))
         })
         .unwrap();
     press_at(cx, window, beside, MouseButton::Right);
