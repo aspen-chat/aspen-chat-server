@@ -1397,29 +1397,32 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   gpui-kit, which on its own would stop every animation there. The drivers hold motion still
   (`motion::hold_still`), since their executor's clock stands still.
 
-  What moves is what the TypeScript client's motion utilities move (`motion::Appear`), each drawn
-  in a pose, moved, faded, and scaled, that leaves what is around it where it is (`motion::Moved`).
-  A message that arrives while its channel is shown rises into place from the first frame its row
-  is drawn, as do the held and scheduled lines; history read in arrives still. The arrival's start
-  is kept by the message, not by its row, which the list does not draw while it is out of view, so
-  a row scrolled away and back does not rise again (`motion::appearing_since`). The Jump to latest
+  What moves is what the TypeScript client's motion utilities move (`motion::Appear`), each drawn in
+  a pose, moved, faded, and scaled, that leaves what is around it where it is (`motion::Moved`). A
+  message that arrives while its channel is shown rises into place from the first frame its row is
+  drawn, as do the held and scheduled lines; history read in arrives still. The arrival's start is
+  kept by the message, not by its row, which the list does not draw while it is out of view, so a
+  row scrolled away and back does not rise again (`motion::appearing_since`). The Jump to latest
   pill rises, the sync banner drops, the thread panel and the member pane slide in from the inline
-  end, and call tiles and the composer's files grow in. Unfolding a category drops in the channels
-  it revealed, and opening a folder its communities (`motion::Unfolding`); the channel list, the
-  rail, and the channel layout settings glide each row that moved to its new place
-  (`motion::Glides`); speaking rings fade (`motion::transitioned`). A reaction chip added while
-  its message is shown pops in, and a chip's count and a mention badge pop each time they grow,
-  for as long as they stay drawn (`motion::Pops`, `useGrowthKey`). A scale is drawn through the
-  GPUI fork's `Window::with_element_scale`, which stretches glyphs and pictures from the size they
-  were rasterized at, as a browser's compositor does while a transform animates; layout, hitboxes,
-  and the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives these against a
-  deployment, moving the executor's clock itself to catch each at its start, midway, and settled.
+  end, the member drawer slides its whole width in and back out, fading in place where the device
+  reduces motion (the gpui-component fork's sheet), and call tiles and the composer's files grow in.
+  Unfolding a category drops in the channels it revealed, and opening a folder its communities
+  (`motion::Unfolding`); the channel list, the rail, and the channel layout settings glide each row
+  that moved to its new place (`motion::Glides`); speaking rings fade (`motion::transitioned`). A
+  reaction chip added while its message is shown pops in, and a chip's count and a mention badge pop
+  each time they grow, for as long as they stay drawn (`motion::Pops`, `useGrowthKey`). A scale is
+  drawn through the GPUI fork's `Window::with_element_scale`, which stretches glyphs and pictures
+  from the size they were rasterized at, as a browser's compositor does while a transform animates;
+  layout, hitboxes, and the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives
+  these against a deployment, moving the executor's clock itself to catch each at its start, midway,
+  and settled. gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript
+  client's durations and curves (`motion::apply`).
 
   Not yet as the TypeScript client moves: popovers, menus, select lists, and tooltips arrive with
   gpui-kit's own motion (a dropdown slides 8 pixels from above over 150 ms; others appear at once)
   rather than from their placement side by one rule, and none of them has an exit, so nothing is
-  kept built to animate closed; the member drawer slides in over gpui-kit's 150 ms and goes at once,
-  where the TypeScript client's slides its whole width over `--motion-slow` both ways.
+  kept built to animate closed.
+
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It
   matches as `matchSetting` does (`core::settings_search`, held to it by
@@ -2051,27 +2054,28 @@ order (see Text), what its accessibility tree says of pressed controls, labels, 
 Click pressing an element wherever it is, a test window that says its title, which way a sorted
 column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
 a window hidden and shown again in place (`Window::set_shown`), and what an element paints scaled
-and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion; `gpui_platform_linux`, whose
-Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
-`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
-colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
-baseline by the font asked for, and whose text system builds without the renderer;
-`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
-chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
-face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
-input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
-the menu, and which tells a context menu a control's own right click and a selection beneath it;
-`markdown` (markdown-rs), which reads `*` and `_` written against each other as micromark does;
-`accesskit_android`, which sends Android no accessibility event while accessibility is off;
-`accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
-disabled, which way a sorted heading sorts, which nodes are in a live region, and which are busy;
-and `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, whose overlays start below the title bar the app draws, whose context
-menus open where and as a browser's do, whose dialogs can show beside what opened them, and whose
-toasts show in a region the app draws. The twelfth, `gpui_platform_android`, is GPUI's Android
-platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
-each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion;
+`gpui_platform_linux`, whose Wayland and X11 windows can be hidden and shown again, keeping their
+title, size, and state; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight
+asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation,
+and places a line's baseline by the font asked for, and whose text system builds without the
+renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the
+glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each
+grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does;
+`gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named and
+leave a menu to be the menu, and which tells a context menu a control's own right click and a
+selection beneath it; `markdown` (markdown-rs), which reads `*` and `_` written against each other
+as micromark does; `accesskit_android`, which sends Android no accessibility event while
+accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
+that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
+region, and which are busy; and `gpui-component`, whose Close buttons are named in the app's
+language, whose icon-only buttons' tooltips are their names, whose overlays start below the title
+bar the app draws, whose context menus open where and as a browser's do, whose dialogs can show
+beside what opened them, and whose toasts show in a region the app draws. The twelfth,
+`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
+Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
+its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
+its tests, and when it can be dropped.
 
 ## Android
 

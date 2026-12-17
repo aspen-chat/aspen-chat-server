@@ -80,6 +80,10 @@ impl Render for WindowStateHost {
 /// Component-owned window state and presentation; Base owns the actual root.
 pub(crate) struct WindowState {
     pub(crate) active_sheet: Option<ActiveSheet>,
+    /// Aspen fork: the sheet last closed, drawn until it has slid out.
+    closing_sheet: Option<ActiveSheet>,
+    /// Aspen fork: source of the sheets' identities, which key their slides.
+    next_sheet_id: usize,
     pub(crate) active_dialogs: Vec<ActiveDialog>,
     pub(super) focused_input: Option<AnyInputState>,
     pub notification: Entity<NotificationList>,
@@ -105,6 +109,8 @@ pub(crate) struct WindowState {
 
 #[derive(Clone)]
 pub(crate) struct ActiveSheet {
+    /// Aspen fork: stable for the sheet's lifetime, keying its slide in and out.
+    id: usize,
     focus_handle: FocusHandle,
     /// The previous focused handle before opening the Sheet.
     previous_focused_handle: Option<WeakFocusHandle>,
@@ -167,6 +173,11 @@ impl ActiveDialog {
     }
 }
 
+/// Aspen fork: keys one sheet's slide in and out.
+fn sheet_presence_id(id: usize) -> ElementId {
+    ElementId::NamedInteger("sheet-presence".into(), id as u64)
+}
+
 /// Keys one dialog's shared entrance and exit transition.
 fn dialog_presence_id(id: usize) -> ElementId {
     ElementId::NamedInteger("dialog-presence".into(), id as u64)
@@ -176,6 +187,8 @@ impl WindowState {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             active_sheet: None,
+            closing_sheet: None,
+            next_sheet_id: 0,
             active_dialogs: Vec::new(),
             focused_input: None,
             notification: cx.new(|cx| NotificationList::new(window, cx)),
@@ -336,32 +349,91 @@ impl WindowState {
         )
     }
 
+    /// The open sheet, sliding in, and the one last closed while it slides out (Aspen fork),
+    /// each keyed by its identity so the two never share state.
     fn sheet_layer(
         root: Entity<WindowState>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<impl IntoElement + use<>> {
-        if let Some(active_sheet) = root.read(cx).active_sheet.clone() {
-            let mut sheet = Sheet::new(window, cx);
-            sheet = (active_sheet.builder)(sheet, window, cx);
-            sheet.focus_handle = active_sheet.focus_handle.clone();
-            sheet.placement = crate::sheet::physical_placement(
-                active_sheet.placement,
-                gpui_base::LayoutDirection::global(cx),
-            );
-            sheet.selection_scope = active_sheet.selection_scope;
-
+        let (active, closing) = {
+            let state = root.read(cx);
+            (state.active_sheet.clone(), state.closing_sheet.clone())
+        };
+        if active.is_none() && closing.is_none() {
+            return None;
+        }
+        let mut layer = div().relative();
+        if let Some(closing_sheet) = closing {
+            let sample = Presence::new(sheet_presence_id(closing_sheet.id), false)
+                .transition(Sheet::motion_transition(cx))
+                .sample(window, cx);
+            if sample.should_render() {
+                let sheet = Self::built_sheet(&closing_sheet, sample.progress, true, window, cx);
+                layer = layer.child(div().id(sheet_presence_id(closing_sheet.id)).child(sheet));
+            } else {
+                Self::schedule_sheet_removal(&root, closing_sheet.id, window, cx);
+            }
+        }
+        if let Some(active_sheet) = active {
+            let sample = Presence::new(sheet_presence_id(active_sheet.id), true)
+                .transition(Sheet::motion_transition(cx))
+                .sample(window, cx);
+            let sheet = Self::built_sheet(&active_sheet, sample.progress, false, window, cx);
             let size = sheet.size;
-
-            return Some(
+            layer = layer.child(
                 div()
-                    .relative()
+                    .id(sheet_presence_id(active_sheet.id))
                     .child(sheet)
                     .on_prepaint(move |_, _, cx| root.update(cx, |r, _| r.sheet_size = Some(size))),
             );
         }
+        Some(layer)
+    }
 
-        None
+    fn built_sheet(
+        active_sheet: &ActiveSheet,
+        visibility: f32,
+        closing: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Sheet {
+        let mut sheet = Sheet::new(window, cx);
+        sheet = (active_sheet.builder)(sheet, window, cx);
+        sheet.focus_handle = active_sheet.focus_handle.clone();
+        sheet.placement = crate::sheet::physical_placement(
+            active_sheet.placement,
+            gpui_base::LayoutDirection::global(cx),
+        );
+        sheet.selection_scope = active_sheet.selection_scope;
+        sheet.motion = Some(crate::sheet::SheetMotion {
+            visibility,
+            closing,
+        });
+        sheet
+    }
+
+    /// Aspen fork: forgets the sheet last closed once it has slid out, deferred as a dialog's
+    /// removal is, since the layer runs while the window state renders.
+    fn schedule_sheet_removal(
+        root: &Entity<WindowState>,
+        sheet_id: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let root = root.clone();
+        window.defer(cx, move |_, cx| {
+            root.update(cx, |state, cx| {
+                if state
+                    .closing_sheet
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.id == sheet_id)
+                {
+                    state.closing_sheet = None;
+                    cx.notify();
+                }
+            });
+        });
     }
 
     fn dialog_layer(
@@ -762,7 +834,10 @@ impl WindowState {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let selection_scope = self.allocate_text_selection_scope();
+        let id = self.next_sheet_id;
+        self.next_sheet_id += 1;
         self.active_sheet = Some(ActiveSheet {
+            id,
             focus_handle,
             previous_focused_handle,
             placement,
@@ -787,7 +862,8 @@ impl WindowState {
             .and_then(|s| s.previous_focused_handle.as_ref())
             .and_then(|h| h.upgrade())
             .filter(|h| h.is_rendered(window));
-        self.active_sheet = None;
+        // Aspen fork: it slides out, drawn until it has.
+        self.closing_sheet = self.active_sheet.take();
         if let Some(previous_handle) = previous_handle {
             window.focus(&previous_handle, cx);
         } else if let Some(container) = self.modal_focus_container().cloned() {
@@ -1027,6 +1103,7 @@ impl gpui_base::RootPlugin for WindowStateHost {
     fn has_open_layers(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
         state.active_sheet.is_some()
+            || state.closing_sheet.is_some()
             || !state.active_dialogs.is_empty()
             || !state.notification.read(cx).notifications().is_empty()
     }

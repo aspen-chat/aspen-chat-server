@@ -1,10 +1,10 @@
 //! Drives the app's motion headlessly against a running deployment, moving the executor's clock
 //! itself so each animation is caught as it starts, halfway, and settled: a message arriving
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
-//! list sliding in from the inline end, a category's channels dropping in
-//! as it unfolds, a channel moved by keyboard gliding to its new place, the device's reduced
-//! motion keeping the fades and dropping the travel, and the reader's animation speed. Saves a
-//! screen of each state:
+//! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
+//! channel moved by keyboard gliding to its new place, the member drawer sliding in and out of a
+//! medium window, the device's reduced motion keeping the fades and dropping the travel, and the
+//! reader's animation speed. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
 //! deployment must allow registration without an invite.
 
@@ -28,7 +28,9 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use support::drive::{click, find_with_role, save, settle, settle_on, shows_box, sign_in};
+use support::drive::{
+    click, find_with_role, press, save, settle, settle_on, shows_box, sign_in, sign_in_at,
+};
 
 /// How far something travels as it appears (`motion::DISTANCE`), and a panel
 /// (`motion::PANEL_DISTANCE`).
@@ -65,6 +67,7 @@ fn main() {
     the_member_list_slides_in(&mut cx, window, &directory);
     a_category_unfolding_drops_its_channels_in(&mut cx, window, &directory);
     a_channel_moved_glides(&mut cx, window, &directory);
+    the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
     reduced_motion_fades_in_place(&mut cx, window, &guest, seeded.channel, &directory);
     the_speed_scales_the_motion(&mut cx, window, &owner, &guest, seeded.channel);
     println!("motion: every check passed");
@@ -204,6 +207,70 @@ fn the_member_list_slides_in(
         px(PANEL_DISTANCE),
         "the pane slid in from the end"
     );
+}
+
+/// Below the large breakpoint the member list is a drawer, which slides its whole width in from
+/// the inline end and, closed, slides back out before it goes.
+fn the_member_drawer_slides_in_and_out(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    directory: &Path,
+) {
+    cx.update(|cx| aspen_gpui::motion::hold_still(true, cx));
+    let medium = sign_in_at(cx, io, origin, name, size(px(900.), px(720.)));
+    settle(cx, medium, |window| shows_box(window, "general"));
+    cx.update(|cx| aspen_gpui::motion::hold_still(false, cx));
+    settled(cx, medium);
+
+    click_label(cx, medium, &tr::show_members());
+    advance(cx, medium, 0);
+    let start = drawer_bounds(cx, medium).expect("the drawer is drawn as it opens");
+    advance(cx, medium, 135);
+    let midway = drawer_bounds(cx, medium).unwrap();
+    save(cx, medium, directory, "drawer-opening");
+    advance(cx, medium, 400);
+    let rest = drawer_bounds(cx, medium).unwrap();
+    assert_eq!(
+        start.left() - rest.left(),
+        rest.size.width,
+        "the drawer started its width away"
+    );
+    assert!(
+        rest.left() < midway.left() && midway.left() < start.left(),
+        "the drawer was not on its way in halfway"
+    );
+
+    press(cx, medium, "escape");
+    advance(cx, medium, 0);
+    let leaving = drawer_bounds(cx, medium).expect("the closed drawer is drawn as it goes");
+    advance(cx, medium, 135);
+    let going = drawer_bounds(cx, medium).expect("the closed drawer is drawn halfway out");
+    save(cx, medium, directory, "drawer-closing");
+    assert!(
+        leaving.left() < going.left() && going.left() < start.left(),
+        "the drawer was not on its way out halfway"
+    );
+    advance(cx, medium, 400);
+    advance(cx, medium, 0);
+    assert_eq!(
+        drawer_bounds(cx, medium),
+        None,
+        "the drawer stayed once it had slid out"
+    );
+}
+
+/// Where the member drawer is drawn, if it is.
+fn drawer_bounds(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+    cx.update_window(window, |_, window, _| {
+        window
+            .find_all_by_label(&tr::members_label())
+            .into_iter()
+            .find(|element| element.role() == Some(Role::Dialog))
+            .map(|drawer| drawer.bounds())
+    })
+    .unwrap()
 }
 
 /// Unfolded, a category's channels drop into place.

@@ -148,8 +148,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     and picture, and every content mask set within, while layout, hitboxes, and the accessibility
     tree keep the element's own bounds. Glyphs and pictures are stretched from the size they were
     rasterized at, as a browser's compositor stretches a layer while a transform animates, so the
-    atlas gains no entry per frame of an animation. The client's motion pops and grows elements
-    with it. 0.3.0 has no transform of an element beyond an SVG's own.
+    atlas gains no entry per frame of an animation. The client's motion pops and grows elements with
+    it. 0.3.0 has no transform of an element beyond an SVG's own.
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
@@ -581,7 +581,11 @@ rm Cargo.lock
   (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
   upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
   thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
-  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused.
+  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused. An
+  element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
+  marker passes `a11y_role` and `write_a11y_info` through), so a sheet's surface, marked directly,
+  stays a dialog to assistive technology; upstream's marker drops them, which hides any element it
+  marks that is not wrapped in another element first.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -842,6 +846,13 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     press may select, and after whatever inside it took the press.
   - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
     a press on its thumb focuses it (gpui-base's change above).
+  - A sheet slides its whole size in from its edge over the theme's slow duration on the curve
+    things move along (`Sheet::motion_transition`) and, closed, slides back out before it goes, as
+    the TypeScript client's drawer does; the window state keeps the closed sheet
+    (`WindowState::closing_sheet`) drawn, without its dim's press or its surface's occlusion, until
+    its presence has gone, as it keeps a closing dialog. Where the device reduces motion
+    (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
+    pixels over 150 ms as it opens and removes it at once when it closes.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -851,15 +862,18 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
   placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
-  opened it, and shows its notifications within a region the app draws, as above.
+  opened it, shows its notifications within a region the app draws, and slides a sheet its whole
+  size in and out, as above.
 
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
 not compile here. Run them with the fork's changed sources, and gpui-base's changes they call, laid
 over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain. gpui-base's window selection
-calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the change the
-context menu calls in it is applied as a patch, from the commit that made it:
+calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the changes the
+context menu and the sheet's accessibility need in it are applied as patches, from the commits that
+made them; the sheet follows the device's reduced motion through `reduce_motion.rs`, copied whole
+with its new name exported:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
@@ -878,6 +892,11 @@ cp client/gpui/forks/gpui-component/src/slider.rs <gpui-kit>/crates/component/sr
 cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs,slider.rs} <gpui-kit>/crates/base/src/
 git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
+git show ':/GPUI client: slide sheets' -- client/gpui/forks/gpui-base/src/text_selection.rs \
+  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
+cp client/gpui/forks/gpui-base/src/reduce_motion.rs <gpui-kit>/crates/base/src/
+sed -i 's/ReduceMotionPreference, apply_system/ReduceMotionPreference, SystemReducedMotion, apply_system/' \
+  <gpui-kit>/crates/base/src/lib.rs
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```
 

@@ -54,14 +54,26 @@ impl Token {
     }
 }
 
+/// `--motion-ease-out`'s control points.
+const EASE_OUT: [f32; 4] = [0.2, 0., 0., 1.];
+/// `--motion-ease-in`'s control points.
+const EASE_IN: [f32; 4] = [0.4, 0., 1., 1.];
+
 /// `--motion-ease-out`, which things arriving take: quick to start, settling into place.
 pub fn ease_out(progress: f32) -> f32 {
-    cubic_bezier(0.2, 0., 0., 1.)(progress)
+    let [x1, y1, x2, y2] = EASE_OUT;
+    cubic_bezier(x1, y1, x2, y2)(progress)
 }
 
 /// `--motion-ease-in`, which things leaving take: slow to start, quickening as they go.
 pub fn ease_in(progress: f32) -> f32 {
-    cubic_bezier(0.4, 0., 1., 1.)(progress)
+    let [x1, y1, x2, y2] = EASE_IN;
+    cubic_bezier(x1, y1, x2, y2)(progress)
+}
+
+/// A curve as gpui-kit's motion tokens hold one.
+fn kit_curve([x1, y1, x2, y2]: [f32; 4]) -> gpui_kit::base::Easing {
+    gpui_kit::base::Easing::cubic_bezier(x1, y1, x2, y2).expect("the tokens' curves are valid")
 }
 
 /// How far something travels as it appears, in pixels (`--motion-distance`).
@@ -1010,6 +1022,14 @@ fn apply(motion: Motion, cx: &mut App) {
     );
     Theme::update(cx, |theme| {
         let tokens = &mut theme.motion;
+        // gpui-kit's dialogs, sheets, and transitions keep the TypeScript client's durations and
+        // curves.
+        tokens.duration_fast = Token::Fast.written();
+        tokens.duration_normal = Token::Base.written();
+        tokens.duration_slow = Token::Slow.written();
+        tokens.easing_enter = kit_curve(EASE_OUT);
+        tokens.easing_exit = kit_curve(EASE_IN);
+        tokens.easing_move = kit_curve(EASE_OUT);
         if motion.travels() {
             let written = gpui_kit::component::MotionTokens::default();
             tokens.distance_short = written.distance_short;

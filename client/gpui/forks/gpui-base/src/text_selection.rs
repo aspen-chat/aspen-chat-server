@@ -4018,6 +4018,24 @@ impl<E: Element> Element for TextSelectionScopeMarker<E> {
             );
         });
     }
+
+    // Aspen fork: the marker stands in the element's place under its id, so the element's own
+    // accessibility node is the marker's; without these a marked dialog surface leaves the tree.
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        self.element.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        self.element.write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut gpui::A11ySubtreeBuilder,
+    ) {
+        self.element.a11y_synthetic_children(prepaint, builder);
+    }
 }
 
 #[doc(hidden)]
