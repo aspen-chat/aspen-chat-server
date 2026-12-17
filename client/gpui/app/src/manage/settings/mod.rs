@@ -245,15 +245,27 @@ pub fn open_settings(
     // Each tab's fields save on Enter: the Overview's name, the Roles editor's, and the Emoji
     // tab's name and renames.
     let enter = Enter::InFields;
-    crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
+    crate::unsaved::open(&guarded, enter, window, cx, move |dialog, window, cx| {
         let name = sync
             .store()
             .community(community)
             .map(|community| community.name.clone())
             .unwrap_or_default();
+        // The Roles tab is wider, for the permission checklist's columns, as the TypeScript
+        // client's `columnPlanesModalClass` is (72rem against 48rem), within the window.
+        let rem = window.rem_size();
+        let wanted = match settings.read(cx).tab {
+            CommunityTab::Roles => rem * 72.,
+            CommunityTab::Overview
+            | CommunityTab::Layout
+            | CommunityTab::Members
+            | CommunityTab::Emoji
+            | CommunityTab::Plugins => rem * 48.,
+        };
+        let room = window.viewport_size().width - rem * 4.;
         dialog
             .title(tr::community_settings::heading(name))
-            .w(px(720.))
+            .w(wanted.min(room))
             .child(settings.clone())
     });
 }

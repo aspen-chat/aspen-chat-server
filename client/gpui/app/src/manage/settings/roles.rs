@@ -25,6 +25,22 @@ use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// How wide a column of the permission checklist is at least, and the gap between two, in rems
+/// (`PermissionChecklist.tsx`'s container steps at 24.5, 37, and 49.5rem).
+const CHECKLIST_COLUMN: f32 = 12.;
+const CHECKLIST_GAP: f32 = 0.5;
+/// The most columns the checklist is laid out in.
+const CHECKLIST_COLUMNS: u16 = 4;
+
+/// How many columns of the checklist fit `width`, `rem` to a rem: as many as there is room for,
+/// from one to [`CHECKLIST_COLUMNS`].
+fn checklist_columns(width: Pixels, rem: Pixels) -> u16 {
+    let fits = (width / rem + CHECKLIST_GAP) / (CHECKLIST_COLUMN + CHECKLIST_GAP);
+    (fits.floor().max(1.) as u16).min(CHECKLIST_COLUMNS)
+}
 
 /// A role as the editor holds it while it is being changed.
 #[derive(Clone, PartialEq)]
@@ -75,6 +91,8 @@ pub struct Roles {
     saving: bool,
     confirming_delete: bool,
     error: Option<String>,
+    /// The checklist's width as last drawn, which its columns follow.
+    checklist_width: Rc<Cell<Pixels>>,
     _events: Vec<Subscription>,
 }
 
@@ -139,6 +157,7 @@ impl Roles {
             saving: false,
             confirming_delete: false,
             error: None,
+            checklist_width: Rc::default(),
             _events: events,
         }
     }
@@ -510,6 +529,7 @@ impl Roles {
                     }),
                 )
         });
+        let columns = checklist_columns(self.checklist_width.get(), window.rem_size());
         let checklist = PermissionGroup::ALL.into_iter().map(|group| {
             v_flex()
                 .id(SharedString::from(format!("role-group-{group:?}")))
@@ -523,28 +543,48 @@ impl Roles {
                         .text_color(theme.muted_foreground)
                         .child(group.name()),
                 )
-                .children(group.permissions().iter().map(|&permission: &Permission| {
-                    let bits = permission.bits();
-                    let holds = held.contains(bits);
-                    let help = if editable && !holds {
-                        format!("{} {}", permission_hint(permission), tr::roles::not_held())
-                    } else {
-                        permission_hint(permission)
-                    };
-                    v_flex()
-                        .child(
-                            Checkbox::new(SharedString::from(format!("role-{permission:?}")))
-                                .label(permission_name(permission))
-                                .checked(shown.permissions.contains(bits))
-                                .disabled(!editable || !holds)
-                                .on_click(cx.listener(move |roles, checked: &bool, _, cx| {
-                                    let on = *checked;
-                                    roles.change(cx, |draft| draft.permissions.set(bits, on));
-                                })),
-                        )
-                        .child(div().pl_6().child(hint(help, cx)))
-                }))
+                .child(div().grid().grid_cols(columns).gap_2().children(
+                    group.permissions().iter().map(|&permission: &Permission| {
+                        let bits = permission.bits();
+                        let holds = held.contains(bits);
+                        let help = if editable && !holds {
+                            format!("{} {}", permission_hint(permission), tr::roles::not_held())
+                        } else {
+                            permission_hint(permission)
+                        };
+                        v_flex()
+                            .child(
+                                Checkbox::new(SharedString::from(format!("role-{permission:?}")))
+                                    .label(permission_name(permission))
+                                    .checked(shown.permissions.contains(bits))
+                                    .disabled(!editable || !holds)
+                                    .on_click(cx.listener(move |roles, checked: &bool, _, cx| {
+                                        let on = *checked;
+                                        roles.change(cx, |draft| draft.permissions.set(bits, on));
+                                    })),
+                            )
+                            .child(div().pl_6().child(hint(help, cx)))
+                    }),
+                ))
         });
+        let measured = self.checklist_width.clone();
+        let this = cx.entity().downgrade();
+        let checklist = v_flex().relative().gap_3().children(checklist).child(
+            canvas(
+                move |bounds, window, cx| {
+                    if measured.get() != bounds.size.width {
+                        measured.set(bounds.size.width);
+                        let this = this.clone();
+                        window.defer(cx, move |_, cx| {
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
         let dirty = self.unsaved(cx);
         let actions = editable.then(|| {
             h_flex()
@@ -595,7 +635,7 @@ impl Roles {
             .child(name_field)
             .children(colour)
             .children(templates)
-            .children(checklist)
+            .child(checklist)
             .children(failed("role-failed", self.error.clone(), cx))
             .children(actions)
             .when(dirty, |editor| {
@@ -622,10 +662,22 @@ impl Render for Roles {
 
 #[cfg(test)]
 mod tests {
-    use super::Draft;
+    use super::{Draft, checklist_columns};
     use aspen_wire::message_enum::Role;
     use aspen_wire::permissions::Permissions;
+    use gpui_kit::px;
     use serde_json::json;
+
+    #[test]
+    fn the_checklist_takes_a_column_for_each_twelve_rems_up_to_four() {
+        let rem = px(16.);
+        assert_eq!(checklist_columns(px(0.), rem), 1);
+        assert_eq!(checklist_columns(rem * 24.4, rem), 1);
+        assert_eq!(checklist_columns(rem * 24.5, rem), 2);
+        assert_eq!(checklist_columns(rem * 37., rem), 3);
+        assert_eq!(checklist_columns(rem * 49.5, rem), 4);
+        assert_eq!(checklist_columns(rem * 200., rem), 4);
+    }
 
     #[test]
     fn a_role_saved_here_keeps_the_permissions_a_newer_deployment_added() {
