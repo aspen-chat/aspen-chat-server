@@ -27,6 +27,10 @@ pub struct TrunAtom {
     pub sample_size: Vec<u32>,
     /// Sample flags for each sample in this run.
     pub sample_flags: Vec<u32>,
+    // Aspen fork: each sample's composition offset, which 0.6.1 reads past.
+    /// The offset from each sample's decode time to its presentation time; empty when the run
+    /// gives none, and every sample's is 0.
+    pub sample_composition_offset: Vec<i32>,
     /// The total size of all samples in this run. 0 if the sample size flag is not set.
     total_sample_size: u64,
     /// The total duration of all samples in this run. 0 if the sample duration flag is not set.
@@ -150,6 +154,12 @@ impl TrunAtom {
         }
     }
 
+    // Aspen fork: what a sample's presentation time is offset from its decode time by.
+    /// Get the composition offset of a sample, by its trun-relative sample number.
+    pub fn sample_composition_offset(&self, sample_num_rel: u32) -> i64 {
+        self.sample_composition_offset.get(sample_num_rel as usize).map_or(0, |offset| i64::from(*offset))
+    }
+
     /// Get the size of a sample. The desired sample is specified by the trun-relative sample
     /// number, `sample_num_rel`.
     pub fn sample_size(&self, sample_num_rel: u32, default_size: u32) -> u32 {
@@ -267,6 +277,7 @@ impl Atom for TrunAtom {
         let mut sample_duration = Vec::new();
         let mut sample_size = Vec::new();
         let mut sample_flags = Vec::new();
+        let mut sample_composition_offset = Vec::new();
 
         let mut total_sample_size = 0;
         let mut total_sample_duration = 0;
@@ -288,11 +299,11 @@ impl Atom for TrunAtom {
                 sample_flags.push(it.read_u32()?);
             }
 
-            // Ignoring composition time for now since it's a video thing...
+            // Aspen fork: kept, where 0.6.1 reads past them. Version 0's are unsigned by the
+            // letter of the specification, but writers put negative offsets in them too; read as
+            // signed, as every player does.
             if (flags & TrunAtom::SAMPLE_COMPOSITION_TIME_OFFSETS_PRESENT) != 0 {
-                // For version 0, this is a u32.
-                // For version 1, this is a i32.
-                let _ = it.read_u32()?;
+                sample_composition_offset.push(it.read_i32()?);
             }
         }
 
@@ -304,6 +315,7 @@ impl Atom for TrunAtom {
             sample_duration,
             sample_size,
             sample_flags,
+            sample_composition_offset,
             total_sample_size,
             total_sample_duration,
         })

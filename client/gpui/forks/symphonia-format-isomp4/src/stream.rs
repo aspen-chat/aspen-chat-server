@@ -28,6 +28,9 @@ pub struct SampleTiming {
     pub ts: u64,
     /// The duration of the sample.
     pub dur: u32,
+    // Aspen fork: the sample's composition offset, which 0.6.1 does not read.
+    /// The offset from the sample's timestamp, its decode time, to its presentation time.
+    pub composition: i64,
 }
 
 pub trait StreamSegment: Send + Sync {
@@ -50,6 +53,13 @@ pub trait StreamSegment: Send + Sync {
     /// Get the sample number of the sample containing the timestamp indicated by `ts` for track
     // `track_num`.
     fn ts_sample(&self, track_num: usize, ts: u64) -> Result<Option<u32>>;
+
+    // Aspen fork: where a seek lands so a decoder can start there.
+    /// The last sample at or before `sample_num` of track `track_num` that a decoder can start
+    /// from, where the segment says; else `sample_num`.
+    fn sync_sample_at_or_before(&self, _track_num: usize, sample_num: u32) -> u32 {
+        sample_num
+    }
 
     /// Get the byte position of the group of samples containing the sample indicated by
     /// `sample_num` for track `track_num`, and it's size.
@@ -166,7 +176,9 @@ impl StreamSegment for MoofSegment {
             // sample.
             if sample_num_rel < trun.sample_count {
                 let (ts, dur) = trun.sample_timing(sample_num_rel, default_dur);
-                return Ok(Some(SampleTiming { ts: trun_ts_offset + ts, dur }));
+                // Aspen fork: with the sample's composition offset.
+                let composition = trun.sample_composition_offset(sample_num_rel);
+                return Ok(Some(SampleTiming { ts: trun_ts_offset + ts, dur, composition }));
             }
 
             let trun_dur = trun.total_duration(default_dur);
@@ -371,7 +383,27 @@ impl StreamSegment for MoovSegment {
         // Find the sample timing. Note, complexity of O(N).
         let timing = trak.mdia.minf.stbl.stts.find_timing_for_sample(sample_num);
 
-        if let Some((ts, dur)) = timing { Ok(Some(SampleTiming { ts, dur })) } else { Ok(None) }
+        // Aspen fork: with the sample's composition offset.
+        let composition =
+            trak.mdia.minf.stbl.ctts.as_ref().map_or(0, |ctts| ctts.offset_for_sample(sample_num));
+
+        if let Some((ts, dur)) = timing {
+            Ok(Some(SampleTiming { ts, dur, composition }))
+        }
+        else {
+            Ok(None)
+        }
+    }
+
+    // Aspen fork: a seek lands on a sync sample.
+    fn sync_sample_at_or_before(&self, track_num: usize, sample_num: u32) -> u32 {
+        let trak = &self.moov.traks[track_num];
+        trak.mdia
+            .minf
+            .stbl
+            .stss
+            .as_ref()
+            .map_or(sample_num, |stss| stss.sync_sample_at_or_before(sample_num))
     }
 
     fn ts_sample(&self, track_num: usize, ts: u64) -> Result<Option<u32>> {

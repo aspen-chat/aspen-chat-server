@@ -46,10 +46,47 @@ pub struct TrackState {
     next_sample: u32,
     /// The current sample byte position relative to the start of the track.
     next_sample_pos: u64,
+    // Aspen fork: the track's edit, which 0.6.1 does not apply.
+    /// How far the track's edit list moves its samples back, in the media's timescale: the media
+    /// time of its first edit, less the empty edits before it.
+    shift: i64,
+}
+
+// Aspen fork: a track's edit list read, so its samples are stamped with when they are presented
+// (its first edit's media time, an encoder's priming or a decoder's reordering, is time zero, after
+// any empty edits), where 0.6.1 stamps them from the start of the media. Edits after the first are
+// not applied: writers rarely make them, and players differ on what they mean.
+/// How far a track's first edit moves its samples back, and how long the edit lasts, in the
+/// media's timescale, where the track has an edit list.
+pub fn first_edit(
+    trak: &TrakAtom,
+    movie_timescale: NonZero<u32>,
+    media_timescale: NonZero<u32>,
+) -> Option<(i64, u64)> {
+    let entries = &trak.edts.as_ref()?.elst.as_ref()?.entries;
+    let to_media = |movie_ticks: u64| {
+        (u128::from(movie_ticks) * u128::from(media_timescale.get())
+            / u128::from(movie_timescale.get())) as u64
+    };
+    let mut empty = 0u64;
+    for entry in entries {
+        if entry.media_time == -1 {
+            empty = empty.saturating_add(entry.segment_duration);
+            continue;
+        }
+        let empty = i64::try_from(to_media(empty)).ok()?;
+        return Some((entry.media_time.saturating_sub(empty), to_media(entry.segment_duration)));
+    }
+    None
 }
 
 impl TrackState {
-    pub fn make(track_num: usize, trak: &TrakAtom, timespan: &TimeSpan) -> (Self, Track) {
+    pub fn make(
+        track_num: usize,
+        trak: &TrakAtom,
+        timespan: &TimeSpan,
+        shift: i64,
+    ) -> (Self, Track) {
         let mut track = Track::new(trak.tkhd.id);
 
         // Create the codec parameters using the sample description atom.
@@ -80,6 +117,7 @@ impl TrackState {
             cur_seg: 0,
             next_sample: 0,
             next_sample_pos: 0,
+            shift,
         };
 
         (state, track)
@@ -101,6 +139,8 @@ struct NextSampleInfo {
     dur: Duration,
     /// The segment containing the next sample.
     seg_idx: usize,
+    // Aspen fork: the sample's composition offset.
+    composition: i64,
 }
 
 /// Information regarding a sample.
@@ -306,16 +346,23 @@ impl<'s> IsoMp4Reader<'s> {
             }
             else {
                 // If non-fragmented, use the total duration (media timescale) from the track's
-                // stts atom. Since edits are not currently supported, this is the duration of all
-                // samples that will be yielded.
+                // stts atom.
                 //
-                // TODO: Support edits. Once supported, prefer the tkhd duration.
-                let duration = Duration::from(trak.mdia.minf.stbl.stts.total_duration);
+                // Aspen fork: or its first edit's, where it has one that says.
+                let edited = first_edit(trak, moov.mvhd.timescale, trak.mdia.mdhd.timescale)
+                    .map(|(_, duration)| duration)
+                    .filter(|duration| *duration > 0);
+                let duration =
+                    Duration::from(edited.unwrap_or(trak.mdia.minf.stbl.stts.total_duration));
 
                 TimeSpan::new(trak.mdia.mdhd.timescale, duration)
             };
 
-            let (track_state, track) = TrackState::make(t, trak, &timespan);
+            // Aspen fork: the track's samples moved by its edit.
+            let shift = first_edit(trak, moov.mvhd.timescale, trak.mdia.mdhd.timescale)
+                .map_or(0, |(shift, _)| shift);
+
+            let (track_state, track) = TrackState::make(t, trak, &timespan, shift);
 
             tracks.push(track);
             track_states.push(track_state);
@@ -386,6 +433,7 @@ impl<'s> IsoMp4Reader<'s> {
                                 time: sample_time,
                                 dur: Duration::from(timing.dur),
                                 seg_idx: seg_idx_delta + state.cur_seg,
+                                composition: timing.composition,
                             });
                         }
                     }
@@ -522,13 +570,20 @@ impl<'s> IsoMp4Reader<'s> {
             return seek_error(SeekErrorKind::OutOfRange);
         }
 
+        // Aspen fork: `ts` is a presentation time; the samples are found by their decode times,
+        // before the track's edit.
+        let shift = self.track_states[track_num].shift;
+        let stored_ts = ts.get().saturating_add(shift).max(0) as u64;
+
         let mut seg_skip = 0;
 
         let seek_loc = 'locate: loop {
             // Iterate over all segments and attempt to find the segment and sample number that
             // contains the desired timestamp. Skip segments already examined.
             for (seg_idx, seg) in self.segs.iter().enumerate().skip(seg_skip) {
-                if let Some(sample_num) = seg.ts_sample(track_num, ts.get() as u64)? {
+                if let Some(sample_num) = seg.ts_sample(track_num, stored_ts)? {
+                    // Aspen fork: back to a sample a decoder can start from.
+                    let sample_num = seg.sync_sample_at_or_before(track_num, sample_num);
                     break 'locate SeekLocation { seg_idx, sample_num };
                 }
 
@@ -538,7 +593,15 @@ impl<'s> IsoMp4Reader<'s> {
 
             // Otherwise, try to read more segments from the stream.
             if !self.try_read_more_segments()? {
-                return seek_error(SeekErrorKind::OutOfRange);
+                // Aspen fork: a track that ends before the time sought is left at its end, so a
+                // seek past the end of one track (a sound a little shorter than its picture)
+                // still moves the others, where 0.6.1 fails the whole seek.
+                let last = self.segs.len() - 1;
+                let end = self.segs[last].track_sample_range(track_num).end;
+                let track = &mut self.track_states[track_num];
+                track.cur_seg = last;
+                track.next_sample = end;
+                return Ok(SeekedTo { track_id: track.track_id, required_ts: ts, actual_ts: ts });
             }
         };
 
@@ -551,8 +614,10 @@ impl<'s> IsoMp4Reader<'s> {
         };
 
         // Try to convert the sample timing to a timestamp.
-        let actual_ts = match Timestamp::try_from(timing.ts) {
-            Ok(ts) => ts,
+        //
+        // Aspen fork: the presentation time of the sample landed on.
+        let actual_ts = match i64::try_from(timing.ts) {
+            Ok(ts) => Timestamp::new(ts.saturating_sub(shift).saturating_add(timing.composition)),
             _ => return seek_error(SeekErrorKind::OutOfRange),
         };
 
@@ -652,12 +717,21 @@ impl FormatReader for IsoMp4Reader<'_> {
         let data =
             self.iter.read_raw_boxed_slice_exact(sample_info.pos, sample_info.len as usize)?;
 
-        Ok(Some(Packet::new(
+        // Aspen fork: stamped with when the sample is presented, its composition offset added and
+        // its track's edit applied, and with when it is decoded, its track's edit applied; 0.6.1
+        // stamps both with its decode time from the start of the media.
+        let shift = self.track_states[next_sample_info.track_num].shift;
+        let dts = next_sample_info.ts.get().saturating_sub(shift);
+        let pts = dts.saturating_add(next_sample_info.composition);
+        let mut packet = Packet::new(
             next_sample_info.track_id,
-            next_sample_info.ts,
+            Timestamp::new(pts),
             next_sample_info.dur,
             data,
-        )))
+        );
+        packet.dts = Timestamp::new(dts);
+
+        Ok(Some(packet))
     }
 
     fn metadata(&mut self) -> Metadata<'_> {

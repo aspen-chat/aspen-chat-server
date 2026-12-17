@@ -6,11 +6,11 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::atoms::{
-    Atom, AtomHeader, AtomIterator, AtomType, Co64Atom, ReadAtom, Result, StcoAtom, StscAtom,
-    StsdAtom, StszAtom, SttsAtom, decode_error,
+    Atom, AtomHeader, AtomIterator, AtomType, Co64Atom, CttsAtom, ReadAtom, Result, StcoAtom,
+    StscAtom, StsdAtom, StssAtom, StszAtom, SttsAtom, decode_error,
 };
 
-use log::{debug, warn};
+use log::warn;
 
 /// Sample table atom.
 #[allow(dead_code)]
@@ -22,6 +22,9 @@ pub struct StblAtom {
     pub stsz: StszAtom,
     pub stco: Option<StcoAtom>,
     pub co64: Option<Co64Atom>,
+    // Aspen fork: the composition offsets and sync samples, which 0.6.1 does not read.
+    pub ctts: Option<CttsAtom>,
+    pub stss: Option<StssAtom>,
 }
 
 impl Atom for StblAtom {
@@ -32,6 +35,8 @@ impl Atom for StblAtom {
         let mut stsz = None;
         let mut stco = None;
         let mut co64 = None;
+        let mut ctts = None;
+        let mut stss = None;
 
         while let Some(header) = it.next_header()? {
             match header.atom_type {
@@ -41,13 +46,12 @@ impl Atom for StblAtom {
                 AtomType::TimeToSample => {
                     stts = Some(it.read_atom::<SttsAtom>()?);
                 }
+                // Aspen fork: read, where 0.6.1 skips both.
                 AtomType::CompositionTimeToSample => {
-                    // Composition time to sample atom is only required for video.
-                    debug!("ignoring ctts atom.");
+                    ctts = Some(it.read_atom::<CttsAtom>()?);
                 }
                 AtomType::SyncSample => {
-                    // Sync sample atom is only required for video.
-                    debug!("ignoring stss atom.");
+                    stss = Some(it.read_atom::<StssAtom>()?);
                 }
                 AtomType::SampleToChunk => {
                     stsc = Some(it.read_atom::<StscAtom>()?);
@@ -87,6 +91,6 @@ impl Atom for StblAtom {
             return decode_error("isomp4 (stbl): missing stsz atom");
         };
 
-        Ok(StblAtom { stsd, stts, stsc, stsz, stco, co64 })
+        Ok(StblAtom { stsd, stts, stsc, stsz, stco, co64, ctts, stss })
     }
 }

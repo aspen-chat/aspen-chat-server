@@ -852,9 +852,12 @@ impl<R: ReadAtom> AtomIterator<R> {
     where
         R: MediaSource,
     {
-        // Must currently have a pending atom to allow resynchronizing to it.
-        let _ = self.pending.as_ref().ok_or(AtomError::NoPendingAtom)?;
-
+        // Aspen fork: a sample is read whether or not an atom is pending, so a stream read to its
+        // end can be sought back into and read again; 0.6.1 refuses every read once the last
+        // atom has been passed. With no atom pending there is nothing to resynchronize to: a
+        // stream that is not fragmented reads no atom after its samples, and a fragmented one
+        // read to its end has read every fragment, so reaching its end again reads past the
+        // last sample read and ends in an error, which a player takes for the end.
         // Seek to the desired position. Doesn't seek if already in position.
         self.seek_reader(pos)?;
 

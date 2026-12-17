@@ -926,3 +926,48 @@ Hiding and showing need a compositor, which no unit test has: run the desktop ap
 `kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its
 window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
 it was.
+
+## `symphonia-format-isomp4`
+
+- **Upstream:** [pdeljanov/Symphonia](https://github.com/pdeljanov/Symphonia),
+  `symphonia-format-isomp4`, version 0.6.1 as published on crates.io: Symphonia's MP4 and QuickTime
+  demuxer, which the media player (`client/gpui/media`) reads those files with. MPL-2.0, `LICENSE`.
+- **Imported in:** the commit "GPUI client: import symphonia-format-isomp4 0.6.1 to fork": the
+  published manifest, README, sources, and licence, without cargo's `Cargo.toml.orig`,
+  `.cargo_vcs_info.json`, and `Cargo.lock`.
+- **What differs:** 0.6.1 was written for sound, and stamps and seeks a video track as it would a
+  track of sound. The fork reads what a video track needs to be played in step with its sound:
+  - The composition time atom (`ctts`, and `trun`'s offsets in fragmented files), so a packet's
+    timestamp is when it is presented rather than when it is decoded. 0.6.1 leaves `ctts` unread, so
+    the pictures of video with B-frames come out of order.
+  - The sync sample atom (`stss`), so a seek lands on a sample a decoder can start from: the last
+    sync sample at or before the time asked, and the seek answers the time it landed on. 0.6.1 lands
+    on any sample, from which a video decoder shows nothing or garbage until the next key frame.
+  - The first edit of a track's edit list (`elst`), so the media time it starts at (an encoder's
+    priming, or the delay B-frames put before the first picture) is time zero, after any empty
+    edits, and the edit's length is the track's. 0.6.1 stamps every track from the start of its
+    media, so a file's sound and picture start at different times. Later edits are not applied.
+  - An HEVC decoder configuration (`hvcC`) of up to 64 KiB, as phones write with their HDR metadata,
+    where 0.6.1 refuses one over 1 KiB.
+  - A read after the end of a file that seeks back (`read_raw_boxed_slice_exact`) is answered, where
+    0.6.1 fails every read after the first that reached the end, so a file that ended could not be
+    played again from a seek.
+  - A seek past a track's end leaves the track at its end, where 0.6.1 fails the seek.
+
+  Its manifest has a `[workspace]` table, marked.
+
+- **Upstream's own fix:** none in a release. Drop this fork when a Symphonia release reads `ctts`,
+  `stss`, and edit lists, and the media crate's checks (`probe`, `player`, and `video`) pass on it.
+
+### Running its tests
+
+The fork's own unit tests (`ctts` and `stss`) run here; the published crate has none. The media
+crate's checks hold the rest, over the fixtures in `client/gpui/media/tests/fixtures`. It is a
+workspace of its own:
+
+```sh
+cd client/gpui/forks/symphonia-format-isomp4
+cp ../../Cargo.lock .   # not ignored: remove it afterwards
+cargo test
+rm Cargo.lock
+```

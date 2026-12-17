@@ -40,6 +40,10 @@ license = "MPL-2.0"
 repository = "https://github.com/pdeljanov/Symphonia"
 resolver = "2"
 
+# Aspen fork: a workspace of its own, so its tests run from this directory (`forks/README.md`).
+# The client's workspace builds it through `[patch.crates-io]` without making it a member.
+[workspace]
+
 [lib]
 name = "symphonia_format_isomp4"
 path = "src/lib.rs"
