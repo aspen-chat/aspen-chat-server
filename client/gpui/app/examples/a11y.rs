@@ -4,13 +4,13 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in and
-//! security, Email where the deployment sends mail, a channel's pins, message search, a person's
-//! menu, a voice channel's call and the dialog offering a file in it where this build has WebRTC
-//! (failing without it where `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages,
-//! the question a dialog asks before losing what was typed, several accounts (Settings listing
-//! them, adding one, and the switcher's menu), and a community's channels alone in a window too
-//! narrow for two panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree
-//! and a picture of it. The tree is checked to be the same in every palette, scheme, and contrast,
+//! security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
+//! search, a person's menu, a voice channel's call and the dialog offering a file in it where this
+//! build has WebRTC (failing without it where `ASPEN_WEBRTC_REQUIRED` is set), the activity feed,
+//! saved messages, the question a dialog asks before losing what was typed, several accounts
+//! (Settings listing them, adding one, and the switcher's menu), and a community's channels alone
+//! in a window too narrow for two panes), audits each by the rules in `support/atspi_audit.py`, and
+//! saves its tree and a picture of it. The tree is checked to be the same in every palette, scheme, and contrast,
 //! so the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
 //! non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
@@ -261,6 +261,16 @@ fn main() {
         reader.call(aspen_client_api::operations::save_message(&seeded.newest)),
     )
     .expect("saving");
+    // A thread on it too, with a reply, so its panel shows the thread and its Follow button.
+    futures::executor::block_on(
+        reader.call(aspen_client_api::operations::open_thread(&seeded.newest)),
+    )
+    .expect("starting a thread");
+    futures::executor::block_on(reader.call(aspen_client_api::operations::reply_in_thread(
+        &seeded.newest,
+        &support::request(json!({ "content": "The first reply" })),
+    )))
+    .expect("replying in the thread");
 
     let mut auditor = atspi::Auditor::start();
     let mut cx = support::drive::app();
@@ -542,6 +552,33 @@ fn main() {
         "arrival",
         &[tr::notifications::announced(&other, arriving)],
     );
+
+    // The thread, opened from its summary under its starter.
+    let summary = cx
+        .update_window(window, |_, window, _| {
+            window
+                .find_all_by_role(Role::Link)
+                .into_iter()
+                .find(|link| {
+                    link.label()
+                        .is_some_and(|label| label.starts_with(&tr::threads::replies(1)))
+                })
+                .expect("the thread's summary")
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        support::drive::click(window, &summary, cx)
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::threads::unfollow()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "thread", json!({}));
+    click_label(&mut cx, window, &tr::threads::close());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::threads::close()).is_none()
+    });
 
     click_label(&mut cx, window, &tr::pins::show());
     settle(&mut cx, window, |window| {

@@ -1026,7 +1026,9 @@ state.
   thread exists), and files go with a reply as with any message; the first reply's box offers no
   time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
   parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
-  reply, so the reply's edits show in it. The bell follows and unfollows the thread.
+  reply, so the reply's edits show in it. The bell follows and unfollows the thread, named Follow
+  thread or Unfollow thread by its tooltip and described by what following does; `--example a11y`
+  audits the panel.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
