@@ -14,8 +14,9 @@
 //! as a message. A command is run when it is sent, so it cannot be scheduled.
 
 use super::Composer;
-use super::completions::{Chosen, Row, initial};
+use super::completions::{Chosen, Row};
 use super::field::Field;
+use crate::avatar::{AvatarSize, avatar};
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use aspen_client_api::{BotCommands, Command, Parameter, ParameterType};
@@ -30,7 +31,7 @@ use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Error;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::{Sent, Sync};
-use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, UserId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, UserId};
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -80,8 +81,12 @@ impl Commanding {
 /// A row's picture.
 #[derive(Clone)]
 pub enum Leading {
-    /// The first letter of this name, in a circle.
-    Initial(String),
+    /// The picture of a person, a bot, or a community, or the first letter of its name where it
+    /// has none.
+    Picture {
+        name: String,
+        icon: Option<IconId>,
+    },
     Icon(Icon),
 }
 
@@ -384,7 +389,10 @@ impl Field {
                         format!("@{}", user.name),
                         called.clone(),
                         Some(handle_of(user)),
-                        Leading::Initial(called),
+                        Leading::Picture {
+                            name: called,
+                            icon: user.icon,
+                        },
                     );
                 }
             }
@@ -419,7 +427,10 @@ impl Field {
                         community.name.clone(),
                         community.name.clone(),
                         None,
-                        Leading::Initial(community.name.clone()),
+                        Leading::Picture {
+                            name: community.name.clone(),
+                            icon: community.icon,
+                        },
                     );
                 }
             }
@@ -474,7 +485,9 @@ impl Field {
             .iter()
             .map(|completion| {
                 let leading = match &completion.leading {
-                    Leading::Initial(name) => initial(name, cx),
+                    Leading::Picture { name, icon } => {
+                        avatar(name, *icon, AvatarSize::Xs, &self.sync, cx)
+                    }
                     Leading::Icon(icon) => Glyph::new(*icon)
                         .small()
                         .text_color(theme.muted_foreground)
@@ -662,7 +675,10 @@ fn commands_named(
                 description: Some(
                     describe(&o.command.description, &o.command.descriptions, &locale).to_owned(),
                 ),
-                leading: Leading::Initial(called),
+                leading: Leading::Picture {
+                    name: called,
+                    icon: bot.and_then(|bot| bot.icon),
+                },
                 target: None,
             }
         })

@@ -596,9 +596,10 @@ What differs from the TypeScript client:
 - **Bots' commands** are typed in the box as the TypeScript client's `useCommandLine` takes them: a
   text beginning with `/` is read by `core::composer::commands` (`commandLine.ts`), and
   `app::composer::commands` offers it through the box's one suggestion list, turning tagging, emoji
-  completion, and emoticons off meanwhile: the bots' commands while the name is typed, then the
-  command's form above the box, its parameter at the caret marked, and people, roles, channels, and
-  communities by name, each remembered as a pick. Sending reads the line again with its files
+  completion, and emoticons off meanwhile: the bots' commands while the name is typed, each beside
+  its bot's picture, then the command's form above the box, its parameter at the caret marked, and
+  people, roles, channels, and communities by name, people and communities with their pictures, each
+  remembered as a pick; a deployment is typed whole. Sending reads the line again with its files
   (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
   it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
   it, the answer installing nothing; one held waits above the box. A command's and a parameter's
