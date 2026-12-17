@@ -180,15 +180,16 @@ impl Sync {
     }
 
     /// Someone's DMs, the most recently active first, a page at a time, for a moderator to open:
-    /// the page `cursor` asks for, or the first. Each is put in the store with its people asked
-    /// for, so it is named as any DM is and opens as one. Listing them is written to the
-    /// moderation log. Takes Moderate any community.
+    /// the page `cursor` asks for, or the first. Their people are asked for, so each is named as
+    /// any DM is; the DMs themselves are the caller's to hold where they are shown, never put in
+    /// the store, so they join none of the moderator's own lists. One opened is read as a link
+    /// to a DM is (`ensure_channel`). Listing them is written to the moderation log. Takes
+    /// Moderate any community.
     pub async fn user_dms(
         &self,
         user: UserId,
         cursor: Option<String>,
     ) -> Result<CursorPage<Channel>, Error> {
-        let since = self.0.runtime.now_ms();
         let query = ListUserDmsQuery {
             cursor,
             limit: None,
@@ -203,15 +204,6 @@ impl Sync {
             .iter()
             .flat_map(|dm| dm.recipients.iter().copied())
             .collect();
-        self.write(|store| {
-            store.ingest(
-                Included {
-                    channels: Some(page.data.clone()),
-                    ..Default::default()
-                },
-                Some(since),
-            )
-        });
         for person in people {
             self.ensure_user(person);
         }
