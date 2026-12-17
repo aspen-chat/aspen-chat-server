@@ -172,7 +172,9 @@ pub enum CameraFailure {
 /// picker is the user's choice and no failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareFailure {
-    /// The desktop offers no way to share a screen: no portal answers for its ScreenCast.
+    /// The system offers no picker to share a screen from (`picker_shares_screens`): on Linux no
+    /// portal answers for its ScreenCast or it offers nothing to share; on macOS the system is
+    /// older than 14, which has no ScreenCaptureKit picker.
     Unsupported,
     /// The capture failed before anything was picked, or WebRTC made no track.
     Failed,
@@ -1002,10 +1004,10 @@ impl Calls {
         self.unsent().share
     }
 
-    /// Opens the portal's picker (or what `CallScreen` names) for a screen to share; it is sent
-    /// once the user picks. The portal is asked first whether it shares screens at all, and a
-    /// desktop where none answers is told so (`ShareFailure::Unsupported`) rather than shown a
-    /// capture that fails.
+    /// Opens the system's picker (or what `CallScreen` names) for a screen to share; it is sent
+    /// once the user picks. The system is asked first whether its picker shares screens at all
+    /// (`picker_shares_screens`), and one whose picker does not is told so
+    /// (`ShareFailure::Unsupported`) rather than shown a capture that fails.
     pub fn start_share(&mut self, cx: &mut Context<Self>) {
         self.share(ScreenContent::Detail, cx);
     }

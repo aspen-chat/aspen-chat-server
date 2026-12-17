@@ -9,7 +9,8 @@
 //! instead, and a declined picker says nothing.
 //!
 //! Where the helper captures a game's picture too (Windows and macOS, through libobs) the
-//! Electron shell lists windows or applications instead; this app has no call engine there.
+//! Electron shell lists windows or applications instead. This app shares a game on macOS as here,
+//! its picture from ScreenCaptureKit's picker.
 
 use super::capture::{self, Helper};
 use super::live::{Calls, GameSound};

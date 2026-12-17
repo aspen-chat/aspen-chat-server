@@ -1045,9 +1045,10 @@ Embedded Framework), in a helper process, `aspen-browser`, so the app never link
 spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
 shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
 on phones the view says the page cannot be shown here and offers the system's browser
-(`embed::unavailable`), as does a desktop whose helper is missing or will not start; a page with no
-address of its own there (a plugin's view, a mail) says what brings the helper back instead. Phones
-are to host the same shell in their system web view.
+(`embed::unavailable`), as does a desktop whose helper is missing or will not start, which on macOS
+is every page until the bundle carries the helper (see macOS); a page with no address of its own
+there (a plugin's view, a mail) says what brings the helper back instead. Phones are to host the
+same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -2166,8 +2167,12 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   then stopped whole, as stopping, the voice server refusing either, or the helper's end stops it.
   `--example capture` drives all of it against the real helper and a PipeWire daemon of the driver's
   own, which a player plays a tone into, and requires the far side to receive the picture and hear
-  the tone. Windows' and macOS's game capture, a picture of the helper's own sent on the capture
-  connection through libobs, is the shell's alone: this app has no call engine there.
+  the tone. The game capture the Electron shell has on Windows and macOS, a window's or an
+  application's picture the helper captures through libobs and sends on the capture connection, is
+  the shell's alone. On macOS this app shares a game as on Linux, its picture from
+  ScreenCaptureKit's picker as motion, with the sound of an application the helper hears where it
+  offers one; the bundle carries no helper yet, so without `ASPEN_CAPTURE` the control shares the
+  screen alone.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
