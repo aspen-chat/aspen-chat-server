@@ -498,7 +498,9 @@ fn search(
             .map(|text| text.text().to_owned())
             .collect();
         assert!(
-            texts.iter().any(|text| text == "The release is out :aspen:"),
+            texts
+                .iter()
+                .any(|text| text == "The release is out :aspen:"),
             "no result names the emoji: {texts:?}"
         );
         assert!(

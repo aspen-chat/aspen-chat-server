@@ -691,7 +691,12 @@ fn blocks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path
 }
 
 /// Waits for the member list to mark `user` blocked, or not.
-fn member_blocked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, user: UserId, blocked: bool) {
+fn member_blocked(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    user: UserId,
+    blocked: bool,
+) {
     let what = if blocked {
         "the member list marking them blocked"
     } else {

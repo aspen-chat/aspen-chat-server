@@ -1331,7 +1331,11 @@ mod tests {
             ..CallState::default()
         };
         assert_eq!(
-            Unsent::of(&camera, Some(CameraFailure::Failed), Some(ShareFailure::Failed)),
+            Unsent::of(
+                &camera,
+                Some(CameraFailure::Failed),
+                Some(ShareFailure::Failed)
+            ),
             Unsent {
                 microphone: false,
                 camera: Some(CameraFailure::Unsent),
