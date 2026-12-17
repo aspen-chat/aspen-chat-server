@@ -36,27 +36,41 @@ mod sounds;
 #[cfg(calls)]
 pub mod video;
 
-/// What the calls this build makes differ in (the TypeScript client's `Call.hasAudioDeviceChoice`
-/// and `Call.hasInputVolume`), which whatever offers one of them reads rather than asking which
-/// platform runs. The call engine is the desktops' alone (`cfg(calls)`), whose WebRTC lists and
-/// opens devices by id and sets how loud the microphone is sent; a build without it makes no calls
-/// and offers none of them.
+/// What the calls this build makes differ in (the TypeScript client's `Call.hasScreenCapture`,
+/// `hasAudioDeviceChoice`, and `hasInputVolume`), which whatever offers one of them reads rather
+/// than asking which platform runs. They are the call engine's (`engine::CallEngine::CAPABILITIES`,
+/// from what its WebRTC can do); a build without the engine (`cfg(calls)`, the desktops') makes no
+/// calls and offers none of them. `Call.playsOwnSounds` has no counterpart: the engine gives every
+/// call cue to `live`'s observer, which plays it through the call's WebRTC (`sounds`), and the app
+/// has no sound path of its own for a call, so there is nothing to branch on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     /// The user can start, ring, and join calls.
     pub calls: bool,
+    /// A screen can be shared, which the share control is offered on where it offers no game.
+    pub screen_capture: bool,
     /// The microphone and the speakers are chosen from the devices listed.
     pub audio_device_choice: bool,
     /// How loud the microphone is sent can be set.
     pub input_volume: bool,
 }
 
+impl Capabilities {
+    /// No calls, and so none of what they differ in.
+    pub const NONE: Capabilities = Capabilities {
+        calls: false,
+        screen_capture: false,
+        audio_device_choice: false,
+        input_volume: false,
+    };
+}
+
 /// This build's calls' [`Capabilities`].
-pub const CAPABILITIES: Capabilities = Capabilities {
-    calls: cfg!(calls),
-    audio_device_choice: cfg!(calls),
-    input_volume: cfg!(calls),
-};
+#[cfg(calls)]
+pub const CAPABILITIES: Capabilities = engine::CallEngine::CAPABILITIES;
+/// This build's calls' [`Capabilities`]: it has no call engine.
+#[cfg(not(calls))]
+pub const CAPABILITIES: Capabilities = Capabilities::NONE;
 
 /// Whether the user may join `channel`'s call, as Join voice in it decides; joining otherwise is
 /// refused by the server, so neither the channel's Join nor pressing it in the list offers it.

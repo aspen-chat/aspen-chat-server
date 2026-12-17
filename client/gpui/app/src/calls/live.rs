@@ -195,6 +195,17 @@ pub enum ShareOffer {
     Menu,
 }
 
+/// What the share control offers of `offer` on a call that can do what `capabilities` say:
+/// nothing where it would share the screen alone and the call cannot capture one, as
+/// `ShareControl` offers nothing without `hasScreenCapture`; a game's menu and the wait for the
+/// helper's listing stay offered.
+fn offered(offer: ShareOffer, capabilities: super::Capabilities) -> Option<ShareOffer> {
+    match offer {
+        ShareOffer::Screen => capabilities.screen_capture.then_some(offer),
+        ShareOffer::Listing | ShareOffer::Menu => Some(offer),
+    }
+}
+
 /// What the call has heard of the capture helper's listing for its share control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Games {
@@ -1102,12 +1113,16 @@ impl Calls {
         cx.notify();
     }
 
-    /// What the share control offers while the user is not sharing.
-    pub fn share_offer(&self) -> ShareOffer {
-        match self.games {
-            Games::Unasked => ShareOffer::Listing,
-            Games::Asked(offer) => offer,
-        }
+    /// What the share control offers while the user is not sharing; `None` for no control
+    /// ([`offered`]).
+    pub fn share_offer(&self) -> Option<ShareOffer> {
+        offered(
+            match self.games {
+                Games::Unasked => ShareOffer::Listing,
+                Games::Asked(offer) => offer,
+            },
+            super::CAPABILITIES,
+        )
     }
 
     /// Asks the capture helper what it can capture, once a call is joined, for the share
@@ -1586,7 +1601,8 @@ async fn picker_shares_screens() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraFailure, ShareFailure, Unsent, UnsentSource, dismiss};
+    use super::{CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource, dismiss, offered};
+    use crate::calls::Capabilities;
     use voice_client::peer_connection::TrackId;
     use voice_client::state::{CallState, LocalSource, Refusal, SourceRefusal};
     use voice_protocol::signal::MediaSource;
@@ -1726,5 +1742,27 @@ mod tests {
                 share: None,
             }
         );
+    }
+
+    /// The screen alone is offered only where the call can capture one; a game's menu and the
+    /// wait for the helper's listing are offered either way.
+    #[test]
+    fn the_screen_alone_is_offered_only_where_the_call_captures_one() {
+        let capturing = Capabilities {
+            calls: true,
+            screen_capture: true,
+            audio_device_choice: true,
+            input_volume: true,
+        };
+        let not = Capabilities {
+            screen_capture: false,
+            ..capturing
+        };
+        for offer in [ShareOffer::Screen, ShareOffer::Listing, ShareOffer::Menu] {
+            assert_eq!(offered(offer, capturing), Some(offer));
+        }
+        assert_eq!(offered(ShareOffer::Screen, not), None);
+        assert_eq!(offered(ShareOffer::Listing, not), Some(ShareOffer::Listing));
+        assert_eq!(offered(ShareOffer::Menu, not), Some(ShareOffer::Menu));
     }
 }

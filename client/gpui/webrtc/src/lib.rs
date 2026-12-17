@@ -169,6 +169,29 @@ pub use linked::{LibraryDecoders, VideoWatch, WebRtc, screen_picker_available};
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(webrtc_linked);
 
+/// What a call through this WebRTC can do that another call's may not (the TypeScript client's
+/// `Call.hasScreenCapture`, `hasAudioDeviceChoice`, and `hasInputVolume`), which the app reads
+/// rather than asking which platform it runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// A screen can be captured: through the system's picker ([`screen_picker_available`] says
+    /// whether this system has one).
+    pub screen_capture: bool,
+    /// The microphone and the speakers are chosen from the devices listed (`WebRtc::devices`,
+    /// `WebRtc::use_device`).
+    pub audio_device_choice: bool,
+    /// How loud the microphone is sent can be set (`WebRtc::set_input_volume`).
+    pub input_volume: bool,
+}
+
+/// This build's [`Capabilities`]: every one where it carries the library, whose shim does each on
+/// every platform it is built for, and none where it does not.
+pub const CAPABILITIES: Capabilities = Capabilities {
+    screen_capture: AVAILABLE,
+    audio_device_choice: AVAILABLE,
+    input_volume: AVAILABLE,
+};
+
 #[cfg(not(webrtc_linked))]
 mod unlinked {
     use super::{

@@ -66,6 +66,16 @@ enum Fate {
 }
 
 impl CallEngine {
+    /// What calls through this engine can do: whatever its WebRTC can
+    /// (`aspen_client_webrtc::CAPABILITIES`). A build whose WebRTC is missing still offers calls,
+    /// so joining says they are not in this build.
+    pub const CAPABILITIES: super::Capabilities = super::Capabilities {
+        calls: true,
+        screen_capture: aspen_client_webrtc::CAPABILITIES.screen_capture,
+        audio_device_choice: aspen_client_webrtc::CAPABILITIES.audio_device_choice,
+        input_volume: aspen_client_webrtc::CAPABILITIES.input_volume,
+    };
+
     /// Starts an engine acting as `client`'s session, with `audio` as its microphone and
     /// speakers. The future answers the engine's asks for the session token, and must run on
     /// this thread for as long as the engine does; it ends once the engine has.

@@ -199,14 +199,12 @@ impl<'ast> Visit<'ast> for AsksForCalls {
 }
 
 /// What calls differ in is read from `calls::CAPABILITIES` (`native-calls.md`'s capabilities),
-/// never by asking whether the build makes calls; `calls/mod.rs` alone answers from the build.
+/// which the call engine answers (`calls::engine::CallEngine::CAPABILITIES`), never by asking
+/// whether the build makes calls, `calls/mod.rs` included.
 #[test]
 fn call_capabilities_are_read_from_the_calls() {
     let mut found = Vec::new();
     for (path, file) in parsed() {
-        if path == Path::new("calls/mod.rs") {
-            continue;
-        }
         let mut visitor = AsksForCalls {
             file: path,
             found: Vec::new(),
