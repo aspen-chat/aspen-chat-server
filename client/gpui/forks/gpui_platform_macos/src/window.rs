@@ -2080,6 +2080,32 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    // Aspen fork: hides the window by ordering it out of the screen list, which keeps it and its
+    // view, so everything drawn in it goes on, and shows it by ordering it in again where it was.
+    // A window ordered out is not visible to AppKit, so the Dock's click asks the app to reopen
+    // (`applicationShouldHandleReopen:hasVisibleWindows:` with no visible window), and its
+    // occlusion state, which `visibility` reads, changes with it. Done at once rather than on the
+    // next turn of the executor, as `windowShouldClose:` calls it and returns NO right after.
+    fn set_shown(&self, shown: bool) -> bool {
+        let lock = self.0.lock();
+        if lock.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        let window = lock.native_window;
+        // Unlocked first: ordering a window in or out can tell its delegate of the occlusion
+        // change before it returns, and that handler takes the lock.
+        drop(lock);
+        // SAFETY: `MacWindow::open` initializes this pointer with an `NSWindow` or `NSPanel`, and
+        // the window is not closed.
+        let window = unsafe { &*window.cast::<NSWindow>() };
+        if shown {
+            window.orderFront(None);
+        } else {
+            window.orderOut(None);
+        }
+        true
+    }
+
     fn zoom(&self) {
         let this = self.0.lock();
         let window = this.native_window;

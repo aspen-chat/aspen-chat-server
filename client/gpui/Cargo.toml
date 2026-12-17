@@ -81,6 +81,10 @@ gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
 # (`PlatformWindow::set_shown`) so the app keeps running in the tray: 0.3.0 can only close a window,
 # which ends everything drawn in it.
 gpui_platform_linux = { path = "forks/gpui_platform_linux" }
+# GPUI's macOS platform, its windows made to hide and show again (`PlatformWindow::set_shown`) so
+# the app keeps running in the Dock with its window closed, as a Mac app does: 0.3.0 can only close
+# a window, which ends everything drawn in it.
+gpui_platform_macos = { path = "forks/gpui_platform_macos" }
 # GPUI's macOS and iOS text system, made to shape, fall back, and lay out with the cosmic-text text
 # system above, as every other platform does, and to draw with Core Text the glyph ids it chose,
 # from the same face's bytes at the same variation instance. 0.3.0 shapes with Core Text and falls
