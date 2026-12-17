@@ -9,7 +9,7 @@
 #[path = "support/private_bus.rs"]
 mod private_bus;
 
-use aspen_client_webrtc::{Audio, ScreenChoice, ShareState, Speaker, WebRtc};
+use aspen_client_webrtc::{Audio, ScreenChoice, ScreenContent, ShareState, Speaker, WebRtc};
 use private_bus::Bus;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ fn a_share_with_no_portal_to_answer_it_ends() {
     let screen = webrtc
         .open_screen(
             ScreenChoice::Portal,
+            ScreenContent::Detail,
             Box::new(move |state| kept.lock().unwrap().push(state)),
         )
         .expect("a screen track");

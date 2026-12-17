@@ -8,6 +8,8 @@
 #[cfg(calls)]
 pub mod bar;
 #[cfg(calls)]
+pub mod capture;
+#[cfg(calls)]
 pub mod devices;
 #[cfg(calls)]
 pub mod ended;
@@ -17,6 +19,8 @@ pub mod engine;
 pub mod files;
 #[cfg(calls)]
 pub mod full_screen;
+#[cfg(calls)]
+mod game;
 #[cfg(calls)]
 mod links;
 #[cfg(calls)]

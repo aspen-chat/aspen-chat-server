@@ -20,17 +20,18 @@ use aspen_client_core::preferences::{
 use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, Device, ScreenChoice, ShareState, WebRtc,
+    Audio, CameraChoice, CameraError, Device, ScreenChoice, ScreenContent, ShareState, WebRtc,
 };
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
 use futures::StreamExt;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
+use voice_client::outside::Outside;
 use voice_client::peer_connection::TrackId;
 use voice_client::sounds::SoundCue;
 use voice_client::state::{
@@ -177,6 +178,46 @@ pub enum ShareFailure {
     Failed,
     /// The voice server would not take it.
     Unsent,
+}
+
+/// What the share control offers while the user is not sharing (`ShareControl`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareOffer {
+    /// The screen alone: there is no capture helper, it could not list, or it can capture
+    /// nothing to go with a share.
+    Screen,
+    /// Nothing yet, while the capture helper says what it can capture: sharing the screen alone
+    /// meanwhile would leave out what the menu adds.
+    Listing,
+    /// A menu of the screen or a game (`game::open`).
+    Menu,
+}
+
+/// What the call has heard of the capture helper's listing for its share control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Games {
+    /// Not asked in this call yet.
+    Unasked,
+    Asked(ShareOffer),
+}
+
+/// An application's sound for a game's share, as the capture helper listed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameSound {
+    /// The helper's sound kind that captures one application.
+    pub kind: String,
+    /// The application's settings as the listing gave them.
+    pub settings: serde_json::Value,
+}
+
+/// A game's share asked for (`Calls::start_game_share`), until it starts or comes to nothing.
+struct GameShare {
+    serial: u64,
+    sound: Option<GameSound>,
+    /// Told once the share started, or why the capture helper could not start its sound;
+    /// dropped when the share comes to nothing else (the picker declined, or a failure the call
+    /// bar shows).
+    told: oneshot::Sender<Result<(), String>>,
 }
 
 /// Why the user's own sources are not sent, as the call bar says under its buttons, each until
@@ -335,6 +376,12 @@ pub struct Calls {
     shares: Option<mpsc::UnboundedSender<(u64, ShareState)>>,
     /// The serial of the latest share asked for.
     share_serial: u64,
+    /// The game's share asked for, until it starts or comes to nothing.
+    game: Option<GameShare>,
+    games: Games,
+    /// Tells the window, by the share's serial, that the capture helper's capture of its sound
+    /// ended without being asked to, from the helper's thread.
+    capture_ends: Option<mpsc::UnboundedSender<u64>>,
     focused_screen: Option<Option<UserId>>,
     /// The picture asked to be full screen ([`Calls::expanded`] says whether it still shows).
     expanded: Option<Expanded>,
@@ -349,6 +396,7 @@ pub struct Calls {
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
     _shares: Option<Task<()>>,
+    _capture_ends: Option<Task<()>>,
     /// Redraws the offers' countdowns while any stands (`follow_offers`).
     ticking: Option<Task<()>>,
     _call_events: Task<()>,
@@ -407,6 +455,9 @@ impl Calls {
             share_failure: None,
             shares: None,
             share_serial: 0,
+            game: None,
+            games: Games::Unasked,
+            capture_ends: None,
             focused_screen: None,
             expanded: None,
             end_shown: false,
@@ -415,6 +466,7 @@ impl Calls {
             _answering: None,
             _frames: None,
             _shares: None,
+            _capture_ends: None,
             ticking: None,
             _call_events: call_events,
         }
@@ -955,17 +1007,48 @@ impl Calls {
     /// desktop where none answers is told so (`ShareFailure::Unsupported`) rather than shown a
     /// capture that fails.
     pub fn start_share(&mut self, cx: &mut Context<Self>) {
+        self.share(ScreenContent::Detail, cx);
+    }
+
+    /// Shares a game as the Linux desktop does (`GameCaptureDialog`'s button): the picture is
+    /// picked in the portal as `start_share`'s is, marked as motion so that it keeps its frame
+    /// rate, and `sound`, the application's the capture helper sends, goes beside it. The
+    /// answer is told once the share started, or with the helper's reason when it could not
+    /// start the sound (the share then stopped whole); it is dropped unanswered when the share
+    /// comes to nothing otherwise, the picker declined or a failure the call bar shows.
+    pub fn start_game_share(
+        &mut self,
+        sound: Option<GameSound>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (told, answer) = oneshot::channel();
+        if !self.sharing()
+            && let Some(serial) = self.share(ScreenContent::Motion, cx)
+        {
+            self.game = Some(GameShare {
+                serial,
+                sound,
+                told,
+            });
+        }
+        answer
+    }
+
+    /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
+    /// call to share into.
+    fn share(&mut self, content: ScreenContent, cx: &mut Context<Self>) -> Option<u64> {
         if self.engine.is_none() || self.shares.is_none() {
-            return;
+            return None;
         }
         self.share_failure = None;
+        self.game = None;
         let choice = cx
             .try_global::<CallScreen>()
             .map_or(ScreenChoice::Portal, |screen| screen.0);
         self.share_serial += 1;
         let serial = self.share_serial;
         match choice {
-            ScreenChoice::Pattern => self.open_share(serial, choice, cx),
+            ScreenChoice::Pattern => self.open_share(serial, choice, content, cx),
             ScreenChoice::Portal => {
                 cx.spawn(async move |calls, cx| {
                     let offered = portal_shares_screens().await;
@@ -975,9 +1058,10 @@ impl Calls {
                             return;
                         }
                         if offered {
-                            calls.open_share(serial, choice, cx);
+                            calls.open_share(serial, choice, content, cx);
                         } else {
                             calls.share_failure = Some(ShareFailure::Unsupported);
+                            calls.game = None;
                             cx.notify();
                         }
                     });
@@ -986,16 +1070,24 @@ impl Calls {
             }
         }
         cx.notify();
+        Some(serial)
     }
 
-    /// Opens the capture of the share `serial` asked for.
-    fn open_share(&mut self, serial: u64, choice: ScreenChoice, cx: &mut Context<Self>) {
+    /// Opens the capture of the share `serial` asked for, its picture encoded as `content`.
+    fn open_share(
+        &mut self,
+        serial: u64,
+        choice: ScreenChoice,
+        content: ScreenContent,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(engine), Some(shares)) = (&self.engine, &self.shares) else {
             return;
         };
         let shares = shares.clone();
         let opened = engine.start_share(
             choice,
+            content,
             Box::new(move |state| {
                 let _ = shares.unbounded_send((serial, state));
             }),
@@ -1003,8 +1095,81 @@ impl Calls {
         );
         if !opened {
             self.share_failure = Some(ShareFailure::Failed);
+            self.game = None;
         }
         cx.notify();
+    }
+
+    /// What the share control offers while the user is not sharing.
+    pub fn share_offer(&self) -> ShareOffer {
+        match self.games {
+            Games::Unasked => ShareOffer::Listing,
+            Games::Asked(offer) => offer,
+        }
+    }
+
+    /// Asks the capture helper what it can capture, once a call is joined, for the share
+    /// control to offer a game when it can (`ShareControl`'s listing); without a helper the
+    /// screen alone is offered at once.
+    fn list_games(&mut self, cx: &mut Context<Self>) {
+        let helper = super::capture::helper(cx);
+        if !helper.available() {
+            self.games = Games::Asked(ShareOffer::Screen);
+            return;
+        }
+        self.games = Games::Asked(ShareOffer::Listing);
+        cx.spawn(async move |calls, cx| {
+            let offer = match helper.kinds().await {
+                Ok(catalogue) if catalogue.offers_games(cfg!(debug_assertions)) => ShareOffer::Menu,
+                Ok(_) => ShareOffer::Screen,
+                Err(error) => {
+                    log::error!("the capture helper could not say what it can capture: {error}");
+                    ShareOffer::Screen
+                }
+            };
+            let _ = calls.update(cx, |calls, cx| {
+                // A call left meanwhile asks again in the next.
+                if calls.games == Games::Asked(ShareOffer::Listing) {
+                    calls.games = Games::Asked(offer);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Sends the sound of the game's share `serial` beside its picture, `track`, just picked,
+    /// or tells the dialog it started when it has none.
+    fn send_game_sound(&mut self, serial: u64, track: &TrackId, cx: &mut Context<Self>) {
+        let Some(game) = self.game.take_if(|game| game.serial == serial) else {
+            return;
+        };
+        let Some(sound) = game.sound else {
+            let _ = game.told.send(Ok(()));
+            return;
+        };
+        let (Some(engine), Some(ends)) = (&self.engine, &self.capture_ends) else {
+            return;
+        };
+        let ends = ends.clone();
+        let sender = super::capture::Sound::new(
+            super::capture::helper(cx),
+            sound.kind,
+            &sound.settings,
+            game.told,
+            Arc::new(move || {
+                let _ = ends.unbounded_send(serial);
+            }),
+        );
+        engine.share_sound(track, Outside(Arc::new(sender)));
+    }
+
+    /// The capture helper's capture of the share `serial`'s sound ended without being asked
+    /// to (the helper exited): the share stops whole, as the user's stop does.
+    fn capture_ended(&mut self, serial: u64, cx: &mut Context<Self>) {
+        if serial == self.share_serial {
+            self.stop_share(cx);
+        }
     }
 
     pub fn stop_share(&mut self, cx: &mut Context<Self>) {
@@ -1230,6 +1395,8 @@ impl Calls {
         self.videos = Some(videos);
         let (shares, mut told) = mpsc::unbounded();
         self.shares = Some(shares);
+        let (capture_ends, mut ended) = mpsc::unbounded();
+        self.capture_ends = Some(capture_ends);
         self._answering = Some(cx.foreground_executor().spawn(answering));
         self._snapshots = Some(cx.spawn(async move |calls, cx| {
             while let Some(state) = received.next().await {
@@ -1271,6 +1438,16 @@ impl Calls {
                 }
             }
         }));
+        self._capture_ends = Some(cx.spawn(async move |calls, cx| {
+            while let Some(serial) = ended.next().await {
+                if calls
+                    .update(cx, |calls, cx| calls.capture_ended(serial, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
         Ok(())
     }
 
@@ -1285,13 +1462,20 @@ impl Calls {
         };
         match state {
             ShareState::Started => engine.picked(&track),
-            ShareState::Declined => engine.stop_share(Some(&track)),
+            ShareState::Declined => {
+                engine.stop_share(Some(&track));
+                self.game = None;
+            }
             ShareState::Ended => {
                 if !engine.given(&track) {
                     self.share_failure = Some(ShareFailure::Failed);
                 }
                 engine.stop_share(Some(&track));
+                self.game = None;
             }
+        }
+        if state == ShareState::Started {
+            self.send_game_sound(serial, &track, cx);
         }
         self.follow_video(cx);
         cx.notify();
@@ -1324,6 +1508,11 @@ impl Calls {
             self.camera_failure = None;
             self.share_failure = None;
             self.focused_screen = None;
+            self.game = None;
+            self.games = Games::Unasked;
+        }
+        if connected(self.state.status) && self.games == Games::Unasked {
+            self.list_games(cx);
         }
         self.apply_volumes();
         self.follow_video(cx);

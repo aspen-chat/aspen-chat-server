@@ -2,10 +2,11 @@
 //! happened from a packaged app that has no console, as the Electron app keeps its own
 //! (`client/docs/architecture/desktop-log.md`). It never leaves the machine.
 //!
-//! Everything the console logger lets through is written here too, under one of three sources:
+//! Everything the console logger lets through is written here too, under one of four sources:
 //! the app's views and their logic (`page`, warnings and errors alone, each with where it was
 //! written, as the Electron app keeps its page's console), the browser helper's own lines
-//! (`browser`), and the rest of the process and its libraries (`main`).
+//! (`browser`), the capture helper's (`capture`, as the Electron app names them), and the rest
+//! of the process and its libraries (`main`).
 //!
 //! Two files, `aspen.log` and `aspen.old.log`, of at most [`LOG_FILE_BYTES`] each ([`RollingLog`]).
 
@@ -35,6 +36,7 @@ enum Source {
     Main,
     Page,
     Browser,
+    Capture,
 }
 
 impl Source {
@@ -43,12 +45,16 @@ impl Source {
             Source::Main => "main",
             Source::Page => "page",
             Source::Browser => "browser",
+            Source::Capture => "capture",
         }
     }
 
     fn of(target: &str) -> Source {
         if target == aspen_gpui::embed::LOG_TARGET {
             return Source::Browser;
+        }
+        if target == aspen_gpui::calls::capture::LOG_TARGET {
+            return Source::Capture;
         }
         let krate = target.split("::").next().unwrap_or(target);
         if PAGE_CRATES.contains(&krate) {
@@ -199,7 +205,7 @@ impl log::Log for Logger {
                 (Some(file), Some(line)) => format!("{} ({file}:{line})", record.args()),
                 _ => record.args().to_string(),
             },
-            Source::Browser => record.args().to_string(),
+            Source::Browser | Source::Capture => record.args().to_string(),
             Source::Main => format!("{}: {}", record.target(), record.args()),
         };
         let bytes = entry(
@@ -327,6 +333,10 @@ mod tests {
         assert_eq!(Source::of("aspen_gpui::embed::helper"), Source::Page);
         assert_eq!(Source::of("aspen_client_core"), Source::Page);
         assert_eq!(Source::of(aspen_gpui::embed::LOG_TARGET), Source::Browser);
+        assert_eq!(
+            Source::of(aspen_gpui::calls::capture::LOG_TARGET),
+            Source::Capture
+        );
         assert_eq!(Source::of("aspen_desktop"), Source::Main);
         assert_eq!(Source::of("wgpu_core::device"), Source::Main);
         // A crate whose name begins like the page's is not the page's.

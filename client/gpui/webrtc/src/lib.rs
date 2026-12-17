@@ -171,8 +171,8 @@ pub const AVAILABLE: bool = cfg!(webrtc_linked);
 #[cfg(not(webrtc_linked))]
 mod unlinked {
     use super::{
-        Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ShareEvents,
-        Speaker,
+        Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ScreenContent,
+        ShareEvents, Speaker,
     };
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -222,7 +222,12 @@ mod unlinked {
             match *self {}
         }
 
-        pub fn open_screen(&self, _choice: ScreenChoice, _events: ShareEvents) -> Option<TrackId> {
+        pub fn open_screen(
+            &self,
+            _choice: ScreenChoice,
+            _content: ScreenContent,
+            _events: ShareEvents,
+        ) -> Option<TrackId> {
             match *self {}
         }
 

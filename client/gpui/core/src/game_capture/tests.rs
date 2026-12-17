@@ -1,7 +1,7 @@
 //! `spec/game_capture_vectors.json`, which the Electron shell's tests run too.
 
 use super::{
-    ApplicationLabel, AudioChoice, AudioKind, AudioTarget, Catalogue, CaptureKind, Offered, Reply,
+    ApplicationLabel, AudioChoice, AudioKind, AudioTarget, CaptureKind, Catalogue, Offered, Reply,
 };
 use serde::Deserialize;
 
@@ -70,7 +70,10 @@ struct AudioChoiceCase {
 }
 
 fn vectors() -> Vectors {
-    serde_json::from_str(include_str!("../../../../../spec/game_capture_vectors.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../../../../../spec/game_capture_vectors.json"
+    ))
+    .unwrap()
 }
 
 fn audio_kind(named: Named) -> AudioKind {
@@ -146,7 +149,12 @@ fn the_game_audio_choice_follows_the_listing_as_the_vectors_say() {
     let cases = vectors().audio_choices;
     assert!(!cases.is_empty());
     for case in cases {
-        assert_eq!(case.choice.refreshed(&case.targets), case.next, "{}", case.name);
+        assert_eq!(
+            case.choice.refreshed(&case.targets),
+            case.next,
+            "{}",
+            case.name
+        );
     }
 }
 
@@ -157,7 +165,10 @@ fn the_test_clip_is_offered_only_by_a_helper_that_captures_pictures() {
         Catalogue::of(Vec::new(), None, true, clip.clone()).test_media,
         clip
     );
-    assert_eq!(Catalogue::of(Vec::new(), None, false, clip).test_media, None);
+    assert_eq!(
+        Catalogue::of(Vec::new(), None, false, clip).test_media,
+        None
+    );
 }
 
 #[test]

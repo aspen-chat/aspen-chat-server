@@ -1968,15 +1968,39 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   sender's statistics. The portal answers over D-Bus, dispatched on a GLib main context the share's
   own thread makes and iterates. `ShareEvents` hears whether the user picked (`Started`), closed the
   picker (`Declined`), or the share failed or was stopped from the system's own control (`Ended`).
-  The portal gives no sound, so a share from Linux has none. Before the picker opens, `calls::live`
-  asks the portal whether it offers ScreenCast with monitors or windows among its sources (`ashpd`);
-  a desktop whose portal offers neither, or has no portal, gets the `unsupported` failure rather
-  than a picker that never comes. `ScreenChoice::Pattern` shares the pattern instead, for checks,
-  which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a portal on a
-  private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and requires the
-  share to end, and `--example share_unsupported` starts a share from a voice channel's header on
-  such a bus and requires the `unsupported` failure on the call bar and the channel's screen, and
-  nothing shared.
+  The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
+  opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
+  its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
+  `unsupported` failure rather than a picker that never comes. `ScreenChoice::Pattern` shares the
+  pattern instead, for checks, which never open a picker on the desktop they run on:
+  `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no service
+  (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
+  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
+  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
+- **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
+  call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
+  the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
+  helper can capture something to go with a share (`game_capture::Catalogue::offers_games`), opens a
+  menu of the screen or a game. The helper is the Electron shell's own
+  (`client/packages/desktop/native/capture`, MPL, no libobs on Linux), which the app runs from
+  beside its executable or `ASPEN_CAPTURE` and links nothing of: `calls::capture` speaks its line
+  protocol (one JSON request per line, each answered on its own line), reads past a line that is no
+  reply, logs its error output under the `capture` source of the log file, starts only what its last
+  listing offered (`game_capture::Offered`), and lets one owner, the share's
+  `calls::capture::Sound`, answer its offers or stop it, the capture stopping when that owner is
+  dropped and the owner told when the capture ends by itself or the helper exits. On Linux a game is
+  shared as the shell shares one (`calls::game`, `GameCaptureDialog`): the dialog lists the
+  applications playing sound, read again every `AUDIO_REFRESH` and chosen as `AudioChoice` decides,
+  and its button opens the portal's picker for the picture, shared as motion; once it is picked the
+  sound goes beside it, asked of the engine as an outside sender
+  (`voice_client::outside::OutsideSender`, `Engine::start_outside`) that holds the capture
+  connection, whose first offer starts the helper's `startAudio` and later ones its `answer`. The
+  dialog closes once the sound started and shows the helper's reason when it could not, the share
+  then stopped whole, as stopping, the voice server refusing either, or the helper's end stops it.
+  `--example capture` drives all of it against the real helper and a PipeWire daemon of the driver's
+  own, which a player plays a tone into, and requires the far side to receive the picture and hear
+  the tone. Windows' and macOS's game capture, a picture of the helper's own sent on the capture
+  connection through libobs, is the shell's alone: this app has no call engine there.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose

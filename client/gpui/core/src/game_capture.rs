@@ -50,7 +50,11 @@ pub struct CaptureKind {
 /// A line the helper writes on its reply pipe: the reply to the request whose `id` it carries,
 /// or `Ended`, which it writes unasked when the running capture ends on its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Reply {
     Kinds {
         id: u64,
@@ -143,7 +147,11 @@ pub struct Offered {
 impl Offered {
     pub fn of(catalogue: &Catalogue) -> Offered {
         Offered {
-            video: catalogue.kinds.iter().map(|kind| kind.kind.clone()).collect(),
+            video: catalogue
+                .kinds
+                .iter()
+                .map(|kind| kind.kind.clone())
+                .collect(),
             window_audio: catalogue
                 .kinds
                 .iter()
