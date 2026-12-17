@@ -26,7 +26,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -123,13 +123,14 @@ pub enum Dots {
     OnHover(SharedString),
 }
 
-/// `row` with `participant`'s call menu opening on a right click.
+/// `row` with `participant`'s call menu opening on a right click, in an element that takes the
+/// place `row` would have had among its siblings: a row sized among them is sized through this.
 pub fn with_participant_menu(
     row: impl IntoElement,
     sync: &Sync,
     calls: &Entity<Calls>,
     participant: Participant,
-) -> AnyElement {
+) -> ContextMenu<Stateful<Div>> {
     let (sync, calls) = (sync.clone(), calls.clone());
     div()
         .id(ElementId::Name(
@@ -140,7 +141,6 @@ pub fn with_participant_menu(
             tr::voice::participant_actions(&participant.name),
             move |popup, window, cx| menu(popup, &sync, &calls, &participant, window, cx),
         )
-        .into_any_element()
 }
 
 /// The call's own items, then, parted by a rule, the person's (`person_menu`).

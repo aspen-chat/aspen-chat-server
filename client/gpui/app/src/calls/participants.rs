@@ -264,7 +264,7 @@ fn row(
                 Dots::OnHover(group),
             ))
         });
-        with_participant_menu(row, sync, calls, participant)
+        with_participant_menu(row, sync, calls, participant).into_any_element()
     }
     #[cfg(not(calls))]
     {

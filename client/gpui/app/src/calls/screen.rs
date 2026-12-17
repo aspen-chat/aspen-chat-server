@@ -40,10 +40,17 @@ use voice_protocol::signal::MediaSource;
 /// A tile's size, where its person's picture shows.
 const TILE: Size<Pixels> = size(px(200.), px(150.));
 
-/// A tile showing its person's camera, at 16:9, the shape a camera is asked for, which a camera
-/// of another shape is cropped to (`VoiceScreen.tsx`'s covered tile).
+/// The space between tiles, in pixels.
+const TILE_GAP: f32 = 12.;
+
+/// How wide a tile showing its person's camera is: four tiles and the gaps between them
+/// (`VoiceScreen.tsx`'s `col-span-4`), or the whole row where that does not fit.
 #[cfg(calls)]
-const CAMERA_TILE: Size<Pixels> = size(px(384.), px(216.));
+const CAMERA_TILE_WIDTH: f32 = 4. * 200. + 3. * TILE_GAP;
+
+/// The most of the window's height a camera's picture takes (`ScreenTile`'s `70vh`).
+#[cfg(calls)]
+const CAMERA_HEIGHT: f32 = 0.7;
 
 /// The most of the window's height a shared screen shown large takes, as the TypeScript
 /// client's `max-h-[60vh]`; it is 16:9 within that.
@@ -110,7 +117,15 @@ pub fn screen(
             let camera = video.camera(participant.user);
             let drawn = match camera {
                 #[cfg(calls)]
-                Some(camera) => camera_tile(sync, calls, participant, community, camera, cx),
+                Some(camera) => camera_tile(
+                    sync,
+                    calls,
+                    participant,
+                    community,
+                    camera,
+                    window.viewport_size().height,
+                    cx,
+                ),
                 _ => tile(
                     sync,
                     #[cfg(calls)]
@@ -207,11 +222,12 @@ pub fn screen(
                 .relative()
                 .child(
                     row.id("voice-tiles")
+                        .test_support()
                         .role(Role::List)
                         .aria_label(tr::voice::participants_label())
                         .flex_wrap()
                         .justify_center()
-                        .gap_3()
+                        .gap(px(TILE_GAP))
                         .children(tiles)
                         .children(rung),
                 )
@@ -601,16 +617,17 @@ fn tile(
                     )),
             )
         });
-        with_participant_menu(tile, sync, calls, participant)
+        with_participant_menu(tile, sync, calls, participant).into_any_element()
     }
     #[cfg(not(calls))]
     tile.into_any_element()
 }
 
-/// A person's tile while their camera shows: the picture filling it, cropped to its shape,
-/// ringed while they speak, their name and marks over its foot, and in its top end corner a
-/// button making it full screen, as a double click does, after someone else's three dots for
-/// their call menu, which a right click also opens.
+/// A person's tile while their camera shows: the picture in place of their avatar, at the
+/// camera's own shape, as wide as [`camera_width`] says, ringed while they speak, with their name
+/// and marks under it, and in its top end corner a button making it full screen, as a double
+/// click does, after someone else's three dots for their call menu, which a right click also
+/// opens (`ScreenTile`).
 #[cfg(calls)]
 fn camera_tile(
     sync: &Sync,
@@ -618,6 +635,7 @@ fn camera_tile(
     participant: &VoiceParticipantState,
     community: Option<CommunityId>,
     camera: Arc<RenderImage>,
+    window_height: Pixels,
     cx: &App,
 ) -> AnyElement {
     use super::live::Expanded;
@@ -635,14 +653,12 @@ fn camera_tile(
             super::menu::Dots::OnPicture,
         )
     });
-    let tile = div()
-        .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(name.clone())
+    let frame = camera.size(0);
+    let picture = div()
+        .id(ElementId::Name(format!("voice-frame-{}", user.0).into()))
         .relative()
-        .w(CAMERA_TILE.width)
-        .h(CAMERA_TILE.height)
+        .w_full()
+        .aspect_ratio(aspect(frame))
         .rounded_lg()
         .overflow_hidden()
         .bg(black())
@@ -667,18 +683,6 @@ fn camera_tile(
                 .size_full()
                 .child(img(camera).size_full().object_fit(ObjectFit::Cover)),
         )
-        .child(
-            marks(sync, participant, name, cx)
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .px_2()
-                .py_1()
-                .text_sm()
-                .text_color(white())
-                .bg(black().opacity(0.6)),
-        )
         .child(corner(
             dots.into_iter().chain([expand_button(
                 format!("voice-expand-camera-{}", user.0),
@@ -686,10 +690,43 @@ fn camera_tile(
                 Expanded::Camera(user),
             )]),
             cx,
-        ));
-    // Over the picture, just inside the border, within which the tile clips what it holds.
-    let tile = tile.child(speaking_ring(participant.speaking, px(2.), px(0.), cx));
+        ))
+        // Over the picture, just inside the border, within which the picture clips what it holds.
+        .child(speaking_ring(participant.speaking, px(2.), px(0.), cx));
+    let tile = v_flex()
+        .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(name.clone())
+        .w_full()
+        .gap_1()
+        .child(picture)
+        .child(marks(sync, participant, name, cx).text_sm());
     super::menu::with_participant_menu(tile, sync, calls, menu_for)
+        // At its width where the row has room, shrunk to the row's where it has not: a row
+        // narrower than a tile's basis gives it a line of its own, which it then fills.
+        .flex_basis(camera_width(frame, window_height))
+        .flex_shrink(1.)
+        .min_w_0()
+        .into_any_element()
+}
+
+/// A frame's width over its height; 16:9, the shape a camera is asked for, for a frame with no
+/// size yet.
+#[cfg(calls)]
+fn aspect(frame: Size<DevicePixels>) -> f32 {
+    if frame.width.0 <= 0 || frame.height.0 <= 0 {
+        return 16. / 9.;
+    }
+    frame.width.0 as f32 / frame.height.0 as f32
+}
+
+/// How wide a camera's tile is drawn for a picture of `frame`'s shape in a window
+/// `window_height` tall: [`CAMERA_TILE_WIDTH`], or narrower where the picture would be taller
+/// than [`CAMERA_HEIGHT`] of the window. The row narrows it further where it is narrower still.
+#[cfg(calls)]
+fn camera_width(frame: Size<DevicePixels>, window_height: Pixels) -> Pixels {
+    px(CAMERA_TILE_WIDTH).min(window_height * CAMERA_HEIGHT * aspect(frame))
 }
 
 /// The ring a tile wears while its person speaks, `width` wide and `inset` within the tile's
@@ -867,4 +904,37 @@ fn ringing_tile(sync: &Sync, user: UserId, community: Option<CommunityId>, cx: &
                 .bg(black().opacity(RINGING_VEIL)),
         )
         .into_any_element()
+}
+
+#[cfg(all(test, calls))]
+mod tests {
+    use super::{CAMERA_TILE_WIDTH, camera_width};
+    use gpui_kit::{DevicePixels, Pixels, px, size};
+
+    fn width(frame: (i32, i32), window_height: f32) -> Pixels {
+        camera_width(
+            size(DevicePixels(frame.0), DevicePixels(frame.1)),
+            px(window_height),
+        )
+    }
+
+    fn assert_near(drawn: Pixels, wanted: f32) {
+        assert!(
+            (drawn - px(wanted)).abs() < px(0.01),
+            "{drawn:?}, not {wanted}"
+        );
+    }
+
+    /// A camera's tile is four tiles wide where its picture is no taller than 70% of the
+    /// window, and narrower, at the camera's own shape, where it would be.
+    #[test]
+    fn a_camera_tile_is_four_tiles_wide_unless_too_tall() {
+        assert_near(width((1920, 1080), 1000.), CAMERA_TILE_WIDTH);
+        // 70% of 600 is 420 tall, which a 16:9 picture reaches 746⅔ wide.
+        assert_near(width((1920, 1080), 600.), 420. * 16. / 9.);
+        // A camera held upright, 9:16: 70% of 1000 is 700 tall, 393¾ wide.
+        assert_near(width((1080, 1920), 1000.), 700. * 9. / 16.);
+        // A frame with no size yet is taken as 16:9.
+        assert_eq!(width((0, 0), 600.), width((1920, 1080), 600.));
+    }
 }

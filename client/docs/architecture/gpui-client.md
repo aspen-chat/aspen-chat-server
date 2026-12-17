@@ -2017,15 +2017,18 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     Call, the shared screens (one large, 16:9 and no taller than 60% of the window, the rest as
     thumbnails that focus it), and a tile for each participant, marked blocked or muted for the
     reader, then a darkened tile for each person a DM's call still rings. A participant whose camera
-    shows has a 16:9 tile of its own, tiled first, the picture cropped to fill it and their name and
-    marks over its foot; the rest have a tile of their avatar. The large screen and each camera tile
-    have a button, and a double click, that makes the picture full screen, and F does for the large
-    screen while focus is anywhere on the call screen; the large screen is a tab stop, which a click
-    focuses (`calls::full_screen`). The picture is drawn letterboxed over the whole window, which is
-    made full screen too unless it already was, and nothing under it takes the pointer; it is left
-    by Escape, F, a double click, the button in its corner, or the picture's ceasing to show. The
-    screens and cameras of someone silenced are neither watched nor drawn, and the sound of their
-    share is not played.
+    shows has a tile of its own, tiled first, as `ScreenTile` draws a camera: the picture at the
+    camera's own shape (16:9 until a frame comes), as wide as four avatar tiles and their gaps, or
+    the row where it is narrower, and no taller than 70% of the window, ringed while they speak,
+    with their name and marks under it; the rest have a tile of their avatar. A tile's width is
+    given to the element that opens its call menu (`calls::menu::with_participant_menu`), which is
+    what the row lays out. The large screen and each camera tile have a button, and a double click,
+    that makes the picture full screen, and F does for the large screen while focus is anywhere on
+    the call screen; the large screen is a tab stop, which a click focuses (`calls::full_screen`).
+    The picture is drawn letterboxed over the whole window, which is made full screen too unless it
+    already was, and nothing under it takes the pointer; it is left by Escape, F, a double click,
+    the button in its corner, or the picture's ceasing to show. The screens and cameras of someone
+    silenced are neither watched nor drawn, and the sound of their share is not played.
 
     While the user is in the call, its files follow the tiles (`calls::files`, the TypeScript
     client's `FilesPanel` as the desktop shows it): Offer a file, then what others offer the user

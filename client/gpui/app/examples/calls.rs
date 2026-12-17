@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
     click_label, click_within, double_click, in_scope, linger, press, save, settle, settle_on,
-    shows_within, sign_in,
+    shows_within, sign_in, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -132,6 +132,45 @@ fn count_frames(
     (watch, frames)
 }
 
+/// Checks `name`'s camera tile, the pattern's 1920×1080 drawn whole at its own shape: four avatar
+/// tiles and their gaps wide (836), or the row's width where that is narrower, and no taller than
+/// 70% of the window, with `name` under the picture rather than over it.
+fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    cx.update_window(window, |_, window, _| {
+        let row = window.find("voice-tiles").bounds();
+        let picture = in_scope(window, "voice-tiles", &tr::voice::users_camera(name))
+            .expect("the camera's picture")
+            .bounds();
+        let tile = window
+            .find_all_by_label(name)
+            .into_iter()
+            .find(|element| {
+                element.role() == Some(Role::ListItem) && within(element, "voice-tiles")
+            })
+            .expect("the camera's tile")
+            .bounds();
+        let wide = px(836.)
+            .min(row.size.width)
+            .min(window.viewport_size().height * 0.7 * 16. / 9.);
+        // Inside the picture's 2-pixel border.
+        let inner = wide - px(4.);
+        assert!(
+            (picture.size.width - inner).abs() <= px(1.)
+                && (picture.size.height - (wide * 9. / 16. - px(4.))).abs() <= px(1.),
+            "the camera is drawn {:?} in a row {:?} wide, not {inner:?} at 16:9",
+            picture.size,
+            row.size.width
+        );
+        assert!(
+            tile.bottom() > picture.bottom() + px(8.),
+            "the name is not under the picture: the tile ends at {:?}, the picture at {:?}",
+            tile.bottom(),
+            picture.bottom()
+        );
+    })
+    .unwrap();
+}
+
 /// Presses `name` in the sidebar's list of who is in the call, at the middle of their name, and
 /// checks their card opens at the end of their row, centred on it
 /// (`support::drive::assert_beside`), as `ProfilePopover`'s `placement="end"` does; pressing the
@@ -195,7 +234,7 @@ fn right_click_in_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 }
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    settle(cx, window, |window| {
+    settle_on(cx, window, label, |window| {
         window.try_find_by_label(label).is_some()
     });
 }
@@ -383,6 +422,7 @@ fn main() {
         .start_camera(&CameraChoice::Pattern, false)
         .expect("the pattern opens");
     shows(&mut cx, window, &tr::voice::users_camera(&second));
+    save(&mut cx, window, &screens, "07-their-camera");
     // Their tile's button makes the picture full screen, which Escape, F, and the button in its
     // corner each leave.
     for leave in [Some("escape"), Some("f"), None] {
@@ -404,6 +444,7 @@ fn main() {
         click_label(&mut cx, window, &tr::voice::camera_on());
         shows(&mut cx, window, &tr::voice::camera_off());
         shows(&mut cx, window, &tr::voice::users_camera(&first));
+        camera_tile_shaped(&mut cx, window, &first);
         let (_camera_watch, camera_frames) = count_frames(
             &mut cx,
             window,
