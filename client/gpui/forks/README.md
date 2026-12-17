@@ -47,8 +47,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     reveals from where the view was laid out, so a list pinned to its end does not jump, and
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
     does (the End key); an item already wholly in view is left where it is, the view unchanged, so a
-    list pinned to its end stays pinned when the keyboard focuses an item in view. Upstream has none
-    of these.
+    list pinned to its end stays pinned when the keyboard focuses an item in view.
+    `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`, as upstream's
+    list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling past an end
+    stretches it like a rubber band, drawing the items displaced while their places stay as laid out
+    (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or pauses, as
+    `NSScrollView` does. Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does

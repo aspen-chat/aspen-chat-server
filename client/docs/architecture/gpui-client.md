@@ -436,6 +436,13 @@ and holds the view by the row at its top and an offset into it. It does what the
   message) is held in the middle of the view through every layout until the reader scrolls (the gpui
   fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
   loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+- **Past its ends.** What scrolling past an end does is decided once, by system, in
+  `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
+  finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
+  springs back when the gesture ends; on Linux, FreeBSD, Windows, Android, and the web build it
+  stops (`Overscroll::Stops`). Android's own stretch, which scales what is near the end, is not
+  drawn. The stretch moves only where rows are drawn, never the anchor that holds them, so nothing
+  that holds the view still sees it.
 - **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
   the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
   `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
