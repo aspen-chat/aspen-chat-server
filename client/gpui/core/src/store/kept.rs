@@ -300,7 +300,8 @@ impl RecordStore {
         self.frequent_emoji.get(&community)
     }
 
-    /// How many times the caller's own reactions have changed; a read notes it as it starts.
+    /// How many times the caller's own reactions have changed, or may have (a bootstrap, which
+    /// follows whatever the stream missed); a read notes it as it starts.
     pub fn reaction_changes(&self) -> u64 {
         self.reaction_changes
     }
@@ -325,7 +326,7 @@ impl RecordStore {
 
     /// Marks every list of the caller's most used emoji to be read again, keeping it to show
     /// meanwhile: the server counts them from the caller's reactions, one of which has just come
-    /// or gone, on this device or another.
+    /// or gone, on this device or another, or may have while the stream was away.
     pub(super) fn stale_frequent_emoji(&mut self) {
         self.reaction_changes += 1;
         let fresh: Vec<Option<CommunityId>> = self

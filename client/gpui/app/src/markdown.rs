@@ -140,11 +140,20 @@ pub enum AfterMark {
     /// The bookmark of a message the reader saved (`SavedMark`), named for assistive technology
     /// and on hover, where the message ends with its text.
     Saved,
-    /// When a message continuing its author's group was sent, shown while the pointer is over it
-    /// or focus is in it (`MessageItem`'s `trailing`): `shown`, the time of day, faint, with
-    /// `full`, its date and time, on hover. Its row says both to assistive technology, so it is
-    /// not read out here.
-    Time { shown: String, full: String },
+    /// When a message continuing its author's group was sent ([`GroupTime`]).
+    Time(GroupTime),
+}
+
+/// When a message continuing its author's group was sent (`MessageItem`'s `trailing`): `shown`,
+/// the time of day, faint, with `full`, its date and time, on hover. It is `visible` while the
+/// pointer is over the message or focus is in it; otherwise its room is kept, unseen, so
+/// showing it moves nothing. Its row says both to assistive technology, so it is not read out
+/// here, seen or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupTime {
+    pub shown: String,
+    pub full: String,
+    pub visible: bool,
 }
 
 /// Whether a message by `author` is drawn with its links ([`Drawing::links`]): unless the
@@ -233,20 +242,22 @@ pub fn after_line(
                 ElementId::Name(format!("saved-{}", message.0).into()),
                 cx,
             ),
-            AfterMark::Time { shown, full } => time_mark(("after-time", at), shown, full, cx),
+            AfterMark::Time(time) => time_mark(("after-time", at), time, cx),
         }))
 }
 
-/// A grouped message's time ([`AfterMark::Time`]) drawn on its own, after a block.
-pub fn time_mark(id: impl Into<ElementId>, shown: &str, full: &str, cx: &App) -> AnyElement {
-    let full = SharedString::from(full.to_owned());
+/// A grouped message's time ([`AfterMark::Time`]) drawn on its own, after a block. Unseen, it
+/// keeps its room but draws nothing and offers no tooltip.
+pub fn time_mark(id: impl Into<ElementId>, time: &GroupTime, cx: &App) -> AnyElement {
+    let full = SharedString::from(time.full.clone());
     div()
         .id(id)
         .test_support()
         .text_xs()
         .text_color(cx.tokens().ink_faint)
         .whitespace_nowrap()
-        .child(shown.to_owned())
+        .when(!time.visible, |time| time.invisible())
+        .child(time.shown.clone())
         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
         .into_any_element()
 }
@@ -275,6 +286,8 @@ struct Written {
     glyphs: Vec<(Range<usize>, Glyph)>,
     /// Where each mark after the text lies in `text`, with its tooltip.
     after: Vec<(Range<usize>, String)>,
+    /// The room of a [`GroupTime`] that is not visible, drawn in no colour.
+    unseen: Option<Range<usize>>,
     /// The room [`AfterMark::Saved`]'s bookmark is drawn over.
     saved: Option<Range<usize>>,
     /// Whether `text` holds what is not read out ([`AfterMark::Time`]), so the line is read as
@@ -557,9 +570,16 @@ impl Drawer<'_, '_> {
                     hidden,
                 };
                 let style = self.run_style(run, written.len() - start, marks);
-                match skeleton {
-                    Some(skeleton) => runs.extend(skeleton_runs(style, skeleton, self.cx)),
-                    None => runs.push(style),
+                let unseen = line
+                    .unseen
+                    .clone()
+                    .filter(|_| matches!(run.piece, Piece::AfterText));
+                match (skeleton, unseen) {
+                    (Some(skeleton), _) => runs.extend(skeleton_runs(style, skeleton, self.cx)),
+                    (None, Some(room)) => {
+                        runs.extend(unseen_runs(style, room.start - start..room.end - start))
+                    }
+                    (None, None) => runs.push(style),
                 }
             }
         }
@@ -656,6 +676,7 @@ impl Drawer<'_, '_> {
             glyphs,
             after,
             saved,
+            unseen: _,
             unspoken,
         } = line;
         tips.extend(after);
@@ -1002,10 +1023,15 @@ impl Drawer<'_, '_> {
                             line.spoken.push_str(&tr::saved::marker());
                         }
                         // A no-break space holds the time together as the line wraps.
-                        AfterMark::Time { shown, full } => {
+                        AfterMark::Time(time) => {
                             let start = line.text.len();
-                            line.text.push_str(&shown.replace(' ', "\u{a0}"));
-                            line.after.push((start..line.text.len(), full.clone()));
+                            line.text.push_str(&time.shown.replace(' ', "\u{a0}"));
+                            let room = start..line.text.len();
+                            if time.visible {
+                                line.after.push((room, time.full.clone()));
+                            } else {
+                                line.unseen = Some(room);
+                            }
                             line.unspoken = true;
                         }
                     }
@@ -1245,6 +1271,24 @@ fn skeleton_runs(chip: TextRun, skeleton: Range<usize>, cx: &App) -> Vec<TextRun
         color: block.unwrap_or(chip.color),
         background_color: block.or(chip.background_color),
         ..chip.clone()
+    })
+    .collect()
+}
+
+/// `after`, the run of the marks after a line's text, with `unseen`, a [`GroupTime`] that is not
+/// visible, drawn in no colour where it keeps its room.
+fn unseen_runs(after: TextRun, unseen: Range<usize>) -> Vec<TextRun> {
+    [
+        (0..unseen.start, after.color),
+        (unseen.clone(), transparent_black()),
+        (unseen.end..after.len, after.color),
+    ]
+    .into_iter()
+    .filter(|(room, _)| !room.is_empty())
+    .map(|(room, color)| TextRun {
+        len: room.len(),
+        color,
+        ..after.clone()
     })
     .collect()
 }

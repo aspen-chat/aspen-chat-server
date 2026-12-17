@@ -19,7 +19,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
+use crate::markdown::{self, Clicked, Drawing, GroupTime, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{
     self, ActionsFocus, BarButton, Chosen, OnChosen, Pointer, Target, Under,
@@ -2166,10 +2166,14 @@ impl Conversation {
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
                 && editing.is_none();
         let sent_at = self.io.local_time(message.timestamp.timestamp_millis());
-        // A continuation's time, which its header would show, follows what it ends with while
-        // the pointer is over it or focus is in it, on a computer (`MessageItem`'s `trailing`).
-        let time = (grouped && !touch && (self.pointer.over() == Some(id) || focused_in))
-            .then(|| (i18n::time_of_day(sent_at), i18n::date_time(sent_at)));
+        // A continuation's time, which its header would show, follows what it ends with on a
+        // computer (`MessageItem`'s `trailing`), seen while the pointer is over it or focus is in
+        // it, and keeping its room otherwise, so showing it moves nothing.
+        let time = (grouped && !touch).then(|| GroupTime {
+            shown: i18n::time_of_day(sent_at),
+            full: i18n::date_time(sent_at),
+            visible: self.pointer.over() == Some(id) || focused_in,
+        });
         let tail = Tail::new(id, ending)
             .saved(saved && (grouped || !touch))
             .time(time);

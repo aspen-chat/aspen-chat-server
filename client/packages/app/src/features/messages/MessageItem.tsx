@@ -110,10 +110,11 @@ type ActionsEnd = "first" | "last";
 /**
  * Where the pointer's actions stand for the row `row`: how far they rise over the message
  * before, which is no further than the top of the list, or of whatever holds the row, where
- * they would be cut off or cover what is above; and how far under the top of what the body
- * ends with its time and saved mark must start (`MessageBody`'s `trailingDrop`) to clear them,
- * which is only where those sit beside that block and reach across under the actions.
- * Elsewhere, and under the block where the line has no room beside it, they are clear already.
+ * they would be cut off or cover what is above; and how far below where they rest the time and
+ * saved mark trailing what the body ends with are drawn while the actions show
+ * (`MessageBody`'s `trailingDrop`) to clear them, which is only where those sit beside that
+ * block and reach across under the actions. Elsewhere, and under the block where the line has
+ * no room beside it, they are clear already.
  */
 function actionsPlace(
   row: HTMLElement,
@@ -134,19 +135,16 @@ function actionsPlace(
   const blockBox = block.getBoundingClientRect();
   const trailingBox = trailing.getBoundingClientRect();
   const toolbarBox = toolbar.getBoundingClientRect();
-  // Where its line starts, whatever drop it has now: the block's top beside it, its bottom
-  // under it.
-  const lineTop = trailingBox.top - parseFloat(getComputedStyle(trailing).marginTop);
-  const beside = lineTop < blockBox.bottom;
+  // Beside the block, on either side of it as the line runs, rather than wrapped under it: the
+  // drop moves them only up and down, so whichever they have now does not change this.
+  const beside =
+    trailingBox.left >= blockBox.right - 0.5 || trailingBox.right <= blockBox.left + 0.5;
   const underToolbar = trailingBox.right > toolbarBox.left && trailingBox.left < toolbarBox.right;
   const toolbarBottom = top - rise + toolbarBox.height;
-  return {
-    rise,
-    trailingDrop:
-      beside && underToolbar
-        ? Math.max(0, toolbarBottom + TRAILING_CLEARANCE_PX - blockBox.top)
-        : undefined,
-  };
+  // Beside the block they rest level with its top edge, below the margin every block opens with.
+  const restsAt = blockBox.top + parseFloat(getComputedStyle(trailing).marginTop);
+  const drop = toolbarBottom + TRAILING_CLEARANCE_PX - restsAt;
+  return { rise, trailingDrop: beside && underToolbar && drop > 0 ? drop : undefined };
 }
 
 /**
@@ -159,7 +157,8 @@ function actionsPlace(
  * their picture, name, and time, under the message before it, which the list says is
  * `continued` by it; a little padding still parts the two. Its author and time are kept for
  * assistive technology, a pointer over it or focus in it shows its time after whatever it ends
- * with (`MessageBody`'s `trailing`), and a touch screen's actions say when it was sent. On a
+ * with (`MessageBody`'s `trailing`), whose room is kept, unseen, the rest of the time, so showing
+ * it moves nothing, and a touch screen's actions say when it was sent. On a
  * touch screen the reader's mark on a message they saved follows the time in its header, and a
  * grouped message, which has none, keeps it after whatever it ends with.
  *
@@ -218,8 +217,9 @@ export const MessageItem = memo(function MessageItem({
   const focusActions = useRef<ActionsEnd | null>(null);
   // How far the pointer's actions rise above the row: all the way, or as far as there is room.
   const [toolbarRise, setToolbarRise] = useState(TOOLBAR_RISE_PX);
-  // How far under the top of what the body ends with its time and saved mark start, when they
-  // sit beside it, so the actions never cover them (`MessageBody`'s `trailingDrop`).
+  // How far below where they rest the time and saved mark trailing what the body ends with are
+  // drawn while the actions show, when they sit beside it, so the actions never cover them
+  // (`MessageBody`'s `trailingDrop`).
   const [trailingDrop, setTrailingDrop] = useState<number | undefined>(undefined);
   const toolbar = useRef<HTMLDivElement>(null);
   // A touch screen offers the actions under a long press; a pointer, at the corner.
@@ -627,13 +627,13 @@ export const MessageItem = memo(function MessageItem({
               savedMark={grouped || !touchOnly}
               {...(grouped && !touchOnly
                 ? {
-                    // Read out with the author above, so shown alone.
+                    // Read out with the author above, so shown alone; its room is kept unseen.
                     trailing: (
                       <time
                         aria-hidden="true"
                         dateTime={message.timestamp}
                         title={fullTime.format(sentAt)}
-                        className="hidden text-xs whitespace-nowrap text-ink-faint group-focus-within:inline group-hover:inline"
+                        className="invisible text-xs whitespace-nowrap text-ink-faint group-focus-within:visible group-hover:visible"
                       >
                         {timeOfDay.format(sentAt)}
                       </time>

@@ -1122,11 +1122,11 @@
           }
         },
         {"expect": {"query": "frequentEmoji", "args": [null], "is": null}},
-        {"expect": {"query": "reactionChanges", "is": 0}},
+        {"expect": {"query": "reactionChanges", "is": 1}},
         {
-          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["👍", "🎉"], "asOf": 0}
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["👍", "🎉"], "asOf": 1}
         },
-        {"setFrequentEmoji": {"community": null, "emoji": ["❤️"], "asOf": 0}},
+        {"setFrequentEmoji": {"community": null, "emoji": ["❤️"], "asOf": 1}},
         {"expectTouched": [{"frequentEmoji": null}]},
         {
           "expect": {
@@ -1144,7 +1144,7 @@
             "userId": "11111111-1111-7111-8111-000000000002"
           }
         },
-        {"expect": {"query": "reactionChanges", "is": 0}},
+        {"expect": {"query": "reactionChanges", "is": 1}},
         {
           "expect": {
             "query": "frequentEmoji",
@@ -1168,7 +1168,7 @@
             {"frequentEmoji": null}
           ]
         },
-        {"expect": {"query": "reactionChanges", "is": 1}},
+        {"expect": {"query": "reactionChanges", "is": 2}},
         {
           "expect": {
             "query": "frequentEmoji",
@@ -1189,9 +1189,9 @@
           }
         },
         {"expectTouched": [{"reactions": "01900000-0000-7000-8000-000000000001"}]},
-        {"expect": {"query": "reactionChanges", "is": 2}},
+        {"expect": {"query": "reactionChanges", "is": 3}},
         {
-          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 1}
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 2}
         },
         {
           "expect": {
@@ -1201,7 +1201,7 @@
           }
         },
         {
-          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 2}
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 3}
         },
         {
           "expect": {
@@ -1253,13 +1253,135 @@
           }
         },
         {
-          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["👍"], "asOf": 0}
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["👍"], "asOf": 1}
         },
         {"clear": {}},
         {
           "expect": {"query": "frequentEmoji", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
         },
-        {"expect": {"query": "reactionChanges", "is": 1}}
+        {"expect": {"query": "reactionChanges", "is": 2}}
+      ]
+    },
+    {
+      "name": "a resync's bootstrap marks the emoji the caller reacts with most to be read again, keeping them to show",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "reactionChanges", "is": 1}},
+        {
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["👍", "🎉"], "asOf": 1}
+        },
+        {"setFrequentEmoji": {"community": null, "emoji": ["❤️"], "asOf": 1}},
+        {
+          "expect": {
+            "query": "frequentEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"emoji": ["👍", "🎉"], "stale": false}
+          }
+        },
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "reactionChanges", "is": 2}},
+        {
+          "expect": {
+            "query": "frequentEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"emoji": ["👍", "🎉"], "stale": true}
+          }
+        },
+        {
+          "expect": {"query": "frequentEmoji", "args": [null], "is": {"emoji": ["❤️"], "stale": true}}
+        },
+        {
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 1}
+        },
+        {
+          "expect": {
+            "query": "frequentEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"emoji": ["🎉"], "stale": true}
+          }
+        },
+        {
+          "setFrequentEmoji": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "emoji": ["🎉"], "asOf": 2}
+        },
+        {
+          "expect": {
+            "query": "frequentEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"emoji": ["🎉"], "stale": false}
+          }
+        }
       ]
     }
   ]

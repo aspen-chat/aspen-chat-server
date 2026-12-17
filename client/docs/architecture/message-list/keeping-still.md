@@ -32,6 +32,14 @@ Every move of the list's own (a finger's or a fling's frame) first takes in what
 row in the content since it was noted (`catchUp`). **Why:** those moves run before the frame's
 resize observers are told, and would otherwise note the row where the change put it.
 
+## Hovering a row
+
+A pointer over a row, or focus in it, changes nothing's layout: its actions are drawn out of the
+row's flow, a grouped message's time keeps its room unseen until then, and the drop that clears it
+of the actions moves it as drawn
+([Message groups](../message-rendering/message-groups.md#where-the-time-sits)). So the rows of a
+list pinned to its end never rise under the pointer.
+
 ## Pictures' room
 
 - A picture whose size is known keeps exactly its room before it loads (`keptRoom` in

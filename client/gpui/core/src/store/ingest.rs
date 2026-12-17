@@ -50,6 +50,9 @@ impl RecordStore {
             self.touch(Topic::Pins(channel));
         }
         self.forget_moderation_lists();
+        // The emoji the caller reacts with most are counted from their own reactions, which may
+        // have come or gone in what the stream missed; the lists stay shown while read again.
+        self.stale_frequent_emoji();
         let listed: IndexSet<CommunityId> = communities.iter().map(|c| c.id).collect();
         let gone: Vec<CommunityId> = self
             .my_communities

@@ -1346,7 +1346,10 @@ export class RecordStore {
     return this.#frequentEmoji.get(communityId ?? "");
   }
 
-  /** How many times the user's own reactions have changed; a read notes it as it starts. */
+  /**
+   * How many times the user's own reactions have changed, or may have (a bootstrap, which follows
+   * whatever the stream missed); a read notes it as it starts.
+   */
   get reactionChanges(): number {
     return this.#reactionChanges;
   }
@@ -1367,7 +1370,7 @@ export class RecordStore {
   /**
    * Marks every list of the user's most used emoji to be read again, keeping it to show
    * meanwhile: the server counts them from the user's reactions, one of which has just come
-   * or gone, on this device or another.
+   * or gone, on this device or another, or may have while the stream was away.
    */
   #staleFrequentEmoji(): void {
     this.#reactionChanges += 1;
@@ -2315,6 +2318,9 @@ export class RecordStore {
         this.#touch(`ban:${one}`);
       }
       this.#banOf.clear();
+      // The emoji the caller reacts with most are counted from their own reactions, which may
+      // have come or gone in what the stream missed; the lists stay shown while read again.
+      this.#staleFrequentEmoji();
       for (const topic of Array.from(this.#listCursor.keys())) {
         if (!topic.startsWith("invites:")) {
           this.#listCursor.delete(topic);

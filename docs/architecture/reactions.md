@@ -104,4 +104,5 @@ At most 20 (`MAX_FREQUENT`); 5 unless `limit` says.
 
 - Only the caller reads their own. Another user's answers `403` `forbidden`.
 - It tells no one anything they did not do themselves, so no change to anyone's access touches it.
-- No event announces it. The apps read it again after each of the caller's own `react` events.
+- No event announces it. The apps read it again after each of the caller's own `react` events, and
+  after a resync, which may have missed some.

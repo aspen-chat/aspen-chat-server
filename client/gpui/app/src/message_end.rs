@@ -3,7 +3,7 @@
 //! conversation's rows and the messages listed out of their channel (a channel's pins, saved
 //! messages, the activity feed) place them alike.
 
-use crate::markdown::{self, AfterMark};
+use crate::markdown::{self, AfterMark, GroupTime};
 use crate::message_actions;
 use aspen_wire::MessageId;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -46,7 +46,7 @@ pub struct Tail {
     message: MessageId,
     ending: Ending,
     saved: bool,
-    time: Option<(String, String)>,
+    time: Option<GroupTime>,
     trail: Option<Rc<Trail>>,
 }
 
@@ -70,8 +70,8 @@ impl Tail {
         }
     }
 
-    /// With a grouped message's time, as shown and in full, where given.
-    pub fn time(self, time: Option<(String, String)>) -> Tail {
+    /// With a grouped message's time, where given.
+    pub fn time(self, time: Option<GroupTime>) -> Tail {
         Tail { time, ..self }
     }
 
@@ -96,11 +96,8 @@ impl Tail {
         if self.saved {
             after.push(AfterMark::Saved);
         }
-        if let Some((shown, full)) = &self.time {
-            after.push(AfterMark::Time {
-                shown: shown.clone(),
-                full: full.clone(),
-            });
+        if let Some(time) = &self.time {
+            after.push(AfterMark::Time(time.clone()));
         }
         after
     }
@@ -116,11 +113,10 @@ impl Tail {
                     cx,
                 ));
             }
-            if let Some((shown, full)) = &self.time {
+            if let Some(time) = &self.time {
                 trailing.push(markdown::time_mark(
                     ElementId::Name(format!("time-{}", self.message.0).into()),
-                    shown,
-                    full,
+                    time,
                     cx,
                 ));
             }
@@ -134,7 +130,8 @@ impl Tail {
 /// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
 /// narrower than that and the trailing together; anything else is as wide as what it holds.
 /// Where the row's actions are drawn, `trail` measures the block and the trailing, and beside the
-/// block the trailing starts as far below its top as `trail` says.
+/// block the trailing is drawn as far below where it rests as `trail` says, which moves nothing
+/// else: it is placed as it would be without the drop.
 fn trailed(
     block: AnyElement,
     card: bool,
@@ -179,10 +176,8 @@ fn trailed(
         // Level with the block's top edge, below the margin every block opens with.
         .child(
             div()
-                .map(|line| match drop {
-                    Some(drop) => line.mt(drop),
-                    None => line.mt_1(),
-                })
+                .mt_1()
+                .when_some(drop, |line, drop| line.relative().top(drop))
                 .flex()
                 .flex_row_dir(cx)
                 .items_center()
@@ -197,9 +192,10 @@ fn trailed(
 const TRAILING_CLEARANCE: Pixels = px(2.);
 
 /// Where a row's actions, the block its time and saved mark trail, and those were last drawn,
-/// and how far below the block's top those start to clear the actions (`actionsPlace` in
+/// and how far below where they rest those are drawn to clear the actions (`actionsPlace` in
 /// `MessageItem.tsx`), which is only where they sit beside the block and reach across under the
-/// actions. Under the block, where the line has no room beside it, they are clear already.
+/// actions. Under the block, where the line has no room beside it, they are clear already. The
+/// drop moves them as drawn, never as laid out, so showing the actions moves nothing else.
 #[derive(Default)]
 pub struct Trail {
     block: Cell<Bounds<Pixels>>,
@@ -209,8 +205,8 @@ pub struct Trail {
 
 impl Trail {
     /// Measures the row's actions, which are prepainted after the block and its trailing, and
-    /// draws `view` again when the drop they call for changes. A drop changes neither whether
-    /// the trailing is beside the block nor its span along the line, so it settles in one frame.
+    /// draws `view` again when the drop they call for changes. A drop changes nothing's layout,
+    /// the trailing's own included, so it settles in one frame.
     pub fn measure_bar<V: 'static>(self: Rc<Self>, view: WeakEntity<V>) -> impl IntoElement {
         canvas(
             move |bar, _, cx| {
@@ -239,6 +235,9 @@ impl Trail {
         let beside = trailing.left() >= block.right() - px(0.5)
             || trailing.right() <= block.left() + px(0.5);
         let under_bar = trailing.right() > bar.left() && trailing.left() < bar.right();
-        (beside && under_bar).then(|| (bar.bottom() + TRAILING_CLEARANCE - block.top()).max(px(0.)))
+        // Where the trailing rests: it was measured as drawn, the drop it was given included.
+        let rests = trailing.top() - self.drop.get().unwrap_or_default();
+        let drop = bar.bottom() + TRAILING_CLEARANCE - rests;
+        (beside && under_bar && drop > px(0.)).then_some(drop)
     }
 }

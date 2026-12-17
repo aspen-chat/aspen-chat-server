@@ -84,9 +84,12 @@ A custom emoji whose record is not held is left out.
 - The store keeps them per community: `RecordStore.frequentEmoji`, topic
   `frequentEmoji:<community>`, `""` for a DM.
 - It marks every list stale when one of the reader's own `react` events arrives, from this device or
-  another, or when the store resyncs.
+  another, and when a bootstrap is installed (`setBootstrap`), since the reader's reactions may have
+  changed in what the stream missed before a resync.
 - A stale list is still shown while it is read again.
-- A list whose read started before the reader's latest reaction (`reactionChanges`) is kept stale.
+- A list whose read started before the reader's latest reaction or bootstrap (`reactionChanges`) is
+  kept stale.
+- `spec/store/kept.json` holds both stores to these.
 
 ### Loading
 
