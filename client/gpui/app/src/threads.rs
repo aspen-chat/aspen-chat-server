@@ -350,9 +350,18 @@ impl ThreadPanel {
                     .text_color(tokens.ink_faint),
             )
             .child(
-                spoken::heading("thread-heading", 2, tr::threads::heading())
-                    .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD),
+                // Alone on one pane, the panel is the page, headed as one.
+                spoken::heading(
+                    "thread-heading",
+                    if crate::layout::medium_window(window) {
+                        2
+                    } else {
+                        1
+                    },
+                    tr::threads::heading(),
+                )
+                .flex_1()
+                .font_weight(FontWeight::SEMIBOLD),
             )
             .children(thread.zip(following).map(|(thread, following)| {
                 let label = if following {

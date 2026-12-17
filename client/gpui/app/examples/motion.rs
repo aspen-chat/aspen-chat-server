@@ -30,7 +30,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::drive::{
-    click, find_with_role, press, save, settle, settle_on, shows_box, sign_in, sign_in_at,
+    BoxOf, click, find_with_role, message_box, press, save, settle, settle_on, shows_box, sign_in,
+    sign_in_at,
 };
 
 /// How far something travels as it appears (`motion::DISTANCE`), and a panel
@@ -70,6 +71,15 @@ fn main() {
     a_channel_moved_glides(&mut cx, window, &directory);
     a_menu_arrives_from_its_side(&mut cx, window, &directory);
     the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
+    a_thread_is_the_page_on_one_pane(
+        &mut cx,
+        &io,
+        &origin,
+        &name,
+        &owner,
+        seeded.channel,
+        &directory,
+    );
     a_deleted_message_leaves_a_closing_space(
         &mut cx,
         window,
@@ -375,6 +385,61 @@ fn the_member_drawer_slides_in_and_out(
         None,
         "the drawer stayed once it had slid out"
     );
+}
+
+/// On a window too narrow for two panes, an open thread is the page in its channel's place, as
+/// wide as the window, with the channel and its box gone until the thread closes.
+fn a_thread_is_the_page_on_one_pane(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    owner: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let starter = post(owner, general, "A thread read on one pane");
+    let thread = block_on(owner.call(operations::open_thread(&starter)))
+        .expect("opening a thread")
+        .id;
+    post(owner, thread, "A reply in it");
+    let summary = ElementId::from(SharedString::from(format!("thread-summary-{}", thread.0)));
+
+    cx.update(|cx| aspen_gpui::motion::hold_still(true, cx));
+    let narrow = sign_in_at(cx, io, origin, name, size(px(600.), px(720.)));
+    settle_on(cx, narrow, "the community's index", |window| {
+        !shows_box(window, "general") && window.try_find_by_label("general").is_some()
+    });
+    click_option(cx, narrow, "general");
+    settle_on(cx, narrow, "the thread's summary", |window| {
+        shows_box(window, "general")
+            && window
+                .elements()
+                .iter()
+                .any(|element| element.path().last() == Some(&summary))
+    });
+    cx.update_window(narrow, |_, window, cx| {
+        let found = window.find(summary.clone());
+        click(window, &found, cx);
+    })
+    .unwrap();
+    settle_on(cx, narrow, "the thread alone", |window| {
+        !shows_box(window, "general") && shows_box(window, BoxOf::Thread)
+    });
+    save(cx, narrow, directory, "one-pane-thread");
+    cx.update_window(narrow, |_, window, _| {
+        let reply = message_box(window, BoxOf::Thread).unwrap().bounds();
+        assert!(
+            reply.left() < window.viewport_size().width / 4.,
+            "the thread's box starts near the window's edge, as wide as the page: {reply:?}"
+        );
+    })
+    .unwrap();
+    click_label(cx, narrow, &tr::threads::close());
+    settle_on(cx, narrow, "the channel again", |window| {
+        shows_box(window, "general") && !shows_box(window, BoxOf::Thread)
+    });
+    cx.update(|cx| aspen_gpui::motion::hold_still(false, cx));
 }
 
 /// Where the member drawer is drawn, if it is.
