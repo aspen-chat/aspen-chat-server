@@ -892,7 +892,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - Where the application sets gpui-base's `PopupDeparture` (above), a dismissed context menu and a
     dismissed dropdown menu are drawn, without the context menu's cover over the window, while they
     leave (`Departing`; a dropdown's through its `Popover`), and a dropdown menu keeps the menu it
-    built until it opens again, when it builds a new one. 1.0.0 drops both the moment they close.
+    built until it opens again, when it builds a new one. A submenu closing, as its item loses the
+    selection or its menu closes, is drawn the same way while it leaves
+    (`PopupMenu::note_submenu_departure`). 1.0.0 drops each the moment it closes.
   - Where the application sets gpui-base's `PopupArrival` (above), a select list's dropdown
     (`dropdown_popup`), a context menu, a submenu (from the inline end), and the touch selection's
     edit menu arrive from the side they open on, as every other popup does, and a tooltip shown

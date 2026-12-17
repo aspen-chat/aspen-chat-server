@@ -412,6 +412,11 @@ pub struct PopupMenu {
     scroll_handle: ScrollHandle,
     /// The side of its parent menu this submenu is on, as last drawn.
     side: Side,
+    /// Aspen fork: the item whose submenu was drawn open, as last rendered.
+    shown_submenu: Option<usize>,
+    /// Aspen fork: the item whose submenu is fading out since it closed, as
+    /// `gpui_base::PopupDeparture` says, and its departure.
+    departing_submenu: Option<(usize, gpui_base::Departure)>,
 
     /// Paint priority for this menu layer. The top-level menu starts at 1 and
     /// each nested submenu increments it, so deeper levels are always drawn on
@@ -462,6 +467,8 @@ impl PopupMenu {
             external_link_icon: true,
             size: Size::default(),
             side: Side::Right,
+            shown_submenu: None,
+            departing_submenu: None,
             priority: gpui_base::POPUP_PRIORITY,
             _subscriptions: vec![],
         }
@@ -1299,6 +1306,29 @@ impl PopupMenu {
         });
     }
 
+    /// Aspen fork: notes a submenu closing since the last render, however its
+    /// item lost the selection (the pointer, the keyboard, or its menu
+    /// closing), so it fades out rather than going at once, and forgets one
+    /// that has gone or opened again.
+    fn note_submenu_departure(&mut self, cx: &App) {
+        let open = self.selected_index.filter(|&ix| {
+            matches!(self.menu_items.get(ix), Some(PopupMenuItem::Submenu { .. }))
+        });
+        if open != self.shown_submenu {
+            if let Some(closed) = self.shown_submenu {
+                self.departing_submenu =
+                    gpui_base::Departure::start(cx).map(|departure| (closed, departure));
+            }
+            self.shown_submenu = open;
+        }
+        if self
+            .departing_submenu
+            .is_some_and(|(at, departure)| Some(at) == open || !departure.leaving(cx))
+        {
+            self.departing_submenu = None;
+        }
+    }
+
     /// The side of this submenu its parent menu is on.
     fn parent_side(&self) -> Side {
         if self.parent_menu.is_some() && self.side.is_left() {
@@ -1455,6 +1485,11 @@ impl PopupMenu {
         };
 
         let selected = self.selected_index == Some(ix);
+        // Aspen fork: a submenu that closed fades out where it was.
+        let departing = self
+            .departing_submenu
+            .filter(|(at, _)| !selected && *at == ix)
+            .map(|(_, departure)| departure);
         const EDGE_PADDING: Pixels = px(4.);
         const INNER_PADDING: Rems = rems(0.5);
 
@@ -1723,7 +1758,7 @@ impl PopupMenu {
                                 ),
                         ),
                 )
-                .when(selected, |this| {
+                .when(selected || departing.is_some(), |this| {
                     let menu = menu.clone();
                     let priority = self.priority + 1;
                     let rtl = LayoutDirection::global(cx).is_rtl();
@@ -1745,15 +1780,23 @@ impl PopupMenu {
                                         .attach(submenu_target(item, window.rem_size()), corner)
                                         .anchor(anchor)
                                         .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
-                                        .child(gpui_base::Arriving::new(
-                                            "submenu-arrival",
-                                            side,
-                                            div()
-                                                .id("submenu")
-                                                .test_support()
-                                                .occlude()
-                                                .child(menu),
-                                        )),
+                                        .child(match departing {
+                                            Some(departure) => gpui_base::Departing::new(
+                                                departure,
+                                                div().occlude().child(menu),
+                                            )
+                                            .into_any_element(),
+                                            None => gpui_base::Arriving::new(
+                                                "submenu-arrival",
+                                                side,
+                                                div()
+                                                    .id("submenu")
+                                                    .test_support()
+                                                    .occlude()
+                                                    .child(menu),
+                                            )
+                                            .into_any_element(),
+                                        }),
                                 )
                                 .with_priority(priority)
                                 .extend_beyond_window(cx)
@@ -1805,6 +1848,7 @@ fn danger_text_color(danger: bool, disabled: bool, theme: &crate::Theme) -> Opti
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_submenu_departure(cx);
         // Menus assembled item by item (a dropdown's, say) never pass through
         // `with_menu_items`, so they stayed non-scrollable however long they
         // grew: no height cap, no scroll container, and trailing items ran off
@@ -2461,6 +2505,85 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         menu.read_with(cx, |menu, _| {
             assert_eq!(menu.selected_index, Some(0), "hover selects an enabled row");
+        });
+    }
+
+    /// Aspen fork: a submenu that closes as the pointer moves to another row
+    /// fades out where it was, as `gpui_base::PopupDeparture` says, and is
+    /// gone once its departure ends; a submenu does not go at once while its
+    /// menu's popups fade.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_closed_submenu_fades_out(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, ElementId, Render};
+        use gpui_base::test_support::find;
+        use std::time::Duration;
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+        }
+
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex().items_start().child(self.menu.clone())
+            }
+        }
+
+        const LEAVING: Duration = Duration::from_millis(150);
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_global(gpui_base::PopupDeparture {
+                duration: LEAVING,
+                easing: gpui_base::motion::Easing::Linear,
+            });
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+                let submenu = PopupMenu::build(window, cx, |menu, _, _| {
+                    menu.item(PopupMenuItem::new("Child"))
+                });
+                menu.item(PopupMenuItem::new("One"))
+                    .item(PopupMenuItem::submenu("More", submenu))
+            });
+            MenuHost { menu }
+        });
+        let menu = host.read_with(cx, |host, _| host.menu.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            cx.update(|window, _| {
+                find(window, &[], &ElementId::from(ix))
+                    .unwrap_or_else(|| panic!("missing menu row {ix}"))
+                    .bounds()
+            })
+        };
+        let (one, more) = (row(cx, 0), row(cx, 1));
+
+        cx.simulate_mouse_move(more.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| {
+            assert!(find(window, &[], &"submenu".into()).is_some(), "the submenu opened");
+        });
+
+        cx.simulate_mouse_move(one.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(menu.selected_index, Some(0));
+            assert_eq!(
+                menu.departing_submenu.map(|(at, _)| at),
+                Some(1),
+                "the closed submenu is still drawn, fading"
+            );
+        });
+
+        cx.executor().advance_clock(LEAVING * 2);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        menu.read_with(cx, |menu, _| {
+            assert!(
+                menu.departing_submenu.is_none(),
+                "the submenu is gone once its departure ends"
+            );
         });
     }
 
