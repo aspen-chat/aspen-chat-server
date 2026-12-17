@@ -684,7 +684,7 @@ impl Home {
                     div()
                         .id("channel-heading")
                         .role(Role::Heading)
-                        .aria_level(2)
+                        .aria_level(crate::layout::pane_heading_level(window))
                         .aria_label(title.clone())
                         .flex_row_dir(cx)
                         .flex_1()

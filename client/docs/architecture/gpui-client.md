@@ -733,12 +733,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
   it, whose arrows follow the reading direction.
 - **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
-  is its channel list and the DMs' their list, a channel or a DM shows alone, and its header leads
-  with the way back. An open thread is the page in its channel's place (`ThreadPanel`), the main
-  landmark, headed at level 1, with no edge to drag, until it closes. The rail stays beside
-  everything but an open channel (`RootLayout`), so the empty home, an invite, or a missing place
-  still reaches the DMs and other communities. At medium and wider, opening a community opens a
-  channel (`home::landing_in`).
+  is its channel list and the DMs' their list, a channel or a DM shows alone, its header leading
+  with the way back and its title the page's heading, at level 1 (`layout::pane_heading_level`;
+  level 2 beside the sidebar, whose title is the page's). An open thread is the page in its
+  channel's place (`ThreadPanel`), the main landmark, headed at level 1, with no edge to drag, until
+  it closes. The rail stays beside everything but an open channel (`RootLayout`), so the empty home,
+  an invite, or a missing place still reaches the DMs and other communities. At medium and wider,
+  opening a community opens a channel (`home::landing_in`).
 - **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
   `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
   channel's head ends with the members button.
@@ -2192,13 +2193,17 @@ window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside
 its own with an AT-SPI bus, reads it back through `gi.repository.Atspi`
 (`examples/support/atspi_audit.py`), and audits each screen by rules after axe's: every control
 named and pressable, images named, headings and labels not empty, dialogs named, list items in
-lists, every landmark saying its kind, one main landmark, named regions named by their headings, no
-content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. It
-presses Settings' announce switch through AT-SPI, as a screen reader would, and checks that a
-message posted by someone else is heard and the reader's own is not, and that nothing is heard while
-the setting is off. It checks the tree is the same in every palette, scheme, and contrast, whose
-colours `theme.rs`'s tests hold to WCAG's contrast. A violation the kit causes and this client does
-not fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
+lists, every landmark saying its kind, one main landmark, a heading of level 1 titling the page (but
+on the age gate, which as the TypeScript client's has none), named regions named by their headings,
+no content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A
+screen may expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or
+a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
+level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
+AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
+reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
+same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
+contrast. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
+the reason, and the run fails when one is no longer found.
 
 ## Forks
 
@@ -2224,16 +2229,17 @@ beneath it, and whose popups arrive from the side they open on; `markdown` (mark
 reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
 Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
 AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, which nodes are in a live region, and which are busy; `gpui-component`, whose Close buttons
-are named in the app's language, whose icon-only buttons' tooltips are their names, whose overlays
-start below the title bar the app draws, whose context menus open where and as a browser's do, whose
-dialogs can show beside what opened them, whose toasts show in a region the app draws, and whose
-sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition offsets,
-sync samples, and first edit, so a video with B-frames, or one that starts late, plays each picture
-at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's Android platform, which
-`aspen-android` names by path (see Android). Each changes as little as it can, marks each change
-`Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+sorts, which nodes are in a live region, which are busy, and a heading's level; `gpui-component`,
+whose Close buttons are named in the app's language, whose icon-only buttons' tooltips are their
+names, whose overlays start below the title bar the app draws, whose context menus open where and as
+a browser's do, whose dialogs can show beside what opened them, whose toasts show in a region the
+app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's
+composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
+late, plays each picture at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
 
 ## Android
 

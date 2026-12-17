@@ -435,14 +435,19 @@ impl NodeWrapper<'_> {
         if let Some(xml_role) = landmark_xml_role(self.0.role()) {
             attributes.insert("xml-roles", xml_role.to_string());
         }
-        // Aspen fork: a live region and what lies in it say so, as browsers say `aria-live`
-        // (`live` on the region, `container-live` on it and within it), which Orca reads to
-        // tell a region's additions from the rest of the page's.
         // Aspen fork: a column header a table is sorted by says which way, as browsers say
         // `aria-sort`, which Orca reads with the header.
         if let Some(sort) = self.0.sort_direction() {
             attributes.insert("sort", sort_name(sort).to_string());
         }
+        // Aspen fork: a heading (or anything else with a level) says its level, as browsers
+        // say `aria-level`, which Orca reads with a heading and moves between headings by.
+        if let Some(level) = self.0.level() {
+            attributes.insert("level", level.to_string());
+        }
+        // Aspen fork: a live region and what lies in it say so, as browsers say `aria-live`
+        // (`live` on the region, `container-live` on it and within it), which Orca reads to
+        // tell a region's additions from the rest of the page's.
         if let Some(politeness) = live_name(self.0.live()) {
             attributes.insert("container-live", politeness.to_string());
             if let Some(own) = self.0.data().live().and_then(live_name) {
@@ -2094,5 +2099,15 @@ mod aspen_tests {
         assert_eq!(attributes.get("sort").map(String::as_str), Some("descending"));
         let attributes = read(NodeData::new(Role::ColumnHeader), |node| node.attributes());
         assert_eq!(attributes.get("sort"), None);
+    }
+
+    #[test]
+    fn a_heading_says_its_level() {
+        let mut heading = NodeData::new(Role::Heading);
+        heading.set_level(1);
+        let attributes = read(heading, |node| node.attributes());
+        assert_eq!(attributes.get("level").map(String::as_str), Some("1"));
+        let attributes = read(NodeData::new(Role::Heading), |node| node.attributes());
+        assert_eq!(attributes.get("level"), None);
     }
 }

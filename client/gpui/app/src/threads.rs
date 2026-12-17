@@ -381,14 +381,9 @@ impl ThreadPanel {
                     .text_color(tokens.ink_faint),
             )
             .child(
-                // Alone on one pane, the panel is the page, headed as one.
                 spoken::heading(
                     "thread-heading",
-                    if crate::layout::medium_window(window) {
-                        2
-                    } else {
-                        1
-                    },
+                    crate::layout::pane_heading_level(window),
                     tr::threads::heading(),
                 )
                 .flex_1()

@@ -288,8 +288,9 @@ def walk(node, ancestors=()):
 # Auditing the tree ----------------------------------------------------------------------------
 #
 # The rules are axe's, as far as AT-SPI can tell them apart, read from what a screen reader
-# reads: names, roles, states, actions, and landmarks (`xml-roles`, which Aspen's fork of
-# AccessKit's AT-SPI layer writes). Each answers a list of "rule: where: what" lines.
+# reads: names, roles, states, actions, landmarks (`xml-roles`), and heading levels (`level`),
+# the last two of which Aspen's fork of AccessKit's AT-SPI layer writes. Each answers a list of
+# "rule: where: what" lines.
 
 # Roles a person operates, which must be named and, unless disabled, offer an action.
 CONTROLS = {
@@ -424,6 +425,10 @@ def audit(tree, expect):
         problems.append(f"live-region: {len(live)} polite live regions, not the one announcer")
     if len(mains) != 1 and not expect.get("no_main"):
         problems.append(f"landmark-one-main: {len(mains)} main landmarks, not one")
+    if not expect.get("no_heading_one") and not any(
+        n["role"] == "heading" and n["attributes"].get("level") == "1" for n, _ in walk(tree)
+    ):
+        problems.append("page-has-heading-one: no heading of level 1 titles the page")
     for (kind, name), nodes in landmarks.items():
         if len(nodes) > 1:
             problems.append(f"landmark-unique: {len(nodes)} {kind} landmarks named {name!r}")
@@ -441,6 +446,7 @@ def audit(tree, expect):
             if n["role"] == check["role"]
             and n["name"] == check["name"]
             and xml_role(n) == check.get("kind", xml_role(n))
+            and n["attributes"].get("level") == check.get("level", n["attributes"].get("level"))
         ]
         if not found:
             problems.append(f"expected: no {check} in the tree")

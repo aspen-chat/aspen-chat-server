@@ -9,11 +9,11 @@
 //! and the dialog offering a file in it where this build has WebRTC (failing without it where
 //! `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages, the question a dialog asks
 //! before losing what was typed, several accounts (Settings listing them, adding one, and the
-//! switcher's menu), and a community's channels alone in a window too narrow for two panes), audits
-//! each by the rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree
-//! is checked to be the same in every palette, scheme, and contrast, so the rules hold in each; the
-//! colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
-//! non-zero, listing them, on any violation.
+//! switcher's menu), and a community's channels and a DM, each alone in a window too narrow for two
+//! panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture
+//! of it. The tree is checked to be the same in every palette, scheme, and contrast, so the rules
+//! hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero,
+//! listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports, manage their categories, and ban users with `admin allow`, and audits the
@@ -55,7 +55,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
+    BoxOf, Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
     shows_box, type_into,
 };
 
@@ -272,6 +272,18 @@ fn main() {
         &support::request(json!({ "content": "The first reply" })),
     )))
     .expect("replying in the thread");
+    // A DM with the other, which the narrow window shows alone.
+    let me = reader.session().expect("signed in").user_id;
+    let pal = support::newest_messages(&reader, seeded.channel, 50)
+        .into_iter()
+        .map(|message| message.author)
+        .find(|author| *author != me)
+        .expect("a message by the other");
+    let dm = futures::executor::block_on(reader.call(aspen_client_api::operations::open_dm(
+        &support::request(json!({ "recipients": [pal] })),
+    )))
+    .expect("opening a DM")
+    .id;
 
     let mut auditor = atspi::Auditor::start();
     let mut cx = support::drive::app();
@@ -302,7 +314,15 @@ fn main() {
             .try_find_by_label(&tr::age_gate::question())
             .is_some()
     });
-    audit(&mut cx, &mut auditor, "age-gate", json!({}));
+    // The age gate is an alert dialog over an empty page, named by its question, with no
+    // heading of level 1, as the TypeScript client's `AgeGate` has none (its `DialogHeading` is
+    // of level 3).
+    audit(
+        &mut cx,
+        &mut auditor,
+        "age-gate",
+        json!({"no_heading_one": true}),
+    );
     answer_yes(&mut cx, window);
     settle(&mut cx, window, |window| {
         window
@@ -917,6 +937,18 @@ fn main() {
     linger(&mut cx, narrow, Duration::from_millis(500));
     save(&mut cx, narrow, &directory, "one-pane-index");
     auditor.audit(&directory, "one-pane-index", json!({}));
+    // A DM shown alone is the page, its title the page's heading.
+    support::drive::open_app_link(&mut cx, narrow, &format!("aspen://app/dms/{}", dm.0));
+    settle(&mut cx, narrow, |window| {
+        shows_box(window, BoxOf::Dm(&other))
+    });
+    linger(&mut cx, narrow, Duration::from_millis(500));
+    save(&mut cx, narrow, &directory, "one-pane-dm");
+    auditor.audit(
+        &directory,
+        "one-pane-dm",
+        json!({ "named": [{ "role": "heading", "name": other, "level": "1" }] }),
+    );
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {
