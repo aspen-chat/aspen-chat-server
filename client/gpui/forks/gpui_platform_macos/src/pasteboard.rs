@@ -479,6 +479,28 @@ mod tests {
         }
     }
 
+    // Aspen fork: a copied picture (Aspen's Copy picture, always a PNG) is written as
+    // `public.png`, which other apps paste, and reads back whole.
+    #[test]
+    fn a_copied_picture_reads_back() {
+        let pasteboard = Pasteboard::unique();
+        let png = b"\x89PNG\r\n\x1a\n not decoded, only carried".to_vec();
+        pasteboard.write(ClipboardItem::new_image(&Image::from_bytes(
+            ImageFormat::Png,
+            png.clone(),
+        )));
+        let types = pasteboard.inner.types().expect("something was written");
+        // SAFETY: a constant AppKit defines.
+        assert!(types.containsObject(unsafe { NSPasteboardTypePNG }));
+        match pasteboard.read().expect("a picture").entries.as_slice() {
+            [ClipboardEntry::Image(image)] => {
+                assert_eq!(image.format, ImageFormat::Png);
+                assert_eq!(image.bytes, png);
+            }
+            other => panic!("expected one picture, got {other:?}"),
+        }
+    }
+
     unsafe fn simulate_external_file_copy(pasteboard: &Pasteboard, paths: &[&str]) {
         unsafe {
             let ns_paths = paths

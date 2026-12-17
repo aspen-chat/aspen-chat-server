@@ -1032,6 +1032,9 @@ it was.
   ordered-out window is not visible to AppKit, so the Dock's click asks the app to reopen
   (`applicationShouldHandleReopen:hasVisibleWindows:`, GPUI's `on_reopen`), which shows it.
 
+  Its pasteboard's tests hold a copied picture too: written as `public.png`, which other apps paste,
+  and read back whole (`a_copied_picture_reads_back`).
+
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_platform_apple`,
   `gpui_renderer_wgpu`, `cosmic-text`, and `harfrust` forks, so it builds on what the client builds,
   and a `[[test]]` added, all marked.
@@ -1041,15 +1044,16 @@ it was.
 
 ### Running its tests
 
-Aspen's test, `tests/hide.rs`, opens real windows, so it runs on a Mac signed in at its screen (over
-SSH as well), on AppKit's main thread (`harness = false`): it hides a window and shows it again, and
-opens one unshown, checking which windows AppKit counts as visible after each. `runtime_shaders`
-compiles the Metal shaders at run time, for a Mac without Xcode's Metal Toolchain:
+Its library's tests, upstream's and Aspen's, need `test-support`. Aspen's `tests/hide.rs` opens real
+windows, so it runs on a Mac signed in at its screen (over SSH as well), on AppKit's main thread
+(`harness = false`): it hides a window and shows it again, and opens one unshown, checking which
+windows AppKit counts as visible after each. `runtime_shaders` compiles the Metal shaders at run
+time, for a Mac without Xcode's Metal Toolchain. CI runs both in `gpui-macos`:
 
 ```sh
 cd client/gpui/forks/gpui_platform_macos
 cp ../../Cargo.lock .   # ignored
-cargo test --features runtime_shaders --test hide
+cargo test --features runtime_shaders,test-support
 ```
 
 ## `symphonia-format-isomp4`
