@@ -9,7 +9,7 @@
 //!   channel is, by the chime and a notification titled with who and where, saying what the
 //!   deployment says it says;
 //! - clicks that notification: the window comes to the front at its channel;
-//! - is in do not disturb: nothing is told until it ends;
+//! - is in do not disturb: nothing is told, and no channel is marked unread, until it ends;
 //! - turns several accounts on: a notification names the account it is for.
 //!
 //! The app reaches the deployment through a gate the driver runs, which it shuts: a blip shorter
@@ -42,7 +42,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::drive::{click_label, linger, reveal_in_settings, save, settle, shows_box, sign_in};
+use support::drive::{
+    click_label, linger, reveal_in_settings, save, settle, settle_on, shows_box, sign_in,
+};
 
 /// A sound measures at least this while it plays; the chime, the quietest, at about 0.05.
 const SOUNDING: f64 = 0.02;
@@ -318,7 +320,11 @@ fn main() {
         "each message's notification is its own"
     );
 
-    // In do not disturb, nothing is told; once it ends, it is.
+    // In do not disturb, nothing is told and nothing is marked unread; once it ends, it is.
+    let general_unread = tr::unread_label("general");
+    settle_on(&mut cx, window, "general marked unread", |window| {
+        shows(window, &general_unread)
+    });
     block_on(
         me_client.call(operations::put_presence_override(
             &serde_json::from_value(json!({
@@ -328,7 +334,13 @@ fn main() {
         )),
     )
     .expect("choosing do not disturb");
-    linger(&mut cx, window, Duration::from_secs(1));
+    settle_on(
+        &mut cx,
+        window,
+        "general unmarked in do not disturb",
+        |window| !shows(window, &general_unread) && shows(window, "general"),
+    );
+    save(&mut cx, window, &directory, "do-not-disturb");
     activate(&mut cx, elsewhere);
     sounds.reset();
     post(&other_client, &general, "Kept from do not disturb");
@@ -341,7 +353,9 @@ fn main() {
     );
     block_on(me_client.call(operations::delete_presence_override()))
         .expect("leaving do not disturb");
-    linger(&mut cx, window, Duration::from_secs(1));
+    settle_on(&mut cx, window, "general marked unread again", |window| {
+        shows(window, &general_unread)
+    });
     post(&other_client, &general, "Told of after do not disturb");
     told(&mut cx, window, "Told of after do not disturb");
     untold(&mut cx, "Kept from do not disturb");

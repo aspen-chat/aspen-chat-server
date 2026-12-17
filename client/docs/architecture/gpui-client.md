@@ -630,7 +630,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 - **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
-  named for assistive technology with what it shows (unread, muted, its tags).
+  named for assistive technology with what it shows (unread, muted, its tags). In do not disturb
+  (the home's, as the web client's `useUnread` and `useMentions` ask it) no row, DM, or place on the
+  rail is marked unread or shows tags, on any deployment; a muted row stays dimmed.
 - **Drag handles.** Each row that moves, on the rail, in the channel list, and in community
   settings' Layout, holds a handle named for the drag (`dragCommunity`, `folders.drag`,
   `dragChannel`, `channelLayout.dragCategory`), as the web client's `slot="drag"` buttons are, for

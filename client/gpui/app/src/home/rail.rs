@@ -239,14 +239,12 @@ impl Home {
 
     fn rail_rows(&self) -> Vec<Row> {
         let layout = self.rail_layout();
+        let hidden = self.marks_hidden();
         let sources: Vec<(Option<String>, Sync, RailMarks)> = self
             .sources()
             .into_iter()
             .map(|(domain, sync)| {
-                let marks = {
-                    let store = sync.store();
-                    RailMarks::read(&store, store.do_not_disturb())
-                };
+                let marks = RailMarks::read(&sync.store(), hidden);
                 (domain, sync, marks)
             })
             .collect();

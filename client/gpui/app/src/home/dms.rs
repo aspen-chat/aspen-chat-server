@@ -112,8 +112,7 @@ impl Home {
     /// The rail's entry for the DMs, above the communities, marked as a community is for what
     /// is unread in them on every deployment the account uses.
     pub(super) fn dms_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Do not disturb hides every deployment's marks, by the home's answer.
-        let hidden = self.home_sync.store().do_not_disturb();
+        let hidden = self.marks_hidden();
         let marks =
             (self.sources)()
                 .iter()
@@ -253,6 +252,7 @@ impl Home {
     /// Every deployment's DMs, the most recently active first, and the way to the older ones.
     pub(super) fn dms_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let sources = (self.sources)();
+        let hidden = self.marks_hidden();
         let listed: Vec<ListedDm> = merge_dms(sources.iter().map(|source| {
             let store = source.sync.store();
             let me = store.my_user_id();
@@ -262,7 +262,7 @@ impl Home {
                 .map(|dm| {
                     let current = self.channel == Some(dm.id) && self.shown == source.domain;
                     let group = dm.ty == ChannelType::GroupDm;
-                    let mut row = dm_row(&store, dm, current);
+                    let mut row = dm_row(&store, dm, current, hidden);
                     if let Some(domain) = &source.domain {
                         row.accessible_name =
                             tr::deployments::on_domain(&row.accessible_name, domain);

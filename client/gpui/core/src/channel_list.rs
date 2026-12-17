@@ -181,21 +181,41 @@ pub struct ChannelRow {
     pub accessible_name: String,
 }
 
-/// The row of `channel` as the store holds it now; `current` when it is the channel open.
-pub fn channel_row(store: &RecordStore, channel: &Channel, current: bool) -> ChannelRow {
-    named_row(store, channel.id, &channel.name, current)
+/// The row of `channel` as the store holds it now; `current` when it is the channel open, and
+/// `hidden` when the reader's do not disturb is on, which shows nothing unread and no tags (the
+/// TypeScript client's `useUnread` and `useMentions`, which ask it of the home deployment's
+/// store for every deployment's channels).
+pub fn channel_row(
+    store: &RecordStore,
+    channel: &Channel,
+    current: bool,
+    hidden: bool,
+) -> ChannelRow {
+    named_row(store, channel.id, &channel.name, current, hidden)
 }
 
-/// The row of a DM or group DM, called by its people ([`dm_title_of`]).
-pub fn dm_row(store: &RecordStore, channel: &Channel, current: bool) -> ChannelRow {
-    named_row(store, channel.id, &dm_title_of(store, channel), current)
+/// The row of a DM or group DM, called by its people ([`dm_title_of`]), as [`channel_row`].
+pub fn dm_row(store: &RecordStore, channel: &Channel, current: bool, hidden: bool) -> ChannelRow {
+    named_row(
+        store,
+        channel.id,
+        &dm_title_of(store, channel),
+        current,
+        hidden,
+    )
 }
 
 /// The row of the channel `id`, called `name`.
-fn named_row(store: &RecordStore, id: ChannelId, name: &str, current: bool) -> ChannelRow {
-    let unread = store.unread(id);
+fn named_row(
+    store: &RecordStore,
+    id: ChannelId,
+    name: &str,
+    current: bool,
+    hidden: bool,
+) -> ChannelRow {
+    let unread = !hidden && store.unread(id);
     let mute = store.mute(id);
-    let tags = store.mentions(id);
+    let tags = if hidden { 0 } else { store.mentions(id) };
     let muted = mute.is_some();
     let state_name = if muted {
         tr::muted_label(name)

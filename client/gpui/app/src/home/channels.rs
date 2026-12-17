@@ -116,8 +116,14 @@ fn heading_key(category: CategoryId) -> String {
     format!("category-{}", category.0)
 }
 
-/// The community's groups of channels, every channel in order and those each shows.
-fn groups(store: &RecordStore, community: CommunityId, open: Option<ChannelId>) -> Vec<Group> {
+/// The community's groups of channels, every channel in order and those each shows; `hidden`
+/// as [`channel_row`] takes it.
+fn groups(
+    store: &RecordStore,
+    community: CommunityId,
+    open: Option<ChannelId>,
+    hidden: bool,
+) -> Vec<Group> {
     let channels = store.channels(community);
     let categories = store.categories(community);
     let grouped = group_channels(&channels, &categories);
@@ -126,7 +132,7 @@ fn groups(store: &RecordStore, community: CommunityId, open: Option<ChannelId>) 
         name: channel.name.clone(),
         ty: channel.ty,
         mark: channel_mark(store, channel.plugin_type.as_deref()),
-        row: channel_row(store, channel, open == Some(channel.id)),
+        row: channel_row(store, channel, open == Some(channel.id), hidden),
         current: open == Some(channel.id),
     };
     let mut groups = vec![Group {
@@ -163,6 +169,12 @@ fn groups(store: &RecordStore, community: CommunityId, open: Option<ChannelId>) 
 }
 
 impl Home {
+    /// Whether the reader's do not disturb is on, which hides what is unread and every tag in
+    /// the lists and on the rail, on every deployment, by the home's answer.
+    pub(super) fn marks_hidden(&self) -> bool {
+        self.home_sync.store().do_not_disturb()
+    }
+
     fn may_arrange(&self) -> bool {
         self.community.is_some_and(|community| {
             self.sync
@@ -192,10 +204,15 @@ impl Home {
         let Some(community) = self.community else {
             return;
         };
-        let all = groups(&self.sync.store(), community, self.channel)
-            .into_iter()
-            .find(|group| group.category() == drop.group)
-            .map(|group| group.all);
+        let all = groups(
+            &self.sync.store(),
+            community,
+            self.channel,
+            self.marks_hidden(),
+        )
+        .into_iter()
+        .find(|group| group.category() == drop.group)
+        .map(|group| group.all);
         let Some(all) = all else {
             return;
         };
@@ -245,11 +262,15 @@ impl Home {
                 if !self.may_arrange() {
                     return;
                 }
-                let all: Vec<(Option<CategoryId>, Vec<ChannelId>)> =
-                    groups(&self.sync.store(), community, self.channel)
-                        .into_iter()
-                        .map(|group| (group.category(), group.all))
-                        .collect();
+                let all: Vec<(Option<CategoryId>, Vec<ChannelId>)> = groups(
+                    &self.sync.store(),
+                    community,
+                    self.channel,
+                    self.marks_hidden(),
+                )
+                .into_iter()
+                .map(|group| (group.category(), group.all))
+                .collect();
                 let channel = all
                     .iter()
                     .flat_map(|(_, channels)| channels)
@@ -478,7 +499,12 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let groups = match self.community {
-            Some(community) => groups(&self.sync.store(), community, self.channel),
+            Some(community) => groups(
+                &self.sync.store(),
+                community,
+                self.channel,
+                self.marks_hidden(),
+            ),
             None => Vec::new(),
         };
         let arrange = self.may_arrange();
