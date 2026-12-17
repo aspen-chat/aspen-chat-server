@@ -192,7 +192,7 @@ flowchart LR
 `client/gpui` is a workspace of its own: a client written with Zed's GPUI, built natively for Linux,
 macOS, Windows, iOS, and Android, and for `wasm32-unknown-unknown` to draw on a canvas in a browser.
 It needs a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates
-with the root workspace by path, and builds crates from forks kept beside it: eleven that
+with the root workspace by path, and builds crates from forks kept beside it: twelve that
 `[patch.crates-io]` puts in place of the published ones, and GPUI's Android platform, which the
 Android shell names by path.
 
@@ -211,6 +211,7 @@ flowchart TB
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
     gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
+    gpui_media["aspen_client_media<br/>client/gpui/media: sounds and videos<br/>read by range, played in step"]
     libwebrtc[/"libwebrtc<br/>Google's, built from source by<br/>scripts/webrtc_build.py"/]
 
     subgraph gpui_browser["Pages inside the app: players, plugins' views"]
@@ -233,6 +234,7 @@ flowchart TB
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
         fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
+        fork_isomp4[/"symphonia-format-isomp4<br/>MP4's composition offsets,<br/>key frames, and edit lists read"/]
     end
 
     subgraph gpui_root["From the root workspace"]
@@ -244,15 +246,16 @@ flowchart TB
 
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
-    gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client
+    gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client & gpui_media
     gpui_app --> gpui_attributions
     gpui_desktop -- "build script" --> gpui_attributions
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell
-    gpui_io --> gpui_core & gpui_voice_client
+    gpui_io --> gpui_core & gpui_media & gpui_voice_client
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
-    gpui_webrtc --> gpui_voice_client & libwebrtc
+    gpui_webrtc --> gpui_voice_client & gpui_media & libwebrtc
+    gpui_media -- "through symphonia" --> fork_isomp4
     gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "through gpui_platform's<br/>web backend" --> fork_renderer

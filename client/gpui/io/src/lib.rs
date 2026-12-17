@@ -14,6 +14,8 @@ mod native;
 pub use native::Io;
 #[cfg(not(target_family = "wasm"))]
 pub mod native_profile;
+#[cfg(not(target_family = "wasm"))]
+mod ranges;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]

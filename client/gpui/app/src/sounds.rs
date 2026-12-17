@@ -9,6 +9,11 @@
 //! and otherwise through a factory kept for these sounds alone, whose playout runs only while
 //! they play (`aspen_client_core::sounds::KEEP_AWAKE`). On the web a sound plays through Web
 //! Audio, to the system's default speaker. The phones' builds play none yet.
+//!
+//! The media players' sound (`crate::players`) takes the same path, as a stream mixed into the
+//! cues (`WebRtc::media_speaker`), to the voice chat's speaker ([`media_output`]): through the
+//! joined call's factory while the call plays there, and otherwise through a factory kept for
+//! the players.
 
 use aspen_client_core::preferences::{AUDIO_OUTPUT, DeviceChoice, NOTIFICATION_OUTPUT};
 use aspen_client_core::sounds::RepeatGaps;
@@ -116,6 +121,13 @@ pub fn notification_output(sync: &Sync) -> DeviceChoice {
         .resolve(&preferences.device(&AUDIO_OUTPUT))
 }
 
+/// The speaker media players play through: the voice chat's, where calls and the app's sounds
+/// are heard.
+#[cfg(calls)]
+pub fn media_output(sync: &Sync) -> DeviceChoice {
+    sync.preferences().device(&AUDIO_OUTPUT)
+}
+
 /// Plays `sound` once through `output`, unless it played within its repeat gap; a sound the
 /// speaker cannot play is not heard, and the log says why.
 pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {
@@ -125,7 +137,7 @@ pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {
 }
 
 #[cfg(calls)]
-pub(crate) use speaker::{CallSpeaker, Looping, loop_on, start_loop};
+pub(crate) use speaker::{CallSpeaker, Looping, loop_on, media_speaker, start_loop};
 
 /// The desktops' speaker: a WebRTC factory's cues.
 #[cfg(calls)]
@@ -133,9 +145,11 @@ mod speaker {
     use super::{Sound, samples};
     use crate::calls::live::{CallAudio, chosen};
     use aspen_client_core::preferences::DeviceChoice;
+    use aspen_client_media::output::Ring;
+    use aspen_client_media::player::OpenSpeaker;
     use aspen_client_webrtc::{Audio, Playing, WebRtc};
     use gpui_kit::{App, Global};
-    use std::sync::{Arc, Weak};
+    use std::sync::{Arc, Mutex, PoisonError, Weak};
 
     /// The joined call's WebRTC and the speaker it plays to, while the user is in a call, which
     /// the call keeps (`Calls::follow_speaker`); held weakly, so a call whose account went
@@ -196,6 +210,57 @@ mod speaker {
             own.output = Some(output.clone());
         }
         Ok(webrtc)
+    }
+
+    /// The factory media players' sound plays through outside a call, made when the first
+    /// player opens, and the speaker it was last moved to. Players open on threads of their own,
+    /// so it is held here rather than in a global of the app's. It is not the notification
+    /// sounds' factory, which plays to a speaker of its own choosing.
+    static OWN_MEDIA: Mutex<Option<(Arc<WebRtc>, DeviceChoice)>> = Mutex::new(None);
+
+    /// What opens a media player's speaker on `output`: the joined call's while it plays there,
+    /// so its echo canceller hears the player and the call does not send it, and otherwise the
+    /// factory kept for players ([`OWN_MEDIA`]), made and moved to `output` on the player's
+    /// thread as it opens.
+    pub(crate) fn media_speaker(output: &DeviceChoice, cx: &App) -> OpenSpeaker {
+        if let Some((webrtc, call_output)) = cx
+            .try_global::<CallSpeaker>()
+            .and_then(|speaker| speaker.0.as_ref())
+            && call_output == output
+            && let Some(webrtc) = webrtc.upgrade()
+        {
+            return webrtc.media_speaker();
+        }
+        let audio = cx
+            .try_global::<CallAudio>()
+            .map_or(Audio::System, |audio| audio.0.clone());
+        let output = output.clone();
+        Arc::new(move |ring: Arc<Ring>| {
+            let webrtc = own_media(&audio, &output)?;
+            (webrtc.media_speaker())(ring)
+        })
+    }
+
+    fn own_media(audio: &Audio, output: &DeviceChoice) -> Option<Arc<WebRtc>> {
+        let mut own = OWN_MEDIA.lock().unwrap_or_else(PoisonError::into_inner);
+        let webrtc = match &*own {
+            Some((webrtc, _)) => webrtc.clone(),
+            None => match WebRtc::new(audio.clone(), crate::calls::engine::speaker()) {
+                Ok(webrtc) => webrtc,
+                Err(reason) => {
+                    log::warn!("media players have no speaker: {reason}");
+                    return None;
+                }
+            },
+        };
+        if own.as_ref().map(|(_, at)| at) != Some(output) {
+            let index = chosen(output, &webrtc.devices(false)).map(|device| device.index);
+            if !webrtc.use_device(false, index) {
+                log::warn!("the audio device module refused speaker {index:?} for media");
+            }
+        }
+        *own = Some((webrtc.clone(), output.clone()));
+        Some(webrtc)
     }
 
     pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {

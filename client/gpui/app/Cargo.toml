@@ -85,6 +85,8 @@ mime_guess = "2"
 [target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
 aspen_browser_protocol = { path = "../browser_protocol" }
 aspen_client_webrtc = { path = "../webrtc" }
+# The players of the sounds and videos messages carry.
+aspen_client_media = { path = "../media" }
 voice_client.workspace = true
 # The call's media sources, which the engine's commands name.
 voice_protocol = { path = "../../../voice_protocol", default-features = false }

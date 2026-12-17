@@ -8,6 +8,9 @@ description = "The desktop's WebRTC for the call engine: voice_client's peer con
 
 # The browser is the web build's WebRTC, so on wasm32 the crate is empty (`lib.rs`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# What a media player plays through: the speaker its sound is mixed into, and the library's own
+# VP8, VP9, and AV1 decoders for its picture (`media`).
+aspen_client_media = { path = "../media" }
 async-trait = "0.1"
 # The shim's completions (`linked.rs`), and the tests' `block_on`.
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
@@ -15,6 +18,10 @@ log = "0.4"
 # `SenderParameters::rest`, which the shim never fills: it keeps what it read itself.
 serde_json = "1"
 voice_client.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The fixtures a player's picture is checked against its sound with.
+aspen_client_media = { path = "../media", features = ["testing"] }
 
 [build-dependencies]
 # Compiles the shim (`shim/`) with the system's clang against the library's own headers and

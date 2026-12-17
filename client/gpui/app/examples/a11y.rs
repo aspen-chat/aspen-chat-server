@@ -4,14 +4,15 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in and
-//! security, Email where the deployment sends mail, a channel's pins, message search, a person's
-//! menu, a voice channel's call and the dialog offering a file in it where this build has WebRTC
-//! (failing without it where `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages,
-//! the question a dialog asks before losing what was typed, several accounts (Settings listing
-//! them, adding one, and the switcher's menu), and a community's channels alone in a window too
-//! narrow for two panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree
-//! and a picture of it. The tree is checked to be the same in every palette, scheme, and contrast,
-//! so the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
+//! security, Email where the deployment sends mail, a channel's pins, message search, a sound's
+//! player where this build plays sounds, a person's menu, a voice channel's call and the dialog
+//! offering a file in it where this build has WebRTC (failing without it where
+//! `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages, the question a dialog asks
+//! before losing what was typed, several accounts (Settings listing them, adding one, and the
+//! switcher's menu), and a community's channels alone in a window too narrow for two panes), audits
+//! each by the rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree
+//! is checked to be the same in every palette, scheme, and contrast, so the rules hold in each; the
+//! colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
 //! non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
@@ -565,6 +566,31 @@ fn main() {
     audit(&mut cx, &mut auditor, "search", json!({}));
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
+
+    // A sound's player, where the build plays sounds in place; elsewhere it is a file to save.
+    if aspen_client_webrtc::AVAILABLE {
+        let sound = support::upload(
+            &reader,
+            &io,
+            include_bytes!("../../media/tests/fixtures/tone.opus").to_vec(),
+            "tone.opus",
+            "audio/ogg",
+            json!({ "description": "A steady tone" }),
+        );
+        futures::executor::block_on(reader.call(aspen_client_api::operations::create_message(
+            &seeded.channel,
+            &support::request(json!({ "content": "A sound", "attachments": [sound] })),
+        )))
+        .expect("posting the sound");
+        settle(&mut cx, window, |window| {
+            window
+                .try_find_by_label(&tr::audio::seek("A steady tone"))
+                .and_then(|position| position.value().map(str::to_owned))
+                .is_some_and(|value| value == tr::audio::position("0:00", "0:02"))
+        });
+        linger(&mut cx, window, Duration::from_millis(500));
+        audit(&mut cx, &mut auditor, "sound-player", json!({}));
+    }
 
     // The channel's menu, and the Channel mana dialog it opens.
     let general = cx

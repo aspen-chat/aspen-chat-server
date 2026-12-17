@@ -113,6 +113,35 @@ uint64_t awr_factory_play(AwrFactory* factory,
 // Stops the sound of `id`, if it still plays.
 void awr_factory_stop_playing(AwrFactory* factory, uint64_t id);
 
+// A media player's sound, pulled with `context` (`awr_stream_pull`) as the device asks while it
+// is active, and mixed into what the factory plays as its cues are, waiting as they do for a
+// waking device. Answers the stream's id; it starts inactive.
+uint64_t awr_factory_add_stream(AwrFactory* factory, void* context);
+// Starts or stops pulling the stream; starting keeps the factory's playout running as a cue
+// does. Answers false where the playout could not start.
+int32_t awr_factory_stream_active(AwrFactory* factory, uint64_t stream, int32_t active);
+// Removes the stream; once this answers, its context is pulled no more.
+void awr_factory_remove_stream(AwrFactory* factory, uint64_t stream);
+// How long the device holds what it takes before it is heard, in milliseconds, or -1 where it
+// does not say.
+int32_t awr_factory_playout_delay_ms(AwrFactory* factory);
+
+// A video decoder of the library's own, outside any call: libvpx's VP8 and VP9, and dav1d's AV1,
+// as a media player's picture needs. Null where the codec is none of these or does not start.
+typedef struct AwrDecoder AwrDecoder;
+enum { AWR_CODEC_VP8 = 0, AWR_CODEC_VP9 = 1, AWR_CODEC_AV1 = 2 };
+AwrDecoder* awr_decoder_create(int32_t codec);
+// Decodes one packet, `key` when it is a key frame, handing each picture it gives to
+// `awr_decoded` with `context` before answering, stamped `pts` (or the stamp of the packet it
+// was decoded from). Answers false where the packet did not decode.
+int32_t awr_decoder_decode(AwrDecoder* decoder,
+                           const uint8_t* data,
+                           size_t len,
+                           int64_t pts,
+                           int32_t key,
+                           void* context);
+void awr_decoder_destroy(AwrDecoder* decoder);
+
 // A peer connection: unified plan, `max-bundle`, RTCP multiplexed. `events` is handed to every
 // `awr_pc_*` callback. On failure answers null and writes why to `error` (`awr_string_set`).
 AwrPc* awr_pc_create(AwrFactory* factory,
@@ -278,6 +307,25 @@ void awr_log(int32_t severity, const char* message, size_t len);
 // What a tone factory would have played, as its root mean square over the last tenth of a
 // second, from 0 to 1.
 void awr_played(void* played, double rms);
+// A decoded picture (`awr_decoder_decode`): 4:2:0, the planes `width` by `height` and half that,
+// rounded up, with their strides in bytes. `matrix` is H.273's matrix coefficients (1 BT.709, 6
+// BT.601, 9 BT.2020) or -1 where the stream does not say; `full_range` whether the samples take
+// all of their bits rather than the studio range.
+void awr_decoded(void* context,
+                 int64_t pts,
+                 int32_t width,
+                 int32_t height,
+                 const uint8_t* y,
+                 int32_t y_stride,
+                 const uint8_t* u,
+                 int32_t u_stride,
+                 const uint8_t* v,
+                 int32_t v_stride,
+                 int32_t matrix,
+                 int32_t full_range);
+// Fills `samples`, `frames` of `channels` interleaved at `rate`, from -1 to 1, with a media
+// stream's next sound (`awr_factory_add_stream`), on the device's thread.
+void awr_stream_pull(void* context, float* samples, size_t frames, size_t channels, int32_t rate);
 // What became of a share (`AWR_SHARE_*`), from its capture thread.
 void awr_share_state(void* events, int32_t state);
 // A share's source is gone: `events` is named no more.
