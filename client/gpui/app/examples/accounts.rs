@@ -3,17 +3,18 @@
 //! `cargo run -p aspen_gpui --example accounts -- <home origin> <other origin> <directory>`.
 //!
 //! The account signs in at its home, adds the other server from the rail's add dialog with an
-//! invite to a community there, joins it, and finds it on the rail beside the home's, marked
-//! as another deployment's; it posts there, goes home and back, and leaves the server from
-//! Settings. Then several accounts are turned on, another account, of the other deployment, is
-//! added with the sign-in screen's forms and brought to the front, the switcher brings the
-//! first back, and the second is signed out from Settings before several accounts are turned
-//! off. Last, several accounts are turned on again, the second account added again, and several
-//! turned off with it in front: it stays signed in, its server becomes the one the install
-//! chose, and the app opened again over the same storage opens there, signed in. Both deployments must allow registration without an invite, let their users sign
-//! in at each other (`aspen-ul settings set --users-emigration open --users-immigration open`),
-//! and be reached over HTTPS: run the driver with `SSL_CERT_FILE` naming a bundle that trusts
-//! their certificates.
+//! invite to a community there, joins it, and finds it on the rail beside the home's, marked as
+//! another deployment's; it reports the host's message there (the other deployment taking the
+//! report and the home holding no such message), posts there, goes home and back, and leaves the
+//! server from Settings. Then several accounts are turned on, another account, of the other
+//! deployment, is added with the sign-in screen's forms and brought to the front, the switcher
+//! brings the first back, and the second is signed out from Settings before several accounts are
+//! turned off. Last, several accounts are turned on again, the second account added again, and
+//! several turned off with it in front: it stays signed in, its server becomes the one the install
+//! chose, and the app opened again over the same storage opens there, signed in. Both deployments
+//! must allow registration without an invite, let their users sign in at each other
+//! (`aspen-ul settings set --users-emigration open --users-immigration open`), and be reached over
+//! HTTPS: run the driver with `SSL_CERT_FILE` naming a bundle that trusts their certificates.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -22,23 +23,27 @@
 )]
 mod support;
 
+use aspen_client_api::ProblemCode;
 use aspen_client_api::operations;
+use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::accounts::AccountRegistry;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, MemoryStorage, SERVER_URL_KEY, Storage};
 use aspen_client_io::{Io, Profile};
+use aspen_wire::ChannelId;
 use aspen_wire::message_enum::Community;
+use aspen_wire::report::BuiltinCategory;
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    Kept, WINDOW, answer_yes, click_label, linger, open, reveal, save, shows_box, sign_in_into,
-    type_into, type_into_box,
+    Kept, WINDOW, answer_yes, click_label, hover_newest, linger, open, reveal, save, shows_box,
+    sign_in_into, type_into, type_into_box,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -229,6 +234,18 @@ fn main() {
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "joined-abroad");
 
+    // The host's message, reported before the account posts, which leaves nothing there unread.
+    reporting_abroad(
+        &mut cx,
+        window,
+        &io,
+        &home,
+        &host,
+        abroad_channel,
+        &other_origin,
+        &directory,
+    );
+
     // What is posted there is posted on that deployment.
     let text = format!("Hello from home {}", fastrand::u16(..));
     type_into_box(&mut cx, window, "general", &text);
@@ -334,6 +351,93 @@ fn main() {
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "reopened-on-kept");
     println!("turned off with another in front: every step held");
+}
+
+/// The account reports the host's message from its menu abroad, and the report reaches the other
+/// deployment, which then refuses the same report again as already made, and not the home, which
+/// holds no such message.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "what the step needs of the run, each named where it is used"
+)]
+fn reporting_abroad(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    io: &Io,
+    home: &Client,
+    host: &Client,
+    channel: ChannelId,
+    other_origin: &str,
+    directory: &Path,
+) {
+    let message = match block_on(host.call(operations::create_message(
+        &channel,
+        &request(json!({ "content": "Cheap watches, today only" })),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    };
+    let spam = |client: &Client| {
+        block_on(client.call(operations::list_report_categories()))
+            .expect("reading the report categories")
+            .data
+            .into_iter()
+            .find(|category| category.builtin == Some(BuiltinCategory::Spam))
+            .expect("the spam category")
+    };
+    let there = spam(host);
+
+    // The row's id, as the message list names it.
+    let row = ElementId::Name(format!("message-{message}").into());
+    settle(cx, window, "the host's message", |window| {
+        window
+            .elements()
+            .iter()
+            .any(|element| element.path().last() == Some(&row))
+    });
+    hover_newest(cx, window, "general");
+    press_label(cx, window, &tr::more_message_actions());
+    press_label(cx, window, &tr::reports::report_message());
+    press_label(cx, window, &tr::reports::category_label());
+    press_label(cx, window, &there.name);
+    save(cx, window, directory, "report-abroad");
+    click_label(cx, window, &tr::reports::send());
+    // A refusal would keep the dialog open, saying why; sent, it leaves.
+    settle(cx, window, "the report sent", |window| {
+        window.try_find_by_label(&tr::reports::send()).is_none()
+            && window
+                .try_find_by_label(&tr::reports::report_message_heading())
+                .is_none()
+    });
+    save(cx, window, directory, "reported-abroad");
+
+    // The same account, signed in there again as the app signs in, has reported it there.
+    let abroad = support::client(io, other_origin);
+    let issued = block_on(home.issue_assertion(&domain_of(other_origin))).expect("an assertion");
+    block_on(abroad.sign_in_with_assertion(issued.assertion, None)).expect("signing in there");
+    match block_on(abroad.call(operations::report_message(
+        &message,
+        &request(json!({ "category": there.id })),
+    ))) {
+        Err(error) => assert!(
+            error.is(ProblemCode::AlreadyReported),
+            "a second report there was refused otherwise: {error}"
+        ),
+        Ok(_) => panic!("the other deployment holds no report of the message"),
+    }
+    // The home has no such message to have reported.
+    match block_on(home.call(operations::report_message(
+        &message,
+        &request(json!({ "category": spam(home).id })),
+    ))) {
+        Err(error) => assert!(
+            error.is(ProblemCode::NotFound),
+            "the home refused a report of the other deployment's message otherwise: {error}"
+        ),
+        Ok(_) => panic!("the home took a report of a message it does not hold"),
+    }
 }
 
 /// Whether the account shown is the one named `name`: the message box says it posts as them.

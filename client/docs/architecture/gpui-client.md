@@ -897,6 +897,9 @@ checks every request itself.
 - **Reports.** A message's menu offers Report message to anyone but its author
   (`MessageActions.report`); `manage::report::open_report` takes a profile or a nickname too, for
   the profile card to offer. The categories are read as the dialog opens, in the reader's language.
+  A report goes through the `Sync` of the deployment whose message, profile, or nickname it is, so
+  another deployment's message is reported there; `app/examples/accounts.rs` reports one and checks
+  that deployment holds the report and the home holds no such message.
 - **Warnings** are drawn in place of their message's body (`manage::warning`): what they are about,
   read with the warning, or read again (`Sync::ensure_warned`) when the warning came by event.
 - **Name colours.** A name takes the colour of its highest role that has one, and a deployment
