@@ -3,7 +3,9 @@
 //! pages read on scrolling down again, a reply's line jumping to what it answers, the view
 //! keeping its bottom edge as the message box grows, moving through the rows by keyboard, a
 //! message being edited offering no menu, the rows following the reader's message text size
-//! and spacing, and the rows mirrored right to left. Saves a screen of each state:
+//! and spacing, reading back through short lines a little longer than the store's window, a
+//! text file's card growing as its lines arrive, and the rows mirrored right to left. Saves a
+//! screen of each state:
 //! `cargo run -p aspen_gpui --example list -- http://127.0.0.1:19500 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -25,7 +27,8 @@ use aspen_client_core::preferences::{
     AccountValue, LANGUAGE, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, PreferenceStore,
 };
 use aspen_client_io::Io;
-use aspen_wire::{ChannelId, MessageId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
+use futures::channel::oneshot;
 use futures::executor::block_on;
 use gpui_kit::base::LayoutDirection;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
@@ -33,8 +36,13 @@ use gpui_kit::*;
 use image::ImageFormat;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::drive::{click_box, in_scope, linger, press, save, settle, shows_box, sign_in};
+use support::drive::{
+    click, click_box, in_scope, linger, press, save, settle, shows_box, sign_in, sign_in_at,
+};
+use url::Url;
 
 /// How many messages the channel holds: past the store's window of 300, so reading back to the
 /// first drops the newest and reading down again must read them anew.
@@ -47,7 +55,10 @@ fn main() {
     let origin = args.next().expect("the deployment's origin");
     let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
     std::fs::create_dir_all(&directory).unwrap();
-    let io = Io::new().unwrap();
+    // The app reads files from storage through the `Io` its first window was opened with, for
+    // every window after it too, so the card scenario holds its reads back here.
+    let reads = HeldReads::default();
+    let io = Io::new().unwrap().holding_media(reads.gate());
     let name = support::register(&io, &origin);
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
@@ -539,6 +550,24 @@ fn main() {
     .unwrap();
     shot(&mut cx, window, &directory, "spacing-wider");
 
+    reading_back_short_lines(
+        &mut cx,
+        &origin,
+        &name,
+        &other,
+        seeded.community,
+        &directory,
+    );
+    text_card_growing(
+        &mut cx,
+        &reads,
+        &origin,
+        &name,
+        &other,
+        seeded.community,
+        &directory,
+    );
+
     right_to_left(
         &mut cx,
         window,
@@ -548,6 +577,483 @@ fn main() {
         seeded.channel,
         &directory,
     );
+}
+
+/// How many short lines `reading_back_short_lines` reads back through: a little more than the
+/// store's window of 300, so reading back to the first drops the newest.
+const SHORT_LINES: usize = 320;
+
+/// Reads back by gentle strokes of the wheel through a channel of short lines a little longer
+/// than the window the store keeps, in a window tall enough that all of what the store holds is
+/// within reading ahead, as the TypeScript client's `historyScroll.spec.ts` reads back on a tall
+/// phone: no message in view leaves the list at any step, nothing in view moves while the
+/// reader rests, and nothing newer is read meanwhile, which would drop what was read back.
+fn reading_back_short_lines(
+    cx: &mut HeadlessAppContext,
+    origin: &str,
+    owner: &str,
+    reader: &str,
+    community: CommunityId,
+    directory: &Path,
+) {
+    let poster = support::signed_in(&Io::new().unwrap(), origin, owner);
+    let channel = block_on(
+        poster.call(operations::create_channel(&support::request(json!({
+            "community": community, "name": "short-lines", "sortIndex": 2, "ty": "text",
+        })))),
+    )
+    .expect("making the channel of short lines")
+    .id;
+    let mut lines = Vec::with_capacity(SHORT_LINES);
+    for n in 1..=SHORT_LINES {
+        lines.push(post_line(&poster, channel, &format!("Line {n}")));
+    }
+    let (first, newest) = (lines[0], lines[SHORT_LINES - 1]);
+
+    // Every read of the channel's messages from when the reader begins: those before one it
+    // holds, which show the watch sees the reader's reads, and those after one.
+    let watching = Arc::new(AtomicBool::new(false));
+    let (older_reads, newer_reads) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::new())));
+    let io = Io::new().unwrap().watched({
+        let (watching, older_reads, newer_reads) =
+            (watching.clone(), older_reads.clone(), newer_reads.clone());
+        let messages = format!("/api/v1/channels/{}/messages", channel.0);
+        move |request| {
+            let url = Url::parse(&request.url).expect("a request's URL");
+            if !watching.load(Ordering::SeqCst) || url.path() != messages {
+                return;
+            }
+            if url.query_pairs().any(|(name, _)| name == "after") {
+                newer_reads.lock().unwrap().push(request.url.clone());
+            }
+            if url.query_pairs().any(|(name, _)| name == "before") {
+                *older_reads.lock().unwrap() += 1;
+            }
+        }
+    });
+    let window = sign_in_at(cx, &io, origin, reader, size(px(1100.), px(1400.)));
+    settle(cx, window, |window| shows_box(window, "general"));
+    open_channel(cx, window, channel);
+    awaited(cx, window, directory, "the newest short line", |window| {
+        row_bounds(window, newest).is_some()
+    });
+    // History pages in ahead of a reader who has not yet moved, and what they read stays.
+    linger(cx, window, Duration::from_secs(3));
+    assert!(
+        row_bounds_in_view(cx, window, newest).is_some(),
+        "the newest line is still in view once history has paged in"
+    );
+    watching.store(true, Ordering::SeqCst);
+
+    let in_view = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            let view = list_bounds(window);
+            message_rows(window)
+                .into_iter()
+                .filter(|(_, row)| row.bottom() > view.top() && row.top() < view.bottom())
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let mut strokes = 0;
+    while row_bounds_in_view(cx, window, first).is_none() {
+        // A gentle stroke back through history, and a pause to read, in which nothing may move.
+        for _ in 0..10 {
+            let before = in_view(cx);
+            wheel(cx, window, 15.);
+            // The list draws only the rows in view, so a row is missed only where the step
+            // leaves it in view: one gone from there has left the window the store keeps.
+            let gone: Vec<MessageId> = cx
+                .update_window(window, |_, window, _| {
+                    let view = list_bounds(window);
+                    before
+                        .iter()
+                        .filter(|(_, row)| {
+                            row.bottom() + px(15.) > view.top()
+                                && row.top() + px(15.) < view.bottom()
+                        })
+                        .map(|(message, _)| *message)
+                        .filter(|message| row_bounds(window, *message).is_none())
+                        .collect()
+                })
+                .unwrap();
+            if !gone.is_empty() {
+                shot(cx, window, directory, "stuck");
+                panic!("messages in view left the list on stroke {strokes}: {gone:?}");
+            }
+        }
+        let resting = in_view(cx);
+        linger(cx, window, Duration::from_millis(800));
+        let rested = in_view(cx);
+        for (message, row) in &resting {
+            let now = rested.iter().find(|(held, _)| held == message);
+            if now.is_none_or(|(_, now)| (now.top() - row.top()).abs() > px(1.)) {
+                shot(cx, window, directory, "stuck");
+                panic!(
+                    "the view changed while the reader rested after stroke {strokes}: \
+                     {message:?} was at {:?}, now {now:?}",
+                    row.top()
+                );
+            }
+        }
+        strokes += 1;
+        if strokes == 200 {
+            shot(cx, window, directory, "stuck");
+            panic!("the first line never came into view");
+        }
+    }
+    shot(cx, window, directory, "short-lines-first");
+    assert!(
+        *older_reads.lock().unwrap() > 0,
+        "the reader's reads of older pages were watched"
+    );
+    let newer_reads = newer_reads.lock().unwrap().clone();
+    assert!(
+        newer_reads.is_empty(),
+        "reading back read newer messages: {newer_reads:?}"
+    );
+    // Reading back to the first of more than the store keeps let go of the newest.
+    settle(cx, window, |window| {
+        window.try_find_by_label(&tr::jump_to_latest()).is_some()
+    });
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+/// A text file's card stands in skeleton until its first lines arrive, and then grows, keeping
+/// the reader's place as `message-rendering/attachments.md` holds: at the latest, a card
+/// arriving keeps the list at its end; scrolled back with the card above the view, the row at the
+/// top of the view stays where it is. Each card's lines are held back (`HeldReads`) until its
+/// skeleton has been seen and the reader is in place.
+fn text_card_growing(
+    cx: &mut HeadlessAppContext,
+    held: &HeldReads,
+    origin: &str,
+    owner: &str,
+    reader: &str,
+    community: CommunityId,
+    directory: &Path,
+) {
+    let io = &Io::new().unwrap();
+    let poster = support::signed_in(io, origin, owner);
+    let channel = block_on(
+        poster.call(operations::create_channel(&support::request(json!({
+            "community": community, "name": "cards", "sortIndex": 3, "ty": "text",
+        })))),
+    )
+    .expect("making the channel of cards")
+    .id;
+    let upload_card = |name: &str| {
+        let log: String = (1..=40).map(|n| format!("line {n} of {name}\n")).collect();
+        let file = support::upload(&poster, io, log.into_bytes(), name, "text/plain", json!({}));
+        (file, name.to_owned())
+    };
+    let post_card = |(file, name): (AttachmentId, String)| {
+        let message = match block_on(
+            poster.call(operations::create_message(
+                &channel,
+                &serde_json::from_value(json!({ "content": "The notes.", "attachments": [file] }))
+                    .unwrap(),
+            )),
+        )
+        .expect("posting a card")
+        {
+            CreateMessageAnswer::Status201(message) => message.id,
+            CreateMessageAnswer::Status202(_) => panic!("the card was held"),
+        };
+        std::thread::sleep(Duration::from_millis(110));
+        (message, (message, name))
+    };
+    let earlier_file = upload_card("earlier.txt");
+    let (earlier, earlier_card) = post_card(earlier_file.clone());
+    let mut newest = earlier;
+    for n in 1..=40 {
+        newest = post_line(&poster, channel, &format!("After the notes, line {n}."));
+    }
+
+    // Scrolled back: the reader reads back to the earlier card and then on past it, so it lies
+    // above the view as its lines arrive. Its lines are held back from the start, in case the
+    // channel opens with the card near enough to be read.
+    held.hold(earlier_file.0);
+    let window = sign_in(cx, io, origin, reader);
+    settle(cx, window, |window| shows_box(window, "general"));
+    open_channel(cx, window, channel);
+    awaited(cx, window, directory, "the cards' channel", |window| {
+        shows_box(window, "cards") && row_bounds(window, newest).is_some()
+    });
+    linger(cx, window, Duration::from_secs(1));
+    let mut strokes = 0;
+    let skeleton = loop {
+        match cx
+            .update_window(window, |_, window, _| card_state(window, &earlier_card))
+            .unwrap()
+        {
+            Card::Unseen => {}
+            Card::Waiting(skeleton) => break skeleton,
+            Card::Read(_) => panic!("earlier.txt was drawn with its lines while they were held"),
+        }
+        wheel(cx, window, 60.);
+        strokes += 1;
+        assert!(strokes < 200, "reading back never reached earlier.txt");
+    };
+    let below = cx
+        .update_window(window, |_, window, _| {
+            row_bounds(window, earlier)
+                .expect("the card's row is drawn")
+                .bottom()
+                - list_bounds(window).top()
+        })
+        .unwrap();
+    wheel(cx, window, -f32::from(below + px(60.)));
+    let card_above = cx
+        .update_window(window, |_, window, _| {
+            row_bounds(window, earlier)
+                .is_none_or(|card| card.bottom() <= list_bounds(window).top())
+        })
+        .unwrap();
+    assert!(card_above, "earlier.txt lies above the view");
+    let (top_row, top) = topmost_in_view(cx, window).expect("a message in view");
+    held.let_go(cx);
+    linger(cx, window, Duration::from_secs(1));
+    let now = row_top(cx, window, top_row);
+    if now != Some(top) {
+        shot(cx, window, directory, "stuck");
+        panic!("the row at the top of the view moved from {top:?} to {now:?} as a card above grew");
+    }
+    // Back at the card, it shows its lines, grown from its skeleton.
+    let mut strokes = 0;
+    while !cx
+        .update_window(window, |_, window, _| {
+            row_bounds(window, earlier).is_some_and(|card| card.top() >= list_bounds(window).top())
+        })
+        .unwrap()
+    {
+        wheel(cx, window, 60.);
+        strokes += 1;
+        assert!(
+            strokes < 100,
+            "reading back never reached earlier.txt again"
+        );
+    }
+    lines_came(cx, window, &earlier_card, skeleton);
+    shot(cx, window, directory, "card-grown-above");
+
+    // At the latest, a card arrives: the list stays at its end as it grows.
+    let mut strokes = 0;
+    while row_bounds_in_view(cx, window, newest).is_none() {
+        wheel(cx, window, -500.);
+        strokes += 1;
+        assert!(strokes < 50, "reading down never reached the newest");
+    }
+    wheel(cx, window, -500.);
+    linger(cx, window, Duration::from_millis(500));
+    let live_file = upload_card("live.txt");
+    held.hold(live_file.0);
+    let (live, live_card) = post_card(live_file);
+    let (skeleton, gap) = first_drawn(cx, window, &live_card, |window, _| {
+        let row = row_bounds(window, live).expect("the card's row is drawn");
+        list_bounds(window).bottom() - row.bottom()
+    });
+    held.let_go(cx);
+    let grown = lines_came(cx, window, &live_card, skeleton);
+    let now = cx
+        .update_window(window, |_, window, _| {
+            list_bounds(window).bottom()
+                - row_bounds(window, live).expect("the card's row").bottom()
+        })
+        .unwrap();
+    if (now - gap).abs() > px(1.) {
+        shot(cx, window, directory, "stuck");
+        panic!("the list left its end as the card grew from {skeleton:?} to {grown:?}");
+    }
+    shot(cx, window, directory, "card-grown-at-the-latest");
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+/// Holds back reads of one file from storage, until let go: the list driver's
+/// [`Io::holding_media`].
+#[derive(Clone, Default)]
+struct HeldReads(Arc<Mutex<Holding>>);
+
+#[derive(Default)]
+struct Holding {
+    /// The file whose reads are held back, named by a whole segment of the read's path.
+    file: Option<String>,
+    held: Vec<oneshot::Sender<()>>,
+    /// Every read asked for while holding, for a failure to name.
+    asked: Vec<String>,
+}
+
+impl HeldReads {
+    fn gate(&self) -> impl Fn(&str) -> Option<oneshot::Receiver<()>> + Send + Sync + 'static {
+        let reads = self.0.clone();
+        move |url| {
+            let mut reads = reads.lock().unwrap();
+            let file = reads.file.clone()?;
+            reads.asked.push(url.to_owned());
+            let url = Url::parse(url).expect("a read of a whole URL");
+            if !url.path_segments()?.any(|segment| segment == file) {
+                return None;
+            }
+            let (let_go, wait) = oneshot::channel();
+            reads.held.push(let_go);
+            Some(wait)
+        }
+    }
+
+    /// Holds back every read of `file` from now.
+    fn hold(&self, file: AttachmentId) {
+        self.0.lock().unwrap().file = Some(file.0.to_string());
+    }
+
+    /// Waits for a read of the file to be held back (the app asks for it as the card is first
+    /// laid out, from a task of its own), then lets it go on and holds back no more.
+    fn let_go(&self, cx: &mut HeadlessAppContext) {
+        let started = Instant::now();
+        loop {
+            cx.run_until_parked();
+            let mut reads = self.0.lock().unwrap();
+            if !reads.held.is_empty() {
+                reads.file = None;
+                reads.asked.clear();
+                for read in std::mem::take(&mut reads.held) {
+                    let _ = read.send(());
+                }
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no read of {:?} was asked for; the reads asked for: {:?}",
+                reads.file,
+                reads.asked
+            );
+            drop(reads);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Draws frames until one draws `card`, and then, in that frame, before anything else runs,
+/// answers its skeleton's height and what `then` finds.
+fn first_drawn<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    card: &(MessageId, String),
+    mut then: impl FnMut(&mut Window, &mut App) -> T,
+) -> (Pixels, T) {
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let drawn = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                match card_state(window, card) {
+                    Card::Unseen => None,
+                    Card::Waiting(skeleton) => Some((skeleton, then(window, cx))),
+                    Card::Read(_) => panic!("{} was drawn first with its lines", card.1),
+                }
+            })
+            .unwrap();
+        if let Some(drawn) = drawn {
+            return drawn;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{} was never drawn",
+            card.1
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits for `card`'s lines, and answers how tall its row grew from `skeleton`.
+fn lines_came(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    card: &(MessageId, String),
+    skeleton: Pixels,
+) -> Pixels {
+    let started = Instant::now();
+    let grown = loop {
+        settle(cx, window, |_| true);
+        match cx
+            .update_window(window, |_, window, _| card_state(window, card))
+            .unwrap()
+        {
+            Card::Read(height) => break height,
+            Card::Waiting(skeleton) => assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{}'s lines never came; it stands {skeleton:?} tall",
+                card.1
+            ),
+            Card::Unseen => panic!("{} went from the view while the reader rested", card.1),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        grown > skeleton,
+        "{} grew from its skeleton's {skeleton:?}, to {grown:?}",
+        card.1
+    );
+    linger(cx, window, Duration::from_millis(300));
+    grown
+}
+
+/// Where a text file's card stands, by its message's row and the region of its lines, and how
+/// tall the row is. A skeleton makes no node to find, so a drawn row without the lines' region is
+/// taken for one; the read held back meanwhile (`HeldReads`) and the row growing once it is let go
+/// bear that out.
+#[derive(Clone, Copy, Debug)]
+enum Card {
+    /// Not drawn.
+    Unseen,
+    /// Drawn, without its lines.
+    Waiting(Pixels),
+    /// Showing its lines.
+    Read(Pixels),
+}
+
+fn card_state(window: &Window, (message, name): &(MessageId, String)) -> Card {
+    let Some(row) = row_bounds(window, *message) else {
+        return Card::Unseen;
+    };
+    if window
+        .try_find_by_label(&tr::text_attachment_label(name))
+        .is_some()
+    {
+        Card::Read(row.size.height)
+    } else {
+        Card::Waiting(row.size.height)
+    }
+}
+
+/// Opens `channel` from the channel list by its row, whose name says whether it is unread.
+fn open_channel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: ChannelId) {
+    let row = SharedString::from(format!("channel-{}", channel.0));
+    settle(cx, window, |window| {
+        !window.find_all(row.clone()).is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = window.find(row);
+        click(window, &row, cx);
+    })
+    .unwrap();
+}
+
+/// Posts `content` to `channel` as `poster`, within the deployment's ten a second for one
+/// person in one channel.
+fn post_line(poster: &Client, channel: ChannelId, content: &str) -> MessageId {
+    let answer = block_on(poster.call(operations::create_message(
+        &channel,
+        &serde_json::from_value(json!({ "content": content })).unwrap(),
+    )))
+    .expect("posting");
+    std::thread::sleep(Duration::from_millis(110));
+    match answer {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("{content:?} was held"),
+    }
 }
 
 /// Right to left (`ar-XB`) at the normal size and spacing, written from another device: the rows

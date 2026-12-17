@@ -11,9 +11,11 @@ use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    Window, point, px, size,
+    TouchPhase, Window, point, px, size,
 };
+use gpui_scheduler::Instant;
 use refineable::Refineable as _;
+use std::time::Duration;
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 use sum_tree::{Bias, SumTree};
 
@@ -80,6 +82,117 @@ struct StateInner {
     /// Aspen fork: whether the view, scrolled anywhere but its end, keeps its bottom edge when
     /// the list loses height (`shrinking_keeps_bottom_edge`).
     shrink_keeps_bottom: bool,
+    /// Aspen fork: what scrolling past an end does (`ListState::overscroll`).
+    overscroll: Overscroll,
+    /// Aspen fork: how far past an end the reader has scrolled, and how it is drawn.
+    stretch: Stretch,
+    /// Aspen fork: how far the last layout drew the items from their places for the stretch.
+    drawn_stretch: Pixels,
+    /// Aspen fork: the burst of resizes the view is in, if any.
+    resizing: Option<Resizing>,
+}
+
+/// Aspen fork: changes of the view's height that follow one another within [`RESIZE_BURST`] are
+/// one change, judged by the height lost or gained across them all, as the TypeScript client's
+/// `observeViewport` judges them: a keyboard's come in steps, and judging each alone would keep
+/// the bottom edge through one and the view's top through the next, moving what is in view by
+/// the step.
+#[derive(Clone, Copy, Debug)]
+struct Resizing {
+    /// The height before the burst's first change.
+    from: Pixels,
+    /// How far the bottom edge has been kept: what the burst has lost so far, or nothing while
+    /// it has gained.
+    kept: Pixels,
+    /// When its last change was laid out, on the wall clock, as the TypeScript client's timer
+    /// counts: where the app is driven headless the executor's clock stands still, and every
+    /// resize would be of one burst.
+    at: Instant,
+}
+
+/// How soon a change of height must follow the last to be of its burst (`RESIZE_BURST_MS`).
+const RESIZE_BURST: Duration = Duration::from_millis(250);
+
+/// Aspen fork: what a list does when the reader scrolls past one of its ends, as the platform's
+/// own scroll views do. The platform is decided by the application, in one place.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Overscroll {
+    /// It stops at the end, as GPUI's list, and browsers on Linux and Windows, stop.
+    #[default]
+    Stops,
+    /// The end stretches like a rubber band under a pointer's precise scrolling (a trackpad's)
+    /// and springs back once let go, as `NSScrollView` and `UIScrollView` do. The view's place
+    /// does not move meanwhile: the items are drawn displaced, and are laid out where they were.
+    Elastic,
+}
+
+/// Aspen fork: the stretch of an elastic list past an end. Its measurements are those
+/// gpui-base's `ScrollBounce` fitted to `NSScrollView` on macOS: the stretch follows about
+/// 0.075 of a trackpad's (accelerated) travel at first, never reaching 36 pixels, and returns at
+/// 12.5 per second.
+#[derive(Clone, Copy, Debug, Default)]
+struct Stretch {
+    /// How far past an end the reader has scrolled: negative past the start (the items drawn
+    /// lower), positive past the end.
+    travel: Pixels,
+    /// When the last packet past an end arrived; a pause as long as [`STRETCH_GAP`] lets go.
+    moved_at: Option<Instant>,
+    /// When the stretch was let go of, and how far it was drawn then, as it springs back.
+    released: Option<(Instant, Pixels)>,
+}
+
+/// The farthest a stretch is drawn, which it never reaches.
+const STRETCH_LIMIT: f32 = 36.;
+/// The share of the travel a stretch follows at first.
+const STRETCH_TRACKING: f32 = 0.075;
+/// How fast a released stretch returns, per second (`2π / 0.5026 s`).
+const STRETCH_RETURN: f32 = 12.5;
+/// A pause in a gesture's packets that lets go of the stretch: momentum and pointers that send
+/// no phase end their stream so.
+const STRETCH_GAP: Duration = Duration::from_millis(250);
+
+impl Stretch {
+    /// Where `travel` past an end is drawn: a rubber band's curve, `(1 - 1 / (x·c/d + 1))·d`.
+    fn drawn_at(travel: Pixels) -> Pixels {
+        let x = travel.as_f32().abs();
+        let drawn = (1. - 1. / (x * STRETCH_TRACKING / STRETCH_LIMIT + 1.)) * STRETCH_LIMIT;
+        px(drawn.copysign(travel.as_f32()))
+    }
+
+    /// The travel drawn at `drawn`, which a gesture taking hold of a returning stretch resumes.
+    fn travel_for(drawn: Pixels) -> Pixels {
+        let d = drawn.as_f32().abs().min(STRETCH_LIMIT * 0.999);
+        px((STRETCH_LIMIT / STRETCH_TRACKING * d / (STRETCH_LIMIT - d)).copysign(drawn.as_f32()))
+    }
+
+    /// Where the stretch is drawn at `now`, `None` once it has returned.
+    fn drawn(&self, now: Instant) -> Option<Pixels> {
+        let drawn = match self.released {
+            None => Self::drawn_at(self.travel),
+            Some((at, from)) => {
+                let t = now.saturating_duration_since(at).as_secs_f32() * STRETCH_RETURN;
+                from * ((1. + t) * (-t).exp())
+            }
+        };
+        (drawn.abs() >= px(0.5)).then_some(drawn)
+    }
+
+    /// Lets go of a stretch still held, to spring back from where it is drawn.
+    fn release(&mut self, now: Instant) {
+        if self.released.is_none() && self.travel != px(0.) {
+            self.released = Some((now, Self::drawn_at(self.travel)));
+        }
+    }
+
+    /// The travel a gesture resumes from, taking hold of a stretch springing back.
+    fn take_hold(&mut self, now: Instant) -> Pixels {
+        if self.released.take().is_some() {
+            self.travel = self
+                .drawn(now)
+                .map_or(px(0.), |drawn| Self::travel_for(drawn));
+        }
+        self.travel
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -336,6 +449,10 @@ impl ListState {
             last_scroll_top: None,
             centred: None,
             shrink_keeps_bottom: false,
+            overscroll: Overscroll::Stops,
+            stretch: Stretch::default(),
+            drawn_stretch: px(0.),
+            resizing: None,
         })))
     }
 
@@ -361,9 +478,23 @@ impl ListState {
     /// view's bottom edge where it was in the content, so what stood just above whatever took the
     /// height (a message box growing) stays in view; gaining height keeps the view's top, and the
     /// new room shows what lies below. A list pinned to its end stays at its end either way.
+    /// Changes of height within 250 ms of one another are judged as one, by what they lost or
+    /// gained in all.
     pub fn shrinking_keeps_bottom_edge(self) -> Self {
         self.0.borrow_mut().shrink_keeps_bottom = true;
         self
+    }
+
+    /// Aspen fork: what scrolling past an end does; [`Overscroll::Stops`] unless set.
+    pub fn overscroll(self, overscroll: Overscroll) -> Self {
+        self.0.borrow_mut().overscroll = overscroll;
+        self
+    }
+
+    /// Aspen fork: how far the last layout drew the items from where they are laid out, for a
+    /// stretch past an end: down (positive) past the start, up past the end.
+    pub fn drawn_stretch(&self) -> Pixels {
+        self.0.borrow().drawn_stretch
     }
 
     /// Pre-populate every unmeasured item with a uniform height hint so the scrollbar thumb
@@ -1036,15 +1167,32 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
+        // Aspen fork: what the packet is, for the stretch past an end.
+        precise: bool,
+        phase: TouchPhase,
         current_view: EntityId,
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Aspen fork: a gesture's end lets go of the stretch, and its start takes hold of one
+        // springing back.
+        let now = cx.background_executor().now();
+        match phase {
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.stretch.release(now);
+                cx.notify(current_view);
+            }
+            TouchPhase::Started => {
+                self.stretch.take_hold(now);
+            }
+            TouchPhase::Moved => {}
+        }
         // Drop scroll events after a reset, since we can't calculate
         // the new logical scroll top without the item heights
         if self.reset || delta.y == px(0.) {
@@ -1056,9 +1204,21 @@ impl StateInner {
         let padding = self.last_padding.unwrap_or_default();
         let scroll_max =
             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
+        // Aspen fork: past an end, an elastic list stretches under precise scrolling, which
+        // first takes back the stretch on its way into the list.
+        let stretches = self.overscroll == Overscroll::Elastic && precise && scroll_max > px(0.);
+        let travel = if stretches {
+            self.stretch.take_hold(now)
+        } else {
+            self.stretch = Stretch::default();
+            px(0.)
+        };
+        let reached = self.scroll_top(scroll_top) + travel - delta.y;
+        let new_scroll_top = reached.max(px(0.)).min(scroll_max);
+        if stretches {
+            self.stretch.travel = reached - new_scroll_top;
+            self.stretch.moved_at = Some(now);
+        }
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None);
@@ -1492,6 +1652,8 @@ impl StateInner {
             if bounds.size.height > padding.top + padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
+                // Aspen fork: drawn displaced by the stretch past an end.
+                item_origin.y += self.drawn_stretch;
                 for item in &mut layout_response.item_layouts {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
@@ -1753,16 +1915,34 @@ impl Element for List {
                 .map(|(last_bounds, last_padding)| {
                     last_bounds.size.width - last_padding.along(Axis::Horizontal)
                 });
-        // Aspen fork: losing height while scrolled keeps the view's bottom edge.
-        if state.shrink_keeps_bottom
-            && state.centred.is_none()
-            && state.scroll_anchor.is_some()
-            && !state.follow_state.is_following()
-            && let Some(last) = state.last_layout_bounds
+        // Aspen fork: losing height while scrolled keeps the view's bottom edge, judged across
+        // a burst of resizes (`Resizing`).
+        if let Some(last) = state.last_layout_bounds
             && last.size.width == bounds.size.width
-            && bounds.size.height < last.size.height
+            && bounds.size.height != last.size.height
         {
-            state.shift_anchor(last.size.height - bounds.size.height);
+            let now = Instant::now();
+            let mut resizing = state
+                .resizing
+                .filter(|resizing| now.saturating_duration_since(resizing.at) < RESIZE_BURST)
+                .unwrap_or(Resizing {
+                    from: last.size.height,
+                    kept: px(0.),
+                    at: now,
+                });
+            let keep = (resizing.from - bounds.size.height).max(px(0.));
+            let by = keep - resizing.kept;
+            resizing.kept = keep;
+            resizing.at = now;
+            state.resizing = Some(resizing);
+            if state.shrink_keeps_bottom
+                && state.centred.is_none()
+                && state.scroll_anchor.is_some()
+                && !state.follow_state.is_following()
+                && by != px(0.)
+            {
+                state.shift_anchor(by);
+            }
         }
 
         if last_item_width
@@ -1779,6 +1959,28 @@ impl Element for List {
             state.items = new_items;
             state.measuring_behavior.reset();
         }
+
+        // Aspen fork: the stretch past an end is let go of after a pause, and drawn until it has
+        // sprung back.
+        let now = cx.background_executor().now();
+        if state.stretch.released.is_none()
+            && state
+                .stretch
+                .moved_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= STRETCH_GAP)
+        {
+            state.stretch.release(now);
+        }
+        state.drawn_stretch = match state.stretch.drawn(now) {
+            Some(drawn) => {
+                window.request_animation_frame();
+                -drawn
+            }
+            None => {
+                state.stretch = Stretch::default();
+                px(0.)
+            }
+        };
 
         let mut autoscroll = true;
         let layout = loop {
@@ -1837,6 +2039,8 @@ impl Element for List {
                     &scroll_top,
                     height,
                     pixel_delta,
+                    matches!(event.delta, ScrollDelta::Pixels(_)),
+                    event.touch_phase,
                     current_view,
                     window,
                     cx,
@@ -4081,6 +4285,91 @@ mod test {
     }
 
     #[gpui::test]
+    fn test_aspen_resized_in_steps(cx: &mut TestAppContext) {
+        use super::RESIZE_BURST;
+        use std::time::Duration;
+        let cx = cx.add_empty_window();
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        let draw = |state: &ListState, height: f32, cx: &mut VisualTestContext| {
+            painted.borrow_mut().clear();
+            let painted = painted.clone();
+            draw_list(
+                state,
+                height,
+                move |index| painted_item(index, 100., &painted),
+                cx,
+            );
+        };
+        // Bursts are timed on the wall clock, so steps apart are slept between, and steps of a
+        // burst follow at once.
+        let apart = || std::thread::sleep(RESIZE_BURST + Duration::from_millis(50));
+
+        // Pinned to its end, the list stays there through every step, in a burst or apart.
+        let pinned =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        for (height, wait) in [
+            (600., true),
+            (450., false),
+            (350., false),
+            (500., true),
+            (600., false),
+        ] {
+            if wait {
+                apart();
+            }
+            draw(&pinned, height, cx);
+            assert_eq!(
+                painted
+                    .borrow()
+                    .last()
+                    .map(|(index, _, bottom)| (*index, *bottom)),
+                Some((19, px(height))),
+                "pinned at {height}px"
+            );
+        }
+
+        // Scrolled back, a view losing height in steps keeps its bottom edge through them all,
+        // and gaining it in steps keeps its top.
+        let state =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        state.scroll_to(list_offset(5, 0.));
+        draw(&state, 600., cx);
+        apart();
+        for height in [450., 350.] {
+            draw(&state, height, cx);
+        }
+        assert_eq!(state.laid_out_scroll_top(), list_offset(7, 50.));
+        apart();
+        for height in [500., 600.] {
+            draw(&state, height, cx);
+        }
+        assert_eq!(state.laid_out_scroll_top(), list_offset(7, 50.));
+
+        // Steps of a burst are judged as one by what they lost in all: losing 300 pixels and
+        // then gaining 50 keeps the bottom edge of the 250 lost. Apart, each is judged alone,
+        // and the view keeps its top through the gain.
+        for (wait, top) in [(false, list_offset(7, 50.)), (true, list_offset(8, 0.))] {
+            let state = ListState::new(20, crate::ListAlignment::Bottom, px(0.))
+                .shrinking_keeps_bottom_edge();
+            state.scroll_to(list_offset(5, 0.));
+            draw(&state, 600., cx);
+            apart();
+            draw(&state, 300., cx);
+            assert_eq!(state.laid_out_scroll_top(), list_offset(8, 0.));
+            if wait {
+                apart();
+            }
+            draw(&state, 350., cx);
+            assert_eq!(
+                state.laid_out_scroll_top(),
+                top,
+                "a gain {} after losing 300 pixels",
+                if wait { "apart" } else { "within the burst" }
+            );
+        }
+    }
+
+    #[gpui::test]
     fn test_aspen_shrinking_while_remeasured_keeps_the_bottom_edge(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
         let state =
@@ -4206,6 +4495,120 @@ mod test {
         assert_eq!(state.item_is_above_viewport(4), Some(true));
         assert_eq!(state.item_is_above_viewport(5), Some(false));
         assert_eq!(state.bounds_for_item(0), None);
+    }
+
+    #[gpui::test]
+    fn test_aspen_an_elastic_list_stretches_past_its_ends(cx: &mut TestAppContext) {
+        use crate::{Overscroll, TouchPhase};
+        use std::time::Duration;
+        let cx = cx.add_empty_window();
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        let top_of = |painted: &Rc<RefCell<Vec<(usize, Pixels, Pixels)>>>, index: usize| {
+            painted
+                .borrow()
+                .iter()
+                .find(|(at, ..)| *at == index)
+                .map(|(_, top, _)| *top)
+        };
+        let scroll = |cx: &mut VisualTestContext, delta: ScrollDelta, phase: TouchPhase| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta,
+                touch_phase: phase,
+                ..Default::default()
+            });
+        };
+        let pixels = |y: f32| ScrollDelta::Pixels(point(px(0.), px(y)));
+        for overscroll in [Overscroll::Elastic, Overscroll::Stops] {
+            let state = ListState::new(20, crate::ListAlignment::Top, px(100.))
+                .measure_all()
+                .overscroll(overscroll);
+            let draw = |cx: &mut VisualTestContext| {
+                painted.borrow_mut().clear();
+                let painted = painted.clone();
+                draw_list(
+                    &state,
+                    100.,
+                    move |index| painted_item(index, 20., &painted),
+                    cx,
+                );
+            };
+            draw(cx);
+
+            // 200 pixels of a trackpad's travel past the start.
+            scroll(cx, pixels(200.), TouchPhase::Started);
+            draw(cx);
+            assert_eq!(
+                state.logical_scroll_top(),
+                list_offset(0, 0.),
+                "{overscroll:?}"
+            );
+            let stretched = top_of(&painted, 0).unwrap();
+            if overscroll == Overscroll::Stops {
+                assert_eq!(
+                    stretched,
+                    px(0.),
+                    "a list that stops draws nothing past its start"
+                );
+                assert_eq!(state.drawn_stretch(), px(0.));
+                continue;
+            }
+            // (1 - 1 / (200 · 0.075 / 36 + 1)) · 36, drawn on the pixel grid.
+            let drawn = state.drawn_stretch();
+            assert!(
+                (drawn.as_f32() - 10.588).abs() < 0.01,
+                "the start stretched to {drawn:?}"
+            );
+            assert!(
+                (stretched - drawn).abs() <= px(0.5),
+                "{stretched:?} drawn at {drawn:?}"
+            );
+
+            // Scrolling back takes the stretch back before the list moves.
+            scroll(cx, pixels(-150.), TouchPhase::Moved);
+            draw(cx);
+            assert_eq!(state.logical_scroll_top(), list_offset(0, 0.));
+            let less = top_of(&painted, 0).unwrap();
+            assert!(px(0.) < less && less < stretched, "{less:?}");
+            scroll(cx, pixels(-70.), TouchPhase::Moved);
+            draw(cx);
+            assert_eq!(
+                top_of(&painted, 1),
+                Some(px(0.)),
+                "the list scrolled on by 20"
+            );
+            assert_eq!(state.drawn_stretch(), px(0.));
+
+            // Past the end, the items are drawn up; let go, the stretch springs back.
+            scroll(cx, pixels(-1000.), TouchPhase::Moved);
+            draw(cx);
+            let drawn = state.drawn_stretch();
+            assert!(drawn < px(-20.), "{drawn:?}");
+            assert!((top_of(&painted, 15).unwrap() - drawn).abs() <= px(0.5));
+            scroll(cx, pixels(0.), TouchPhase::Ended);
+            cx.executor().advance_clock(Duration::from_millis(100));
+            draw(cx);
+            let returning = state.drawn_stretch();
+            assert!(px(-20.) < returning && returning < px(0.), "{returning:?}");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            draw(cx);
+            assert_eq!(state.drawn_stretch(), px(0.), "the end sprang back");
+            assert_eq!(top_of(&painted, 15), Some(px(0.)));
+
+            // A pause lets go of a stretch whose gesture sent no end; a wheel's lines never
+            // stretch it.
+            scroll(cx, pixels(-200.), TouchPhase::Moved);
+            draw(cx);
+            assert!(state.drawn_stretch() < px(0.));
+            cx.executor().advance_clock(Duration::from_millis(300));
+            draw(cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            draw(cx);
+            assert_eq!(state.drawn_stretch(), px(0.), "a pause let go");
+            scroll(cx, ScrollDelta::Lines(point(0., -10.)), TouchPhase::Moved);
+            draw(cx);
+            assert_eq!(state.drawn_stretch(), px(0.), "lines do not stretch");
+        }
     }
 
     fn draw_list(

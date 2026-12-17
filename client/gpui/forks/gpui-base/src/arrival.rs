@@ -1,5 +1,6 @@
 //! Aspen fork: how every popover, menu, select list, and tooltip arrives, by one rule on the side
-//! it opened on, as the TypeScript client's `[data-placement]` rule moves them.
+//! it opened on, and leaves, fading where it rests, as the TypeScript client's `[data-placement]`
+//! rule moves them.
 
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
@@ -8,7 +9,7 @@ use std::time::Instant;
 use web_time::Instant;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId,
+    Anchor, AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, HitboxBehavior,
     InspectorElementId, IntoElement, LayoutId, Pixels, Point, Window, point, px,
 };
 
@@ -98,6 +99,144 @@ pub(crate) fn arrival_pose(
     ArrivalPose {
         offset,
         opacity: Some(eased),
+    }
+}
+
+/// How a popup leaves once it closes: fading out where it rests, over `duration` along `easing`,
+/// at the reader's animation speed (`App::motion_scale`) and at once where `App::reduce_motion`
+/// holds. Popups leave so only while the application sets it; without it they go the moment they
+/// close, as upstream's do.
+#[derive(Clone)]
+pub struct PopupDeparture {
+    pub duration: Duration,
+    pub easing: Easing,
+}
+
+impl Global for PopupDeparture {}
+
+/// A popup leaving, from the moment it closed. Its owner keeps drawing it, through
+/// [`crate::Positioner::departs`] or [`Departing`], while [`Departure::leaving`] holds, and stops
+/// drawing it afterwards. Drawn so, it takes no press: what it covers keeps the press from
+/// reaching what lies beneath, as a closing dialog's surface does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Departure {
+    since: Instant,
+}
+
+impl Departure {
+    /// A popup closing now, or `None` where popups go at once: no [`PopupDeparture`] is set, it
+    /// takes no time, or `App::reduce_motion` holds.
+    pub fn start(cx: &App) -> Option<Self> {
+        let departure = cx.try_global::<PopupDeparture>()?;
+        if cx.reduce_motion() || departure.duration.is_zero() {
+            return None;
+        }
+        Some(Self {
+            since: cx.background_executor().now(),
+        })
+    }
+
+    /// Whether the popup is still leaving, and so still drawn.
+    pub fn leaving(&self, cx: &App) -> bool {
+        self.opacity(cx).is_some()
+    }
+
+    /// How opaque the popup is drawn now; `None` once it has gone.
+    pub(crate) fn opacity(&self, cx: &App) -> Option<f32> {
+        let departure = cx.try_global::<PopupDeparture>()?;
+        if cx.reduce_motion() || departure.duration.is_zero() {
+            return None;
+        }
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.since)
+            .div_f32(cx.motion_scale());
+        let progress = elapsed.as_secs_f32() / departure.duration.as_secs_f32();
+        (progress < 1.).then(|| 1. - departure.easing.sample(progress).clamp(0., 1.))
+    }
+}
+
+/// What a leaving popup draws this frame: its opacity, after asking for the next frame, or `None`
+/// once it has gone. Then a shield over `bounds`, inserted after its content's hitboxes, takes
+/// every press on it, so nothing inside answers one.
+pub(crate) fn departing_opacity(
+    departure: &Departure,
+    window: &mut Window,
+    cx: &App,
+) -> Option<f32> {
+    let opacity = departure.opacity(cx)?;
+    window.request_animation_frame();
+    Some(opacity)
+}
+
+/// Draws a popup positioned by something other than [`crate::Positioner`] leaving, as a
+/// positioned popup leaves ([`crate::Positioner::departs`]): fading where it rests, taking no
+/// press, and drawing nothing once it has gone.
+pub struct Departing {
+    departure: Departure,
+    child: AnyElement,
+}
+
+impl Departing {
+    pub fn new(departure: Departure, child: impl IntoElement) -> Self {
+        Self {
+            departure,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for Departing {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<f32>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let opacity = departing_opacity(&self.departure, window, cx)?;
+        self.child.prepaint(window, cx);
+        window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
+        Some(opacity)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        opacity: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(opacity) = *opacity {
+            window.with_element_opacity(Some(opacity), |window| self.child.paint(window, cx));
+        }
     }
 }
 

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    RenderOnce, SharedString, Styled, Window, prelude::FluentBuilder,
+    RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 
 use crate::{Selectable, button::Button, menu::PopupMenu, popover::Popover};
@@ -81,6 +81,9 @@ where
 #[derive(Default)]
 struct DropdownMenuState {
     menu: Option<Entity<PopupMenu>>,
+    /// Aspen fork: the menu was dismissed, and is kept only to be drawn while it leaves; opened
+    /// again, the popover builds a new one.
+    dismissed: bool,
 }
 
 impl<T> RenderOnce for DropdownMenuPopover<T>
@@ -119,15 +122,25 @@ where
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
             })
-            .content(move |_, window, cx| {
+            .content(move |popover, window, cx| {
                 // Here is special logic to only create the PopupMenu once and reuse it.
                 // Because this `content` will called in every time render, so we need to store the menu
                 // in state to avoid recreating at every render.
                 //
                 // And we also need to rebuild the menu when it is dismissed, to rebuild menu items
                 // dynamically for support `dropdown_menu` method, so we listen for DismissEvent below.
-                let menu = match menu_state.read(cx).menu.clone() {
+                // Aspen fork: a dismissed menu is drawn while the closed popover leaves, and
+                // built afresh when it opens again.
+                let kept = {
+                    let state = menu_state.read(cx);
+                    state
+                        .menu
+                        .clone()
+                        .filter(|_| !(popover.is_open() && state.dismissed))
+                };
+                let menu = match kept {
                     Some(menu) => menu,
+                    None if !popover.is_open() => return div().into_any_element(),
                     None => {
                         let builder = builder.clone();
                         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
@@ -138,6 +151,7 @@ where
                         });
                         menu_state.update(cx, |state, _| {
                             state.menu = Some(menu.clone());
+                            state.dismissed = false;
                         });
                         menu.focus_handle(cx).focus(window, cx);
                         // Aspen fork: opened from the keyboard, the menu opens on its
@@ -165,7 +179,7 @@ where
                                         });
                                     }
                                     _ = menu_state.update(cx, |state, _| {
-                                        state.menu = None;
+                                        state.dismissed = true;
                                     });
                                 }
                             })
@@ -175,7 +189,7 @@ where
                     }
                 };
 
-                menu
+                menu.into_any_element()
             })
     }
 }
@@ -416,6 +430,65 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(ran.get(), None);
+    }
+
+    /// Aspen fork: a dismissed dropdown menu is drawn while it leaves, as
+    /// `gpui_base::PopupDeparture` says, then goes; opened again, it is built afresh, focused on
+    /// its first item from the keyboard as before.
+    #[gpui::test]
+    fn a_dismissed_menu_leaves_and_opens_afresh(cx: &mut TestAppContext) {
+        const LEAVING: std::time::Duration = std::time::Duration::from_millis(160);
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_reduce_motion(false);
+            cx.set_global(gpui_base::PopupDeparture {
+                duration: LEAVING,
+                easing: gpui_base::motion::Easing::Linear,
+            });
+        });
+        let ran = Rc::new(Cell::new(None));
+        let (view, cx) = cx.add_window_view({
+            let ran = ran.clone();
+            move |_, cx| TwoItemsRoot {
+                trigger: cx.focus_handle(),
+                ran,
+            }
+        });
+        let trigger = cx.update(|_, cx| view.read(cx).trigger.clone());
+        cx.update(|window, cx| {
+            trigger.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let menus = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| {
+                gpui_base::test_support::find_all(window, &[], &"popup-menu".into()).len()
+            })
+        };
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menus(cx), 1, "the menu opens");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menus(cx), 1, "the dismissed menu is drawn while it leaves");
+        cx.update(|window, _| assert!(trigger.is_focused(window), "focus is back on the trigger"));
+        cx.executor().advance_clock(LEAVING * 2);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menus(cx), 0, "the menu is gone once it has left");
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menus(cx), 1, "the menu opens again");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            ran.get(),
+            Some("copy"),
+            "the menu opened again on its first item"
+        );
     }
 
     /// Opening the menu and closing the window without dismissing it must

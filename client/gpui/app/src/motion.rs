@@ -15,7 +15,7 @@ use aspen_client_core::preferences::MOTION_SPEED;
 use aspen_client_core::sync::Sync;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::{
-    LayoutDirection, PopupArrival, ReduceMotionPreference, SystemReducedMotion,
+    LayoutDirection, PopupArrival, PopupDeparture, ReduceMotionPreference, SystemReducedMotion,
     set_reduce_motion_preference,
 };
 use gpui_kit::component::Theme;
@@ -1038,6 +1038,11 @@ fn apply(motion: Motion, cx: &mut App) {
         duration: Token::Fast.written(),
         distance: motion.distance(),
         easing: kit_curve(EASE_OUT),
+    });
+    // And, closed, fades out where it rested (`[data-exiting]`), kept drawn until it has.
+    cx.set_global(PopupDeparture {
+        duration: Token::Fast.written(),
+        easing: kit_curve(EASE_IN),
     });
     Theme::update(cx, |theme| {
         let tokens = &mut theme.motion;

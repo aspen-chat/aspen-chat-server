@@ -37,8 +37,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     whatever changes around or inside it, until a scroll lets it go (a message jumped to).
     `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
     bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
-    when the move waits until the top item is measured. `ListState::laid_out_scroll_top` says where
-    the last layout put the top of the view, which `logical_scroll_top` does not say of a list
+    when the move waits until the top item is measured, and judges changes of height within 250 ms
+    of one another as one, by what they lost or gained in all. `ListState::laid_out_scroll_top` says
+    where the last layout put the top of the view, which `logical_scroll_top` does not say of a list
     aligned to its bottom and pinned to its end (it answers the item count), and `bounds_for_item`,
     `item_is_above_viewport`, and `item_is_below_viewport` answer from it, `bounds_for_item` for
     items above the view too once measured. `ListState::hold_end` turns a list pinned to its end
@@ -47,8 +48,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     reveals from where the view was laid out, so a list pinned to its end does not jump, and
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
     does (the End key); an item already wholly in view is left where it is, the view unchanged, so a
-    list pinned to its end stays pinned when the keyboard focuses an item in view. Upstream has none
-    of these.
+    list pinned to its end stays pinned when the keyboard focuses an item in view.
+    `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`, as upstream's
+    list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling past an end
+    stretches it like a rubber band, drawing the items displaced while their places stay as laid out
+    (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or pauses, as
+    `NSScrollView` does. Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does
@@ -599,7 +604,14 @@ rm Cargo.lock
   animation speed and at once where `reduce_motion` holds, restarting each time it is drawn after a
   frame without it. `Popup` (so `Popover`) and the tooltip overlay arrive so; a tooltip switched to
   from another moves as its renderer moves it, and arrives only when shown afresh. `Arriving` does
-  the same for a popup GPUI's `anchored` places. Upstream's popups appear in place.
+  the same for a popup GPUI's `anchored` places. And each leaves as the TypeScript client's
+  `[data-exiting]` rule fades it: while the application sets the global `PopupDeparture` (duration,
+  curve), a popup closed starts a `Departure`, which its owner keeps drawing it through
+  (`Positioner::departs`, `Popup::departs`, or `Departing` for one `anchored` places), fading where
+  it rested at the reader's animation speed, with a shield over it inserted after its content so
+  nothing inside takes a press, until it has gone; at once where `reduce_motion` holds. A closed
+  `Popover` draws its content so, and the tooltip overlay the tooltip it hid, until another shows.
+  Upstream's popups appear in place and go the moment they close.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -610,21 +622,21 @@ rm Cargo.lock
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
   moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
   tell a control's right click and a selection apart, and moves its popups in from the side they
-  open on, or if the client moves off gpui-kit.
+  open on and out as they close, or if the client moves off gpui-kit.
 
 ### Running its tests
 
 The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
 keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
 client's fonts, and the `a11y` example reads a menu's popover back as a screen reader does. The
-crate's own unit tests run here, with their `test-support` feature; the input's, the popover's, and
-the popups' arrival's are the ones its changes touch, and the `motion` example checks a menu
-arriving in the app:
+crate's own unit tests run here, with their `test-support` feature; the input's, the popover's, the
+tooltip's, and the popups' arrival's are the ones its changes touch, and the `motion` example checks
+a menu arriving and leaving, and a popover leaving, in the app:
 
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip::
 rm Cargo.lock
 ```
 
@@ -877,6 +889,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     its presence has gone, as it keeps a closing dialog. Where the device reduces motion
     (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
     pixels over 150 ms as it opens and removes it at once when it closes.
+  - Where the application sets gpui-base's `PopupDeparture` (above), a dismissed context menu and a
+    dismissed dropdown menu are drawn, without the context menu's cover over the window, while they
+    leave (`Departing`; a dropdown's through its `Popover`), and a dropdown menu keeps the menu it
+    built until it opens again, when it builds a new one. 1.0.0 drops both the moment they close.
   - Where the application sets gpui-base's `PopupArrival` (above), a select list's dropdown
     (`dropdown_popup`), a context menu, a submenu (from the inline end), and the touch selection's
     edit menu arrive from the side they open on, as every other popup does, and a tooltip shown
@@ -893,7 +909,7 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
   opened it, shows its notifications within a region the app draws, stops a skeleton's pulse where
   the system reduces motion, slides a sheet its whole size in and out, and moves its popups in from
-  the side they open on, as above.
+  the side they open on and fades them out as they close, as above.
 
 ### Running its tests
 
@@ -931,14 +947,16 @@ cp client/gpui/forks/gpui-base/src/{positioner.rs,tooltip.rs,popup.rs} <gpui-kit
 cp client/gpui/forks/gpui-component/src/tooltip.rs <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/touch_selection/edit_menu.rs \
   <gpui-kit>/crates/component/src/touch_selection/
-# The arrival's speed and fade are the gpui fork's; the tests here set no arrival.
+# The speed and fade of popups arriving and leaving are the gpui fork's; the tests here see
+# where popups are drawn, and for how long.
 sed -e 's/\.div_f32(cx\.motion_scale())//' \
   -e 's/window\.with_element_opacity(\*opacity, |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
+  -e 's/window\.with_element_opacity(Some(opacity), |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
   client/gpui/forks/gpui-base/src/arrival.rs > <gpui-kit>/crates/base/src/arrival.rs
-perl -0pi -e 's/window\.with_element_opacity\(\*opacity, \|window\| \{\n(.*?)\n        \}\);/$1/s' \
+perl -0pi -e 's/window\.with_element_opacity\(opacity, \|window\| \{\n(.*?)\n        \}\);/$1/s' \
   <gpui-kit>/crates/base/src/positioner.rs
 sed -i -e 's/^pub mod animation;/pub mod animation;\nmod arrival;/' \
-  -e 's/^pub use popup::{/pub use arrival::{Arriving, PopupArrival};\npub use popup::{/' \
+  -e 's/^pub use popup::{/pub use arrival::{Arriving, Departing, Departure, PopupArrival, PopupDeparture};\npub use popup::{/' \
   <gpui-kit>/crates/base/src/lib.rs
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```

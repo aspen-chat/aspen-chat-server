@@ -436,7 +436,18 @@ and holds the view by the row at its top and an offset into it. It does what the
   below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
   message) is held in the middle of the view through every layout until the reader scrolls (the gpui
   fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
-  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`), changes of height
+  within 250 ms of one another judged as one, by what they lost or gained in all, as
+  `observeViewport` judges them, so a keyboard coming in steps moves nothing by a step. A list
+  pinned to its end stays there through every step: the pin is the list's want of an anchor, which
+  only a scroll gives it. The gpui fork's tests resize a list in steps, within a burst and apart.
+- **Past its ends.** What scrolling past an end does is decided once, by system, in
+  `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
+  finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
+  springs back when the gesture ends; on Linux, FreeBSD, Windows, Android, and the web build it
+  stops (`Overscroll::Stops`). Android's own stretch, which scales what is near the end, is not
+  drawn. The stretch moves only where rows are drawn, never the anchor that holds them, so nothing
+  that holds the view still sees it.
 - **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
   the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
   `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
@@ -525,15 +536,19 @@ What differs from the TypeScript client:
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
   oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
   looking at.
-- **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
   text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
   of fixed height (`app::foot`).
 
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
-again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
-the message text size and spacing written from another device, and the rows right to left under
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, the
+message text size and spacing written from another device, reading back by gentle strokes through
+short lines a little longer than the store's window in a tall window (no message in view leaves the
+list, nothing moves while the reader rests, and nothing newer is read, which it watches through
+`Io::watched`), a text file's card growing from its skeleton as its lines arrive (held back through
+`Io::holding_media` until the skeleton is seen), keeping the list at its end at the latest and the
+row at the top of the view in place when the card lies above it, and the rows right to left under
 `ar-XB`. `app/examples/rows.rs` drives the runs: a block from another device collapsing two runs and
 breaking the groups around them, the Tab stop and Up and Down across them, a run growing at the foot
 and read to its newest, a link into a run opening it, Hide and Show, and a blocked starter at the
@@ -1572,23 +1587,29 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives against a deployment,
   moving the executor's clock itself to catch each at its start, midway, and settled: history
   arriving still, a message arriving rising, the Jump to latest pill rising, the member list sliding
-  in, a category's channels dropping in, a channel moved gliding, a menu arriving from its side, the
-  member drawer sliding in and out, a deleted message's space closing and an arrival held until it
-  has closed, a reaction chip popping in and its count popping as it grows, a mention badge popping
-  as it grows, a file attached growing into the tray, reduced motion fading in place, and the
-  animation speed. `app::motion`'s unit tests hold the poses (a pop's height halfway, an arrival
-  from its pose to rest, a scale about the centre), a count popping only as it grows, the speed, and
-  reduced motion. No driver shows the sync banner, which needs the stream to fail, or a call's tiles
-  and speaking rings, which need the WebRTC library: the banner and the tiles appear through
-  `motion::appear`, whose poses those tests hold, and the rings fade through `motion::transitioned`,
-  which no test holds. gpui-kit's own motion tokens, which its dialogs and sheets read, take the
-  TypeScript client's durations and curves (`motion::apply`). Every popover, menu, select list, and
-  tooltip arrives by one rule, as `[data-placement]` moves them: from the motion distance off the
-  side it opened on, fading in, over the fast duration (`motion::apply` sets the gpui-base fork's
-  `PopupArrival`, which its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
-
-  Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
-  nothing is kept built to fade it out as it closes.
+  in, a category's channels dropping in, a channel moved gliding, a menu arriving from its side, a
+  menu and a popover fading out where they rested as they close, the member drawer sliding in and
+  out, a deleted message's space closing and an arrival held until it has closed, a reaction chip
+  popping in and its count popping as it grows, a mention badge popping as it grows, a file attached
+  growing into the tray, reduced motion fading in place, and the animation speed. `app::motion`'s
+  unit tests hold the poses (a pop's height halfway, an arrival from its pose to rest, a scale about
+  the centre), a count popping only as it grows, the speed, and reduced motion. No driver shows the
+  sync banner, which needs the stream to fail, or a call's tiles and speaking rings, which need the
+  WebRTC library: the banner and the tiles appear through `motion::appear`, whose poses those tests
+  hold, and the rings fade through `motion::transitioned`, which no test holds. gpui-kit's own
+  motion tokens, which its dialogs and sheets read, take the TypeScript client's durations and
+  curves (`motion::apply`). Every popover, menu, select list, and tooltip arrives by one rule, as
+  `[data-placement]` moves them: from the motion distance off the side it opened on, fading in, over
+  the fast duration (`motion::apply` sets the gpui-base fork's `PopupArrival`, which its
+  `Positioner`, `Popup`, tooltips, and `Arriving` follow). Closed, each fades out where it rested
+  over the fast duration on the curve things leave along, as `[data-exiting]` fades it
+  (`PopupDeparture`): a popover keeps drawing its content, a dropdown or context menu keeps its menu
+  (built when it opens, and again when it opens after being dismissed), and the tooltip overlay
+  keeps the tooltip it hid, each through a `Departure` started as it closes, while it takes no press
+  and blocks nothing beyond itself; opening it again ends the leaving at once. Popovers, menus, and
+  tooltips are built only once opened, as `OnceOpen` builds them, so a row holds none until then.
+  Not yet as the TypeScript client moves: a submenu goes the moment it or its menu closes, and
+  gpui-kit's select lists, which the app does not use, have no exit.
 
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It

@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::{Placement, Positioner, beyond_window::ExtendBeyondWindow as _};
+use crate::{Departure, Placement, Positioner, beyond_window::ExtendBeyondWindow as _};
 
 const TOOLTIP_PRIORITY: usize = 200;
 const WINDOW_MARGIN: Pixels = px(4.);
@@ -198,6 +198,9 @@ pub enum TooltipTransition {
 pub struct TooltipOverlay {
     enabled: bool,
     content: Option<TooltipRequest>,
+    /// Aspen fork: the tooltip last hidden, drawn while it leaves (`Departure`) until another
+    /// shows.
+    leaving: Option<(TooltipRequest, Departure)>,
     previous_bounds: Option<Bounds<Pixels>>,
     epoch: usize,
     had_recent_tooltip: bool,
@@ -219,6 +222,7 @@ impl TooltipOverlay {
         Self {
             enabled: !crate::is_mobile(),
             content: None,
+            leaving: None,
             previous_bounds: None,
             epoch: 0,
             had_recent_tooltip: false,
@@ -264,6 +268,7 @@ impl TooltipOverlay {
         if was_visible || self.had_recent_tooltip || show_delay.is_zero() {
             self.previous_bounds = self.content.as_ref().map(|content| content.trigger_bounds);
             self.content = Some(content);
+            self.leaving = None;
             self.show_task = None;
             self.is_switching = was_visible;
             self.animation_epoch += 1;
@@ -277,6 +282,7 @@ impl TooltipOverlay {
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.epoch == epoch {
                     this.content = Some(content);
+                    this.leaving = None;
                     this.previous_bounds = None;
                     this.is_switching = false;
                     this.animation_epoch += 1;
@@ -298,7 +304,7 @@ impl TooltipOverlay {
             cx.background_executor().timer(grace_period).await;
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.epoch == epoch {
-                    this.content = None;
+                    this.leave(cx);
                     this.previous_bounds = None;
                     this.had_recent_tooltip = false;
                     cx.notify();
@@ -313,7 +319,7 @@ impl TooltipOverlay {
             || self.had_recent_tooltip
             || self.show_task.is_some()
             || self.hide_task.is_some();
-        self.content = None;
+        self.leave(cx);
         self.previous_bounds = None;
         self.had_recent_tooltip = false;
         self.is_switching = false;
@@ -321,6 +327,15 @@ impl TooltipOverlay {
         self.hide_task = None;
         if changed {
             cx.notify();
+        }
+    }
+}
+
+impl TooltipOverlay {
+    /// Aspen fork: hides the tooltip shown, which leaves before it goes.
+    fn leave(&mut self, cx: &App) {
+        if let Some(content) = self.content.take() {
+            self.leaving = Departure::start(cx).map(|departure| (content, departure));
         }
     }
 }
@@ -333,10 +348,41 @@ impl Default for TooltipOverlay {
 
 impl Render for TooltipOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(content) = self.content.as_ref() else {
-            return div().into_any_element();
+        // Aspen fork: a hidden tooltip is drawn where it rested while it leaves.
+        if self.content.is_none() {
+            self.leaving = self
+                .leaving
+                .take()
+                .filter(|(_, departure)| departure.leaving(cx));
+        }
+        let (content, departure) = match (self.content.as_ref(), self.leaving.as_ref()) {
+            (Some(content), _) => (content, None),
+            (None, Some((content, departure))) => (content, Some(*departure)),
+            (None, None) => return div().into_any_element(),
         };
         let view = (content.build)(window, cx);
+        if let Some(departure) = departure {
+            let rendered = (self.renderer)(
+                view,
+                TooltipTransition::Enter {
+                    epoch: self.arrival_epoch,
+                },
+                window,
+                cx,
+            );
+            return deferred(
+                TooltipPositioner::new(content.trigger_bounds)
+                    .departs(departure)
+                    .offset(content.offset)
+                    .when_some(content.preferred_placement, |this, placement| {
+                        this.placement(placement)
+                    })
+                    .child(rendered),
+            )
+            .with_priority(TOOLTIP_PRIORITY)
+            .extend_beyond_window(cx)
+            .into_any_element();
+        }
         let transition = match (self.is_switching, self.previous_bounds) {
             (true, Some(previous)) => TooltipTransition::Switch {
                 epoch: self.animation_epoch,
@@ -404,6 +450,12 @@ impl TooltipPositioner {
     /// Aspen fork: see [`Positioner::arrives`].
     pub fn arrives(mut self, id: impl Into<ElementId>) -> Self {
         self.0 = self.0.arrives(id);
+        self
+    }
+
+    /// Aspen fork: see [`Positioner::departs`].
+    pub fn departs(mut self, departure: Departure) -> Self {
+        self.0 = self.0.departs(departure);
         self
     }
 
@@ -607,6 +659,77 @@ mod tests {
                 assert!(tooltip.show_task.is_none());
             });
         });
+    }
+
+    /// Aspen fork: a hidden tooltip is drawn where it rested while it leaves, as
+    /// `PopupDeparture` says, then goes; where motion is off it goes at once.
+    #[gpui::test]
+    fn a_hidden_tooltip_leaves_before_it_goes(cx: &mut gpui::TestAppContext) {
+        const LEAVING: Duration = Duration::from_millis(160);
+        struct Content;
+        impl Render for Content {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .debug_selector(|| "tooltip-content".into())
+                    .w(px(40.))
+                    .h(px(24.))
+            }
+        }
+        struct Harness(gpui::Entity<TooltipOverlay>);
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+
+        for reduce_motion in [false, true] {
+            cx.update(|cx| {
+                cx.set_reduce_motion(reduce_motion);
+                cx.set_global(crate::PopupDeparture {
+                    duration: LEAVING,
+                    easing: crate::motion::Easing::Linear,
+                });
+            });
+            let (harness, cx) =
+                cx.add_window_view(|_, cx| Harness(cx.new(|_| TooltipOverlay::new())));
+            let overlay = cx.update(|_, cx| harness.read(cx).0.clone());
+            cx.simulate_resize(size(px(500.), px(400.)));
+            cx.update(|window, cx| {
+                let request = TooltipRequest::new(bounds(100., 100., 40., 20.), |_, cx| {
+                    cx.new(|_| Content).into()
+                })
+                .with_show_delay(Duration::ZERO);
+                overlay.update(cx, |overlay, cx| overlay.request_show(request, window, cx));
+                window.draw(cx).clear(cx);
+            });
+            let shown = cx
+                .debug_bounds("tooltip-content")
+                .expect("the tooltip shows");
+
+            cx.update(|window, cx| {
+                overlay.update(cx, |overlay, cx| overlay.hide(cx));
+                window.draw(cx).clear(cx);
+            });
+            if reduce_motion {
+                assert_eq!(cx.debug_bounds("tooltip-content"), None);
+                continue;
+            }
+            assert_eq!(
+                cx.debug_bounds("tooltip-content"),
+                Some(shown),
+                "the hidden tooltip is drawn where it rested"
+            );
+            cx.executor().advance_clock(LEAVING / 2);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(cx.debug_bounds("tooltip-content"), Some(shown));
+            cx.executor().advance_clock(LEAVING);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                cx.debug_bounds("tooltip-content"),
+                None,
+                "it goes once it has left"
+            );
+        }
     }
 
     #[test]

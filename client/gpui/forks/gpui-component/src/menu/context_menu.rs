@@ -208,6 +208,9 @@ struct ContextMenuSharedState {
     /// after the input has left the focused-input registry.
     selection_input: Option<AnyInputState>,
     open: bool,
+    /// Aspen fork: the menu's leaving since it was last dismissed, during which it is still
+    /// drawn (`gpui_base::Departure`).
+    departure: Option<gpui_base::Departure>,
     position: Point<Pixels>,
     /// Registered on this element's dispatch node every frame and never
     /// focused, so the menu can resolve its shortcut hints against the
@@ -239,6 +242,7 @@ impl Default for ContextMenuState {
                 menu_view: None,
                 selection_input: None,
                 open: false,
+                departure: None,
                 position: Default::default(),
                 trigger_focus_handle: None,
                 _subscription: None,
@@ -258,12 +262,20 @@ struct DeferredMenu {
     position: Point<Pixels>,
     anchor: Anchor,
     occlude: bool,
+    /// Aspen fork: set while the dismissed menu leaves.
+    departure: Option<gpui_base::Departure>,
     menu: Option<AnyElement>,
 }
 
 impl DeferredMenu {
     #[cfg(not(feature = "gpui-fast"))]
     fn build_menu(&self, window: &mut Window, _: &App) -> AnyElement {
+        // Aspen fork: a leaving menu blocks nothing behind it.
+        if self.departure.is_some() {
+            return deferred(self.menu())
+                .with_priority(gpui_base::POPUP_PRIORITY)
+                .into_any();
+        }
         deferred(anchored().child(self.scroll_blocker(window).child(self.menu())))
             .with_priority(gpui_base::POPUP_PRIORITY)
             .into_any()
@@ -276,10 +288,13 @@ impl DeferredMenu {
         use crate::beyond_window::ExtendBeyondWindow as _;
 
         div()
-            .child(
-                deferred(anchored().child(self.scroll_blocker(window)))
-                    .with_priority(gpui_base::POPUP_PRIORITY),
-            )
+            // Aspen fork: a leaving menu blocks nothing behind it.
+            .when(self.departure.is_none(), |this| {
+                this.child(
+                    deferred(anchored().child(self.scroll_blocker(window)))
+                        .with_priority(gpui_base::POPUP_PRIORITY),
+                )
+            })
             .child(
                 deferred(self.menu())
                     .with_priority(gpui_base::POPUP_PRIORITY)
@@ -302,12 +317,19 @@ impl DeferredMenu {
             )
             .snap_to_window_with_margin(px(8.))
             .anchor(self.anchor)
-            // Aspen fork: it arrives from the side its anchor hangs it on.
-            .child(gpui_base::Arriving::from_anchor(
-                "context-menu-arrival",
-                self.anchor,
-                self.menu_view.clone(),
-            ))
+            .child(match self.departure {
+                // Aspen fork: dismissed, it leaves where it rests.
+                Some(departure) => {
+                    gpui_base::Departing::new(departure, self.menu_view.clone()).into_any_element()
+                }
+                // Aspen fork: it arrives from the side its anchor hangs it on.
+                None => gpui_base::Arriving::from_anchor(
+                    "context-menu-arrival",
+                    self.anchor,
+                    self.menu_view.clone(),
+                )
+                .into_any_element(),
+            })
     }
 
     /// Covers the window, so that what is behind the open menu does not
@@ -411,10 +433,16 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             window,
             cx,
             |this, state: &mut ContextMenuState, window, cx| {
-                let (position, open) = {
+                let (position, open, departure) = {
                     let shared_state = state.shared_state.borrow();
-                    (shared_state.position, shared_state.open)
+                    (
+                        shared_state.position,
+                        shared_state.open,
+                        shared_state.departure,
+                    )
                 };
+                // Aspen fork: a dismissed menu is drawn while it leaves.
+                let departure = departure.filter(|departure| !open && departure.leaving(cx));
                 state
                     .shared_state
                     .borrow_mut()
@@ -423,13 +451,14 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 let menu_view = state.shared_state.borrow().menu_view.clone();
                 let draws_menu = Rc::new(Cell::new(false));
                 let menu_element = menu_view
-                    .filter(|menu| open && !menu.read(cx).is_empty())
+                    .filter(|menu| (open || departure.is_some()) && !menu.read(cx).is_empty())
                     .map(|menu_view| DeferredMenu {
                         draws: draws_menu.clone(),
                         menu_view,
                         position,
                         anchor,
                         occlude: this.occlude,
+                        departure,
                         menu: None,
                     });
 
@@ -654,6 +683,7 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
         shared_state.selection_input = None;
         shared_state._subscription = None;
         shared_state.open = false;
+        shared_state.departure = None;
     }
 
     // Use defer to build the menu in the next frame, avoiding race conditions
@@ -723,9 +753,13 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
             // closes leaks its PopupMenu entity.
             let _subscription = window.subscribe(&menu, cx, {
                 let shared_state = Rc::downgrade(&shared_state);
-                move |_, _: &DismissEvent, window, _cx| {
+                move |_, _: &DismissEvent, window, cx| {
                     if let Some(shared_state) = shared_state.upgrade() {
                         let mut state = shared_state.borrow_mut();
+                        // Aspen fork: it leaves before it goes.
+                        if state.open {
+                            state.departure = gpui_base::Departure::start(cx);
+                        }
                         state.open = false;
                         state.selection_input = None;
                         window.refresh();
@@ -1043,6 +1077,63 @@ mod tests {
             1,
             "the item's on_click must fire exactly once"
         );
+    }
+
+    const LEAVING: std::time::Duration = std::time::Duration::from_millis(160);
+
+    /// Aspen fork: a dismissed menu is drawn where it rested while it leaves, as
+    /// `gpui_base::PopupDeparture` says, its items answering no press, then goes; where motion
+    /// is off it goes at once.
+    #[gpui::test]
+    fn a_dismissed_menu_leaves_before_it_goes(cx: &mut TestAppContext) {
+        for reduce_motion in [false, true] {
+            cx.update(|cx| {
+                crate::init(cx);
+                cx.set_reduce_motion(reduce_motion);
+                cx.set_global(gpui_base::PopupDeparture {
+                    duration: LEAVING,
+                    easing: gpui_base::motion::Easing::Linear,
+                });
+            });
+            let clicked = Rc::new(Cell::new(0));
+            let (_, cx) = cx.add_window_view({
+                let clicked = clicked.clone();
+                move |_, _| RowsRoot { clicked }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let press = point(px(10.), px(40.));
+            cx.simulate_mouse_down(press, MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(press, MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let [open] = menus_drawn(cx)[..] else {
+                panic!("one menu must open");
+            };
+
+            cx.simulate_keystrokes("escape");
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if reduce_motion {
+                assert_eq!(menus_drawn(cx), [], "with motion off the menu goes at once");
+                continue;
+            }
+            assert_eq!(
+                menus_drawn(cx),
+                [open],
+                "the dismissed menu is drawn where it rested"
+            );
+            let item = point(press.x + px(30.), press.y + px(17.));
+            cx.simulate_mouse_move(item, None, Default::default());
+            cx.simulate_click(item, Default::default());
+            cx.run_until_parked();
+            assert_eq!(clicked.get(), 0, "the leaving menu's item took a press");
+
+            cx.executor().advance_clock(LEAVING / 2);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(menus_drawn(cx).len(), 1, "still leaving halfway");
+            cx.executor().advance_clock(LEAVING);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(menus_drawn(cx), [], "the menu is gone once it has left");
+        }
     }
 
     /// Opening a context menu and closing the window without dismissing the

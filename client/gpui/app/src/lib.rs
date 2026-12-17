@@ -58,6 +58,7 @@ mod new_account;
 mod nickname_form;
 mod notices;
 mod notify;
+mod overscroll;
 mod pages;
 mod password_reset;
 mod people_picker;
