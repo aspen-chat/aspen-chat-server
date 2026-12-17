@@ -5,6 +5,7 @@
 //! so they may be called from any thread and never block.
 
 use crate::call::{Call, Command, Options, Platform};
+use crate::outside::Outside;
 use crate::peer_connection::TrackId;
 use crate::sounds::SoundCue;
 use crate::state::{CallObserver, CallState, SessionEndReason};
@@ -116,6 +117,16 @@ impl Engine {
             source,
             track,
             external: true,
+        });
+    }
+
+    /// Sends `sources` from `sender`, which holds the capture connection itself
+    /// (`Command::StartOutside`).
+    pub fn start_outside(&self, sources: Vec<MediaSource>, track: TrackId, sender: Outside) {
+        self.send(Command::StartOutside {
+            sources,
+            track,
+            sender,
         });
     }
 

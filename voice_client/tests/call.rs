@@ -12,6 +12,7 @@ use voice_client::call::{
     CONNECT_TIMEOUT, Command, ICE_RECOVERY_LIMIT, ICE_RESTART_INTERVAL, PING_TIMEOUT,
     READY_TIMEOUT, RESUME_DELAY_MAX, RESUME_GRACE,
 };
+use voice_client::outside::{CaptureOffer, Outside, OutsideSender};
 use voice_client::peer_connection::{ConnectionState, Direction, PeerConnectionKind, TrackId};
 use voice_client::state::{CallState, CallStatus, EndedReason, ErrorKind, SessionEndReason};
 use voice_protocol::signal::Grants;
@@ -3006,8 +3007,8 @@ async fn the_server_stopping_the_share_is_followed_and_leaving_closes_the_captur
     assert_eq!(sent_sources(&w.state()), vec![MediaSource::Microphone]);
     assert_eq!(
         w.state().source_refused.clone().map(|r| r.source),
-        Some(MediaSource::ScreenAudio),
-        "the share's, by the last of its sources refused"
+        Some(MediaSource::Screen),
+        "the share's, refused as its picture"
     );
     assert_eq!(w.state().status, CallStatus::Connected);
     // Started again, the share goes on a new capture connection; leaving closes it.
@@ -3171,4 +3172,243 @@ async fn the_servers_word_on_sources_alone_lets_the_capture_connection_go() {
     assert!(w.state().sources.iter().all(|s| !s.external));
     assert_eq!(w.state().status, CallStatus::Connected);
     assert!(w.state().source_refused.is_none());
+}
+
+// --- A capture connection held outside the platform's WebRTC ---------------------------------
+
+/// A sender outside the platform's WebRTC, as the desktop's capture helper is: it answers each
+/// offer with `answer-{revision}`, or fails while `fail` is set, and counts its stops.
+#[derive(Default)]
+struct Helper {
+    offers: std::sync::Mutex<Vec<CaptureOffer>>,
+    fail: std::sync::atomic::AtomicBool,
+    stops: std::sync::atomic::AtomicUsize,
+}
+
+impl Helper {
+    fn revisions(&self) -> Vec<u64> {
+        self.offers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|offer| offer.revision)
+            .collect()
+    }
+
+    fn stops(&self) -> usize {
+        self.stops.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl OutsideSender for Helper {
+    async fn answer(&self, offer: CaptureOffer) -> Result<String, String> {
+        let revision = offer.revision;
+        self.offers.lock().unwrap().push(offer);
+        if self.fail.load(Ordering::SeqCst) {
+            Err("no such application".to_string())
+        } else {
+            Ok(format!("answer-{revision}"))
+        }
+    }
+
+    fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// A share as the Linux desktop sends one: the picture on the call's connection, its sound from
+/// the capture helper.
+fn start_mixed_share(w: &World, helper: &Arc<Helper>) {
+    w.send(Command::StartSource {
+        source: MediaSource::Screen,
+        track: TrackId("screen".to_string()),
+        external: false,
+    });
+    w.send(Command::StartOutside {
+        sources: vec![MediaSource::ScreenAudio],
+        track: TrackId("helper".to_string()),
+        sender: Outside(helper.clone()),
+    });
+}
+
+fn sound_sections() -> Vec<Section> {
+    vec![sending("0", MediaSource::ScreenAudio)]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sound_sent_from_outside_is_answered_by_its_sender() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    a.received();
+    let helper = Arc::new(Helper::default());
+    start_mixed_share(&w, &helper);
+    settle().await;
+    assert_eq!(
+        a.received(),
+        vec![
+            ClientMessage::Send {
+                source: MediaSource::Screen,
+                external: false
+            },
+            ClientMessage::Send {
+                source: MediaSource::ScreenAudio,
+                external: true
+            },
+        ]
+    );
+    // The capture connection's offer goes to the sender, not to a peer connection of the
+    // platform's, and its answer to the server as the capture connection's.
+    a.capture_offer(1, sound_sections());
+    settle().await;
+    assert_eq!(w.pcs.count(), 1, "no peer connection is made for it");
+    assert_eq!(helper.revisions(), vec![1]);
+    assert_eq!(
+        helper.offers.lock().unwrap()[0].sections,
+        sound_sections(),
+        "the sender is told what each section carries"
+    );
+    assert_eq!(
+        a.received(),
+        vec![ClientMessage::Answer {
+            connection: ConnectionKind::Capture,
+            revision: 1,
+            sdp: "answer-1".to_string(),
+        }]
+    );
+    // An offer restated after a resume gets the same answer without asking the sender; a new
+    // one is the sender's to answer.
+    a.capture_offer(1, sound_sections());
+    settle().await;
+    assert_eq!(helper.revisions(), vec![1]);
+    assert_eq!(
+        a.received(),
+        vec![ClientMessage::Answer {
+            connection: ConnectionKind::Capture,
+            revision: 1,
+            sdp: "answer-1".to_string(),
+        }]
+    );
+    a.capture_offer(2, sound_sections());
+    settle().await;
+    assert_eq!(helper.revisions(), vec![1, 2]);
+    assert!(matches!(
+        a.received().as_slice(),
+        [ClientMessage::Answer { revision: 2, sdp, .. }] if sdp == "answer-2"
+    ));
+    assert_eq!(helper.stops(), 0);
+    // Stopping the sound, the last external source, lets the capture connection go: the sender
+    // is stopped, once.
+    w.send(Command::StopSource(MediaSource::ScreenAudio));
+    settle().await;
+    assert_eq!(
+        a.received(),
+        vec![ClientMessage::StopSending {
+            source: MediaSource::ScreenAudio
+        }]
+    );
+    assert_eq!(helper.stops(), 1);
+    w.send(Command::StopSource(MediaSource::Screen));
+    settle().await;
+    assert_eq!(helper.stops(), 1);
+    assert_eq!(w.state().status, CallStatus::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sender_outside_that_cannot_answer_ends_the_share_whole() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    a.received();
+    let helper = Arc::new(Helper::default());
+    helper.fail.store(true, Ordering::SeqCst);
+    start_mixed_share(&w, &helper);
+    settle().await;
+    a.received();
+    a.capture_offer(1, sound_sections());
+    settle().await;
+    assert_eq!(helper.revisions(), vec![1]);
+    // The picture on the call's connection stops with the sound: the share is one.
+    assert_eq!(
+        a.received(),
+        vec![
+            ClientMessage::StopSending {
+                source: MediaSource::Screen
+            },
+            ClientMessage::StopSending {
+                source: MediaSource::ScreenAudio
+            },
+        ]
+    );
+    assert!(
+        w.state()
+            .sources
+            .iter()
+            .all(|s| s.source == MediaSource::Microphone)
+    );
+    assert_eq!(helper.stops(), 1);
+    assert!(
+        w.state().source_refused.is_none(),
+        "what the sender said is its own to show"
+    );
+    assert_eq!(w.state().status, CallStatus::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_sound_from_outside_stops_the_share_whole() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    a.received();
+    let helper = Arc::new(Helper::default());
+    start_mixed_share(&w, &helper);
+    settle().await;
+    a.capture_offer(1, sound_sections());
+    settle().await;
+    a.received();
+    a.send(&send_refused(MediaSource::ScreenAudio, "no room", None));
+    settle().await;
+    assert_eq!(
+        a.received(),
+        vec![
+            ClientMessage::StopSending {
+                source: MediaSource::ScreenAudio
+            },
+            ClientMessage::StopSending {
+                source: MediaSource::Screen
+            },
+        ]
+    );
+    assert_eq!(helper.stops(), 1);
+    let refused = w.state().source_refused.expect("the share is refused");
+    assert_eq!(refused.source, MediaSource::Screen);
+    assert_eq!(refused.refusal.detail, "no room");
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_stops_the_sender_outside_and_a_second_while_one_is_held_is_refused() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    a.received();
+    let helper = Arc::new(Helper::default());
+    start_mixed_share(&w, &helper);
+    settle().await;
+    a.capture_offer(1, sound_sections());
+    settle().await;
+    w.send(Command::Leave);
+    settle().await;
+    assert_eq!(helper.stops(), 1);
+    // A second capture connection while one is held is refused, and its sender stopped unasked.
+    let (_, a) = w.connected(A).await;
+    a.received();
+    let first = Arc::new(Helper::default());
+    let second = Arc::new(Helper::default());
+    start_mixed_share(&w, &first);
+    w.send(Command::StartOutside {
+        sources: vec![MediaSource::Camera],
+        track: TrackId("helper-camera".to_string()),
+        sender: Outside(second.clone()),
+    });
+    settle().await;
+    assert_eq!(second.stops(), 1);
+    assert!(second.revisions().is_empty());
+    assert_eq!(first.stops(), 0);
 }
