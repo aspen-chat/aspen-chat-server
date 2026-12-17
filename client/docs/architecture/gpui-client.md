@@ -1547,8 +1547,18 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   drawn through the GPUI fork's `Window::with_element_scale`, which stretches glyphs and pictures
   from the size they were rasterized at, as a browser's compositor does while a transform animates;
   layout, hitboxes, and the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives
-  these against a deployment, moving the executor's clock itself to catch each at its start, midway,
-  and settled. gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript
+  against a deployment, moving the executor's clock itself to catch each at its start, midway, and
+  settled: history arriving still, a message arriving rising, the Jump to latest pill rising, the
+  member list sliding in, a category's channels dropping in, a channel moved gliding, a menu
+  arriving from its side, the member drawer sliding in and out, a deleted message's space closing, a
+  reaction chip popping in and its count popping as it grows, a mention badge popping as it grows, a
+  file attached growing into the tray, reduced motion fading in place, and the animation speed.
+  `app::motion`'s unit tests hold the poses (a pop's height halfway, an arrival from its pose to
+  rest, a scale about the centre), a count popping only as it grows, the speed, and reduced motion.
+  No driver shows the sync banner, which needs the stream to fail, or a call's tiles and speaking
+  rings, which need the WebRTC library: the banner and the tiles appear through `motion::appear`,
+  whose poses those tests hold, and the rings fade through `motion::transitioned`, which no test
+  holds. gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript
   client's durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip
   arrives by one rule, as `[data-placement]` moves them: from the motion distance off the side it
   opened on, fading in, over the fast duration (`motion::apply` sets the gpui-base fork's

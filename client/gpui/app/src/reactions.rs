@@ -199,10 +199,14 @@ impl Chips<'_> {
             .accessibility_label(label)
             .tooltip(who)
             .child(
-                h_flex()
-                    .gap_1()
-                    .child(shown)
-                    .child(counted.draw(div().child(reactions.count.to_string()))),
+                h_flex().gap_1().child(shown).child(
+                    counted.draw(
+                        div()
+                            .id(("reaction-count", at))
+                            .test_support()
+                            .child(reactions.count.to_string()),
+                    ),
+                ),
             )
             .on_click(move |_, window, cx| {
                 toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)

@@ -3,9 +3,13 @@
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
 //! channel moved by keyboard gliding to its new place, a channel's menu arriving from above, the
-//! member drawer sliding in and out of a medium window, a deleted message's space closing, the
-//! device's reduced motion keeping the fades and dropping the travel, and the reader's animation
-//! speed. Saves a screen of each state:
+//! member drawer sliding in and out of a medium window, a deleted message's space closing, a
+//! reaction chip popping in and its count popping as it grows, a mention badge popping as it
+//! grows, a file attached growing into the tray, the device's reduced motion keeping the fades
+//! and dropping the travel, and the reader's animation speed. A scale is read from the quads the
+//! frame painted (`Window::painted_quads`), which the scale stretches about the element's centre
+//! while its layout keeps its size, and a count's from how much ink its digits cover. Saves a
+//! screen of each state:
 //! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
 //! deployment must allow registration without an invite.
 
@@ -38,6 +42,13 @@ use support::drive::{
 /// (`motion::PANEL_DISTANCE`).
 const DISTANCE: f32 = 4.;
 const PANEL_DISTANCE: f32 = 24.;
+/// How far something that pops swells at its height, halfway through (`motion::POP`).
+const POP: f32 = 1.18;
+/// How long a pop takes (`motion::Token::Slow`), and an appearance (`Token::Base`).
+const SLOW: u64 = 270;
+const BASE: u64 = 200;
+/// How small a file attached grows in from (`motion::ZOOM`).
+const ZOOM: f32 = 0.96;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -88,6 +99,16 @@ fn main() {
         seeded.channel,
         &directory,
     );
+    a_reaction_pops_in_and_its_count_pops_as_it_grows(
+        &mut cx,
+        window,
+        &owner,
+        &guest,
+        seeded.channel,
+        &directory,
+    );
+    a_mention_badge_pops_as_it_grows(&mut cx, window, &owner, &guest, seeded.channel, &directory);
+    a_file_attached_grows_in(&mut cx, window, &directory);
     reduced_motion_fades_in_place(&mut cx, window, &guest, seeded.channel, &directory);
     the_speed_scales_the_motion(&mut cx, window, &owner, &guest, seeded.channel);
     println!("motion: every check passed");
@@ -521,6 +542,272 @@ fn a_channel_moved_glides(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
         design.top()
     );
     assert_eq!(end, plans.top(), "it settled where plans was");
+}
+
+/// A reaction added to a message on screen pops in, swelling to its height halfway and back,
+/// and its count pops as it grows (`Reactions.tsx`'s `fresh` and `useGrowthKey`).
+fn a_reaction_pops_in_and_its_count_pops_as_it_grows(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    guest: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    click_option(cx, window, "general");
+    settle(cx, window, |window| shows_box(window, "general"));
+    let message = post(guest, general, "Reacted to while shown");
+    settle_on(cx, window, "the message", |window| {
+        row_bounds(window, message).is_some()
+    });
+    settled(cx, window);
+    let react = |who: &Client| {
+        block_on(who.call(operations::add_reaction(&message, &"🎈".to_owned()))).expect("reacting");
+    };
+
+    react(guest);
+    settle_on(cx, window, "the chip", |window| {
+        window.try_find_by_label(&tr::react_with("🎈")).is_some()
+    });
+    let chip = bounds_of(cx, window, &tr::react_with("🎈"));
+    let start = drawn_scale(cx, window, chip);
+    advance(cx, window, SLOW / 2);
+    let height = drawn_scale(cx, window, chip);
+    save(cx, window, directory, "chip-popping");
+    advance(cx, window, SLOW);
+    let end = drawn_scale(cx, window, chip);
+    assert!(
+        (start - 1.).abs() < 0.01 && (end - 1.).abs() < 0.01,
+        "the chip pops from and back to its size: {start}, {end}"
+    );
+    assert!(
+        (height - POP).abs() < 0.02,
+        "the chip swelled to {POP} halfway: {height}"
+    );
+
+    react(owner);
+    settle_on(cx, window, "the count growing", |window| {
+        window
+            .try_find_by_label(&tr::you_reacted_with("🎈"))
+            .is_some()
+    });
+    let count = cx
+        .update_window(window, |_, window, _| {
+            let id = ElementId::NamedInteger("reaction-count".into(), 0);
+            let row = ElementId::Name(format!("message-{message}").into());
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.path().last() == Some(&id) && element.path().contains(&row))
+                .expect("the chip's count is drawn")
+                .bounds()
+        })
+        .unwrap();
+    advance(cx, window, SLOW / 2);
+    let swollen = ink(cx, window, count);
+    save(cx, window, directory, "count-popping");
+    advance(cx, window, SLOW);
+    let rest = ink(cx, window, count);
+    // The count's ink grows with its area, by the square of its scale.
+    assert!(
+        swollen > rest * 1.2,
+        "the count swelled as it grew: {swollen} at its height, {rest} at rest"
+    );
+}
+
+/// A mention badge pops as its count grows while it is drawn, the first tag included
+/// (`MentionBadge.tsx`).
+fn a_mention_badge_pops_as_it_grows(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    guest: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let community = block_on(owner.call(operations::get_channel(&general)))
+        .expect("reading general")
+        .community
+        .expect("general is in a community");
+    let news = block_on(owner.call(operations::create_channel(&request(json!({
+        "community": community, "name": "news", "sortIndex": 9, "ty": "text",
+    })))))
+    .expect("making a channel")
+    .id;
+    let row = |window: &Window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .find(|row| row.label().is_some_and(|label| label.starts_with("news")))
+            .map(|row| row.bounds())
+    };
+    settle_on(cx, window, "news listed", |window| row(window).is_some());
+    settled(cx, window);
+    let me = owner.session().expect("the owner is signed in").user_id;
+    post(guest, news, &format!("<@{}> look", me.0));
+    settle_on(cx, window, "the badge", |window| {
+        row(window).is_some_and(|row| badge_scale(window, row).is_some())
+    });
+    let row = cx
+        .update_window(window, |_, window, _| row(window).unwrap())
+        .unwrap();
+    let scale = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            badge_scale(window, row).expect("the badge is drawn")
+        })
+        .unwrap()
+    };
+    let start = scale(cx);
+    advance(cx, window, SLOW / 2);
+    let height = scale(cx);
+    save(cx, window, directory, "badge-popping");
+    advance(cx, window, SLOW);
+    let end = scale(cx);
+    assert!(
+        (start - 1.).abs() < 0.01 && (end - 1.).abs() < 0.01,
+        "the badge pops from and back to its size: {start}, {end}"
+    );
+    assert!(
+        (height - POP).abs() < 0.02,
+        "the badge swelled to {POP} halfway: {height}"
+    );
+}
+
+/// How large the mention badge within `row` is drawn against its laid-out height of 18 pixels:
+/// the pill drawn there, rounded at its ends.
+fn badge_scale(window: &Window, row: Bounds<Pixels>) -> Option<f32> {
+    let factor = window.scale_factor();
+    let row = row.dilate(px(4.));
+    window.painted_quads().iter().find_map(|quad| {
+        let bounds = scaled_to_pixels(quad.bounds, factor);
+        let height = f32::from(bounds.size.height);
+        let pill = (14. ..26.).contains(&height)
+            && quad.corner_radii.top_left.0 / factor >= height / 2. - 0.5;
+        (pill && bounds.is_contained_within(&row)).then_some(height / 18.)
+    })
+}
+
+/// A file attached grows into place in the tray, from a little smaller, fading in
+/// (`Composer.tsx`'s `motion-grow`). It is taken off again after.
+fn a_file_attached_grows_in(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    let notes = directory.join("notes.txt");
+    std::fs::write(&notes, "Notes to attach\n").unwrap();
+    let over = cx
+        .update_window(window, |_, window, _| {
+            let composer = message_box(window, "general").unwrap().bounds();
+            point(composer.center().x, composer.origin.y - px(200.))
+        })
+        .unwrap();
+    for event in [
+        FileDropEvent::Entered {
+            position: over,
+            paths: ExternalPaths(vec![notes.clone()].into()),
+        },
+        FileDropEvent::Submit { position: over },
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+        })
+        .unwrap();
+    }
+    let item = |window: &Window| {
+        window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                matches!(
+                    element.path().last(),
+                    Some(ElementId::Name(name)) if name.starts_with("pending-attachment-")
+                )
+            })
+            .map(|element| element.bounds())
+    };
+    settle_on(cx, window, "the file in the tray", |window| {
+        item(window).is_some()
+    });
+    let bounds = cx
+        .update_window(window, |_, window, _| item(window).unwrap())
+        .unwrap();
+    advance(cx, window, BASE / 10);
+    let early = drawn_scale(cx, window, bounds);
+    save(cx, window, directory, "file-growing");
+    advance(cx, window, BASE * 2);
+    let end = drawn_scale(cx, window, bounds);
+    assert!(
+        early > ZOOM && early < 0.99,
+        "the file was growing in from {ZOOM} a tenth of the way: {early}"
+    );
+    assert!((end - 1.).abs() < 0.01, "the file grew to its size: {end}");
+    click_label(cx, window, &tr::remove_attachment("notes.txt"));
+    settle_on(cx, window, "the tray empty", |window| {
+        item(window).is_none()
+    });
+    settled(cx, window);
+}
+
+/// How much wider than `laid_out` the widest quad painted about it is: 1 at rest, more while
+/// it is drawn scaled up, less scaled down. Only a quad within a fifth of its size of it counts,
+/// so what is drawn around it does not.
+fn drawn_scale(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    laid_out: Bounds<Pixels>,
+) -> f32 {
+    cx.update_window(window, |_, window, _| {
+        let factor = window.scale_factor();
+        let reach = laid_out.dilate(laid_out.size.width.min(laid_out.size.height) * 0.2);
+        window
+            .painted_quads()
+            .iter()
+            .map(|quad| scaled_to_pixels(quad.bounds, factor))
+            .filter(|bounds| bounds.is_contained_within(&reach))
+            .map(|bounds| bounds.size.width / laid_out.size.width)
+            .fold(0., f32::max)
+    })
+    .unwrap()
+}
+
+fn scaled_to_pixels(bounds: Bounds<ScaledPixels>, factor: f32) -> Bounds<Pixels> {
+    Bounds {
+        origin: point(
+            px(bounds.origin.x.0 / factor),
+            px(bounds.origin.y.0 / factor),
+        ),
+        size: size(
+            px(bounds.size.width.0 / factor),
+            px(bounds.size.height.0 / factor),
+        ),
+    }
+}
+
+/// How much ink is drawn within `bounds` and a little either side: each pixel's difference in
+/// lightness from the first, which is the ground the text is drawn on, summed. Text drawn
+/// larger covers more.
+fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, bounds: Bounds<Pixels>) -> f32 {
+    let image = cx.capture_screenshot(window).unwrap();
+    let width = cx
+        .update_window(window, |_, window, _| window.viewport_size().width)
+        .unwrap();
+    let scale = image.width() as f32 / f32::from(width);
+    let at = |pixels: Pixels| (f32::from(pixels) * scale).max(0.) as u32;
+    let (left, top) = (at(bounds.left() - px(3.)), at(bounds.top()));
+    let (right, bottom) = (
+        at(bounds.right() + px(3.)).min(image.width()),
+        at(bounds.bottom()).min(image.height()),
+    );
+    let lightness = |x: u32, y: u32| {
+        let [r, g, b, _] = image.get_pixel(x, y).0.map(f32::from);
+        (r + g + b) / (3. * 255.)
+    };
+    let ground = lightness(left, top);
+    (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| (x, y)))
+        .map(|(x, y)| (lightness(x, y) - ground).abs())
+        .sum()
 }
 
 /// Where the device reduces motion, an arrival fades in where it belongs, travelling nowhere.
