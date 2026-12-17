@@ -2283,7 +2283,12 @@ impl Conversation {
         store: &RecordStore,
         cx: &App,
     ) -> AnyElement {
-        let icon = store.user(message.author).and_then(|user| user.icon);
+        let held = store.user(message.author);
+        let icon = held.and_then(|user| user.icon);
+        let (bot, system) = held.map_or((false, false), |user| (user.bot, user.system));
+        let command_bot = message
+            .command_bot
+            .filter(|_| message.kind == MessageKind::Command);
         let place = crate::profile_card::Place {
             community,
             channel: Some(self.channel),
@@ -2365,6 +2370,27 @@ impl Conversation {
                                             |name, color| name.text_color(color),
                                         ),
                                     )
+                                    .when(bot, |line| {
+                                        line.child(crate::profile_card::badge(
+                                            ElementId::Name(format!("bot-{}", message.id.0).into()),
+                                            tr::bots::badge(),
+                                            cx,
+                                        ))
+                                    })
+                                    .when(system, |line| {
+                                        line.child(crate::profile_card::badge(
+                                            ElementId::Name(
+                                                format!("system-{}", message.id.0).into(),
+                                            ),
+                                            tr::system::badge(),
+                                            cx,
+                                        ))
+                                    })
+                                    .children(
+                                        command_bot.map(|bot| {
+                                            sent_to(message.id, bot, place, &self.sync, cx)
+                                        }),
+                                    )
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
                                             h_flex()
@@ -2401,6 +2427,47 @@ impl Conversation {
             )
             .into_any_element()
     }
+}
+
+/// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the
+/// words of `commands.sentTo` with the bot as a chip in its `{bot}`.
+fn sent_to(
+    message: MessageId,
+    bot: aspen_wire::UserId,
+    place: crate::profile_card::Place,
+    sync: &Sync,
+    cx: &App,
+) -> AnyElement {
+    let pieces = i18n::parts(tr::commands::SENT_TO, &[("bot", i18n::Value::Slot)])
+        .into_iter()
+        .enumerate()
+        .map(|(at, part)| match part {
+            i18n::Part::Text(text) => div().child(text).into_any_element(),
+            i18n::Part::Slot(_) => crate::person_chip::person_chip(
+                ElementId::Name(format!("sent-to-{}-{at}", message.0).into()),
+                bot,
+                place,
+                sync,
+                cx,
+            ),
+        });
+    h_flex()
+        .flex_row_dir(cx)
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.tokens().ink_muted)
+        .child(KitIcon::new(Icon::Robot).size(px(12.)))
+        .child(
+            div()
+                .flex()
+                .flex_row_dir(cx)
+                .flex_wrap()
+                .items_baseline()
+                .whitespace_normal()
+                .children(pieces),
+        )
+        .into_any_element()
 }
 
 /// The name `message`'s author goes by where it was sent: their nickname in `community`, else
