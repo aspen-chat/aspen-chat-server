@@ -1528,7 +1528,10 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   while drawn leaves a space of its height, drawn under the row above it, that closes over the base
   duration from the first frame it is drawn, so the message below moves up into its place
   (`Conversation::note_departures`, `departing.ts`); messages that leave with the window go at once,
-  as every one does where the device reduces motion. The Jump to latest pill rises, the sync banner
+  as every one does where the device reduces motion. A change to the window while a space closes (a
+  page read, an arrival, another deletion) is held until every space has closed, then taken in
+  (`Conversation::window_held`, `useShownWindow`), since laying the list out afresh meanwhile would
+  use the closing up unseen. The Jump to latest pill rises, the sync banner
   drops, the thread panel and the member pane slide in from the inline end, the member drawer slides
   its whole width in and back out, fading in place where the device reduces motion (the
   gpui-component fork's sheet), and call tiles and the composer's files grow in. Unfolding a
@@ -1548,9 +1551,7 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   `PopupArrival`, which its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
 
   Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
-  nothing is kept built to fade it out as it closes; and a page read while a deleted message's space
-  closes is taken in at once, where the TypeScript client holds the window's change until the space
-  has closed.
+  nothing is kept built to fade it out as it closes.
 
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It

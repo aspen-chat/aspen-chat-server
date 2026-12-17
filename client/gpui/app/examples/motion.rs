@@ -3,9 +3,9 @@
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
 //! channel moved by keyboard gliding to its new place, a channel's menu arriving from above, the
-//! member drawer sliding in and out of a medium window, a deleted message's space closing, the
-//! device's reduced motion keeping the fades and dropping the travel, and the reader's animation
-//! speed. Saves a screen of each state:
+//! member drawer sliding in and out of a medium window, a deleted message's space closing and an
+//! arrival held until it has closed, the device's reduced motion keeping the fades and dropping
+//! the travel, and the reader's animation speed. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
 //! deployment must allow registration without an invite.
 
@@ -288,6 +288,64 @@ fn a_deleted_message_leaves_a_closing_space(
         "the space was not closing halfway: {midway:?} between {start:?} and {end:?}"
     );
     assert_eq!(end, kept, "the space closed entirely");
+    a_window_change_waits_for_a_closing_space(cx, window, owner, guest, general, directory);
+}
+
+/// A change to the window while a deleted message's space closes (here a message arriving) is
+/// held until the space has closed, then taken in (`useShownWindow`): the arrival is not drawn
+/// while the clock stands midway through the closing, however long the drive waits for it, and
+/// is drawn in the frame the closing ends.
+fn a_window_change_waits_for_a_closing_space(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    guest: &Client,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let above = post(owner, general, "Above the second one deleted");
+    let gone = post(guest, general, "The second to be deleted");
+    settle_on(cx, window, "the two messages", |window| {
+        [above, gone]
+            .iter()
+            .all(|message| row_bounds(window, *message).is_some())
+    });
+    settled(cx, window);
+    block_on(guest.call(operations::delete_message(&gone))).expect("deleting a message");
+    settle_on(cx, window, "the deletion", |window| {
+        row_bounds(window, gone).is_none()
+    });
+    advance(cx, window, 0);
+    advance(cx, window, 100);
+    let arrival = post(owner, general, "Arriving while the space closes");
+    // Real time passes, the deployment's event with it, while the clock stays midway.
+    let waited = std::time::Instant::now();
+    while waited.elapsed() < Duration::from_millis(1500) {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        let drawn = cx
+            .update_window(window, |_, window, _| row_bounds(window, arrival).is_some())
+            .unwrap();
+        if drawn {
+            save(cx, window, directory, "departing-not-held");
+        }
+        assert!(
+            !drawn,
+            "the arrival was taken in while the deleted message's space was still closing"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    save(cx, window, directory, "departing-held");
+    advance(cx, window, 400);
+    advance(cx, window, 0);
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            row_bounds(window, arrival).is_some(),
+            "the arrival, held while the space closed, is drawn once it has"
+        );
+    })
+    .unwrap();
 }
 
 /// A channel's menu, opened by a right click, hangs below the point and arrives from above,

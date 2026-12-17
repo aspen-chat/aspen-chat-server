@@ -194,6 +194,10 @@ pub struct Conversation {
     arriving: RefCell<HashMap<MessageId, Instant>>,
     /// The messages deleted while shown whose spaces are closing (`note_departures`).
     departing: Vec<Departing>,
+    /// Whether the store's window changed while a space was closing, to be taken in once every
+    /// space has closed (`useShownWindow`): laying the list out afresh meanwhile would use the
+    /// closing up unseen.
+    window_held: bool,
     /// Each drawn message's height as last laid out, without the head or the lines drawn with it,
     /// which a deletion's space starts from; kept for the messages in the window.
     heights: Rc<RefCell<HashMap<MessageId, Pixels>>>,
@@ -465,6 +469,7 @@ impl Conversation {
             head: None,
             arriving: RefCell::default(),
             departing: Vec::new(),
+            window_held: false,
             heights: Rc::default(),
             documents: RefCell::default(),
             revealed: HashSet::new(),
@@ -517,7 +522,11 @@ impl Conversation {
     /// rows are laid out again.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if topics.contains(&Topic::Messages(self.channel)) {
-            self.refresh(cx);
+            if self.departing.is_empty() {
+                self.refresh(cx);
+            } else {
+                self.window_held = true;
+            }
         }
         let mut regroup = false;
         let mut foot = false;
@@ -663,8 +672,9 @@ impl Conversation {
     }
 
     /// Forgets the spaces that have closed, or were never drawn, and has the rows drawing the
-    /// rest laid out again on the next frame, until all have closed.
-    fn close_departing(&mut self, window: &mut Window, cx: &App) {
+    /// rest laid out again on the next frame, until all have closed; then takes in the window's
+    /// change held meanwhile.
+    fn close_departing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.departing.is_empty() {
             return;
         }
@@ -686,6 +696,8 @@ impl Conversation {
         }
         if !self.departing.is_empty() {
             window.request_animation_frame();
+        } else if std::mem::take(&mut self.window_held) {
+            cx.defer_in(window, |conversation, _, cx| conversation.refresh(cx));
         }
     }
 
