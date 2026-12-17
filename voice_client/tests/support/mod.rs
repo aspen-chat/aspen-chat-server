@@ -544,6 +544,8 @@ struct Inner {
     fail_remote: bool,
     /// Fails the next `create_data_channel`.
     fail_channel: bool,
+    /// Fails the next `replace_track`.
+    fail_replace: bool,
     /// What `stats` answers: the W3C array as JSON.
     stats: String,
 }
@@ -592,6 +594,10 @@ impl FakePeerConnection {
 
     pub fn fail_next_channel(&self) {
         self.inner.lock().unwrap().fail_channel = true;
+    }
+
+    pub fn fail_next_replace(&self) {
+        self.inner.lock().unwrap().fail_replace = true;
     }
 
     /// Holds every reading of `stats`, taken now or later, until `release_stats`.
@@ -783,6 +789,9 @@ impl PeerConnection for FakePeerConnection {
         track: Option<TrackId>,
     ) -> Result<(), PeerConnectionError> {
         self.op(Op::ReplaceTrack(self.mid(transceiver), track));
+        if std::mem::take(&mut self.inner.lock().unwrap().fail_replace) {
+            return Err(PeerConnectionError("the sender is gone".to_string()));
+        }
         Ok(())
     }
 
@@ -905,6 +914,7 @@ impl PeerConnectionFactory for FakePeerConnections {
                 closed: false,
                 fail_remote: false,
                 fail_channel: false,
+                fail_replace: false,
                 stats: "[]".to_string(),
             }),
             parameters: Mutex::new(HashMap::new()),

@@ -2327,15 +2327,16 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   list of devices, and is given each choice as it changes (`Calls::preferences_changed`); a camera
   on moves to the one chosen, its track replaced on the sender already sending it with no new offer
   (`CallEngine::swap_camera`, the engine's `replace_source`, as `voice.ts`'s `#swapCamera` does), so
-  those watching it never see it stop. PulseAudio gives its devices no id, so a microphone or
-  speaker is known by its name, and a name two devices share chooses neither but the system's
-  default, since the two cannot be told apart. `--example calls` drives it against a deployment with
-  a second account in the call, which sends the app a camera and counts the frames of the app's
-  camera and share it receives, opens the microphone's arrow and Settings' Audio and video, opens
-  the other's menu from their row's and tile's dots, measures the camera tiles, plugs in a camera
-  while the camera's arrow is open, chooses another camera while the other watches the app's, and
-  makes the share full screen by a double click and by F. Drivers list the devices through the
-  `CallDevices` global, so no device of the machine is read.
+  those watching it never see it stop; one the sender will not take stops the camera, said under the
+  call bar as the camera not sent. PulseAudio gives its devices no id, so a microphone or speaker is
+  known by its name, and a name two devices share chooses neither but the system's default, since
+  the two cannot be told apart. `--example calls` drives it against a deployment with a second
+  account in the call, which sends the app a camera and counts the frames of the app's camera and
+  share it receives, opens the microphone's arrow and Settings' Audio and video, opens the other's
+  menu from their row's and tile's dots, measures the camera tiles, plugs in a camera while the
+  camera's arrow is open, chooses another camera while the other watches the app's, and makes the
+  share full screen by a double click and by F. Drivers list the devices through the `CallDevices`
+  global, so no device of the machine is read.
 
   The microphone is closed as the call is left, with the leave sound already playing: the shim's
   `CallAdm` keeps its playout running for the sounds (`PlayForCues`) whether or not it records, so

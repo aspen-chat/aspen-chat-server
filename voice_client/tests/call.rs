@@ -1091,6 +1091,107 @@ async fn a_shared_screen_is_replaced_on_the_capture_connection() {
     assert!(a.received().is_empty());
 }
 
+/// A camera the sender will not take in place of the one sent stops, refused with WebRTC's
+/// reason, so the state never names a camera the call does not carry (`#swapCamera`'s
+/// `unsent`).
+#[tokio::test(start_paused = true)]
+async fn a_camera_the_sender_will_not_take_stops_and_says_why() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    let pc = w.pcs.latest();
+    w.send(Command::StartSource {
+        source: MediaSource::Camera,
+        track: TrackId("camera-1".to_string()),
+        external: false,
+    });
+    settle().await;
+    a.offer(
+        2,
+        vec![
+            slot("0", 0),
+            sending("1", MediaSource::Microphone),
+            sending("2", MediaSource::Camera),
+        ],
+    );
+    settle().await;
+    a.received();
+    pc.ops();
+    pc.fail_next_replace();
+    let second = TrackId("camera-2".to_string());
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Camera,
+        track: second.clone(),
+    });
+    settle().await;
+    assert_eq!(
+        pc.ops(),
+        vec![
+            Op::ReplaceTrack("2".to_string(), Some(second)),
+            Op::ReplaceTrack("2".to_string(), None),
+        ]
+    );
+    assert_eq!(
+        a.received(),
+        vec![ClientMessage::StopSending {
+            source: MediaSource::Camera
+        }]
+    );
+    let state = w.state();
+    assert!(
+        !state
+            .sources
+            .iter()
+            .any(|s| s.source == MediaSource::Camera),
+        "no camera is named sent: {:?}",
+        state.sources
+    );
+    let refused = state.source_refused.expect("the camera is refused");
+    assert_eq!(refused.source, MediaSource::Camera);
+    assert_eq!(
+        refused.refusal.detail,
+        "WebRTC could not send it: the sender is gone"
+    );
+}
+
+/// A shared screen the capture connection's sender will not take stops the share whole, refused
+/// as its picture.
+#[tokio::test(start_paused = true)]
+async fn a_shared_screen_the_sender_will_not_take_stops_the_share() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    start_share(&w);
+    settle().await;
+    a.capture_offer(1, share_sections());
+    settle().await;
+    let capture_pc = w.pcs.latest();
+    capture_pc.ops();
+    a.received();
+    capture_pc.fail_next_replace();
+    w.send(Command::ReplaceSource {
+        source: MediaSource::Screen,
+        track: TrackId("share-video-2".to_string()),
+    });
+    settle().await;
+    let state = w.state();
+    assert!(
+        !state
+            .sources
+            .iter()
+            .any(|s| matches!(s.source, MediaSource::Screen | MediaSource::ScreenAudio)),
+        "the share is stopped whole: {:?}",
+        state.sources
+    );
+    let refused = state.source_refused.expect("the share is refused");
+    assert_eq!(refused.source, MediaSource::Screen);
+    let stopped = a.received();
+    assert!(
+        stopped.contains(&ClientMessage::StopSending {
+            source: MediaSource::Screen
+        }),
+        "{stopped:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_screen_is_sent_as_picture_and_sound_and_a_source_without_its_grant_is_refused_here() {
     let w = World::new(0.5);
