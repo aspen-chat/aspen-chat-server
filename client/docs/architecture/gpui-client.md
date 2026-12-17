@@ -1106,19 +1106,21 @@ state.
   reply, so the reply's edits show in it. The bell follows and unfollows the thread, named Follow
   thread or Unfollow thread by its tooltip and described by what following does; `--example a11y`
   audits the panel.
-- **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
-  "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
-  messages takes another's reaction away. The menu offers the quick reactions first
-  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults), then,
-  right-clicked on a link that opens elsewhere, Open link and Copy link address
-  (`markdown::Pointed`, set by the press on the line), as `MessageContextMenu`'s under-pointer
-  section offers. Picking any other emoji goes through `reactions::pick_reaction`, the one place the
-  emoji picker opens from for a reaction: in a dialog titled Add a reaction, its search taking the
-  keyboard, closing on a pick, where the TypeScript client opens it in a popover by the control. A
-  refusal is said in a toast once the dialog has gone, where the TypeScript client says it in the
-  picker. A chip's tooltip names the first few to react, as the store keeps them from each read and
-  event; when one of them takes theirs back while others go unnamed, the sync reads the message's
-  reactions again to name the next (`Sync::name_next_reactor`, `AspenSync`'s).
+- **Reactions.** A message's chips add and take back the reader's reaction, each emoji drawn half
+  again as large as its count and the reader's own chip marked by a darker outline alone, in the
+  chips' neutral colours (`Reactions.tsx`); a right click on one, "+N", or "View reactions" opens
+  everyone who reacted, a page at a time, where a holder of Manage messages takes another's reaction
+  away. The menu offers the quick reactions first (`core::quick_reactions`, the reader's frequent
+  emoji then `quickReactions.ts`'s defaults), then, right-clicked on a link that opens elsewhere,
+  Open link and Copy link address (`markdown::Pointed`, set by the press on the line), as
+  `MessageContextMenu`'s under-pointer section offers. Picking any other emoji goes through
+  `reactions::pick_reaction`, the one place the emoji picker opens from for a reaction: in a dialog
+  titled Add a reaction, its search taking the keyboard, closing on a pick, where the TypeScript
+  client opens it in a popover by the control. A refusal is said in a toast once the dialog has
+  gone, where the TypeScript client says it in the picker. A chip's tooltip names the first few to
+  react, as the store keeps them from each read and event; when one of them takes theirs back while
+  others go unnamed, the sync reads the message's reactions again to name the next
+  (`Sync::name_next_reactor`, `AspenSync`'s).
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 

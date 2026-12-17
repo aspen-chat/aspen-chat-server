@@ -573,6 +573,7 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         in_row(window, tagged, &chip).is_some()
     });
     shot(cx, window, "tags-coloured");
+    own_chip_drawn(cx, window, tagged, &chip);
     cx.update_window(window, |_, window, cx| {
         let at = in_row(window, tagged, &chip).unwrap().bounds().center();
         window.pointer_move(at, None, cx);
@@ -601,6 +602,54 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         shows(window, &shown_apart)
     });
     tagged
+}
+
+/// The reader's own reaction chip is outlined darker, in the chips' neutral colours, and its
+/// emoji drawn half again as large as its count (`Reactions.tsx`, `EmojiKey`).
+fn own_chip_drawn(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    message: MessageId,
+    chip: &str,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let bounds = in_row(window, message, chip).unwrap().bounds();
+        let factor = window.scale_factor();
+        let outline = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| {
+                let drawn = quad.bounds;
+                (drawn.origin.x.0 / factor - f32::from(bounds.origin.x)).abs() < 0.5
+                    && (drawn.size.width.0 / factor - f32::from(bounds.size.width)).abs() < 0.5
+                    && quad.border_widths.top.0 > 0.
+            })
+            .expect("the chip is outlined");
+        assert_eq!(
+            outline.border_color,
+            Hsla::from(aspen_gpui::theme::ActiveTokens::tokens(&*cx).ink_faint),
+            "the reader's own chip is outlined in the darker neutral"
+        );
+        let height = |id: &str| {
+            let id = ElementId::NamedInteger(id.to_owned().into(), 0);
+            window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path().last() == Some(&id) && element.path().contains(&row_id(message))
+                })
+                .unwrap_or_else(|| panic!("the chip draws its {id:?}"))
+                .bounds()
+                .size
+                .height
+        };
+        let (emoji, count) = (height("reaction-emoji"), height("reaction-count"));
+        assert!(
+            emoji > count * 1.15,
+            "the emoji is drawn larger than its count: {emoji:?} beside {count:?}"
+        );
+    })
+    .unwrap();
 }
 
 /// `me` replies to `tagged`, `third`'s, and sends a message while its file is on its way: the
