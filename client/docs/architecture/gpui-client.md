@@ -1668,7 +1668,10 @@ it.
   (`Sync::on_change`). A change the deployment refuses for want of a recent verification asks for
   one (`security::reauth::with_reauth`, `useReauth`): a password, an authenticator or recovery code,
   a passkey, or a linked provider; closing the dialog declines, which is `Ok(None)`, not a failure.
-  Recovery codes are shown once in a dialog that only "I've saved them" closes (`security::codes`).
+  `app/examples/reauth.rs` waits out the deployment's `[auth] reverify_seconds`, then signs out
+  everywhere else twice: declined, which leaves the other sign-in and says no failure, and confirmed
+  with the password, which ends it. Recovery codes are shown once in a dialog that only "I've saved
+  them" closes (`security::codes`).
 - **Email** (`app::email`, `EmailPanel.tsx`) opens from Settings' account section as a dialog where
   the deployment sends email and the account is a person of it (`email::offered`, on the policy
   Settings reads as it opens). It adds, changes, and removes the address (each through
