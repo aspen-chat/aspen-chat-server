@@ -35,10 +35,16 @@ pub struct Search {
 
 impl Search {
     pub fn new(challenge: &[u8], bits: u8) -> Self {
+        Search::from(challenge, bits, 0)
+    }
+
+    /// A search beginning at `first_nonce` rather than at zero, for one of several solvers
+    /// searching side by side, each in its own range of nonces.
+    pub fn from(challenge: &[u8], bits: u8, first_nonce: u64) -> Self {
         Search {
             prefix: Sha256::new().chain_update(Sha256::digest(challenge)),
             bits: u32::from(bits),
-            next: 0,
+            next: first_nonce,
         }
     }
 
@@ -127,5 +133,33 @@ mod tests {
         };
         assert_eq!(found, nonce);
         assert_eq!(slices, nonce / 7 + 1);
+    }
+
+    #[test]
+    fn a_search_from_a_later_nonce_finds_the_first_solution_from_there() {
+        let challenge = b"challenge";
+        let first = solve(challenge, 8);
+        // Begun past the first solution, it finds the next, never the one before it.
+        let mut search = Search::from(challenge, 8, first + 1);
+        let next = loop {
+            if let Some(found) = search.step(1 << 10) {
+                break found;
+            }
+        };
+        assert!(next > first);
+        assert!(work(challenge, next) >= 8);
+        assert!((first + 1..next).all(|between| work(challenge, between) < 8));
+        // Begun at a solution, it answers that one.
+        assert_eq!(Search::from(challenge, 8, next).step(1), Some(next));
+        // Begun far along, its first slice tries the nonces from there.
+        let far = 1 << 50;
+        let mut search = Search::from(challenge, 8, far);
+        let found = loop {
+            if let Some(found) = search.step(1 << 10) {
+                break found;
+            }
+        };
+        assert!(found >= far);
+        assert!((far..found).all(|between| work(challenge, between) < 8));
     }
 }

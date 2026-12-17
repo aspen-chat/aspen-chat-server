@@ -92,7 +92,20 @@ describe("the device puzzle", () => {
   });
 });
 
+const rangeVectors = JSON.parse(
+  readFileSync(
+    new URL("../../../../spec/device_puzzle_range_vectors.json", import.meta.url),
+    "utf8",
+  ),
+) as { vectors: { parts: number; ranges: { from: number; to: number }[] }[] };
+
 describe("puzzleRanges", () => {
+  it("splits the nonces as the shared vectors say, as the GPUI client does", () => {
+    for (const { parts, ranges } of rangeVectors.vectors) {
+      expect(puzzleRanges(parts)).toEqual(ranges);
+    }
+  });
+
   it("covers every safe nonce once, in order, for any number of parts", () => {
     for (const parts of [1, 2, 3, 7, 8, 64, 1000]) {
       const ranges = puzzleRanges(parts);
