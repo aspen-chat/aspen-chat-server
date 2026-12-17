@@ -84,12 +84,20 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 ///
 /// Reduced motion needs no handling here: GPUI's animation element adopts the
 /// final value on the first frame when the system asks for it.
+///
+/// Aspen fork: where the application has popups arrive by the side they open
+/// on ([`gpui_base::PopupArrival`]), the positioner moves the dropdown in from
+/// the side it lands on, as it does every other popup, and this adds no motion
+/// of its own.
 pub(crate) fn dropdown_popup(
     id: impl Into<ElementId>,
     bounds: Bounds<Pixels>,
     surface: impl IntoElement + Styled + 'static,
     cx: &App,
 ) -> gpui_base::Positioner {
+    if cx.has_global::<gpui_base::PopupArrival>() {
+        return dropdown_positioner(bounds).arrives(id).child(surface);
+    }
     let travel: f32 = DROPDOWN_ENTER_OFFSET.into();
     // Read out here: the animation runs long after `cx` is gone.
     let ring = popover_ring(cx);

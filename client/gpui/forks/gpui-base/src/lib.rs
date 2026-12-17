@@ -18,6 +18,8 @@ mod accordion;
 pub mod actions;
 mod alert_dialog;
 pub mod animation;
+// Aspen fork: popups arrive from the side they opened on.
+mod arrival;
 #[doc(hidden)]
 pub mod async_util;
 mod auto_scroll;
@@ -171,6 +173,8 @@ pub use pagination::{Pagination, PaginationItem, PaginationState};
 pub use plot::PlotMotion;
 pub use popover::{Popover, PopoverState};
 pub use popup::{POPUP_PRIORITY, Popup, logical_anchor};
+// Aspen fork.
+pub use arrival::{Arriving, PopupArrival};
 pub use positioner::{Align, Positioner, ResolvedPosition};
 pub use progress::{Progress, ProgressIndicator, ProgressTrack};
 pub use radio::{Radio, RadioStyles};

@@ -611,7 +611,7 @@ jobs:
           (cd forks/harfrust && cargo test)
           cp Cargo.lock forks/gpui-base/
           (cd forks/gpui-base && cargo test --features test-support --lib -- input:: popover:: motion:: \
-            reduce_motion:: slider::)
+            reduce_motion:: slider:: arrival::)
           cp Cargo.lock forks/markdown/
           (cd forks/markdown && cargo test)
           cp Cargo.lock forks/gpui_platform_android/

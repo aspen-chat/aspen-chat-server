@@ -1726,7 +1726,14 @@ impl PopupMenu {
                 .when(selected, |this| {
                     let menu = menu.clone();
                     let priority = self.priority + 1;
-                    let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
+                    let rtl = LayoutDirection::global(cx).is_rtl();
+                    let (corner, anchor) = submenu_attachment(rtl);
+                    // Aspen fork: it arrives from the inline end, where it opens.
+                    let side = if rtl {
+                        gpui_base::Placement::Left
+                    } else {
+                        gpui_base::Placement::Right
+                    };
                     // Built once the item is placed and attached to it, with no
                     // offset: a platform that places popups itself flips it
                     // around the item, onto the menu's other side.
@@ -1738,13 +1745,15 @@ impl PopupMenu {
                                         .attach(submenu_target(item, window.rem_size()), corner)
                                         .anchor(anchor)
                                         .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
-                                        .child(
+                                        .child(gpui_base::Arriving::new(
+                                            "submenu-arrival",
+                                            side,
                                             div()
                                                 .id("submenu")
                                                 .test_support()
                                                 .occlude()
                                                 .child(menu),
-                                        ),
+                                        )),
                                 )
                                 .with_priority(priority)
                                 .extend_beyond_window(cx)

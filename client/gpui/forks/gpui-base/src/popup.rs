@@ -232,6 +232,8 @@ impl RenderOnce for Popup {
                     // The host blocks the mouse, so no caller has to remember:
                     // what a popup covers belongs to the popup.
                     .occlude()
+                    // Aspen fork: it arrives from the side it opened on.
+                    .arrives("popup-arrival")
                     .child(content),
             )
             .with_priority(POPUP_PRIORITY)

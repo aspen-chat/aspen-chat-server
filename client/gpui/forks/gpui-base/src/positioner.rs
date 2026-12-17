@@ -10,7 +10,11 @@ use gpui::{
     Position, Size, Style, Window, point, px,
 };
 
-use crate::{LayoutDirection, Placement, beyond_window::beyond_window_area};
+use crate::{
+    LayoutDirection, Placement,
+    arrival::{ArrivalPose, anchor_side, arrival_pose},
+    beyond_window::beyond_window_area,
+};
 use std::{cell::Cell, rc::Rc};
 
 /// Alignment of a popup along the side it is placed on.
@@ -79,6 +83,8 @@ pub struct Positioner {
     margin: Pixels,
     boundary: Option<Bounds<Pixels>>,
     occlude: bool,
+    /// Aspen fork: see [`Positioner::arrives`].
+    arrival: Option<gpui::ElementId>,
     children: Vec<AnyElement>,
 }
 
@@ -102,6 +108,7 @@ impl Positioner {
             margin: px(4.),
             boundary: None,
             occlude: false,
+            arrival: None,
             children: Vec::new(),
         }
     }
@@ -119,6 +126,7 @@ impl Positioner {
             margin: px(4.),
             boundary: None,
             occlude: false,
+            arrival: None,
             children: Vec::new(),
         }
     }
@@ -200,6 +208,14 @@ impl Positioner {
     /// The viewport's margin still applies where the boundary reaches it.
     pub fn boundary(mut self, boundary: Bounds<Pixels>) -> Self {
         self.boundary = Some(boundary);
+        self
+    }
+
+    /// Aspen fork: the popup arrives from the side it resolved to, as [`crate::PopupArrival`]
+    /// says, from when it is first drawn under `id`. A corner-anchored popup arrives from the
+    /// side its anchor puts it on.
+    pub fn arrives(mut self, id: impl Into<gpui::ElementId>) -> Self {
+        self.arrival = Some(id.into());
         self
     }
 }
@@ -413,10 +429,11 @@ impl ParentElement for Positioner {
 
 impl Element for Positioner {
     type RequestLayoutState = PositionerState;
-    type PrepaintState = ();
+    /// Aspen fork: the opacity of a popup still arriving.
+    type PrepaintState = Option<f32>;
 
     fn id(&self) -> Option<gpui::ElementId> {
-        None
+        self.arrival.clone()
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -450,15 +467,15 @@ impl Element for Positioner {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Self::PrepaintState {
         if request_layout.child_layout_ids.is_empty() {
-            return;
+            return None;
         }
 
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
@@ -510,12 +527,25 @@ impl Element for Positioner {
 
         let offset = position.bounds.origin - bounds.origin;
         let offset = point(offset.x.round(), offset.y.round());
+        // Aspen fork: added after rounding, so the popup comes to rest on whole pixels while it
+        // travels smoothly.
+        let arrival = match id {
+            Some(id) => {
+                let side = match strategy {
+                    Strategy::Corner { anchor, .. } => Some(anchor_side(anchor)),
+                    Strategy::Side { .. } => position.placement,
+                };
+                arrival_pose(id, side, window, cx)
+            }
+            None => ArrivalPose::REST,
+        };
 
-        window.with_element_offset(offset, |window| {
+        window.with_element_offset(offset + arrival.offset, |window| {
             for child in &mut self.children {
                 child.prepaint(window, cx);
             }
         });
+        arrival.opacity
     }
 
     fn paint(
@@ -524,13 +554,15 @@ impl Element for Positioner {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _: &mut Self::PrepaintState,
+        opacity: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        for child in &mut self.children {
-            child.paint(window, cx);
-        }
+        window.with_element_opacity(*opacity, |window| {
+            for child in &mut self.children {
+                child.paint(window, cx);
+            }
+        });
     }
 }
 

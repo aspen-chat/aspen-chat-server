@@ -1416,12 +1416,13 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   layout, hitboxes, and the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives
   these against a deployment, moving the executor's clock itself to catch each at its start, midway,
   and settled. gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript
-  client's durations and curves (`motion::apply`).
+  client's durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip
+  arrives by one rule, as `[data-placement]` moves them: from the motion distance off the side it
+  opened on, fading in, over the fast duration (`motion::apply` sets the gpui-base fork's
+  `PopupArrival`, which its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
 
-  Not yet as the TypeScript client moves: popovers, menus, select lists, and tooltips arrive with
-  gpui-kit's own motion (a dropdown slides 8 pixels from above over 150 ms; others appear at once)
-  rather than from their placement side by one rule, and none of them has an exit, so nothing is
-  kept built to animate closed.
+  Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
+  nothing is kept built to fade it out as it closes.
 
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings,
   community settings, and the Administration Dashboard, whose field is at the top of its rail. It
@@ -2063,19 +2064,19 @@ renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wg
 glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each
 grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does;
 `gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named and
-leave a menu to be the menu, and which tells a context menu a control's own right click and a
-selection beneath it; `markdown` (markdown-rs), which reads `*` and `_` written against each other
-as micromark does; `accesskit_android`, which sends Android no accessibility event while
-accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
-that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
-region, and which are busy; and `gpui-component`, whose Close buttons are named in the app's
-language, whose icon-only buttons' tooltips are their names, whose overlays start below the title
-bar the app draws, whose context menus open where and as a browser's do, whose dialogs can show
-beside what opened them, and whose toasts show in a region the app draws. The twelfth,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+leave a menu to be the menu, which tells a context menu a control's own right click and a selection
+beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs), which
+reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
+Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
+AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
+sorts, which nodes are in a live region, and which are busy; and `gpui-component`, whose Close
+buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
+overlays start below the title bar the app draws, whose context menus open where and as a browser's
+do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
+whose sheets slide in and out. The twelfth, `gpui_platform_android`, is GPUI's Android platform,
+which `aspen-android` names by path (see Android). Each changes as little as it can, marks each
+change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Android
 

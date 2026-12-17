@@ -15,7 +15,8 @@ use aspen_client_core::preferences::MOTION_SPEED;
 use aspen_client_core::sync::Sync;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::{
-    LayoutDirection, ReduceMotionPreference, SystemReducedMotion, set_reduce_motion_preference,
+    LayoutDirection, PopupArrival, ReduceMotionPreference, SystemReducedMotion,
+    set_reduce_motion_preference,
 };
 use gpui_kit::component::Theme;
 use gpui_kit::*;
@@ -1020,6 +1021,13 @@ fn apply(motion: Motion, cx: &mut App) {
         },
         cx,
     );
+    // Every popover, menu, select list, and tooltip arrives from the side it opened on, as the
+    // TypeScript client's `[data-placement]` rule moves them.
+    cx.set_global(PopupArrival {
+        duration: Token::Fast.written(),
+        distance: motion.distance(),
+        easing: kit_curve(EASE_OUT),
+    });
     Theme::update(cx, |theme| {
         let tokens = &mut theme.motion;
         // gpui-kit's dialogs, sheets, and transitions keep the TypeScript client's durations and

@@ -2,9 +2,9 @@
 //! itself so each animation is caught as it starts, halfway, and settled: a message arriving
 //! rising into place while history arrives still, the Jump to latest pill rising, the member
 //! list sliding in from the inline end, a category's channels dropping in as it unfolds, a
-//! channel moved by keyboard gliding to its new place, the member drawer sliding in and out of a
-//! medium window, the device's reduced motion keeping the fades and dropping the travel, and the
-//! reader's animation speed. Saves a screen of each state:
+//! channel moved by keyboard gliding to its new place, a channel's menu arriving from above, the
+//! member drawer sliding in and out of a medium window, the device's reduced motion keeping the
+//! fades and dropping the travel, and the reader's animation speed. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example motion -- http://127.0.0.1:19500 <directory>`. The
 //! deployment must allow registration without an invite.
 
@@ -23,7 +23,7 @@ use aspen_client_io::Io;
 use aspen_wire::{ChannelId, MessageId};
 use futures::executor::block_on;
 use gpui_kit::base::SystemReducedMotion;
-use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -67,6 +67,7 @@ fn main() {
     the_member_list_slides_in(&mut cx, window, &directory);
     a_category_unfolding_drops_its_channels_in(&mut cx, window, &directory);
     a_channel_moved_glides(&mut cx, window, &directory);
+    a_menu_arrives_from_its_side(&mut cx, window, &directory);
     the_member_drawer_slides_in_and_out(&mut cx, &io, &origin, &name, &directory);
     reduced_motion_fades_in_place(&mut cx, window, &guest, seeded.channel, &directory);
     the_speed_scales_the_motion(&mut cx, window, &owner, &guest, seeded.channel);
@@ -207,6 +208,51 @@ fn the_member_list_slides_in(
         px(PANEL_DISTANCE),
         "the pane slid in from the end"
     );
+}
+
+/// A channel's menu, opened by a right click, hangs below the point and arrives from above,
+/// fading in, as every popover, menu, and tooltip arrives from the side it opened on.
+fn a_menu_arrives_from_its_side(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    let at = option_bounds(cx, window, "random").center();
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    advance(cx, window, 0);
+    let start = menu_bounds(cx, window).expect("the menu is drawn as it opens");
+    advance(cx, window, 80);
+    let midway = menu_bounds(cx, window).unwrap();
+    save(cx, window, directory, "menu-arriving");
+    advance(cx, window, 400);
+    let rest = menu_bounds(cx, window).unwrap();
+    assert_eq!(
+        rest.top() - start.top(),
+        px(DISTANCE),
+        "the menu came from above"
+    );
+    assert!(
+        start.top() < midway.top() && midway.top() < rest.top(),
+        "the menu was not on its way halfway"
+    );
+    press(cx, window, "escape");
+    settled(cx, window);
+    assert_eq!(menu_bounds(cx, window), None, "the menu closed");
+}
+
+/// Where the open menu is drawn, if one is.
+fn menu_bounds(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+    cx.update_window(window, |_, window, _| {
+        window
+            .find_all_by_role(Role::Menu)
+            .first()
+            .map(|menu| menu.bounds())
+    })
+    .unwrap()
 }
 
 /// Below the large breakpoint the member list is a drawer, which slides its whole width in from

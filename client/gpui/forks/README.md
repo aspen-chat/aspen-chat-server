@@ -585,7 +585,15 @@ rm Cargo.lock
   element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
   marker passes `a11y_role` and `write_a11y_info` through), so a sheet's surface, marked directly,
   stays a dialog to assistive technology; upstream's marker drops them, which hides any element it
-  marks that is not wrapped in another element first.
+  marks that is not wrapped in another element first. Every popover, menu, select list, and tooltip
+  arrives from the side it opened on, by one rule, as the TypeScript client's `[data-placement]`
+  rule moves them (`src/arrival.rs`): while the application sets the global `PopupArrival`
+  (duration, distance, curve), a `Positioner` given `arrives` draws its popup from that distance off
+  its resolved side (or its anchor's, when anchored by a corner), fading in, at the reader's
+  animation speed and at once where `reduce_motion` holds, restarting each time it is drawn after a
+  frame without it. `Popup` (so `Popover`) and the tooltip overlay arrive so; a tooltip switched to
+  from another moves as its renderer moves it, and arrives only when shown afresh. `Arriving` does
+  the same for a popup GPUI's `anchored` places. Upstream's popups appear in place.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -595,20 +603,22 @@ rm Cargo.lock
 
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
   moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
-  tell a control's right click and a selection apart, or if the client moves off gpui-kit.
+  tell a control's right click and a selection apart, and moves its popups in from the side they
+  open on, or if the client moves off gpui-kit.
 
 ### Running its tests
 
 The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
 keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
 client's fonts, and the `a11y` example reads a menu's popover back as a screen reader does. The
-crate's own unit tests run here, with their `test-support` feature; the input's and the popover's
-are the ones its changes touch:
+crate's own unit tests run here, with their `test-support` feature; the input's, the popover's, and
+the popups' arrival's are the ones its changes touch, and the `motion` example checks a menu
+arriving in the app:
 
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival::
 rm Cargo.lock
 ```
 
@@ -853,6 +863,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     its presence has gone, as it keeps a closing dialog. Where the device reduces motion
     (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
     pixels over 150 ms as it opens and removes it at once when it closes.
+  - Where the application sets gpui-base's `PopupArrival` (above), a select list's dropdown
+    (`dropdown_popup`), a context menu, a submenu (from the inline end), and the touch selection's
+    edit menu arrive from the side they open on, as every other popup does, and a tooltip shown
+    afresh adds no motion of its own to its positioner's. 1.0.0 slides a dropdown 8 pixels from
+    above whichever side it lands on and a tooltip 4 pixels from below, and shows menus in place.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -862,8 +877,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
   placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
-  opened it, shows its notifications within a region the app draws, and slides a sheet its whole
-  size in and out, as above.
+  opened it, shows its notifications within a region the app draws, slides a sheet its whole size in
+  and out, and moves its popups in from the side they open on, as above.
 
 ### Running its tests
 
@@ -896,6 +911,19 @@ git show ':/GPUI client: slide sheets' -- client/gpui/forks/gpui-base/src/text_s
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
 cp client/gpui/forks/gpui-base/src/reduce_motion.rs <gpui-kit>/crates/base/src/
 sed -i 's/ReduceMotionPreference, apply_system/ReduceMotionPreference, SystemReducedMotion, apply_system/' \
+  <gpui-kit>/crates/base/src/lib.rs
+cp client/gpui/forks/gpui-base/src/{positioner.rs,tooltip.rs,popup.rs} <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-component/src/tooltip.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/touch_selection/edit_menu.rs \
+  <gpui-kit>/crates/component/src/touch_selection/
+# The arrival's speed and fade are the gpui fork's; the tests here set no arrival.
+sed -e 's/\.div_f32(cx\.motion_scale())//' \
+  -e 's/window\.with_element_opacity(\*opacity, |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
+  client/gpui/forks/gpui-base/src/arrival.rs > <gpui-kit>/crates/base/src/arrival.rs
+perl -0pi -e 's/window\.with_element_opacity\(\*opacity, \|window\| \{\n(.*?)\n        \}\);/$1/s' \
+  <gpui-kit>/crates/base/src/positioner.rs
+sed -i -e 's/^pub mod animation;/pub mod animation;\nmod arrival;/' \
+  -e 's/^pub use popup::{/pub use arrival::{Arriving, PopupArrival};\npub use popup::{/' \
   <gpui-kit>/crates/base/src/lib.rs
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
 ```
