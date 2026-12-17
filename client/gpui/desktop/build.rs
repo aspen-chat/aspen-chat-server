@@ -43,12 +43,14 @@ fn main() {
          \x20   commit: {commit:?},\n\
          \x20   modified: {modified},\n\
          \x20   source: {source:?},\n\
+         \x20   issues: {issues:?},\n\
          \x20   gpui: {gpui:?},\n\
          \x20   attributions: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/attributions.deflate\")),\n\
          }};\n",
         commit = info.commit,
         modified = info.modified,
         source = info.source,
+        issues = info.issues,
     );
     std::fs::write(out.join("shipped.rs"), shipped).expect("OUT_DIR is writable");
     for path in listed.read.iter().chain(&info.read) {

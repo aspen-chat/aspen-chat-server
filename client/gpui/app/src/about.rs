@@ -31,6 +31,8 @@ pub struct Shipped {
     /// Where the source of this build is: the project's repository, at the commit when the build
     /// had no changes of its own.
     pub source: &'static str,
+    /// The project's issue tracker, where a mistake in the app or a translation is reported.
+    pub issues: &'static str,
     /// GPUI's version, the runtime the app draws with.
     pub gpui: &'static str,
     /// Every package the build ships, packed ([`aspen_attributions::Attributions::pack`]).
@@ -276,6 +278,7 @@ mod tests {
             commit,
             modified,
             source: "https://example.com/aspen",
+            issues: "https://example.com/aspen/issues",
             gpui: "0.3.0",
             attributions: &[],
         }

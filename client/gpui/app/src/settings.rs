@@ -38,13 +38,15 @@ use aspen_client_core::profile::finds;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::UserId;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
-    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -419,6 +421,40 @@ fn palette_name(palette: Palette) -> String {
     }
 }
 
+/// What a beta translation asks of its reader, its link opening the project's issue tracker
+/// where the build names one (`languageBetaHint` in `LanguageSection.tsx`).
+fn beta_hint(cx: &App) -> AnyElement {
+    let Some(issues) = crate::about::shipped(cx).map(|shipped| shipped.issues) else {
+        return hint(
+            tr::settings::language_beta_hint(tr::settings::language_beta_link()),
+            cx,
+        )
+        .into_any_element();
+    };
+    let pieces = i18n::parts(
+        tr::settings::LANGUAGE_BETA_HINT,
+        &[("link", i18n::Value::Slot)],
+    )
+    .into_iter()
+    .map(|part| match part {
+        i18n::Part::Text(text) => div().child(text).into_any_element(),
+        i18n::Part::Slot(_) => Button::new("language-beta-link")
+            .link()
+            .label(tr::settings::language_beta_link())
+            .on_click(move |_, _, cx| cx.open_url(issues))
+            .into_any_element(),
+    });
+    div()
+        .flex()
+        .flex_row_dir(cx)
+        .flex_wrap()
+        .items_baseline()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .children(pieces)
+        .into_any_element()
+}
+
 /// A language's name in itself, as its speakers would look for it, and marked when its
 /// translation is in beta (`nativeName` in `LanguageSection.tsx`).
 fn language_name(tag: &str) -> String {
@@ -774,12 +810,7 @@ impl Settings {
                 ),
             )
             .child(hint(tr::settings::language_hint(), cx))
-            .when(beta, |section| {
-                section.child(hint(
-                    tr::settings::language_beta_hint(tr::settings::language_beta_link()),
-                    cx,
-                ))
-            })
+            .when(beta, |section| section.child(beta_hint(cx)))
             .into_any_element()
     }
 

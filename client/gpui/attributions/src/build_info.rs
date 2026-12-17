@@ -1,5 +1,6 @@
 //! What a build of the GPUI client says of itself in About Aspen: the commit it was built from,
-//! whether the checkout had changes of its own, and where its source is, read as the TypeScript
+//! whether the checkout had changes of its own, where its source is, and where mistakes in it are
+//! reported, read as the TypeScript
 //! client's attributions plugin reads them (`buildInfo` in
 //! `client/packages/app/attributions/plugin.ts`).
 
@@ -19,6 +20,8 @@ pub struct BuildInfo {
     /// The project's repository, at the commit when the build has no changes of its own: a
     /// fork's build points at the fork.
     pub source: String,
+    /// The project's issue tracker, where a mistake in the app or a translation is reported.
+    pub issues: String,
     /// What the build script read, for `cargo::rerun-if-changed`: the client's `package.json`
     /// and, in a checkout, what git keeps of where `HEAD` is and what is staged.
     pub read: Vec<PathBuf>,
@@ -48,12 +51,13 @@ pub fn read(repository: &Path) -> Result<BuildInfo, String> {
     };
     let source = match &commit {
         Some(commit) if !modified => format!("{project}/tree/{commit}"),
-        _ => project,
+        _ => project.clone(),
     };
     Ok(BuildInfo {
         commit,
         modified,
         source,
+        issues: format!("{project}/issues"),
         read,
     })
 }

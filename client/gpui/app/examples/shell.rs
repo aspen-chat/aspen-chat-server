@@ -126,6 +126,7 @@ fn main() {
             commit: Some("0123456789ab"),
             modified: true,
             source: "https://github.com/Xaeroxe/aspen-chat-server",
+            issues: "https://github.com/Xaeroxe/aspen-chat-server/issues",
             gpui: "0.3.0",
             attributions: attributions(),
         }));
