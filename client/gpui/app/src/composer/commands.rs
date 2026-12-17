@@ -5,9 +5,10 @@
 //! answers to the same name writes that bot's tag after it, which is how a line says which it
 //! means. While an argument is typed, the command's form shows above the box, the parameter at
 //! the caret marked, with what it takes, a warning where a `regex` value does not match, and
-//! suggestions of its type: people, roles, channels, and communities by name, each remembered as
-//! what it names (`PickedText`), so sending gives the id of what was picked whatever else shares
-//! its name. The keyboard and the list work as the box's other completions do (`completions`).
+//! suggestions of its type: people, roles, channels, communities, and the account's other
+//! deployments by name, each remembered as what it names (`PickedText`), so sending gives the id
+//! of what was picked whatever else shares its name (a deployment's id being its domain). The
+//! keyboard and the list work as the box's other completions do (`completions`).
 //!
 //! Sending reads the line (`core::composer::commands`): a line naming a command here is invoked,
 //! one naming a command two bots answer is refused in the box, naming both, and any other is sent
@@ -25,7 +26,8 @@ use aspen_client_core::composer::commands::{
     matches_pattern, offered_commands, parameter_at, picked_as, prepare, quote_argument,
     read_command_line, resolve_typed, same_name, takes, typed_parameters,
 };
-use aspen_client_core::composer::picks::{PickTarget, PickedText, splice, trim_picked};
+use aspen_client_core::composer::picks::{PickKind, PickTarget, PickedText, splice, trim_picked};
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Error;
@@ -349,18 +351,10 @@ impl Field {
             return Vec::new();
         };
         let mut values = Vec::new();
-        let mut offer = |id: String, written: String, name: String, detail, leading| {
-            if name.to_lowercase().contains(&query) || written.to_lowercase().contains(&query) {
-                values.push(Completion {
-                    text: quote_argument(&written),
-                    from: token.start,
-                    label: name,
-                    detail,
-                    description: None,
-                    leading,
-                    target: Some(PickTarget { kind, id }),
-                });
-            }
+        let mut offer = |id, written, name, detail, leading| {
+            values.extend(offered(
+                &query, token, kind, id, written, name, detail, leading,
+            ));
         };
         let community = self.community(store);
         match type_ {
@@ -434,10 +428,17 @@ impl Field {
                     );
                 }
             }
-            // The other deployments the caller signs in to are not the box's to read; a
-            // domain is typed whole.
-            ParameterType::DeploymentHost
-            | ParameterType::MessageId
+            ParameterType::DeploymentHost => {
+                let deployments = self.commands.as_ref().map(Deployments::list);
+                values.extend(deployment_values(
+                    deployments
+                        .into_iter()
+                        .flatten()
+                        .map(|deployment| deployment.domain),
+                    token,
+                ));
+            }
+            ParameterType::MessageId
             | ParameterType::AttachmentId
             | ParameterType::React
             | ParameterType::Any
@@ -685,7 +686,93 @@ fn commands_named(
         .collect()
 }
 
+/// The value of a parameter named by `name`, written as `written`, offered where either holds
+/// `query` (already lowered): picked, it is remembered as what `id` names, of `kind`.
+#[allow(clippy::too_many_arguments)]
+fn offered(
+    query: &str,
+    token: &Token,
+    kind: PickKind,
+    id: String,
+    written: String,
+    name: String,
+    detail: Option<String>,
+    leading: Leading,
+) -> Option<Completion> {
+    (name.to_lowercase().contains(query) || written.to_lowercase().contains(query)).then(|| {
+        Completion {
+            text: quote_argument(&written),
+            from: token.start,
+            label: name,
+            detail,
+            description: None,
+            leading,
+            target: Some(PickTarget { kind, id }),
+        }
+    })
+}
+
+/// The account's other deployments offered for the word `token` of a `deploymentHost`
+/// parameter (`useCommandLine`'s `deployments`): each named and written by its domain, which is
+/// also what picking it sends, since no two deployments share one.
+fn deployment_values(domains: impl IntoIterator<Item = String>, token: &Token) -> Vec<Completion> {
+    let query = unprefixed(&token.value).to_lowercase();
+    domains
+        .into_iter()
+        .filter_map(|domain| {
+            offered(
+                &query,
+                token,
+                PickKind::Deployment,
+                domain.clone(),
+                domain.clone(),
+                domain,
+                None,
+                Leading::Icon(Icon::Globe),
+            )
+        })
+        .collect()
+}
+
 /// A word naming something without its `@` or `#`.
 fn unprefixed(word: &str) -> &str {
     word.strip_prefix(['@', '#']).unwrap_or(word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Leading, deployment_values};
+    use crate::icons::Icon;
+    use aspen_client_core::composer::commands::Token;
+    use aspen_client_core::composer::picks::{PickKind, PickTarget};
+
+    fn word(value: &str) -> Token {
+        Token {
+            value: value.to_owned(),
+            start: 7,
+            end: 7 + value.len(),
+        }
+    }
+
+    #[test]
+    fn deployments_are_offered_by_domain_and_picked_as_it() {
+        let domains = || ["chat.example".to_owned(), "other.example:8443".to_owned()];
+        let offered = deployment_values(domains(), &word("OTHER"));
+        let [only] = offered.as_slice() else {
+            panic!("one deployment holds the word, not {}", offered.len());
+        };
+        assert_eq!(only.text, "other.example:8443");
+        assert_eq!(only.from, 7);
+        assert_eq!(only.label, "other.example:8443");
+        assert!(matches!(only.leading, Leading::Icon(Icon::Globe)));
+        assert_eq!(
+            only.target,
+            Some(PickTarget {
+                kind: PickKind::Deployment,
+                id: "other.example:8443".to_owned(),
+            })
+        );
+        assert_eq!(deployment_values(domains(), &word("")).len(), 2);
+        assert!(deployment_values(domains(), &word("elsewhere")).is_empty());
+    }
 }

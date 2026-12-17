@@ -33,6 +33,7 @@ use crate::threads::{summary_link, view_thread_link};
 use crate::waiting;
 use aspen_client_core::blocked_runs::Runs;
 use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -256,11 +257,14 @@ pub type Head = Rc<dyn Fn(&App) -> AnyElement>;
 
 impl Conversation {
     /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
+    /// `deployments`, the account's other deployments, are what the box's bot commands pick
+    /// deployments from.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         channel: ChannelId,
         linked: Option<MessageId>,
@@ -271,6 +275,7 @@ impl Conversation {
             sync,
             io,
             drafts,
+            deployments,
             navigate,
             channel,
             ListAlignment::Bottom,
@@ -285,10 +290,12 @@ impl Conversation {
     }
 
     /// A thread's replies, read down from the top, with the box that replies there.
+    #[allow(clippy::too_many_arguments)]
     pub fn thread(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         thread: ChannelId,
         window: &mut Window,
@@ -298,6 +305,7 @@ impl Conversation {
             sync,
             io,
             drafts,
+            deployments,
             navigate,
             thread,
             ListAlignment::Top,
@@ -345,14 +353,24 @@ impl Conversation {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        deployments: Deployments<Sync>,
         navigate: Navigate,
         channel: ChannelId,
         alignment: ListAlignment,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer =
-            cx.new(|cx| Composer::new(sync.clone(), io.clone(), drafts, channel, window, cx));
+        let composer = cx.new(|cx| {
+            Composer::new(
+                sync.clone(),
+                io.clone(),
+                drafts,
+                deployments,
+                channel,
+                window,
+                cx,
+            )
+        });
         let list = ListState::new(0, alignment, OVERDRAW).shrinking_keeps_bottom_edge();
         let weak = cx.entity().downgrade();
         // Only the reader's own scrolls are told, so what follows from where the view is (what

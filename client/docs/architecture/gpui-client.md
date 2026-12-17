@@ -600,8 +600,11 @@ What differs from the TypeScript client:
   `app::composer::commands` offers it through the box's one suggestion list, turning tagging, emoji
   completion, and emoticons off meanwhile: the bots' commands while the name is typed, each beside
   its bot's picture, then the command's form above the box, its parameter at the caret marked, and
-  people, roles, channels, and communities by name, people and communities with their pictures, each
-  remembered as a pick; a deployment is typed whole. Sending reads the line again with its files
+  people, roles, channels, communities, and the account's other deployments by name, people and
+  communities with their pictures and deployments with a globe, each remembered as a pick (a
+  deployment's by its domain); the box's `Field` holds the home's `Deployments` for this, passed
+  down from `Home` through each `Conversation`, `ThreadPanel`, and `Personal` to its `Composer`, and
+  the editor, where no command is written, holds none. Sending reads the line again with its files
   (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
   it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
   it, the answer installing nothing; one held waits above the box. A command's and a parameter's
@@ -610,8 +613,7 @@ What differs from the TypeScript client:
   compiles a published one (`compile_pattern`), with the same engine, so the client never rewrites
   it; which patterns may be published is the server's to decide, and the vectors' refused patterns
   are its alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names
-  no description, and a deployment's domain is typed whole, the box having no list of the other
-  deployments.
+  no description.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's

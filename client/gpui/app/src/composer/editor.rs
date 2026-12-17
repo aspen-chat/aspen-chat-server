@@ -63,7 +63,7 @@ impl MessageEditor {
         };
         let kept = decoded.text.clone();
         Some(cx.new(|cx| {
-            let field = Field::new(sync, channel, false, decoded, &kept, window, cx);
+            let field = Field::new(sync, channel, None, decoded, &kept, window, cx);
             field.focus(window, cx);
             Self {
                 message,
