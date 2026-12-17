@@ -9,10 +9,16 @@ use gpui_kit::Window;
 pub fn medium_window(window: &Window) -> bool {
     let viewport = window.viewport_size();
     let rem = f32::from(window.rem_size());
-    let fine_pointer = !cfg!(any(target_os = "ios", target_os = "android"));
+    let fine_pointer = !touch_only();
     medium_screen(
         f32::from(viewport.width) / rem,
         f32::from(viewport.height) / rem,
         fine_pointer,
     )
+}
+
+/// Whether the device's one pointer is a finger (`(pointer: coarse)` with no fine pointer, the
+/// TypeScript client's `touchOnly`): a phone's or a tablet's.
+pub fn touch_only() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
 }

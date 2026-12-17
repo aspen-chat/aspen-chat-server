@@ -19,7 +19,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
+use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
@@ -2023,65 +2023,6 @@ impl Conversation {
         };
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
         let after = self.after_marks(message, &store);
-        let echoed = message
-            .echo_of
-            .filter(|_| message.kind == MessageKind::ThreadEcho);
-        let text = match (editing, echoed) {
-            (Some(editing), _) => Some(editing.editor.clone().into_any_element()),
-            (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
-            // A message that is only links to pictures shows the pictures alone, and its marks.
-            (None, None) if media.picture_only => (!after.is_empty()).then(|| {
-                markdown::after_line(
-                    SharedString::from(format!("after-pictures-{id}")),
-                    &after,
-                    cx,
-                )
-                .into_any_element()
-            }),
-            (None, None) => {
-                let drawing = Drawing {
-                    message: id,
-                    store: &store,
-                    community,
-                    hosts: &self.hosts,
-                    revealed: &self.revealed,
-                    on_click: self.on_click.clone(),
-                    sync: Some(&self.sync),
-                    loopback: self.loopback,
-                    text: self.text,
-                    mentions: &message.mentions,
-                    channel: Some(self.channel),
-                    pointed: Some(self.pointed.clone()),
-                    links: markdown::vouched(&store, message.author),
-                };
-                let body = div()
-                    .w_full()
-                    .text_size(message_text::BODY)
-                    .child(markdown::body_after(
-                        &self.document(message),
-                        &message.content,
-                        &drawing,
-                        &after,
-                        cx,
-                    ))
-                    .into_any_element();
-                Some(match message.kind {
-                    MessageKind::Warning => {
-                        crate::manage::warning::framed(message, &self.sync, body, cx)
-                    }
-                    MessageKind::Standard
-                    | MessageKind::Poll
-                    | MessageKind::PollClosed
-                    | MessageKind::Command
-                    | MessageKind::ThreadEcho
-                    | MessageKind::Call
-                    | MessageKind::MissedCall
-                    | MessageKind::MemberJoined
-                    | MessageKind::CommunityGrew
-                    | MessageKind::Unrecognized => body,
-                })
-            }
-        };
         let column = self.metrics.map_or(f32::MAX, |metrics| metrics.body);
         let this = self.this.clone();
         let on_media: OnMedia = Rc::new(move |action, window, cx| {
@@ -2142,6 +2083,102 @@ impl Conversation {
                 )
             });
         let card = self.plugin_card(message, &store, community, cx);
+        // The saved mark follows whatever the message ends with, its text's last word or the
+        // block after it, except on a touch screen, where a message with a header carries it
+        // after the header's time (`MessageItem`'s `savedMark`).
+        let grouped = self.continuing.contains(&id) && !starter;
+        let saved = store.is_saved(id);
+        let touch = crate::layout::touch_only();
+        let ending = Ending::of(
+            !cards.is_empty(),
+            files.is_some(),
+            card.is_some(),
+            poll.is_some(),
+        );
+        let tail = saved && (grouped || !touch);
+        let mut after = after;
+        if tail && ending == Ending::Text {
+            after.push(AfterMark::Saved);
+        }
+        let echoed = message
+            .echo_of
+            .filter(|_| message.kind == MessageKind::ThreadEcho);
+        let text = match (editing, echoed) {
+            (Some(editing), _) => Some(editing.editor.clone().into_any_element()),
+            (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
+            // A message that is only links to pictures shows the pictures alone, and its marks.
+            (None, None) if media.picture_only => (!after.is_empty()).then(|| {
+                markdown::after_line(
+                    SharedString::from(format!("after-pictures-{id}")),
+                    id,
+                    &after,
+                    cx,
+                )
+                .into_any_element()
+            }),
+            (None, None) => {
+                let drawing = Drawing {
+                    message: id,
+                    store: &store,
+                    community,
+                    hosts: &self.hosts,
+                    revealed: &self.revealed,
+                    on_click: self.on_click.clone(),
+                    sync: Some(&self.sync),
+                    loopback: self.loopback,
+                    text: self.text,
+                    mentions: &message.mentions,
+                    channel: Some(self.channel),
+                    pointed: Some(self.pointed.clone()),
+                    links: markdown::vouched(&store, message.author),
+                };
+                let body = div()
+                    .w_full()
+                    .text_size(message_text::BODY)
+                    .child(markdown::body_after(
+                        &self.document(message),
+                        &message.content,
+                        &drawing,
+                        &after,
+                        cx,
+                    ))
+                    .into_any_element();
+                Some(match message.kind {
+                    MessageKind::Warning => {
+                        crate::manage::warning::framed(message, &self.sync, body, cx)
+                    }
+                    MessageKind::Standard
+                    | MessageKind::Poll
+                    | MessageKind::PollClosed
+                    | MessageKind::Command
+                    | MessageKind::ThreadEcho
+                    | MessageKind::Call
+                    | MessageKind::MissedCall
+                    | MessageKind::MemberJoined
+                    | MessageKind::CommunityGrew
+                    | MessageKind::Unrecognized => body,
+                })
+            }
+        };
+        let trailing = |block: Ending, cx: &App| {
+            (tail && ending == block).then(|| {
+                message_actions::saved_mark(ElementId::Name(format!("saved-{}", id.0).into()), cx)
+            })
+        };
+        let poll = poll.map(|poll| {
+            trailed(
+                poll.into_any_element(),
+                true,
+                trailing(Ending::Poll, cx),
+                cx,
+            )
+        });
+        let card = card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), cx));
+        let files = files.map(|files| trailed(files, false, trailing(Ending::Media, cx), cx));
+        let mut cards = cards;
+        if let Some(last) = cards.pop() {
+            cards.push(trailed(last, true, trailing(Ending::Cards, cx), cx));
+        }
         let body = v_flex()
             .w_full()
             .min_w_0()
@@ -2184,31 +2221,13 @@ impl Conversation {
             .into_any_element();
         let author = author_name(message, community, &store);
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
-        let contents = if self.continuing.contains(&id) && !starter {
-            // A grouped message has no header to carry its mark, which stands in the room beside
-            // its column where a header's picture would be, by its first line.
-            let saved = store.is_saved(id).then(|| {
-                div()
-                    .absolute()
-                    .top(px(8.))
-                    .inset_s(px(0.), cx)
-                    .w(BESIDE_COLUMN)
-                    .flex()
-                    .flex_row_dir(cx)
-                    .justify_end()
-                    .pe(px(14.), cx)
-                    .child(message_actions::saved_mark(
-                        ElementId::Name(format!("saved-{}", id.0).into()),
-                        cx,
-                    ))
-            });
+        let contents = if grouped {
             div()
                 .relative()
                 .ps(BESIDE_COLUMN, cx)
                 .pe(ROW_END, cx)
                 .py_0p5()
                 .child(body)
-                .children(saved)
                 .into_any_element()
         } else {
             self.headed(message, community, &author, &sent, body, &store, cx)
@@ -2600,20 +2619,88 @@ impl Conversation {
                                             .text_color(theme.muted_foreground)
                                             .child(sent.to_owned()),
                                     )
-                                    .when(store.is_saved(message.id), |line| {
-                                        line.child(message_actions::saved_mark(
-                                            ElementId::Name(
-                                                format!("saved-{}", message.id.0).into(),
-                                            ),
-                                            cx,
-                                        ))
-                                    }),
+                                    // On a touch screen alone; elsewhere the mark
+                                    // follows the message's end (`message_row_of`'s `tail`).
+                                    .when(
+                                        store.is_saved(message.id) && crate::layout::touch_only(),
+                                        |line| {
+                                            line.child(message_actions::saved_mark(
+                                                ElementId::Name(
+                                                    format!("saved-{}", message.id.0).into(),
+                                                ),
+                                                cx,
+                                            ))
+                                        },
+                                    ),
                             )
                             .child(body),
                     ),
             )
             .into_any_element()
     }
+}
+
+/// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Text,
+    Poll,
+    PluginCard,
+    Media,
+    Cards,
+}
+
+impl Ending {
+    /// The last of what a message shows: its link cards, below its files and pictures, below a
+    /// plugin's card, below its poll, below its text.
+    fn of(cards: bool, media: bool, plugin_card: bool, poll: bool) -> Ending {
+        if cards {
+            Ending::Cards
+        } else if media {
+            Ending::Media
+        } else if plugin_card {
+            Ending::PluginCard
+        } else if poll {
+            Ending::Poll
+        } else {
+            Ending::Text
+        }
+    }
+}
+
+/// `block`, a part of a message, with `trailing` after it where given (`Trailed` in
+/// `MessageBody.tsx`): beside the block's top where the line has room, and under it where it has
+/// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
+/// narrower than that and the trailing together; anything else is as wide as what it holds.
+fn trailed(block: AnyElement, card: bool, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
+    let Some(trailing) = trailing else {
+        return block;
+    };
+    div()
+        .flex()
+        .flex_row_dir(cx)
+        .flex_wrap()
+        .items_start()
+        .gap_x_2()
+        .child(
+            div()
+                .min_w_0()
+                .when(card, |block| {
+                    block.flex_grow(0.).flex_shrink(1.).flex_basis(rems(32.))
+                })
+                .child(block),
+        )
+        // Level with the block's top edge, below the margin every block opens with.
+        .child(
+            div()
+                .mt_1()
+                .flex()
+                .flex_row_dir(cx)
+                .items_center()
+                .gap_x_1()
+                .child(trailing),
+        )
+        .into_any_element()
 }
 
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the

@@ -433,6 +433,21 @@ pub fn saved_mark(id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// [`saved_mark`]'s bookmark filling the room kept for it in a line of text, after the line's
+/// last word (`markdown::AfterMark::Saved`), where the line names it and gives its tooltip.
+pub fn saved_bookmark(id: impl Into<ElementId>, cx: &App) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(cx.tokens().ink_faint)
+        .child(save_glyph(true).size(rems(0.75)))
+        .into_any_element()
+}
+
 /// The bookmark Save message shows: filled while the message is saved.
 fn save_glyph(saved: bool) -> Glyph {
     if saved {

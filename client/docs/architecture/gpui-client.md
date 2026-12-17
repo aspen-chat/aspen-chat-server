@@ -1078,16 +1078,19 @@ deployment's read a page of `SAVED_PAGE` at a time by its own cursor as far as i
 shown, drawn and read on demand through its own sync (`personal::Abroad`), placed "on {domain}" and
 going there (`Destination::at`) for another deployment, a failed read named by its deployment, each
 removable from its row; saving and pinning are also in every message's actions, the bookmark filled
-while saved, and a saved message carries a quiet filled bookmark named Saved after its header's
-time, or, grouped under another's header, in the room beside its column where a header's picture
-would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins,
-newest first, through the same rows, with Unpin for those who may pin there; going to one closes the
-list. The list is the store's, read the first time it shows and kept by `pin` events; a pin of a
-message the store lacks drops every held list, and the list shown reads its own again as it is
-drawn. `--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the
-saved mark, the pins list with Unpin and going to a pin, and a thread's starter heading its replies,
-checking what the deployment holds after each; `--example a11y` audits the pins, the feed, and the
-saved page.
+while saved, and a saved message carries a quiet filled bookmark named Saved after what it ends with
+(`MessageBody`'s tail): its last word, inside the text as a custom emoji's room is and read with it,
+or beside the top of the poll, plugin card, files, or last link card that ends it, each card keeping
+its own width. On a touch screen (`layout::touch_only`) a message with a header carries the mark
+after the header's time instead, and a grouped one after its end. The channel and DM headers' pin
+control (`app/src/pins.rs`) opens the channel's pins, newest first, through the same rows, with
+Unpin for those who may pin there; going to one closes the list. The list is the store's, read the
+first time it shows and kept by `pin` events; a pin of a message the store lacks drops every held
+list, and the list shown reads its own again as it is drawn. `--example personal` drives the feed's
+tabs, its filters, Mark all read, the saved page, the saved mark and where it stands after a
+message's words and picture, the pins list with Unpin and going to a pin, and a thread's starter
+heading its replies, checking what the deployment holds after each; `--example a11y` audits the
+pins, the feed, and the saved page.
 
 ## Message search
 
