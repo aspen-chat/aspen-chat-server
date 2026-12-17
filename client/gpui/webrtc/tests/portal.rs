@@ -2,9 +2,10 @@
 //! portal serves: the portal's capturer must hear the failure, which it does only while the share's
 //! thread drives GLib's main context, and the share must say it ended. The bus starts nothing
 //! when asked for (`support/private_bus.rs`). A process of its own, since the bus is named to GIO
-//! by the environment.
+//! by the environment. Linux's alone: on macOS the same choice opens the system's picker on the
+//! machine's own screen, which no check may do.
 
-#![cfg(webrtc_linked)]
+#![cfg(all(webrtc_linked, target_os = "linux"))]
 
 #[path = "support/private_bus.rs"]
 mod private_bus;
@@ -36,7 +37,7 @@ fn a_share_with_no_portal_to_answer_it_ends() {
     let kept = told.clone();
     let screen = webrtc
         .open_screen(
-            ScreenChoice::Portal,
+            ScreenChoice::System,
             ScreenContent::Detail,
             Box::new(move |state| kept.lock().unwrap().push(state)),
         )

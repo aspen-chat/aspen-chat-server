@@ -7,7 +7,11 @@ bundle around it, which carries the app's identity, its icon, and its claim on `
 The bundle is written beside the executable, to `<target dir>/<debug|release>/Aspen GPUI.app`.
 It is signed ad hoc, as every executable on Apple silicon must be, so its signature seals the
 `Info.plist` but names no developer; a build to hand to others needs a Developer ID signature and
-notarization, which this does not do.
+notarization, which this does not do. Such a signature takes the hardened runtime, under which
+calls also need the microphone's and the camera's entitlements
+(`com.apple.security.device.audio-input`, `…device.camera`), as the Electron app's
+`build/entitlements.mac.plist` grants them; an ad hoc signature without the hardened runtime needs
+none, and macOS asks the person with the `Info.plist`'s reasons either way.
 
 Runs on macOS alone, which has the `sips` and `iconutil` it draws the icon with. `--runtime-shaders`
 builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
@@ -39,6 +43,14 @@ EXECUTABLE = "aspen-desktop"
 # The oldest macOS the app runs on: Monterey, the Electron app's floor. The build targets it
 # (`MACOSX_DEPLOYMENT_TARGET`) and the bundle says so (`LSMinimumSystemVersion`).
 MINIMUM_MACOS = "12.0"
+# What macOS shows when the app first asks for each, as the Electron app's `mac.extendInfo`
+# (`client/packages/desktop/electron-builder.yml`) words it; `scripts/check_lockstep.py
+# usage-descriptions` holds the two together.
+USAGE_DESCRIPTIONS = {
+    "NSMicrophoneUsageDescription": "Aspen uses the microphone in voice calls.",
+    "NSCameraUsageDescription": "Aspen shows your camera to a call when you turn it on.",
+    "NSScreenCaptureUsageDescription": "Aspen shares a screen or window with a call when you choose one.",
+}
 # The sizes an `.icns` holds, each at 1x and 2x.
 ICON_SIZES = (16, 32, 128, 256, 512)
 
@@ -92,6 +104,7 @@ def info(version: str) -> dict:
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
         "NSSupportsAutomaticGraphicsSwitching": True,
+        **USAGE_DESCRIPTIONS,
     }
 
 

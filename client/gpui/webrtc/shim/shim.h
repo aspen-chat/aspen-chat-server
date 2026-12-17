@@ -235,8 +235,9 @@ enum {
   AWR_CAMERA_FPS = 30,
 };
 
-// The cameras WebRTC's capture module finds (V4L2 on Linux): each written as
-// `awr_device(out, index, name, id)`. Answers false where it cannot list them.
+// The cameras the system lists (WebRTC's capture module, over V4L2, on Linux; AVFoundation on
+// macOS): each written as `awr_device(out, index, name, id)`. Answers false where it cannot list
+// them. Listing opens none of them.
 int32_t awr_cameras(void* out);
 // A new video track of the camera whose id `awr_cameras` wrote, capturing until the last track
 // of it is gone. Null with `error` written when it would not open or start.
@@ -258,12 +259,17 @@ enum {
   AWR_SHARE_ENDED = 3,
 };
 
-// A new video track of a screen or window the user picks in the desktop portal's picker
-// (xdg-desktop-portal's ScreenCast, over PipeWire), or of the pattern, started at once, where
-// `pattern` is set. `events` hears what becomes of it, then `awr_share_done` once nothing will name
-// it again, which is when the last track of it is gone. Where `motion` is set the track is
-// hinted as motion (`kFluid`), so its encoder keeps the frame rate and gives up resolution;
-// otherwise it is a screencast, which keeps the resolution.
+// Whether this system has the picker `awr_factory_screen` opens: on Linux the desktop portal's,
+// which Rust asks of the portal itself (true here); on macOS ScreenCaptureKit's.
+int32_t awr_screen_picker_available(void);
+
+// A new video track of a screen or window the user picks in the system's own picker (on Linux
+// xdg-desktop-portal's ScreenCast, over PipeWire; on macOS ScreenCaptureKit's
+// SCContentSharingPicker), or of the pattern, started at once, where `pattern` is set. `events`
+// hears what becomes of it, then `awr_share_done` once nothing will name it again, which is when
+// the last track of it is gone. Where `motion` is set the track is hinted as motion (`kFluid`), so
+// its encoder keeps the frame rate and gives up resolution; otherwise it is a screencast, which
+// keeps the resolution.
 AwrTrack* awr_factory_screen(AwrFactory* factory,
                              AwrStr id,
                              int32_t pattern,

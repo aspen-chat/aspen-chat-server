@@ -109,9 +109,10 @@ pub enum CameraError {
 /// Where a shared screen's picture comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenChoice {
-    /// A screen or window the user picks in the desktop's own picker (xdg-desktop-portal's
-    /// ScreenCast, over PipeWire), which the system draws and the app never sees.
-    Portal,
+    /// A screen or window the user picks in the system's own picker, which the system draws and
+    /// the app never sees: on Linux xdg-desktop-portal's ScreenCast, over PipeWire; on macOS
+    /// ScreenCaptureKit's `SCContentSharingPicker`, from macOS 14 (`screen_picker_available`).
+    System,
     /// The camera's pattern as a screen, started at once: for checks, which must never open a
     /// picker on the desktop they run on.
     Pattern,
@@ -163,7 +164,7 @@ pub struct Playing(pub(crate) std::num::NonZeroU64);
 pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
 
 #[cfg(webrtc_linked)]
-pub use linked::{LibraryDecoders, VideoWatch, WebRtc};
+pub use linked::{LibraryDecoders, VideoWatch, WebRtc, screen_picker_available};
 
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(webrtc_linked);
@@ -256,6 +257,11 @@ mod unlinked {
         }
     }
 
+    /// This build shares no screen.
+    pub fn screen_picker_available() -> bool {
+        false
+    }
+
     /// This build has the library's decoders of none of the codecs.
     pub use aspen_client_media::video::NoVideo as LibraryDecoders;
 
@@ -273,4 +279,4 @@ mod unlinked {
 }
 
 #[cfg(not(webrtc_linked))]
-pub use unlinked::{LibraryDecoders, VideoWatch, WebRtc};
+pub use unlinked::{LibraryDecoders, VideoWatch, WebRtc, screen_picker_available};

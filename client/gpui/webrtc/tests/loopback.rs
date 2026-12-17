@@ -82,6 +82,17 @@ struct Linked {
 
 impl Linked {
     async fn new(sender: &WebRtc, receiver: &WebRtc, kind: MediaKind, track: TrackId) -> Self {
+        Self::offering(sender, receiver, kind, track, |offer| offer).await
+    }
+
+    /// Linked by `sender`'s offer as `rewritten` leaves it, in place of the offer itself.
+    async fn offering(
+        sender: &WebRtc,
+        receiver: &WebRtc,
+        kind: MediaKind,
+        track: TrackId,
+        rewritten: impl Fn(String) -> String,
+    ) -> Self {
         let (heard_a, heard_b) = (Arc::new(Heard::default()), Arc::new(Heard::default()));
         let a = sender
             .create(
@@ -108,7 +119,7 @@ impl Linked {
         )
         .await
         .expect("a sending transceiver");
-        let offer = a.create_offer(false).await.expect("an offer");
+        let offer = rewritten(a.create_offer(false).await.expect("an offer"));
         a.set_local_description(SessionDescription {
             kind: DescriptionKind::Offer,
             sdp: offer.clone(),
@@ -170,14 +181,15 @@ impl Linked {
                     .await
                     .expect("a takes b's candidate");
             }
-            let connected = *self.heard_b.state.lock().unwrap() == Some(ConnectionState::Connected);
-            if connected && done() {
+            // Read before the assertion, whose panic would otherwise poison the lock the
+            // connection's own thread takes next, aborting the run before it reports.
+            let state = *self.heard_b.state.lock().unwrap();
+            if state == Some(ConnectionState::Connected) && done() {
                 return;
             }
             assert!(
                 started.elapsed() < Duration::from_secs(15),
-                "{what} within 15 s: state {:?}",
-                self.heard_b.state.lock().unwrap(),
+                "{what} within 15 s: state {state:?}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -399,6 +411,152 @@ fn frames_decoded(stats: &str) -> u64 {
         .filter(|entry| entry["type"] == "inbound-rtp" && entry["kind"] == "video")
         .filter_map(|entry| entry["framesDecoded"].as_u64())
         .sum()
+}
+
+/// `sdp` with its video section's formats cut to those of `codec` and their retransmissions.
+/// SDP is a field a line (RFC 8866, section 5); a section's formats are listed by its `m=` line
+/// and described by its `a=rtpmap`, `a=fmtp`, and `a=rtcp-fb` lines, each led by the format's
+/// number, and a retransmission's `a=fmtp` names the format it carries (`apt`, RFC 4588).
+#[cfg(target_os = "macos")]
+fn offering_only(sdp: &str, codec: &str) -> String {
+    let lines: Vec<&str> = sdp.split("\r\n").collect();
+    let mut in_video = false;
+    let mut named = Vec::new();
+    let mut carries = Vec::new();
+    for line in &lines {
+        if let Some(media) = line.strip_prefix("m=") {
+            in_video = media.split(' ').next() == Some("video");
+        } else if in_video && let Some(rest) = line.strip_prefix("a=rtpmap:") {
+            let (format, encoding) = rest.split_once(' ').expect("a=rtpmap:<format> <encoding>");
+            let name = encoding.split('/').next().expect("<name>/<clock rate>");
+            if name.eq_ignore_ascii_case(codec) {
+                named.push(format.to_owned());
+            }
+        } else if in_video && let Some(rest) = line.strip_prefix("a=fmtp:") {
+            let (format, parameters) = rest.split_once(' ').expect("a=fmtp:<format> <parameters>");
+            for parameter in parameters.split(';') {
+                if let Some(("apt", carried)) = parameter.trim().split_once('=') {
+                    carries.push((format.to_owned(), carried.to_owned()));
+                }
+            }
+        }
+    }
+    assert!(!named.is_empty(), "the offer has no {codec}:\n{sdp}");
+    let mut kept: Vec<String> = carries
+        .into_iter()
+        .filter(|(_, carried)| named.contains(carried))
+        .map(|(format, _)| format)
+        .collect();
+    kept.extend(named);
+    let leading = |line: &str, prefix: &str| {
+        line.strip_prefix(prefix)
+            .and_then(|rest| rest.split([' ', ':']).next())
+            .map(str::to_owned)
+    };
+    let mut out = Vec::new();
+    in_video = false;
+    for line in lines {
+        if let Some(media) = line.strip_prefix("m=") {
+            let fields: Vec<&str> = media.split(' ').collect();
+            in_video = fields[0] == "video";
+            if in_video {
+                let formats = fields[3..]
+                    .iter()
+                    .filter(|format| kept.iter().any(|k| k == *format));
+                let fields: Vec<&str> = fields[..3]
+                    .iter()
+                    .copied()
+                    .chain(formats.copied())
+                    .collect();
+                out.push(format!("m={}", fields.join(" ")));
+                continue;
+            }
+        } else if in_video {
+            let format = ["a=rtpmap:", "a=fmtp:", "a=rtcp-fb:"]
+                .into_iter()
+                .find_map(|prefix| leading(line, prefix));
+            // `a=rtcp-fb:*` applies to every format.
+            if format.is_some_and(|format| format != "*" && !kept.contains(&format)) {
+                continue;
+            }
+        }
+        out.push(line.to_owned());
+    }
+    out.join("\r\n")
+}
+
+/// The first video RTP entry of `kind` (`outbound-rtp`, `inbound-rtp`) in a statistics report.
+#[cfg(target_os = "macos")]
+fn video_rtp(stats: &str, kind: &str) -> serde_json::Value {
+    let report: serde_json::Value = serde_json::from_str(stats).expect("statistics are JSON");
+    let entries: Vec<serde_json::Value> = match report {
+        serde_json::Value::Array(entries) => entries,
+        serde_json::Value::Object(entries) => entries.into_iter().map(|(_, entry)| entry).collect(),
+        _ => Vec::new(),
+    };
+    entries
+        .into_iter()
+        .find(|entry| entry["type"] == kind && entry["kind"] == "video")
+        .unwrap_or_else(|| panic!("no video {kind} in {stats}"))
+}
+
+/// H.264 on macOS is VideoToolbox's, through the SDK's factories beside the library's own, which
+/// have no H.264 (`aspen_platform::VideoEncoders`): a call offering H.264 alone is encoded and
+/// decoded by it.
+#[cfg(target_os = "macos")]
+#[test]
+fn h264_is_encoded_and_decoded_by_video_toolbox() {
+    let (_, played) = level();
+    let sender = tone(0.0, played.clone());
+    let receiver = tone(0.0, played);
+    block_on(async {
+        let camera = sender
+            .open_camera(&CameraChoice::Pattern)
+            .expect("a pattern track");
+        let linked = Linked::offering(&sender, &receiver, MediaKind::Video, camera, |offer| {
+            offering_only(&offer, "H264")
+        })
+        .await;
+        let received = linked
+            .b
+            .receiver_track(linked.section)
+            .expect("the section has a track");
+        let (seen, sink) = seeing();
+        let _watch = receiver
+            .watch(&received, false, None, sink)
+            .expect("the received track is watched");
+        linked
+            .until("30 frames were drawn", || seen.lock().unwrap().frames >= 30)
+            .await;
+        {
+            let seen = seen.lock().unwrap();
+            assert!(
+                seen.rising * 10 >= seen.frames * 8,
+                "the picture arrived the right way round: {} of {} rising",
+                seen.rising,
+                seen.frames
+            );
+        }
+        let sent = video_rtp(
+            &linked
+                .a
+                .stats(StatsOf::Connection)
+                .await
+                .expect("statistics"),
+            "outbound-rtp",
+        );
+        assert_eq!(sent["encoderImplementation"], "VideoToolbox", "{sent}");
+        let got = video_rtp(
+            &linked
+                .b
+                .stats(StatsOf::Connection)
+                .await
+                .expect("statistics"),
+            "inbound-rtp",
+        );
+        assert_eq!(got["decoderImplementation"], "VideoToolbox", "{got}");
+        linked.close();
+    });
 }
 
 #[test]

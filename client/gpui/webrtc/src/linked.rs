@@ -256,6 +256,7 @@ mod ffi {
             error: *mut c_void,
         ) -> *mut AwrTrack;
         pub fn awr_factory_pattern(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
+        pub fn awr_screen_picker_available() -> i32;
         pub fn awr_factory_screen(
             factory: *mut AwrFactory,
             id: AwrStr,
@@ -739,6 +740,12 @@ pub struct WebRtc {
     microphones: AtomicU64,
     cameras: AtomicU64,
     screens: AtomicU64,
+}
+
+/// Whether this system has the picker `ScreenChoice::System` opens.
+pub fn screen_picker_available() -> bool {
+    // SAFETY: reads nothing but the system's version.
+    unsafe { ffi::awr_screen_picker_available() != 0 }
 }
 
 impl WebRtc {

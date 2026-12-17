@@ -42,6 +42,9 @@ name it does not know is refused.
   `client/gpui/app/src/settings_search/index.rs`) is named by an id of the TypeScript client's
   indexes (`client/packages/app/src/features/settings-search/`), so both clients call one setting
   one thing, or is listed in `GPUI_ONLY_SETTINGS` with its reason.
+- `usage-descriptions`: the reasons the GPUI client's macOS bundle gives for the microphone, the
+  camera, and the screen (`USAGE_DESCRIPTIONS` in `client/gpui/desktop/macos/bundle.py`), against
+  the Electron app's (`mac.extendInfo` in `client/packages/desktop/electron-builder.yml`).
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1110,6 +1113,35 @@ def settings_search_ids() -> None:
     finish(findings)
 
 
+# --- usage-descriptions -----------------------------------------------------------------------
+
+MAC_BUNDLE = REPO / "client" / "gpui" / "desktop" / "macos" / "bundle.py"
+ELECTRON_BUILDER = REPO / "client" / "packages" / "desktop" / "electron-builder.yml"
+
+
+def usage_descriptions() -> None:
+    """Both desktop apps give macOS the same reason for each device they ask for, so a person
+    is asked alike whichever Aspen they run, and one that asks for something new says why in
+    both."""
+    gpui = python_constant(MAC_BUNDLE, "USAGE_DESCRIPTIONS")
+    extended = (load_yaml(ELECTRON_BUILDER).get("mac") or {}).get("extendInfo")
+    if not isinstance(extended, dict):
+        raise Unreadable(f"{named(ELECTRON_BUILDER)} has no `mac.extendInfo` table")
+    electron = {key: value for key, value in extended.items() if key.endswith("UsageDescription")}
+    findings = []
+    for key in sorted(gpui.keys() | electron.keys()):
+        if key not in electron:
+            findings.append(f"{named(MAC_BUNDLE)} gives `{key}`, which {named(ELECTRON_BUILDER)}'s "
+                            "`mac.extendInfo` lacks: add it there, or take it out of `USAGE_DESCRIPTIONS`")
+        elif key not in gpui:
+            findings.append(f"{named(ELECTRON_BUILDER)}'s `mac.extendInfo` gives `{key}`, which "
+                            f"`USAGE_DESCRIPTIONS` in {named(MAC_BUNDLE)} lacks: add it there")
+        elif gpui[key] != electron[key]:
+            findings.append(f"`{key}` reads {gpui[key]!r} in {named(MAC_BUNDLE)} but {electron[key]!r} in "
+                            f"{named(ELECTRON_BUILDER)}: word them alike")
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -1127,6 +1159,7 @@ RULES: dict[str, Callable[[], None]] = {
     "limits-enforced": limits_enforced,
     "sent": sent,
     "settings-search-ids": settings_search_ids,
+    "usage-descriptions": usage_descriptions,
 }
 
 

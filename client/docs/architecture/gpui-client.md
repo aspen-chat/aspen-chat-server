@@ -607,9 +607,9 @@ What differs from the TypeScript client:
 
 The sounds and videos messages carry play in place (`InlineAudio` and `InlineVideo` in
 `Attachments.tsx`) on the desktops whose build links the WebRTC library (`players::AVAILABLE`, which
-is `aspen_client_webrtc::AVAILABLE`): Linux today. Elsewhere a sound is drawn as a file to save and
-a video's poster opens it in the system's browser, as before a player existed; the web build and the
-phones play neither in place yet.
+is `aspen_client_webrtc::AVAILABLE`): Linux and macOS today. Elsewhere a sound is drawn as a file to
+save and a video's poster opens it in the system's browser, as before a player existed; the web
+build and the phones play neither in place yet.
 
 **The player** (`media`, `aspen_client_media`) reads a file from the deployment's storage a range at
 a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in blocks of
@@ -625,7 +625,8 @@ VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room i
 it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it also decodes H.264
 through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed while no library
 is there opens in the system's browser instead (`Players::hand_off`), as does any video whose
-picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec).
+picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec). On macOS VideoToolbox
+decodes H.264 and HEVC (`media::videotoolbox`, see VideoToolbox below).
 
 **H.264** on Linux (`app::h264`) is decoded by OpenH264, loaded at run time from one of two places,
 the system's first (`openh264::find`):
@@ -660,6 +661,17 @@ again. A video handed to the browser for want of a library says, in a notice, wh
 downloads one. Linux's attributions list Cisco's licence for its binary
 (`media/openh264/BINARY_LICENSE.txt`), as its last condition asks.
 
+**VideoToolbox** on macOS (`media::videotoolbox`) is the system's decoder, in hardware where the Mac
+has it and in software otherwise, so it asks nothing of the reader: no download and no question.
+Core Media makes the stream's format from the parameter sets of the track's decoder configuration
+record (`video::avc_parameter_sets`, `hevc_parameter_sets`), and each packet goes to a
+`VTDecompressionSession` as the container holds it, stamped with its presentation timestamp. The
+session gives pictures in the order they are decoded, not shown, so the decoder holds as many as the
+stream's sequence parameter set says a picture may wait for (`media::sps`: H.264's VUI
+`max_num_reorder_frames`, or what Annex E infers without one, and HEVC's `sps_max_num_reorder_pics`)
+and gives them in their stamps' order. Pictures come as NV12, in the range the format says, with the
+matrix VideoToolbox attaches.
+
 **Picture and sound in step.** The clock is what the speaker has heard: what the player's ring has
 handed the audio device, less what the device still holds (`Ring::heard`, the device's playout delay
 asked every 500 ms). Each picture is shown when the clock reaches it, so a picture is never shown
@@ -667,12 +679,13 @@ before its sound is heard, whatever the speaker's delay; a file with no sound, o
 ended, keeps time by the system's clock. `aspen_client_media`'s and `aspen_client_webrtc`'s tests
 measure it: fixtures (`media/tests/fixtures/make.sh`) flash white with a beep at 0.5, 1.5, and 2.5
 s, played through a speaker holding 60 ms, and each flash's picture must be shown within 10 ms of
-its beep being heard, for H.264 (where `ASPEN_OPENH264` names Cisco's library), VP8, VP9, and AV1.
-`openh264`'s tests choose between libraries by a check they stand in for, and with `ASPEN_OPENH264`
-a copy of Cisco's library at a system path under a root of their own is chosen as the system's,
-unhashed, and unpacked as Cisco's; `ASPEN_OPENH264_UNSUPPORTED` names a release of another interface
-they refuse (Ubuntu 24.04's `libopenh264.so.7`), and `ASPEN_OPENH264_STAND_IN` a stand-in they
-refuse (Fedora's `noopenh264`).
+its beep being heard, for H.264 (on Linux where `ASPEN_OPENH264` names Cisco's library, and on macOS
+through VideoToolbox, `media::videotoolbox`'s tests), VP8, VP9, and AV1. `openh264`'s tests choose
+between libraries by a check they stand in for, and with `ASPEN_OPENH264` a copy of Cisco's library
+at a system path under a root of their own is chosen as the system's, unhashed, and unpacked as
+Cisco's; `ASPEN_OPENH264_UNSUPPORTED` names a release of another interface they refuse (Ubuntu
+24.04's `libopenh264.so.7`), and `ASPEN_OPENH264_STAND_IN` a stand-in they refuse (Fedora's
+`noopenh264`).
 
 **The speaker.** A player's sound is a stream mixed into a WebRTC factory's cues, the path the app's
 sounds take (`WebRtc::media_speaker`, `sounds::media_speaker`): through the joined call's factory
@@ -708,9 +721,9 @@ sound's player through AT-SPI. `app/examples/h264.rs` drives H.264's question bo
 entry, and the players it feeds, serving a copy of Cisco's release from a listener of its own so it
 never downloads from Cisco.
 
-What remains: macOS and Windows have no speaker for a player (the WebRTC library is linked on Linux
-alone), nor a decoder of H.264 (VideoToolbox and Media Foundation, as decided); the web build would
-play through the browser's own `<audio>` and `<video>`; the phones play neither.
+What remains: Windows has no speaker for a player (the WebRTC library is linked on Linux and macOS
+alone), nor a decoder of H.264 (Media Foundation, as decided); the web build would play through the
+browser's own `<audio>` and `<video>`; the phones play neither.
 
 ## The message box's tools
 
@@ -2038,58 +2051,78 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
 - **WebRTC.** `aspen_client_webrtc` implements `voice_client::peer_connection` over Google's
   library, built from source at the pinned milestone by
-  `scripts/webrtc_build.py build --platform linux`
-  ([WebRTC builds](../../../docs/development/webrtc-build.md#the-linux-desktop-library)). The
+  `scripts/webrtc_build.py build --platform linux` on Linux and `--platform macos` on a Mac
+  ([WebRTC builds](../../../docs/development/webrtc-build.md#the-linux-desktop-library), and
+  [its macOS library](../../../docs/development/webrtc-build.md#the-macos-desktop-library)). The
   library is built against Chromium's own libc++, which no Rust binding can name, so the crate
   reaches it through a shim of its own (`webrtc/shim/`) that speaks C: opaque handles, strings as
   pointer and length, and completions and events called back into Rust by the functions
   `webrtc/src/linked.rs` exports. `build.rs` compiles the shim with the system's clang against the
   library's headers and its libc++, with the definitions the library was built with (`build.json`),
-  and links the archive statically. Without the library (`ASPEN_WEBRTC_DIR`, or
-  `target/webrtc/linux-x64` at the repository root) the crate builds without it, and `WebRtc::new`
-  says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build error instead.
-- **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio, which
-  PipeWire serves too), and its audio processing (AEC3, gain control, noise suppression) cleans the
-  microphone, as on the phones. The input volume (`audio.inputVolume`) is a gain the processing
-  applies after all that (`WebRtc::set_input_volume`), so echo cancellation and gain control work on
-  the sound as captured. A factory made with `Audio::Tone` speaks a tone and measures what it would
-  play instead, which is how a check proves sound crosses a call with no sound card or person:
-  `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
-  played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
-  which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
-  TypeScript client plays for it, read with `hound` (`sounds`, which the app's other sounds play
-  from too; see Notifications and sounds). WebRTC mixes them into what the call plays
-  (`WebRtc::play`), after the others' voices, through the mixer the echo canceller takes its
-  reference from, so the microphone's pickup of a cue is taken out of what is sent as the voices
-  are; at most two of one sound play at once, as the TypeScript client's `MAX_PLAYING_PER_SOUND`
-  allows, and a speaker that slept wakes as the TypeScript client's `speakers.ts` has it (`Speaker`:
-  silence before the first sound, playout kept awake after the last, a sound not started in time
-  dropped, and one past its length counted as ended, from `aspen_client_core::sounds`). The audio
-  device module is set up for as long as the factory lives (the shim's `CallAdm`), not only while a
-  call's peer connections are, so its devices are listed and chosen before a call, and its playout
-  runs while the call or a sound needs it: a sound given with no call, or as the call ends, is heard
-  whole, played alone. A tone factory measures its cues apart from its call (`Audio::Tone`'s
-  `cues`), so a check can tell a cue from a voice; `Audio::Room` also hears in its microphone half
-  of what it plays, a fiftieth of a second later, as a microphone beside the speakers does, and the
-  loopback test requires a looped sound of every frequency played there to reach the other side at a
-  tenth of its level or less on average (it reaches it at about a hundredth; with the sound kept out
-  of the canceller's reference, at about a third). The microphone itself opens only while a call
-  sends it (`WebRtc::recording`): the engine is given its track before it reads whether the user may
-  speak, which opens nothing, and someone joining to listen never opens it.
+  and links the archive statically. The shim's platform parts are behind `shim/platform.h`:
+  `linux.cc`, and on macOS `mac.mm`, compiled as Objective-C++ with ARC, with the SDK's archive
+  linked whole and the system frameworks `build.json` names linked beside it, ScreenCaptureKit
+  weakly, since macOS 12 lacks it. Without the library (`ASPEN_WEBRTC_DIR`, or
+  `target/webrtc/linux-x64` or `macos-arm64` at the repository root) the crate builds without it,
+  and `WebRtc::new` says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build
+  error instead.
+- **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio on Linux,
+  which PipeWire serves too, and Core Audio on macOS, where the system asks the person the first
+  time the microphone opens, with the bundle's reason; see macOS), and its audio processing (AEC3,
+  gain control, noise suppression) cleans the microphone, as on the phones. The input volume
+  (`audio.inputVolume`) is a gain the processing applies after all that
+  (`WebRtc::set_input_volume`), so echo cancellation and gain control work on the sound as captured.
+  A factory made with `Audio::Tone` speaks a tone and measures what it would play instead, which is
+  how a check proves sound crosses a call with no sound card or person: `webrtc/tests/loopback.rs`
+  sends a tone between two connections in one process and requires it played on the other side. The
+  call's sounds are the cues the engine gives (`voice_client::sounds`, which decides them as the
+  TypeScript client's `watchCallSounds` does), each the recording the TypeScript client plays for
+  it, read with `hound` (`sounds`, which the app's other sounds play from too; see Notifications and
+  sounds). WebRTC mixes them into what the call plays (`WebRtc::play`), after the others' voices,
+  through the mixer the echo canceller takes its reference from, so the microphone's pickup of a cue
+  is taken out of what is sent as the voices are; at most two of one sound play at once, as the
+  TypeScript client's `MAX_PLAYING_PER_SOUND` allows, and a speaker that slept wakes as the
+  TypeScript client's `speakers.ts` has it (`Speaker`: silence before the first sound, playout kept
+  awake after the last, a sound not started in time dropped, and one past its length counted as
+  ended, from `aspen_client_core::sounds`). The audio device module is set up for as long as the
+  factory lives (the shim's `CallAdm`), not only while a call's peer connections are, so its devices
+  are listed and chosen before a call, and its playout runs while the call or a sound needs it: a
+  sound given with no call, or as the call ends, is heard whole, played alone. A tone factory
+  measures its cues apart from its call (`Audio::Tone`'s `cues`), so a check can tell a cue from a
+  voice; `Audio::Room` also hears in its microphone half of what it plays, a fiftieth of a second
+  later, as a microphone beside the speakers does, and the loopback test requires a looped sound of
+  every frequency played there to reach the other side at a tenth of its level or less on average
+  (it reaches it at about a hundredth; with the sound kept out of the canceller's reference, at
+  about a third). The microphone itself opens only while a call sends it (`WebRtc::recording`): the
+  engine is given its track before it reads whether the user may speak, which opens nothing, and
+  someone joining to listen never opens it.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
-  sandboxed build needs, is not used yet. A camera is asked for 1920×1080 at 30 frames a second, as
+  sandboxed build needs, is not used yet. WebRTC's capture module has no camera on macOS, so there
+  it is the Objective-C SDK's AVFoundation capturer (`RTCCameraVideoCapturer`, `shim/mac.mm`), over
+  the cameras Chromium lists (built in, connected, and from macOS 14 Continuity Camera), each known
+  by its `uniqueID`; macOS asks the person the first time one opens. No check opens a Mac's camera,
+  since Continuity Camera may be someone's phone: the drivers list cameras of their own
+  (`CallDevices`) and send the pattern. A camera is asked for 1920×1080 at 30 frames a second, as
   the TypeScript client asks, and gives the nearest it has; the chosen camera is tried first, then
   each other, so one held by another program does not leave the user without the rest.
   `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
   checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
-  as upright BGRA, mirrored for a preview of oneself. Lip sync is WebRTC's: a receiver plays the
-  audio and video of one stream (`{user}-camera`, as the voice server names them) in step, as a
-  browser does. The loopback test sends the pattern and requires it drawn the right way round on the
-  other side and counted in the receiver's `framesDecoded`.
+  as upright BGRA, mirrored for a preview of oneself. Video is encoded and decoded by WebRTC's own
+  VP8, VP9, and AV1, and on macOS H.264 too, by VideoToolbox through the SDK's encoder and decoder
+  factories, offered after WebRTC's own (`shim/mac.mm`'s `Beside`); the voice server prefers VP8 for
+  a call and H.264 for a capture connection. H.264 is offered and encoded at level 5.2
+  (`kH264Level`, `AtLevel` in `shim/mac.mm`), whatever was negotiated: the SDK names 3.1 on macOS,
+  at which a 1080p camera or screen would be held to 13 frames a second, and VideoToolbox refuses
+  such a session. The loopback test `h264_is_encoded_and_decoded_by_video_toolbox` offers H.264
+  alone and requires VideoToolbox named as both sides' implementation. Lip sync is WebRTC's: a
+  receiver plays the audio and video of one stream (`{user}-camera`, as the voice server names them)
+  in step, as a browser does. The loopback test sends the pattern and requires it drawn the right
+  way round on the other side and counted in the receiver's `framesDecoded`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
-  ScreenCast), and what the user picks arrives over PipeWire through WebRTC's capturer, up to 60
+  ScreenCast on Linux, ScreenCaptureKit's `SCContentSharingPicker` on macOS 14 and later), and what
+  the user picks arrives over PipeWire or ScreenCaptureKit through WebRTC's capturer, up to 60
   frames a second, marked a screencast so the encoder keeps it sharp, or, for a game
   (`ScreenContent::Motion`), hinted as motion, so the encoder keeps its frame rate and gives up
   resolution as the TypeScript client's `contentHint: "motion"` does; the loopback test
@@ -2100,12 +2133,15 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
   opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
   its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
-  `unsupported` failure rather than a picker that never comes. `ScreenChoice::Pattern` shares the
-  pattern instead, for checks, which never open a picker on the desktop they run on:
-  `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no service
-  (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
-  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
-  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
+  `unsupported` failure rather than a picker that never comes; on macOS that is a macOS before 14,
+  which has no such picker (`screen_picker_available`, WebRTC's own check). On macOS closing the
+  picker is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
+  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
+  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
+  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
+  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
+  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
+  screen, and nothing shared.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2448,8 +2484,15 @@ notifications, which it posts only from a process with a bundle identifier, as
   store), as `io::native_profile` says.
 - **The clipboard** is GPUI's: text, pictures copied as PNG (`public.png`, which other apps paste),
   and files a Finder copy holds, attached as the composer's paste attaches them.
-- **Not yet on macOS**: calls, which need WebRTC built for macOS, and the browser helper, which CEF
-  loads from a bundle of helper apps inside the app's, which the script does not lay out yet.
+- **Calls** (see Calls): the WebRTC library built for macOS, with Core Audio, AVFoundation's
+  cameras, ScreenCaptureKit's picker from macOS 14, and VideoToolbox's H.264. The `Info.plist` gives
+  the reasons macOS shows when the app first opens the microphone, the camera, or the screen
+  (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
+  `scripts/check_lockstep.py usage-descriptions` holds). A Developer ID signature will need the
+  hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
+- **Not yet on macOS**: sharing a screen on macOS 12 and 13, which have no system picker and need a
+  picker of the app's own, and the browser helper, which CEF loads from a bundle of helper apps
+  inside the app's, which the script does not lay out yet.
 
 ## Android
 
