@@ -396,7 +396,11 @@ fn main() {
         json!({ "named": [{ "role": "landmark", "kind": "main", "name": "" }] }),
     );
 
-    // The tree is the same in every appearance, so what the rules found of it holds in each.
+    // The tree is the same in every appearance, so what the rules found of it holds in each. What
+    // the conversation shows can change on its own meanwhile (someone's presence going away), so
+    // a tree that differs is compared again with the default's drawn afresh, and only a
+    // difference that the appearance alone makes is a violation.
+    let mut home = home;
     for palette in Palette::ALL {
         for scheme in [SchemeChoice::Light, SchemeChoice::Dark] {
             for contrast in [ContrastChoice::Standard, ContrastChoice::More] {
@@ -405,19 +409,37 @@ fn main() {
                     scheme,
                     contrast,
                 };
-                cx.update(|cx| {
-                    aspen_gpui::theme::apply(choices, WindowAppearance::Light, cx);
-                    cx.refresh_windows();
-                });
+                let mut drawn = |cx: &mut HeadlessAppContext, choices: Choices| {
+                    cx.update(|cx| {
+                        aspen_gpui::theme::apply(choices, WindowAppearance::Light, cx);
+                        cx.refresh_windows();
+                    });
+                    settle(cx, window, |_| true);
+                    auditor.dump()
+                };
                 let screen = format!(
                     "conversation-{}-{}-{}",
                     palette.name(),
                     scheme.name(),
                     contrast.name()
                 );
-                settle(&mut cx, window, |_| true);
-                let tree = auditor.dump();
+                let mut tree = drawn(&mut cx, choices);
                 if tree != home {
+                    home = drawn(&mut cx, Choices::default());
+                    tree = drawn(&mut cx, choices);
+                }
+                if tree != home {
+                    // Kept beside the default's (`conversation.json`) so the two can be compared.
+                    for (name, kept) in [
+                        (screen.clone(), &tree),
+                        (format!("{screen}-default"), &home),
+                    ] {
+                        std::fs::write(
+                            directory.join(format!("{name}.json")),
+                            serde_json::to_string_pretty(kept).unwrap(),
+                        )
+                        .unwrap();
+                    }
                     auditor
                         .violations
                         .push(format!("{screen}: the tree differs from the default's"));
