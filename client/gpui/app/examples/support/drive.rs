@@ -513,6 +513,30 @@ pub fn within(element: &ElementSnapshot, id: &str) -> bool {
     })
 }
 
+/// Asserts that the open dialog shown beside `opener` (`Dialog::beside`, a point being bounds of
+/// no size) is where `gpui_base::Positioner::side` puts it: below `opener` at its start, or above
+/// it where there is no room below, and where neither side has room for all of it, whole within
+/// the window, which is the positioner's clamp.
+pub fn assert_beside(window: &Window, opener: Bounds<Pixels>) {
+    // The dialog's name is on its layer, which covers the window; its surface is what was placed.
+    let card = window.find("surface").bounds();
+    let viewport = window.viewport_size();
+    let gap = px(8.);
+    let below = card.top() >= opener.bottom() && card.top() - opener.bottom() <= gap;
+    let above = card.bottom() <= opener.top() && opener.top() - card.bottom() <= gap;
+    let fits_below = opener.bottom() + gap + card.size.height <= viewport.height;
+    let fits_above = card.size.height + gap <= opener.top();
+    let placed = if fits_below || fits_above {
+        below || above
+    } else {
+        card.top() >= px(0.) && card.bottom() <= viewport.height
+    };
+    assert!(
+        placed && (card.left() - opener.left()).abs() <= gap,
+        "the dialog {card:?} is not beside {opener:?} in a window of {viewport:?}"
+    );
+}
+
 /// The element labelled `label` inside the element `scope` names, while one shows.
 pub fn in_scope(window: &Window, scope: &str, label: &str) -> Option<ElementSnapshot> {
     window

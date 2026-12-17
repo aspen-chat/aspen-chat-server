@@ -133,7 +133,7 @@ fn count_frames(
 }
 
 /// Presses `name` in the sidebar's list of who is in the call, at the middle of their name, and
-/// checks their card opens below their row, at its start.
+/// checks their card opens beside their row (`support::drive::assert_beside`).
 fn card_beside_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     let label = tr::profile::show(name);
     let row = cx
@@ -154,21 +154,10 @@ fn card_beside_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &
         })
         .unwrap();
     shows(cx, window, &tr::profile::card_label(name));
-    let card = cx
-        .update_window(window, |_, window, _| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.path().last() == Some(&ElementId::Name("surface".into())))
-                .expect("the card's surface")
-                .bounds()
-        })
-        .unwrap();
-    let below = card.top() - row.bottom();
-    assert!(
-        (card.left() - row.left()).abs() < px(1.) && below >= px(0.) && below < px(8.),
-        "the card at {card:?} is not below the row at {row:?}"
-    );
+    cx.update_window(window, |_, window, _| {
+        support::drive::assert_beside(window, row);
+    })
+    .unwrap();
 }
 
 /// Right-clicks the element labelled `label` in the sidebar.

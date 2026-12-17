@@ -385,26 +385,9 @@ fn tags(
             .any(|element| support::drive::within(element, "card-name"))
     });
     save(cx, window, directory, "tag-card");
-    // The card hangs from the point, as `ProfilePopover` does, or stands on it where there is no
-    // room below; where neither side has room for it, it stays whole within the window.
+    // The card hangs from the point, as `ProfilePopover` does.
     cx.update_window(window, |_, window, _| {
-        // The dialog's name is on its layer, which covers the window; its surface is the card.
-        let card = window.find("surface").bounds();
-        let viewport = window.viewport_size();
-        let gap = px(8.);
-        let below = card.top() >= at.y && card.top() - at.y <= gap;
-        let above = card.bottom() <= at.y && at.y - card.bottom() <= gap;
-        let fits_below = at.y + gap + card.size.height <= viewport.height;
-        let fits_above = card.size.height + gap <= at.y;
-        let placed = if fits_below || fits_above {
-            below || above
-        } else {
-            card.top() >= px(0.) && card.bottom() <= viewport.height
-        };
-        assert!(
-            placed && (card.left() - at.x).abs() <= gap,
-            "the card {card:?} is not at the point {at:?} in a window of {viewport:?}"
-        );
+        support::drive::assert_beside(window, Bounds::new(at, Size::default()));
     })
     .unwrap();
     press(cx, window, "escape");
