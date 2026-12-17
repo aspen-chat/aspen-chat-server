@@ -490,14 +490,24 @@ impl Home {
         } else {
             let community = if self.dms { None } else { self.community };
             match (self.channel, community) {
-                (Some(channel), community) => Destination::Channel {
-                    community,
-                    channel,
-                    message: None,
-                    thread: self
-                        .thread
-                        .as_ref()
-                        .and_then(|thread| thread.read(cx).thread()),
+                // A message a link led to stays in the address until the reader scrolls on
+                // from it, as the web client's route keeps it, or a thread opens beside it.
+                (Some(channel), community) => match &self.thread {
+                    Some(thread) => Destination::Channel {
+                        community,
+                        channel,
+                        message: None,
+                        thread: thread.read(cx).thread(),
+                    },
+                    None => Destination::Channel {
+                        community,
+                        channel,
+                        message: self
+                            .conversation
+                            .as_ref()
+                            .and_then(|conversation| conversation.read(cx).linked()),
+                        thread: None,
+                    },
                 },
                 (None, Some(community)) => Destination::Community(community),
                 (None, None) if self.dms => Destination::Dms,
@@ -507,12 +517,17 @@ impl Home {
         Some(shown.at(self.shown.as_deref()))
     }
 
+    /// The page address of what is shown ([`Self::shown_destination`]).
+    pub(crate) fn shown_path(&self, cx: &App) -> Option<String> {
+        self.shown_destination(cx).as_ref().and_then(page_path)
+    }
+
     /// Puts what is shown in the web build's page address, while this account is in front.
     pub(super) fn follow_page_address(&mut self, cx: &App) {
         if !self.in_front.get() {
             return;
         }
-        let Some(path) = self.shown_destination(cx).as_ref().and_then(page_path) else {
+        let Some(path) = self.shown_path(cx) else {
             return;
         };
         if self.page_path.as_ref() != Some(&path) {

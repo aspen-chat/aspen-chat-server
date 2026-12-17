@@ -8,11 +8,13 @@
 //! Each step changes something on one deployment, over REST as another device would, while the
 //! app stays open, and checks what the app shows on the other:
 //!
-//! - **Blocks**: someone blocked at home is marked blocked on their own deployment's card, and
-//!   someone blocked there is marked blocked on the home's; lifting each takes the mark away.
+//! - **Blocks**: someone blocked at home is marked blocked on their own deployment's card and
+//!   member list, and someone blocked there is marked blocked on the home's; lifting each takes
+//!   the mark away.
 //! - **Rings**: a call in a DM on the other deployment rings the app while it shows the home;
 //!   accepting shows that deployment's DM and joins its call there. A build without the WebRTC
-//!   library cannot call, and says the step was not run.
+//!   library cannot call, and says the step was not run, or fails where `ASPEN_WEBRTC_REQUIRED`
+//!   is set.
 //! - **Status**: what the user chooses to show from the user bar's menu is set on both
 //!   deployments, and so is going back to online.
 //! - **DMs**: the DMs of both deployments show in one list, the most recently active first, the
@@ -348,12 +350,9 @@ fn main() {
     })))))
     .expect("opening the DM")
     .id;
-    // A build without the WebRTC library cannot call; it says so rather than passing.
-    if aspen_client_webrtc::AVAILABLE {
+    if support::calls_for("rings") {
         rings(&mut cx, window, &directory, &io, &host_far, &host, far_dm);
         println!("rings: every step held");
-    } else {
-        println!("rings: not run, since this build has no WebRTC library");
     }
 
     dms(
@@ -656,30 +655,55 @@ struct Blocks<'a> {
     far_row: &'a str,
 }
 
-/// A block made on either deployment marks the person blocked on the other, in the open app.
+/// A block made on either deployment marks the person blocked on the other, in the open app: on
+/// their card, and in the member list beside it.
 fn blocks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, at: Blocks) {
-    // Blocked at home: their own deployment's card marks them.
+    // Blocked at home: their own deployment's card and member list mark them.
     choose(cx, window, at.far_row);
     open_card(cx, window, at.host);
     card_blocked(cx, window, false);
+    member_blocked(cx, window, at.host_far_id, false);
     set_blocked(at.me_home, at.host_at_home, true);
     card_blocked(cx, window, true);
+    member_blocked(cx, window, at.host_far_id, true);
     save(cx, window, directory, "blocked-at-home-shown-abroad");
     set_blocked(at.me_home, at.host_at_home, false);
     card_blocked(cx, window, false);
+    member_blocked(cx, window, at.host_far_id, false);
     close_card(cx, window);
 
-    // Blocked on their deployment: the home's card marks them, the home believed about who its
-    // visitor is.
+    // Blocked on their deployment: the home's card and member list mark them, the home believed
+    // about who its visitor is.
     choose(cx, window, at.home_name);
     open_card(cx, window, at.host);
     card_blocked(cx, window, false);
+    member_blocked(cx, window, at.host_at_home, false);
     set_blocked(at.me_far, at.host_far_id, true);
     card_blocked(cx, window, true);
+    member_blocked(cx, window, at.host_at_home, true);
     save(cx, window, directory, "blocked-abroad-shown-at-home");
     set_blocked(at.me_far, at.host_far_id, false);
     card_blocked(cx, window, false);
+    member_blocked(cx, window, at.host_at_home, false);
     close_card(cx, window);
+}
+
+/// Waits for the member list to mark `user` blocked, or not.
+fn member_blocked(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    user: UserId,
+    blocked: bool,
+) {
+    let what = if blocked {
+        "the member list marking them blocked"
+    } else {
+        "the member list leaving them unmarked"
+    };
+    let mark = format!("member-blocked-{}", user.0);
+    settle(cx, window, what, |window| {
+        drawn_at(window, &mark).is_some() == blocked
+    });
 }
 
 /// App links under `/at/{domain}` open the other deployment's channel and DM there.

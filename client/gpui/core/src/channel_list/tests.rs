@@ -167,8 +167,9 @@ fn a_folded_category_shows_the_current_channel_and_those_kept_in_view() {
 fn a_row_is_marked_unless_muted_or_open_and_named_with_its_state_and_tags() {
     show(resolve("en", &[]));
     let store = store();
-    let row =
-        |n: usize, current: bool| channel_row(&store, store.channel(cid(n)).unwrap(), current);
+    let row = |n: usize, current: bool| {
+        channel_row(&store, store.channel(cid(n)).unwrap(), current, false)
+    };
 
     let unread = row(1, false);
     assert!(unread.marked && !unread.dimmed);
@@ -199,6 +200,30 @@ fn a_row_is_marked_unless_muted_or_open_and_named_with_its_state_and_tags() {
             accessible_name: "c4".into(),
         }
     );
+}
+
+#[test]
+fn do_not_disturb_hides_a_rows_unread_and_tags_and_keeps_its_mute() {
+    show(resolve("en", &[]));
+    let store = store();
+    let hidden = |n: usize| channel_row(&store, store.channel(cid(n)).unwrap(), false, true);
+
+    let unread = hidden(1);
+    assert!(store.unread(cid(1)) && store.mentions(cid(1)) == 3);
+    assert_eq!(
+        unread,
+        ChannelRow {
+            marked: false,
+            dimmed: false,
+            mute: None,
+            tags: 0,
+            accessible_name: "c1".into(),
+        }
+    );
+
+    let muted = hidden(2);
+    assert!(muted.dimmed && muted.mute.is_some());
+    assert_eq!(muted.accessible_name, "c2, muted");
 }
 
 #[test]

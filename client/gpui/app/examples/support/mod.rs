@@ -68,6 +68,7 @@ pub fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
 
 /// A community `seed_community` made.
 pub struct Seeded {
+    pub community: CommunityId,
     /// The text channel holding the conversation.
     pub channel: ChannelId,
     /// The conversation's last message.
@@ -132,7 +133,11 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     for (who, emoji) in [(&owner, "👍"), (&other, "👍"), (&other, "🚀")] {
         block_on(who.call(operations::add_reaction(&newest, &emoji.to_owned()))).expect("reacting");
     }
-    Seeded { channel, newest }
+    Seeded {
+        community,
+        channel,
+        newest,
+    }
 }
 
 /// Posts `content` to `channel` as `name`, signed in afresh, and answers the message.
@@ -307,4 +312,19 @@ pub fn picture(width: u32, height: u32, format: ImageFormat, color: [u8; 3]) -> 
         .write_to(&mut bytes, format)
         .unwrap();
     bytes.into_inner()
+}
+
+/// Whether this build can call, for a step that needs WebRTC: without the library it says it
+/// left `step` out, unless `ASPEN_WEBRTC_REQUIRED` is set, where the library's absence is a
+/// failure, as it is to the build that reads the same variable.
+pub fn calls_for(step: &str) -> bool {
+    if aspen_client_webrtc::AVAILABLE {
+        return true;
+    }
+    assert!(
+        std::env::var_os("ASPEN_WEBRTC_REQUIRED").is_none(),
+        "{step} needs WebRTC, which ASPEN_WEBRTC_REQUIRED requires and this build lacks"
+    );
+    println!("{step}: not run, since this build has no WebRTC library");
+    false
 }

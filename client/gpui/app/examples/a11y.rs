@@ -3,14 +3,15 @@
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory> [operator command…]`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
-//! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
-//! and security, Email where the deployment sends mail, a channel's pins, message search, a
-//! person's menu, a voice channel's call and the dialog offering a file in it where this build
-//! has WebRTC, the activity feed, saved messages, the question a dialog asks before losing
-//! what was typed, and several accounts: Settings listing them, adding one, and the switcher's
-//! menu), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a
-//! picture of it. The tree is checked to be the same in every palette, scheme, and contrast, so
-//! the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
+//! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in and
+//! security, Email where the deployment sends mail, a channel's pins, message search, a person's
+//! menu, a voice channel's call and the dialog offering a file in it where this build has WebRTC
+//! (failing without it where `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages,
+//! the question a dialog asks before losing what was typed, several accounts (Settings listing
+//! them, adding one, and the switcher's menu), and a community's channels alone in a window too
+//! narrow for two panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree
+//! and a picture of it. The tree is checked to be the same in every palette, scheme, and contrast,
+//! so the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
 //! non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
@@ -716,8 +717,8 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(300));
 
     // The community's voice channel's call, joined, with its files; then the dialog offering a
-    // file. A build without WebRTC joins no call.
-    if aspen_client_webrtc::AVAILABLE {
+    // file.
+    if support::calls_for("the call's audit") {
         click_label(&mut cx, window, "lobby");
         settle(&mut cx, window, |window| {
             window.try_find_by_label(&tr::files::offer()).is_some()
@@ -739,8 +740,6 @@ fn main() {
                 .try_find_by_label(&tr::voice::call_bar_label())
                 .is_none()
         });
-    } else {
-        println!("the call was not audited: this build has no WebRTC");
     }
 
     click_label(&mut cx, window, &tr::activity::open());
@@ -841,6 +840,20 @@ fn main() {
     } else {
         dashboard(&mut cx, window, &mut auditor, &audit);
     }
+
+    // A window too narrow for two panes shows the community's channels alone, which are then
+    // its main landmark. The headless platform does not tell a window it was resized, so this
+    // one takes the other's place.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    let narrow = support::drive::sign_in_at(&mut cx, &io, &origin, &name, size(px(600.), px(720.)));
+    atspi::attach(&mut cx, narrow);
+    settle(&mut cx, narrow, |window| {
+        !shows_box(window, "general") && window.try_find_by_label("general").is_some()
+    });
+    linger(&mut cx, narrow, Duration::from_millis(500));
+    save(&mut cx, narrow, &directory, "one-pane-index");
+    auditor.audit(&directory, "one-pane-index", json!({}));
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

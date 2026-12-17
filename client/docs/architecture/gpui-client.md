@@ -631,7 +631,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 - **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
-  named for assistive technology with what it shows (unread, muted, its tags).
+  named for assistive technology with what it shows (unread, muted, its tags). In do not disturb
+  (the home's, as the web client's `useUnread` and `useMentions` ask it) no row, DM, or place on the
+  rail is marked unread or shows tags, on any deployment; a muted row stays dimmed.
 - **Drag handles.** Each row that moves, on the rail, in the channel list, and in community
   settings' Layout, holds a handle named for the drag (`dragCommunity`, `folders.drag`,
   `dragChannel`, `channelLayout.dragCategory`), as the web client's `slot="drag"` buttons are, for
@@ -669,7 +671,8 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   first, then Online and Offline, each sorted by name in the reader's language (`i18n::collate`,
   over ICU4X's collator, as `localeCompare` sorts). A row shows the person's picture and status,
   their name in their colour (plain while offline, the row dimmed), Bot for a bot, what they are up
-  to, and a mark when the reader blocked them; it opens their card and their menu. On a large window
+  to, and a mark when the reader blocked them, here or on another deployment the account uses
+  (`RecordStore::silenced`); it opens their card and their menu. On a large window
   (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
   below that, the button opens it as a drawer at the inline end. A change to a role shown apart, or
   a role shown apart given or taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the
@@ -1092,16 +1095,17 @@ with its Anyone option. Enter in a field searches. A deployment reads only so fa
 request, so a round that found nothing is asked again from where it read to
 (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching beside it;
 a search given up or failed part way keeps where it had read to, and Show older goes on from there.
-Each result is a plain-text preview, its spoilers masked before its tags are read as names
-(`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
-(`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
-its thread. A search of all servers asks each at once (whom tagging the reader names being the
-reader's account on each), puts their results in one list through `core::search::merge`, which shows
-nothing older than where a deployment with more to give has read to, names the deployment of each of
-another's and goes there, the home's by its name among deployments, which `Home::go` takes as the
-home, and says which failed by domain; Show older asks again of each with more to give.
-`--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
-audits the dialog with its results.
+Each result is a plain-text preview, written as every line of a message shown elsewhere is
+(`composer::line_of`: its spoilers masked before its tags and custom emoji are read as names),
+clamped to three lines, with where it was said (`aspen_client_core::place`), and going to it closes
+the dialog and opens it in place, a reply in its thread. A search of all servers asks each at once
+(whom tagging the reader names being the reader's account on each), puts their results in one list
+through `core::search::merge`, which shows nothing older than where a deployment with more to give
+has read to, names the deployment of each of another's and goes there, the home's by its name among
+deployments, which `Home::go` takes as the home, and says which failed by domain; Show older asks
+again of each with more to give. `--example personal` searches by words, a result naming its custom
+emoji, and by whom they tag, and goes to a result; `--example a11y` audits the dialog with its
+results.
 
 ## Links
 
@@ -1168,10 +1172,13 @@ deployment says it opens once signed in there. Any other route waits for a sessi
 a link of the home would. Signed in, the address follows what is shown (`Home::follow_page_address`,
 through `core::route::page_path`), replaced rather than pushed, while the account is in front, so a
 reload, an address shared, and a flow that leaves the page come back to it; a screen a link opened
-in place of a channel leaves the address at the link's. Another deployment's route opens there on
-its own web client (`navigate::route_page`, which builds the address under that deployment's root).
-The page is served by the deployment at every route, so its script is named from the root
-(`web/index.html`).
+in place of a channel leaves the address at the link's. A channel a link opened around a message
+keeps the message in the address (`/…/messages/{id}`) while the conversation holds it out
+(`Conversation::linked`, which the reader's wheel lets go of, telling the home by `LeftLinked`) and
+no thread is open beside it, as the web client's route does; the links driver reads the address
+through `Root::shown_path`. Another deployment's route opens there on its own web client
+(`navigate::route_page`, which builds the address under that deployment's root). The page is served
+by the deployment at every route, so its script is named from the root (`web/index.html`).
 
 ### Links the system hands the app
 
@@ -1317,9 +1324,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   Nothing of the system account's is offered. The card opens below what was pressed, at its start,
   or above it where there is no room below, as the TypeScript client's `ProfilePopover` does
   ("bottom start"): beside the control pressed from the keyboard, at the pointer otherwise (a tag,
-  and the person menu's Profile, open it at the point). It is a dialog shown beside its opener (the
-  `gpui-component` fork's `Dialog::beside`), which dims nothing, closes on a press outside, and
-  keeps the focus, so it opens alike from inside another dialog.
+  and the person menu's Profile, open it at the point). A person in a call's list opens it beside
+  their whole row from the pointer too (the row's bounds as last painted), as `ProfilePopover` is
+  anchored to the row. The TypeScript client places that card at the row's end (`placement="end"`);
+  this one opens below the row, since `Dialog::beside` places only below or above. It is a dialog
+  shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing, closes
+  on a press outside, and keeps the focus, so it opens alike from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
   `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
@@ -1828,12 +1838,14 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
   - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
-    lets the user send them, and leave; under them, why the camera or the screen is not sent
-    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`, `shareFailed`,
-    `shareUnsent`), until dismissed. A voice channel's header has Share screen (Stop sharing while
-    the user shares) too, while the user is in its call and may share (`ShareControl`'s `panel`),
-    and why the screen is not sent shows at the top of the channel's screen as well; a DM's call
-    shares from the call bar alone;
+    lets the user send them, and leave; under them, why the microphone, the camera, or the screen is
+    not sent (`microphoneUnsent`, `cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`,
+    `shareFailed`, `shareUnsent`, decided together by `calls::live::Unsent`), until dismissed or the
+    source is sent again. The TypeScript client keeps a microphone the voice server refused only in
+    the call's `error`, which its call bar shows only once the call has failed, so it shows nothing
+    of it. A voice channel's header has Share screen (Stop sharing while the user shares) too, while
+    the user is in its call and may share (`ShareControl`'s `panel`), and why the screen is not sent
+    shows at the top of the channel's screen as well; a DM's call shares from the call bar alone;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
@@ -1946,9 +1958,11 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
   The microphone is closed as the call is left, with the leave sound already playing: the shim's
   `CallAdm` keeps its playout running for the sounds (`PlayForCues`) whether or not it records, so
-  closing the microphone changes nothing the sound plays through. The TypeScript client holds the
-  microphone until its sounds end only because Chromium takes a page's outputs out of its echo
-  canceller's mix once the last capture closes, which this client does not do.
+  closing the microphone changes nothing the sound plays through. The loopback test
+  `a_sound_played_as_the_call_is_left_plays_whole` closes the microphone and both connections as a
+  sound starts and requires it to play to its end. The TypeScript client holds the microphone until
+  its sounds end only because Chromium takes a page's outputs out of its echo canceller's mix once
+  the last capture closes, which this client does not do.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
@@ -1963,8 +1977,10 @@ client's axe audit holds by construction where it can:
 
 - **Landmarks and the title.** Every screen draws inside one main landmark (`Root`, and the home's
   conversation column); the home's sidebar is a region named by its title (the community's name, or
-  Direct messages, `Home::sidebar_title`), as the rail is a navigation landmark. The window's title
-  is the page and the app's name (`documentTitle`), as the web client's document title is.
+  Direct messages, `Home::sidebar_title`), as the rail is a navigation landmark. Where the window is
+  too narrow for two panes and the sidebar shows alone, it is the main landmark instead
+  (`useOnePane`), which the accessibility driver audits. The window's title is the page and the
+  app's name (`documentTitle`), as the web client's document title is.
 - **Text a screen reader must find** is drawn through `spoken`: `said` for a paragraph and `heading`
   for a heading, each named by the text it draws.
 - **Menus are named** by the control that opens them, or by what they are of, as the web client's
@@ -2007,7 +2023,9 @@ client's axe audit holds by construction where it can:
   fork's `aria_busy`, which the `accesskit_atspi_common` fork says to AT-SPI. Skeletons make no node
   of their own, and are made only through `waiting::skeleton` (`app/clippy.toml` refuses gpui-kit's
   `Skeleton::new`), within such a region or as part of something whose own name says what it waits
-  for: a person's picture, a card, a table marked busy.
+  for: a person's picture, a card, a table marked busy. A skeleton pulses, and stands still where
+  the device asks for less motion or the reader turned animations off (the `gpui-component` fork's
+  `Skeleton`), as the web client's does.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
   fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at

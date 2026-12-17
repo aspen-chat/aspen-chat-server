@@ -37,7 +37,7 @@ impl Styled for Skeleton {
 impl RenderOnce for Skeleton {
     fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let base_opacity = self.style.opacity.unwrap_or(1.);
-        div()
+        let block = div()
             .w_full()
             .h_4()
             .bg(if self.secondary {
@@ -45,7 +45,18 @@ impl RenderOnce for Skeleton {
             } else {
                 cx.theme().skeleton
             })
-            .refine_style(&self.style)
+            .refine_style(&self.style);
+        // Aspen fork: the pulse stops wherever motion is reduced, the system's reading as well
+        // as the application's flag, which an application that keeps fades on a device reducing
+        // motion holds apart from it (`SystemReducedMotion`); upstream reads the flag alone.
+        let reduced = cx.reduce_motion()
+            || cx
+                .try_global::<gpui_base::SystemReducedMotion>()
+                .is_some_and(|system| system.0);
+        if reduced {
+            return block.into_any_element();
+        }
+        block
             .with_animation(
                 "skeleton",
                 Animation::new(Duration::from_secs(2))
@@ -56,6 +67,7 @@ impl RenderOnce for Skeleton {
                     this.opacity(base_opacity * pulse)
                 },
             )
+            .into_any_element()
     }
 }
 
@@ -106,6 +118,71 @@ mod tests {
             (alphas[1] - skeleton_alpha * 0.5).abs() < 0.001,
             "opacity(0.5) must survive the pulse, got {}",
             alphas[1]
+        );
+    }
+
+    /// Aspen fork: a skeleton stands still wherever motion is reduced, the system's reading
+    /// (`SystemReducedMotion`) as well as the application's flag, which an application may keep
+    /// for its own setting; elsewhere it pulses.
+    #[gpui::test]
+    fn a_skeleton_stands_still_where_motion_is_reduced(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, ParentElement as _, Render, Styled as _, Window, px};
+        use std::time::Duration;
+
+        struct Harness;
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(200.))
+                    .child(Skeleton::new().w(px(100.)).h(px(10.)))
+            }
+        }
+
+        cx.update(crate::init);
+        let full = cx.update(|cx| cx.theme().skeleton.a);
+        // A second into a skeleton drawn afresh, half way through its pulse, where it is faintest.
+        let alpha_later = |cx: &mut gpui::TestAppContext| {
+            let (_, cx) = cx.add_window_view(|_, _| Harness);
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window
+                    .painted_quads()
+                    .iter()
+                    .find_map(|quad| quad.background.as_solid().map(|color| color.a))
+                    .expect("the skeleton paints")
+            })
+        };
+
+        let pulsing = alpha_later(cx);
+        assert!(
+            pulsing < full * 0.9,
+            "the skeleton pulses: {pulsing} of {full}"
+        );
+
+        cx.update(|cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(gpui_base::SystemReducedMotion(true));
+        });
+        let reduced = alpha_later(cx);
+        assert!(
+            (reduced - full).abs() < 0.001,
+            "under the system's reduced motion the skeleton pulsed to {reduced} of {full}"
+        );
+
+        cx.update(|cx| {
+            cx.set_global(gpui_base::SystemReducedMotion(false));
+            cx.set_reduce_motion(true);
+        });
+        let off = alpha_later(cx);
+        assert!(
+            (off - full).abs() < 0.001,
+            "with motion off the skeleton pulsed to {off} of {full}"
         );
     }
 }

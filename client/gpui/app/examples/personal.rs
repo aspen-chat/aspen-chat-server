@@ -17,7 +17,7 @@ mod support;
 use aspen_client_api::ActivityView;
 use aspen_client_api::operations;
 use aspen_client_api::operations::{
-    ReadActivityQuery, ReadSavedMessagesQuery, ReplyInThreadAnswer,
+    CreateMessageAnswer, ReadActivityQuery, ReadSavedMessagesQuery, ReplyInThreadAnswer,
 };
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
@@ -174,6 +174,25 @@ fn main() {
     let mine = support::signed_in(&io, &origin, &me);
     let theirs = support::signed_in(&io, &origin, &pal);
     let my_id: UserId = mine.session().expect("signed in").user_id;
+    // The reader's own message with a custom emoji, which its search result names, posted before
+    // the read position is set, since posting moves it.
+    let emoji = support::custom_emoji(
+        &mine,
+        &io,
+        seeded.community,
+        "aspen",
+        support::picture(32, 32, image::ImageFormat::Png, [40, 160, 90]),
+    );
+    let with_emoji = format!("The release is out <:{}>", emoji.0);
+    match block_on(mine.call(operations::create_message(
+        &seeded.channel,
+        &request(json!({ "content": with_emoji })),
+    )))
+    .expect("posting the message with an emoji")
+    {
+        CreateMessageAnswer::Status201(_) => {}
+        CreateMessageAnswer::Status202(_) => panic!("the message with an emoji was held"),
+    }
     // The reader has read the seeded conversation; what follows is news to them.
     block_on(mine.call(operations::put_read_state(
         &seeded.channel,
@@ -454,7 +473,8 @@ fn results(window: &Window) -> usize {
         .count()
 }
 
-/// Search, from general's header: by words, and by whom they tag, going to what it found.
+/// Search, from general's header: by words, its results naming custom emoji, and by whom they
+/// tag, going to what it found.
 fn search(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -468,9 +488,27 @@ fn search(
     type_into(cx, window, &tr::search::text(), "release");
     press(cx, window, "enter");
     settle(cx, window, "what mentions the release", |window| {
-        results(window) >= 2
+        results(window) >= 3
     });
     save(cx, window, directory, "search");
+    // A result reads its custom emoji by name, as every line of a message shown elsewhere does.
+    cx.update_window(window, |_, window, _| {
+        let texts: Vec<String> = gpui_kit::base::test_support::texts(window)
+            .iter()
+            .map(|text| text.text().to_owned())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "The release is out :aspen:"),
+            "no result names the emoji: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("<:")),
+            "a result shows an emoji's reference: {texts:?}"
+        );
+    })
+    .unwrap();
     // Words and Tagging me together: only the mention.
     click_where(cx, window, &tr::search::tagging_me(), |_| true);
     click_where(cx, window, &tr::search::submit(), |_| true);

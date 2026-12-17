@@ -121,11 +121,12 @@ impl Render for MemberList {
 
 /// `user`'s row: their picture with their status, their name in their colour (plain while they
 /// are offline, since the row is dimmed and a dimmed colour would not read), Bot beside it for a
-/// bot, what they are up to beneath, and a mark when the reader blocked them.
+/// bot, what they are up to beneath, and a mark when the reader blocked them, here or on another
+/// deployment the account uses (`RecordStore::silenced`, as `MemberList.tsx` reads `useBlocked`).
 fn row(sync: &Sync, community: CommunityId, user: &User, name: &str, cx: &App) -> AnyElement {
     let tokens = cx.tokens();
     let offline = !shows_connected(user.online_status);
-    let blocked = sync.store().blocked(user.id);
+    let blocked = sync.store().silenced(user.id);
     let color = name_color(sync, user.id, Some(community), cx).filter(|_| !offline);
     let place = Place {
         community: Some(community),

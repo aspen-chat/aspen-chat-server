@@ -673,6 +673,7 @@
     "cameraNone": "No se encontró ninguna cámara. Conecta una e intenta de nuevo.",
     "cameraDenied": "Aspen no tiene permiso para usar tu cámara. Permite el acceso a la cámara en la configuración de tu navegador o de tu sistema e intenta de nuevo.",
     "cameraFailed": "Ninguna de tus cámaras arrancó. Cierra cualquier otra app que esté usando una e intenta de nuevo.",
+    "microphoneUnsent": "Tu micrófono no se pudo enviar a la llamada. Intenta de nuevo, o vuelve a unirte a la llamada.",
     "cameraUnsent": "Tu cámara no se pudo enviar a la llamada. Intenta de nuevo, o vuelve a unirte a la llamada.",
     "shareUnsupported": "Este dispositivo no puede compartir su pantalla.",
     "shareFailed": "Tu pantalla no se pudo compartir. Intenta de nuevo.",

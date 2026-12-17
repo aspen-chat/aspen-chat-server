@@ -568,9 +568,15 @@ impl Root {
         }
     }
 
+    /// The page address of what the account in front shows, as the web build's address bar
+    /// holds it (`/communities/…/channels/…/messages/…`); `None` while no home is shown, or a
+    /// link's destination is on its way.
+    pub fn shown_path(&self, cx: &App) -> Option<String> {
+        self.signed_in_home()?.read(cx).shown_path(cx)
+    }
+
     /// The home of the deployment signed in to, while it is shown: not while a gate the session
     /// owes holds it.
-    #[cfg(feature = "automation")]
     pub(crate) fn signed_in_home(&self) -> Option<&Entity<Home>> {
         match &self.screen {
             Screen::Home {

@@ -184,6 +184,25 @@ pub fn open_app_link(cx: &mut HeadlessAppContext, window: AnyWindowHandle, url: 
     .unwrap();
 }
 
+/// The page address of what `window` shows ([`Root::shown_path`]), as the web build's address
+/// bar would hold it.
+pub fn shown_path(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        let base = window
+            .root::<base::Root>()
+            .flatten()
+            .expect("the window's root");
+        let root = base
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<Root>()
+            .expect("the app's root");
+        root.read(cx).shown_path(cx)
+    })
+    .unwrap()
+}
+
 /// Saved sign-ins kept in memory, read by every window opened over it.
 #[derive(Default)]
 pub struct Kept(RefCell<Option<String>>);

@@ -25,7 +25,7 @@ mod telling;
 mod user_bar;
 
 use crate::admin::Dashboard;
-use crate::conversation::{Conversation, OpenThread};
+use crate::conversation::{Conversation, LeftLinked, OpenThread};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
@@ -180,7 +180,7 @@ pub struct Home {
     personal_page: Page,
     /// The open channel's pins, listed by the header's pin control.
     pins: Entity<crate::pins::Pins>,
-    _conversation_events: Option<Subscription>,
+    _conversation_events: Vec<Subscription>,
     _thread_events: Option<Subscription>,
     /// Opens a link to the app where it leads ([`Home::go`]).
     navigate: Navigate,
@@ -386,7 +386,7 @@ impl Home {
             personal: None,
             personal_page: Page::Activity,
             pins,
-            _conversation_events: None,
+            _conversation_events: Vec::new(),
             _thread_events: None,
             navigate,
             going: None,
@@ -731,13 +731,20 @@ impl Home {
             let (navigate, linked) = (self.navigate.clone(), self.linked);
             cx.new(|cx| Conversation::new(sync, io, drafts, navigate, channel, linked, window, cx))
         });
-        self._conversation_events = self.conversation.as_ref().map(|conversation| {
-            cx.subscribe_in(
-                conversation,
-                window,
-                |home, _, OpenThread(starter), window, cx| home.open_thread(*starter, window, cx),
-            )
-        });
+        self._conversation_events = match &self.conversation {
+            Some(conversation) => vec![
+                cx.subscribe_in(
+                    conversation,
+                    window,
+                    |home, _, OpenThread(starter), window, cx| {
+                        home.open_thread(*starter, window, cx)
+                    },
+                ),
+                // The page's address follows (`follow_page_address`, as the home draws).
+                cx.subscribe(conversation, |_, _, _: &LeftLinked, cx| cx.notify()),
+            ],
+            None => Vec::new(),
+        };
         let plugin = channel.filter(|channel| {
             self.sync
                 .store()
@@ -1402,7 +1409,8 @@ impl Render for Home {
                 row.child(
                     v_flex()
                         .id("sidebar")
-                        .role(Role::Region)
+                        // Shown alone, the list is the window's main content (`useOnePane`).
+                        .role(if show_main { Role::Region } else { Role::Main })
                         .aria_label(self.sidebar_title())
                         .relative()
                         .map(|sidebar| {

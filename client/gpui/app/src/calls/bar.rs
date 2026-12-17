@@ -3,10 +3,10 @@
 //! call lets the user send them, and leave, filled in the danger colour, which also puts a failed
 //! join away. Mute is a mark instead while a moderator has muted the user, or while the call lets
 //! them only listen. Under the buttons, a mute or deafen the voice server refused, and why the
-//! camera or the screen is not sent, each until it is dismissed.
+//! microphone, the camera, or the screen is not sent, each until it is dismissed.
 
 use super::devices::{self, Kind};
-use super::live::{Calls, CameraFailure, ShareFailure};
+use super::live::{Calls, CameraFailure, ShareFailure, Unsent};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
@@ -128,15 +128,23 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
     let refused = state.state_refused.clone().filter(|_| connected);
     let problems = connected
         .then(|| {
-            let camera = held.camera_failure().map(|failure| match failure {
+            let Unsent {
+                microphone,
+                camera,
+                share,
+            } = held.unsent();
+            let camera = camera.map(|failure| match failure {
                 CameraFailure::None => tr::voice::camera_none(),
                 CameraFailure::Failed => tr::voice::camera_failed(),
                 CameraFailure::Unsent => tr::voice::camera_unsent(),
             });
-            let share = held.share_failure().map(share_failure_text);
             [
+                (
+                    "call-microphone-problem",
+                    microphone.then(tr::voice::microphone_unsent),
+                ),
                 ("call-camera-problem", camera),
-                ("call-share-problem", share),
+                ("call-share-problem", share.map(share_failure_text)),
             ]
         })
         .into_iter()
