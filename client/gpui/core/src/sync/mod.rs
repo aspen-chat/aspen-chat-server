@@ -414,6 +414,8 @@ struct State {
     presence_timer: Option<Abort>,
     /// When everyone's presence was last read whole; `None` until it is, and on every connection.
     presence_read_at: Option<i64>,
+    /// The app is out of the reader's sight (`Sync::set_shown`).
+    hidden: bool,
     /// When this connection's first watch list was sent, while the first whole read waits for
     /// the deployment to take it up; `None` once it has, or when none was sent.
     first_watch_at: Option<i64>,
@@ -482,6 +484,7 @@ impl Default for State {
             presence_channels: IndexMap::new(),
             presence_timer: None,
             presence_read_at: None,
+            hidden: false,
             first_watch_at: None,
             watch_sent: Vec::new(),
             watch_timer: None,
@@ -532,8 +535,17 @@ impl Sync {
         home: &Sync,
     ) -> Result<Sync, String> {
         let preferences = Rc::clone(&home.0.preferences);
-        let home = Some(home.client().clone());
-        Sync::made(client, runtime, connector, spawn, preferences, home)
+        let hidden = home.0.state.borrow().hidden;
+        let sync = Sync::made(
+            client,
+            runtime,
+            connector,
+            spawn,
+            preferences,
+            Some(home.client().clone()),
+        )?;
+        sync.0.state.borrow_mut().hidden = hidden;
+        Ok(sync)
     }
 
     fn made(

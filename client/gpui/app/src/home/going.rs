@@ -4,11 +4,13 @@
 //! caller may not see is said in place of the channel (`CommunityScreen`'s and
 //! `ChannelScreen`'s missing states).
 
+use super::foreign::{Arrived, ForeignScope};
 use super::{Home, landing_in};
 use crate::bots::add::BotAddScreen;
+use crate::device_link::{Left, LinkPage};
 use crate::handoff;
 use crate::joining::invite::InviteScreen;
-use crate::navigate::{aspen_link_page, route_page};
+use crate::navigate::aspen_link_page;
 use crate::pages;
 use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
@@ -88,11 +90,7 @@ impl Home {
             }
             Destination::At { domain, to } => {
                 if !self.show_deployment(Some(&domain), window, cx) {
-                    // Not signed in there: its own web client shows it.
-                    if let Some(page) = route_page(&domain, &to) {
-                        cx.open_url(&page);
-                    }
-                    return;
+                    return self.wait_abroad(domain, *to, window, cx);
                 }
                 *to
             }
@@ -407,8 +405,7 @@ impl Home {
             return self.go(destination, window, cx);
         }
         if let AspenLink::DeviceLink { server, id } = link {
-            let client = self.sync.client().clone();
-            return crate::device_link::open_link(&client, &self.io, server, id, window, cx);
+            return self.open_device_link(server, id, window, cx);
         }
         match aspen_link_page(&link) {
             Some(page) => cx.open_url(&page),
@@ -427,15 +424,7 @@ impl Home {
     ) {
         match route {
             PageRoute::DeviceLink { server, id } => {
-                let client = self.sync.client().clone();
-                crate::device_link::open_link(
-                    &client,
-                    &self.io,
-                    server.clone(),
-                    id.clone(),
-                    window,
-                    cx,
-                );
+                self.open_device_link(server.clone(), id.clone(), window, cx)
             }
             PageRoute::ProviderReturn(returned) => {
                 let (client, io) = (self.sync.client().clone(), self.io.clone());
@@ -603,6 +592,58 @@ impl Home {
             .children(retry)
             .children(home)
             .into_any_element()
+    }
+
+    /// Shows, in place of the channel, the deployment named `domain` that the account is not
+    /// signed in to yet (`ForeignScope`), and goes on to `to` there once it is.
+    fn wait_abroad(
+        &mut self,
+        domain: String,
+        to: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reading_community = None;
+        self.close_admin();
+        self.open(None, window, cx);
+        let deployments = self.deployments.clone();
+        let screen = cx.new(|cx| ForeignScope::new(domain.clone(), deployments, window, cx));
+        let destination = Destination::At {
+            domain,
+            to: Box::new(to),
+        };
+        // Heard only while the screen stands: one that gave way to another place is dropped.
+        cx.subscribe_in(&screen, window, move |home, _, Arrived, window, cx| {
+            home.go(destination.clone(), window, cx)
+        })
+        .detach();
+        self.invite = Some(screen.into());
+        cx.notify();
+    }
+
+    /// The sign-in code `id` of `server`, handed to the app as a link or the web build's page
+    /// address, as a screen of its own in place of the channel (`/device-link`, signed in), from
+    /// which its person goes home. The code signs a device in to the account, so it is the
+    /// home's, whichever deployment is shown.
+    fn open_device_link(
+        &mut self,
+        server: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_deployment(None, window, cx);
+        self.reading_community = None;
+        self.close_admin();
+        self.open(None, window, cx);
+        let (client, io) = (self.home_sync.client().clone(), self.io.clone());
+        let page = cx.new(|cx| LinkPage::new(client, io, server, id, window, cx));
+        cx.subscribe_in(&page, window, |home, _, Left, window, cx| {
+            home.go(Destination::Home, window, cx)
+        })
+        .detach();
+        self.invite = Some(page.into());
+        cx.notify();
     }
 
     /// The screen of the home's invite `code`, in place of the channel.

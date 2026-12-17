@@ -350,7 +350,7 @@ fn invite_links_are_under_the_web_client_and_name_the_deployment_as_its_bootstra
     );
     assert_eq!(
         crate::route::invite_destination("Xy9", "chat.example:8443", &homes),
-        Some(crate::route::Destination::Invite("Xy9".to_owned()))
+        crate::route::Destination::Invite("Xy9".to_owned())
     );
     h.run();
 }

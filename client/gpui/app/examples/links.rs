@@ -1,8 +1,9 @@
 //! Drives links in messages headlessly against a running deployment: a link to a message, a
 //! channel, a DM, a thread, a community, and the dashboard opening where it leads, flashing the
 //! message it names, and what is said where it leads somewhere the reader may not go; and links
-//! the system hands the app (`aspen://app/…`), to a channel, to an invite, and to no page. Saves a
-//! PNG of each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460
+//! the system hands the app (`aspen://app/…`), to a channel, to an invite, to another device's
+//! sign-in code, opening on a screen of its own, and to no page; and a sign-in code this device
+//! shows, blurred once it stops working. Saves a PNG of each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460
 //! <directory>`. Registers accounts who share a community, so the deployment must allow
 //! registration without an invite. A development build only, since the address is plain HTTP at
 //! this machine.
@@ -191,6 +192,90 @@ fn main() {
         &mut cx, window, &origin, &me, &pal, &stranger, community, general, &directory,
     );
     app_links(&mut cx, window, &me, &stranger, community, &directory);
+    sign_in_codes(&mut cx, window, &io, &origin, &directory);
+}
+
+/// Another device's sign-in code handed to the app opens on a screen of its own, which leaving
+/// takes home; and a code this device shows, offering its account, is blurred under what says
+/// it is spent once it stops working, so nothing scans it.
+fn sign_in_codes(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    io: &Io,
+    origin: &str,
+    directory: &Path,
+) {
+    let phone = support::client(io, origin);
+    let (link, _) =
+        block_on(phone.start_device_link("Driver phone")).expect("the other device's code");
+    let server: String = url::form_urlencoded::byte_serialize(origin.as_bytes()).collect();
+    open_app_link(
+        cx,
+        window,
+        &format!("aspen://app/device-link?server={server}#{}", link.id),
+    );
+    settle(cx, window, |window| {
+        shows(window, &tr::device_link::screen_heading())
+            && shows(window, &tr::device_link::approve())
+            && !shows_box(window, "general")
+    });
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "app-link-sign-in-code");
+    support::drive::click_label(cx, window, &tr::device_link::decline());
+    settle(cx, window, |window| {
+        !shows(window, &tr::device_link::screen_heading()) && shows_box(window, "general")
+    });
+
+    support::drive::click_label(cx, window, &tr::settings::title());
+    settle(cx, window, |window| shows(window, &tr::security::open()));
+    support::drive::click_label(cx, window, &tr::security::open());
+    settle(cx, window, |window| {
+        shows(window, &tr::security::change_password())
+    });
+    support::drive::reveal(cx, window, &tr::device_link::offer());
+    support::drive::click_label(cx, window, &tr::device_link::offer());
+    settle(cx, window, |window| {
+        shows(window, &tr::device_link::code_label())
+    });
+    linger(cx, window, Duration::from_millis(500));
+    // The code drawn is read back as a scanner would, for its id.
+    let shown = cx.capture_screenshot(window).unwrap();
+    let mut prepared = rqrr::PreparedImage::prepare(image::DynamicImage::from(shown).to_luma8());
+    let grids = prepared.detect_grids();
+    let scanned = grids
+        .iter()
+        .find_map(|grid| grid.decode().ok())
+        .expect("the code shown scans")
+        .1;
+    let id = url::Url::parse(&scanned)
+        .expect("the code is a link")
+        .fragment()
+        .expect("the link names its code")
+        .to_owned();
+    block_on(phone.cancel_device_link(&id)).expect("ending the code");
+    // A headless app's timers fire only as its clock is moved on, and the code's poll runs on
+    // one.
+    let started = Instant::now();
+    while !settled_within(cx, window, Duration::ZERO, &mut |window| {
+        shows(window, &tr::device_link::expired())
+    }) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the code never said it was spent"
+        );
+        cx.advance_clock(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    linger(cx, window, Duration::from_millis(500));
+    let blurred = cx.capture_screenshot(window).unwrap();
+    assert!(
+        rqrr::PreparedImage::prepare(image::DynamicImage::from(blurred).to_luma8())
+            .detect_grids()
+            .iter()
+            .all(|grid| grid.decode().is_err()),
+        "a spent code does not scan"
+    );
+    save(cx, window, directory, "sign-in-code-expired");
 }
 
 /// Links the system hands the app (`aspen://app/…`): a channel's opens it, an invite's shows
@@ -376,8 +461,10 @@ fn links_in_messages(
     .id;
     pal.post(general, &format!("{base}/communities/{}", elsewhere.0));
     linger(cx, window, Duration::from_millis(800));
+    // The rail names the community from the start, so its general is told apart from this one's
+    // by the random channel only this one has.
     follow_newest_link(cx, window, BoxOf::Channel("general"), |window| {
-        shows(window, &elsewhere_name) && shows_box(window, "general")
+        shows(window, &elsewhere_name) && shows_box(window, "general") && !shows(window, "random")
     });
     save(cx, window, directory, "link-to-community");
 

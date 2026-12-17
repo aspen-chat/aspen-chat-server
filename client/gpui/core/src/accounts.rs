@@ -49,6 +49,26 @@ pub struct AccountsState {
     pub accounts: Vec<Account>,
 }
 
+/// Where a window keeps the account it shows, in storage of its own (a browser tab's
+/// `sessionStorage`), so two tabs may show two. The TypeScript client's `FRONT_KEY`.
+pub const WINDOW_FRONT_KEY: &str = "aspen.accounts.front";
+
+/// The account a window shows (`AccountsHub`'s front): the one it kept in `window`, its own
+/// storage, while that is still held, and else the one last in front anywhere.
+pub fn window_front(state: &AccountsState, window: Option<&dyn Storage>) -> String {
+    window
+        .and_then(|window| window.get(WINDOW_FRONT_KEY))
+        .filter(|kept| state.accounts.iter().any(|account| &account.id == kept))
+        .unwrap_or_else(|| state.front.clone())
+}
+
+/// Keeps `id` as the account the window whose storage is `window` shows.
+pub fn keep_window_front(window: Option<&dyn Storage>, id: &str) {
+    if let Some(window) = window {
+        window.set(WINDOW_FRONT_KEY, id);
+    }
+}
+
 /// Where `account`'s session at its home is kept.
 pub fn account_session_key(account: &Account) -> String {
     if account.is_primary() {
@@ -321,6 +341,39 @@ mod tests {
 
     fn storage() -> Rc<dyn Storage> {
         Rc::new(MemoryStorage::default())
+    }
+
+    #[test]
+    fn a_window_shows_the_account_it_kept_and_else_the_one_last_in_front() {
+        let install = storage();
+        let accounts = registry(install.clone());
+        accounts.enable(HOME);
+        let added = accounts.draft("https://b.example");
+        assert!(accounts.add(HOME, added.clone()));
+        let (tab, other_tab) = (storage(), storage());
+        // A window that kept none opens on the one last in front.
+        assert_eq!(
+            window_front(&accounts.state(HOME), Some(&*tab)),
+            PRIMARY_ACCOUNT
+        );
+        keep_window_front(Some(&*tab), &added.id);
+        accounts.set_front(HOME, &added.id);
+        // Another window brings the first account forward; this one keeps its own.
+        keep_window_front(Some(&*other_tab), PRIMARY_ACCOUNT);
+        accounts.set_front(HOME, PRIMARY_ACCOUNT);
+        assert_eq!(window_front(&accounts.state(HOME), Some(&*tab)), added.id);
+        assert_eq!(
+            window_front(&accounts.state(HOME), Some(&*other_tab)),
+            PRIMARY_ACCOUNT
+        );
+        // Without storage of its own, a window shows the install's.
+        assert_eq!(window_front(&accounts.state(HOME), None), PRIMARY_ACCOUNT);
+        // One it kept that is no longer held gives way to the one last in front.
+        accounts.remove(HOME, &added.id);
+        assert_eq!(
+            window_front(&accounts.state(HOME), Some(&*tab)),
+            PRIMARY_ACCOUNT
+        );
     }
 
     #[test]

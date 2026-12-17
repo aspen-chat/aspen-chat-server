@@ -224,15 +224,19 @@ fn route_destination(route: &SelfRoute, abroad: bool) -> Option<Destination> {
     }
 }
 
-/// Where an invite link that names its deployment opens: the home's invite screen when
-/// `domain` is one of the names the home goes by (`home_names`, `Sync::home_names`: its
-/// address and its name among deployments, as a link names them); `None` for another
-/// deployment's, which opens in the browser. A link's `?at=` is matched without regard to case,
-/// as `InviteScreen` matches it.
-pub fn invite_destination(code: &str, domain: &str, home_names: &[String]) -> Option<Destination> {
-    home_names
-        .contains(&domain.to_lowercase())
-        .then(|| Destination::Invite(code.to_owned()))
+/// Where an invite link that names its deployment opens (`InviteScreen`): the home's invite
+/// screen when `domain` is one of the names the home goes by (`home_names`, `Sync::home_names`:
+/// its address and its name among deployments, as a link names them), and else that
+/// deployment's, under `/at/{domain}`. A link's `?at=` is matched without regard to case, as
+/// `InviteScreen` matches it.
+pub fn invite_destination(code: &str, domain: &str, home_names: &[String]) -> Destination {
+    let domain = domain.to_lowercase();
+    let invite = Destination::Invite(code.to_owned());
+    if home_names.contains(&domain) {
+        invite
+    } else {
+        invite.at(Some(&domain))
+    }
 }
 
 /// The address of the deployment at `base_url` as a link names it (`KnownHosts`): host and
@@ -291,10 +295,11 @@ pub fn app_bot_add_destination(text: &str) -> Option<Destination> {
 }
 
 /// Where `link` opens in this client: the home's invite, registration, channel, and DM
-/// screens, and another deployment's channels and DMs ([`Destination::At`]). `None` for another
-/// deployment's invite, which opens in the browser, and for a sign-in code, which is no screen of
-/// the home but a sign-in to approve (`aspen_gpui::device_link::open_link`). `home_hosts` are the
-/// home's addresses, as [`aspen_link`] was given them, since a link's domain may name the home.
+/// screens, and another deployment's invites, channels, and DMs ([`Destination::At`]). `None`
+/// for another deployment's registration invite, which opens in the browser, and for a sign-in
+/// code, which is no screen of the home but a sign-in to approve (`aspen_gpui::device_link`).
+/// `home_hosts` are the home's addresses, as [`aspen_link`] was given them, since a link's domain
+/// may name the home.
 pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option<Destination> {
     let home = |domain: &Option<String>| {
         domain
@@ -309,9 +314,7 @@ pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option
         Some(_) | None => to,
     };
     match link {
-        AspenLink::Invite { code, domain } => {
-            home(domain).then(|| Destination::Invite(code.clone()))
-        }
+        AspenLink::Invite { code, domain } => Some(at(domain, Destination::Invite(code.clone()))),
         AspenLink::Registration { code, domain } => {
             home(domain).then(|| Destination::Registration(code.clone()))
         }
@@ -830,19 +833,29 @@ mod tests {
     }
 
     #[test]
-    fn an_invite_opens_here_only_when_it_names_the_home() {
-        let invite = Some(Destination::Invite("abc".to_owned()));
+    fn an_invite_opens_on_the_deployment_it_names() {
+        let invite = Destination::Invite("abc".to_owned());
+        let abroad = |domain: &str| invite.clone().at(Some(domain));
         // Reached at its own address, and named among deployments by its domain, which the
         // invites it shares name with `?at=`.
         let home = ["localhost:8000".to_owned(), "chat.example".to_owned()];
         assert_eq!(invite_destination("abc", "chat.example", &home), invite);
         assert_eq!(invite_destination("abc", "Chat.Example", &home), invite);
         assert_eq!(invite_destination("abc", "localhost:8000", &home), invite);
-        assert_eq!(invite_destination("abc", "other.example", &home), None);
-        assert_eq!(invite_destination("abc", "chat.example:8443", &home), None);
+        assert_eq!(
+            invite_destination("abc", "Other.Example", &home),
+            abroad("other.example")
+        );
+        assert_eq!(
+            invite_destination("abc", "chat.example:8443", &home),
+            abroad("chat.example:8443")
+        );
         // A home that takes no part in federation goes by its address alone.
         let unnamed = ["localhost:8000".to_owned()];
-        assert_eq!(invite_destination("abc", "chat.example", &unnamed), None);
+        assert_eq!(
+            invite_destination("abc", "chat.example", &unnamed),
+            abroad("chat.example")
+        );
     }
 
     #[test]
@@ -979,7 +992,15 @@ mod tests {
             open("https://elsewhere.example/invite/abc?at=chat.example"),
             Some(Destination::Invite("abc".to_owned()))
         );
-        assert_eq!(open("https://elsewhere.example/invite/abc"), None);
+        // Another deployment's invite opens there, as `InviteScreen` goes on under `/at/`.
+        assert_eq!(
+            open("https://elsewhere.example/invite/abc"),
+            Some(Destination::Invite("abc".to_owned()).at(Some("elsewhere.example")))
+        );
+        assert_eq!(
+            open("aspen://app/invite/abc?at=elsewhere.example"),
+            Some(Destination::Invite("abc".to_owned()).at(Some("elsewhere.example")))
+        );
         assert_eq!(
             open("aspen://app/register?invite=abc"),
             Some(Destination::Registration("abc".to_owned()))

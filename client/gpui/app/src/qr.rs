@@ -79,6 +79,24 @@ pub fn qr_code(
         .test_support()
 }
 
+/// How far a code that has stopped working is blurred (`blur-md`): a Gaussian's standard
+/// deviation, in the pixels the code is drawn at.
+const COVER_BLUR: f32 = 12.;
+
+/// `drawing` blurred past reading, `size` across, for what says it has stopped working to lie
+/// over (`QrCode`'s `cover`). It is no image to assistive technology, as the cover says what it
+/// was.
+pub fn covered_code(drawing: &QrDrawing, size: Pixels) -> impl IntoElement + use<> {
+    let pixels = f32::from(size).round() as u32;
+    let document = drawing.covered_document(pixels, COVER_BLUR);
+    img(Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        document.into_bytes(),
+    )))
+    .size(size)
+    .rounded_md()
+}
+
 /// `svg`, a code's document, as a PNG `PNG_PIXELS` across.
 pub fn png(svg: &str) -> Result<Vec<u8>, String> {
     use resvg::{tiny_skia, usvg};
@@ -203,5 +221,37 @@ mod tests {
         let grids = prepared.detect_grids();
         assert_eq!(grids.len(), 1);
         assert_eq!(grids[0].decode().unwrap().1, link);
+    }
+
+    /// A code covered as one that has stopped working is blurred past scanning.
+    #[test]
+    fn a_covered_code_does_not_scan() {
+        let link = "aspen://app/device-link?server=chat.example.org#AbCdEfGhIjKlMnOpQrStUvWxYz";
+        let drawing = QrDrawing::new(link).unwrap();
+        let drawn = |svg: &str| {
+            image::load_from_memory(&png(svg).unwrap())
+                .unwrap()
+                .to_luma8()
+        };
+        let scans = |svg: &str| {
+            rqrr::PreparedImage::prepare(drawn(svg))
+                .detect_grids()
+                .iter()
+                .any(|grid| grid.decode().is_ok())
+        };
+        assert!(scans(&drawing.svg_document("Code", PNG_PIXELS)));
+        // Blurred as on screen at the device link's 224 pixels, and read at a saved code's
+        // size, the most a scanner could get of it.
+        let blur = super::COVER_BLUR * PNG_PIXELS as f32 / 224.;
+        let covered = drawing.covered_document(PNG_PIXELS, blur);
+        assert!(!scans(&covered));
+        // Still the code, blurred, rather than nothing: darker where its modules crowd.
+        let luma = drawn(&covered);
+        let darkest = luma.pixels().map(|pixel| pixel.0[0]).min().unwrap();
+        let lightest = luma.pixels().map(|pixel| pixel.0[0]).max().unwrap();
+        assert!(
+            darkest < 200 && lightest - darkest > 20,
+            "{darkest}..{lightest}"
+        );
     }
 }
