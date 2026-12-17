@@ -343,39 +343,79 @@ impl Drawer<'_, '_> {
             Block::List(list) => self.list(list),
             Block::Code { language, text } => div()
                 .w_full()
-                .rounded_md()
-                .px_3()
-                .py_2()
-                .bg(theme.muted)
-                .border_1()
-                .border_color(theme.border)
-                .code_font(self.cx)
-                .text_size(message_text::CODE)
-                .child(code_text(
-                    SharedString::from(text.trim_end_matches('\n').to_owned()),
-                    language.as_deref(),
-                    self.cx,
-                ))
+                .child(self.code(language.as_deref(), text))
                 .into_any_element(),
             Block::Table(table) => self.table(table),
             Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
             Block::AfterText => after_line("after-text", self.drawing.message, self.after, self.cx)
                 .into_any_element(),
-            Block::AfterRow(block) if self.after.is_empty() => self.block(block),
-            Block::AfterRow(block) => h_flex()
-                .w_full()
-                .items_end()
-                .gap_1()
-                .child(div().flex_1().min_w_0().child(self.block(block)))
-                .child(after_line(
-                    "after-row",
-                    self.drawing.message,
-                    self.after,
-                    self.cx,
-                ))
-                .into_any_element(),
+            // As the TypeScript client's `.message-after-row` lays it out, marks or none: code as
+            // wide as what it holds, the marks beside the block where they fit and under it where
+            // they do not (the row wraps), and a rule growing to fill what the marks leave. A
+            // table shares the line's width among its columns ([`Self::table`]), so it fills the
+            // line and the marks go under it.
+            Block::AfterRow(block) => {
+                let block_of_row = match &**block {
+                    Block::Code { language, text } => {
+                        div().min_w_0().child(self.code(language.as_deref(), text))
+                    }
+                    Block::Rule => div()
+                        .flex_grow(1.)
+                        .min_w(rems(3.))
+                        .self_center()
+                        .child(self.block(block)),
+                    Block::Table(_)
+                    | Block::Paragraph(_)
+                    | Block::Heading { .. }
+                    | Block::Quote(_)
+                    | Block::List(_)
+                    | Block::AfterText
+                    | Block::AfterRow(_)
+                    | Block::Footnotes(_) => div().w_full().min_w_0().child(self.block(block)),
+                }
+                .id("after-row-block")
+                .test_support();
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row_dir(self.cx)
+                    .flex_wrap()
+                    .items_end()
+                    .gap_x_1()
+                    .gap_y(rems(0.25))
+                    .child(block_of_row)
+                    .when(!self.after.is_empty(), |row| {
+                        row.child(after_line(
+                            "after-row",
+                            self.drawing.message,
+                            self.after,
+                            self.cx,
+                        ))
+                    })
+                    .into_any_element()
+            }
             Block::Footnotes(notes) => self.footnotes(notes),
         }
+    }
+
+    /// A code block, as wide as its longest line unless its parent makes it wider, which a
+    /// block's own place does ([`Self::block`]) and a row of marks beside it does not.
+    fn code(&mut self, language: Option<&str>, text: &str) -> Div {
+        let theme = self.cx.theme();
+        div()
+            .rounded_md()
+            .px_3()
+            .py_2()
+            .bg(theme.muted)
+            .border_1()
+            .border_color(theme.border)
+            .code_font(self.cx)
+            .text_size(message_text::CODE)
+            .child(code_text(
+                SharedString::from(text.trim_end_matches('\n').to_owned()),
+                language,
+                self.cx,
+            ))
     }
 
     fn list(&mut self, list: &List) -> AnyElement {

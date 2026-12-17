@@ -61,8 +61,9 @@ So a group is the same however its pictures load.
 
 - After text, it follows the edited mark at the end of the text's last line, in a paragraph,
   heading, list item, or quote, wrapping under it as a word would where the line has no room
-  (`remarkAfterText`, `Markdown`'s `after`). Text that ends with a code block or table has it under
-  that block.
+  (`remarkAfterText`, `Markdown`'s `after`). Text that ends with a code block, table, or rule has it
+  beside that block, level with its last line, and under it where the line has no room
+  (`.message-after-row`, which draws the block as wide as what it holds).
 - Beside a picture, poll, or card (`Trailed`), it sits level with the block's top where the line has
   room, and under the block where it has not.
 - Where it would reach under the hover actions, `MessageItem` measures them on hover, and while they

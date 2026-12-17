@@ -404,7 +404,12 @@ it (see `message-rendering/markdown.md`):
   styles give them. Highlighting runs off the UI thread, and the last 256 blocks' runs are kept
   (`app::code_colours`), the block drawn plainly until its runs come.
 - **Tables** draw only the cells a row was written with, each with its own border laid a pixel over
-  its neighbours', as the TypeScript client's collapsed borders are drawn.
+  its neighbours', as the TypeScript client's collapsed borders are drawn. A table fills the line,
+  its columns sharing it equally, where the TypeScript client's is as wide as what its columns hold.
+- **A code block that ends a message** is as wide as what it holds, as the TypeScript client's is in
+  its `.message-after-row`, and what follows the text (the edited mark, a grouped message's time)
+  sits beside it, level with its foot, or under it where the line has no room
+  (`markdown::Block::AfterRow`); after a table, which fills the line, it is under the table.
 - **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
   every address, Markdown or bare, is text.
 - **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
@@ -483,12 +488,14 @@ and holds the view by the row at its top and an offset into it. It does what the
   faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
   drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
   saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
-  block's top, or under the block where the line has no room, drawn `invisible` while unseen. Where
-  it would reach under the actions it is drawn just below them, measured from where the actions were
-  last drawn (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and
-  `top`) that changes no layout. The rows driver holds this: hovering a grouped poll, its time
-  beside the card under the actions and then under the card, moves neither its row nor the row
-  above. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
+  block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
+  beside the code block that ends it, level with its foot, or under the block or a table (see How a
+  message's text is drawn). Where it would reach under the actions it is drawn just below them,
+  measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
+  where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
+  hovering a grouped poll, its time beside the card under the actions and then under the card, moves
+  neither its row nor the row above, and its time beside a short code block and under a long one and
+  a table. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
   Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
   view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
   screen at a time.
