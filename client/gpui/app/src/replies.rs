@@ -145,6 +145,7 @@ fn shown_original(
     let theme = cx.theme();
     let name = person_name(original.author, community, store);
     let tagged = reply.mentions.users.contains(&original.author);
+    let color = crate::manage::colors::name_color(sync, original.author, community, cx);
     let preview = preview(original, community, store);
     let picture = avatar(
         name.as_deref().unwrap_or_default(),
@@ -175,10 +176,13 @@ fn shown_original(
         .child(picture)
         .child(match name {
             Some(name) => div()
+                .id("reply-author")
+                .test_support()
                 .flex_none()
                 .max_w(rems(16.))
                 .truncate()
                 .font_medium()
+                .when_some(color, |name, color| name.text_color(color))
                 .child(if tagged { format!("@{name}") } else { name })
                 .into_any_element(),
             None => div()

@@ -476,9 +476,9 @@ fn drawn(window: &Window, id: &str) -> bool {
 
 /// The member list beside the channel on a large window: everyone online, `pal` marked blocked;
 /// then a hoisted role in a colour, given to `me` and `third`, who are shown apart under it, its
-/// colour on their names, on tags of `me` and of the role in text, and on the reactors; the
-/// members button hiding the pane and showing it again. Returns the message with the tags, the
-/// channel's newest.
+/// colour on their names, on tags of `me` and of the role in text, on the reactors, on the name
+/// a reply's line shows, and on the name over a message waiting to be sent; the members button
+/// hiding the pane and showing it again. Returns the channel's newest message.
 fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast) -> MessageId {
     let Cast {
         me,
@@ -589,6 +589,8 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         !shows(window, &reactor)
     });
 
+    let tagged = names_coloured_above_and_unsent(cx, window, cast, tagged);
+
     click_label(cx, window, &tr::hide_members());
     settle(cx, window, "the member list hidden", |window| {
         !shows(window, &shown_apart) && shows(window, &tr::show_members())
@@ -599,6 +601,121 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         shows(window, &shown_apart)
     });
     tagged
+}
+
+/// `me` replies to `tagged`, `third`'s, and sends a message while its file is on its way: the
+/// reply's line names `third` in the colour of their role, and the unsent message, waiting under
+/// the newest, names `me` in theirs (`ReplyLine`, `PendingMessages`). The unsent message is taken
+/// back after; returns the reply, the channel's newest.
+fn names_coloured_above_and_unsent(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    cast: &Cast,
+    tagged: MessageId,
+) -> MessageId {
+    let Cast { me, channel, .. } = cast;
+    let reply = match block_on(me.client.call(operations::create_message(
+        channel,
+        &request(json!({ "content": "Glad to help", "replyTo": tagged })),
+    )))
+    .expect("replying")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the reply was held"),
+    };
+    // Sent while its file is still on its way, the message waits under the newest, unsent.
+    let reserved = block_on(me.client.call(operations::init_attachment_upload(&request(
+        json!({ "byteSize": 1024, "fileName": "notes.bin", "mimeType": "application/octet-stream" }),
+    ))))
+    .expect("reserving a file");
+    let held = match block_on(me.client.call(operations::create_message(
+        channel,
+        &request(json!({
+            "content": "Notes to follow", "attachments": [reserved.id],
+            "mayHold": true, "awaitUploads": true,
+        })),
+    )))
+    .expect("sending while the file uploads")
+    {
+        CreateMessageAnswer::Status202(held) => held.id,
+        CreateMessageAnswer::Status201(_) => panic!("a message awaiting its file was posted"),
+    };
+    let named = |window: &Window, id: &str, within: Option<MessageId>| {
+        let id = ElementId::Name(id.into());
+        window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path().last() == Some(&id)
+                    && within.is_none_or(|message| element.path().contains(&row_id(message)))
+            })
+            .map(|element| element.bounds())
+    };
+    settle(cx, window, "the reply and the unsent message", |window| {
+        named(window, "reply-author", Some(reply)).is_some()
+            && named(window, "unsent-author", None).is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    shot(cx, window, "names-coloured-reply-and-unsent");
+    let (above, unsent) = cx
+        .update_window(window, |_, window, _| {
+            (
+                named(window, "reply-author", Some(reply)).unwrap(),
+                named(window, "unsent-author", None).unwrap(),
+            )
+        })
+        .unwrap();
+    for (what, bounds) in [("the reply's line", above), ("the unsent message", unsent)] {
+        assert!(
+            drawn_in_hue(cx, window, bounds, 120.),
+            "{what} does not name its person in their role's colour"
+        );
+    }
+    block_on(me.client.call(operations::cancel_held_message(&held)))
+        .expect("taking the unsent message back");
+    reply
+}
+
+/// Whether some of what is drawn within `bounds` is in a colour of `hue` degrees, as a name in
+/// its role's colour is, and not the neutral ink of text around it.
+fn drawn_in_hue(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    bounds: Bounds<Pixels>,
+    hue: f32,
+) -> bool {
+    let image = cx.capture_screenshot(window).unwrap();
+    let width = cx
+        .update_window(window, |_, window, _| window.viewport_size().width)
+        .unwrap();
+    let scale = image.width() as f32 / f32::from(width);
+    let at = |pixels: Pixels| (f32::from(pixels) * scale) as u32;
+    let (left, top) = (at(bounds.left()), at(bounds.top()));
+    let (right, bottom) = (
+        at(bounds.right()).min(image.width()),
+        at(bounds.bottom()).min(image.height()),
+    );
+    (top..bottom).any(|y| {
+        (left..right).any(|x| {
+            let [r, g, b, _] = image
+                .get_pixel(x, y)
+                .0
+                .map(|channel| f32::from(channel) / 255.);
+            let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+            let chroma = high - low;
+            if high == 0. || chroma / high < 0.35 {
+                return false;
+            }
+            let sector = if high == r {
+                ((g - b) / chroma).rem_euclid(6.)
+            } else if high == g {
+                (b - r) / chroma + 2.
+            } else {
+                (r - g) / chroma + 4.
+            };
+            (sector * 60. - hue).abs() < 30.
+        })
+    })
 }
 
 /// Below the large breakpoint the member list is a drawer the members button opens; below the
