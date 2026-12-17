@@ -527,13 +527,14 @@ fn dms_entry(window: &Window) -> ElementSnapshot {
 /// deployment `abroad` and whether it is the one open.
 fn dm_rows(window: &Window, host: &str, abroad: &str) -> Vec<(bool, bool)> {
     let on = tr::deployments::on_domain("", abroad);
+    // The open one-to-one DM's row offers the other person's card, and is named for it.
+    let shows_card = tr::profile::show(host);
     window
         .find_all_by_role(Role::ListBoxOption)
         .into_iter()
         .filter_map(|row| {
             let label = row.label()?;
-            label
-                .starts_with(host)
+            (label.starts_with(host) || label.starts_with(&shows_card))
                 .then(|| (label.ends_with(&on), row.selected() == Some(true)))
         })
         .collect()

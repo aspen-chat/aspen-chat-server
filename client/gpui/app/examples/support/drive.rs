@@ -232,10 +232,22 @@ impl VaultBackend for Refusing {
     }
 }
 
+/// Clicks the middle of the element labelled `label` as a person aims at it: the pointer moves
+/// onto it first, and where that moves it (a grouped row showing its time under the block it
+/// ends with, in a list pinned to its end), the press follows it to where it is drawn then.
 pub fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     cx.update_window(window, |_, window, cx| {
-        let element = window.find_by_label(label);
-        click(window, &element, cx);
+        let mut at = window.find_by_label(label).bounds().center();
+        for _ in 0..4 {
+            window.pointer_move(at, None, cx);
+            let drawn = window.find_by_label(label).bounds().center();
+            if drawn == at {
+                break;
+            }
+            at = drawn;
+        }
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
     })
     .unwrap();
 }
