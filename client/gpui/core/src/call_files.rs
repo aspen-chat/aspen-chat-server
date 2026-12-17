@@ -63,30 +63,11 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
-/// A number of seconds, cut down to whole ones, as `m:ss` under an hour and `h:mm:ss` from
-/// there; with `longest` an hour or more, as `h:mm:ss` whatever it is, so a position and the
-/// length it is shown against line up (`formatClock`).
-pub fn clock(seconds: f64, longest: f64) -> String {
-    // A negative or absent time is no time; `as` saturates what is past `u64`.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let total = if seconds.is_finite() && seconds > 0. {
-        seconds.floor() as u64
-    } else {
-        0
-    };
-    let (hours, minutes, rest) = (total / 3600, total % 3600 / 60, total % 60);
-    if hours > 0 || longest >= 3600. {
-        format!("{hours}:{minutes:02}:{rest:02}")
-    } else {
-        format!("{minutes}:{rest:02}")
-    }
-}
-
 /// The time an offer has left, `ms` of it, rounded up to the second (`formatTimeLeft`).
 pub fn time_left(ms: i64) -> String {
     #[allow(clippy::cast_precision_loss)]
     let seconds = (ms as f64 / 1000.).ceil();
-    clock(seconds, seconds)
+    crate::media::playing::clock(seconds, seconds)
 }
 
 /// A tile's box, relative to the drawing the links are in, in pixels.
@@ -237,17 +218,6 @@ mod tests {
         assert_eq!(time_left(5_000), "0:05");
         assert_eq!(time_left(3_600_000), "1:00:00");
         assert_eq!(time_left(-1), "0:00");
-    }
-
-    #[test]
-    fn writes_minutes_and_seconds_under_an_hour_and_hours_from_there() {
-        assert_eq!(clock(0., 0.), "0:00");
-        assert_eq!(clock(65.9, 65.9), "1:05");
-        assert_eq!(clock(3600., 3600.), "1:00:00");
-        assert_eq!(clock(3725., 3725.), "1:02:05");
-        assert_eq!(clock(-3., -3.), "0:00");
-        assert_eq!(clock(303., 3720.), "0:05:03");
-        assert_eq!(clock(303., 600.), "5:03");
     }
 
     #[test]
