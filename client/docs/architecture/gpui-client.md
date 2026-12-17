@@ -1899,8 +1899,11 @@ other's.
   (`desktop/src/autostart.rs`, the same text as the Electron app's,
   `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
   starting the app with `--background`, which opens its window hidden. Settings shows both choices,
-  the second read back from the entry and offered only in a release build outside Flatpak. Windows
-  and macOS have neither hiding nor a tray yet, so their window closes.
+  the second read back from the entry and offered only in a release build outside Flatpak. On macOS
+  the Dock keeps the app instead (`background::Keeper::Dock`): closing the window always hides it,
+  as a Mac app's window closes without quitting, with nothing told and no choice offered, and the
+  Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no window is visible).
+  Windows has neither hiding nor a tray yet, so its window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at

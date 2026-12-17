@@ -1,8 +1,8 @@
 //! The desktop shell's side of running in the background (`aspen_gpui::background`):
-//! `background.json` in the profile, the tray on Linux (`tray`), and opening at sign-in through
-//! the XDG autostart entry (`autostart`).
+//! `background.json` in the profile, the tray on Linux (`tray`) and the Dock on macOS, and
+//! opening at sign-in through the XDG autostart entry (`autostart`).
 
-use aspen_gpui::background::{Kept, Shell, Tray, TrayAction};
+use aspen_gpui::background::{Keeper, Kept, Shell, Tray, TrayAction};
 use futures::channel::mpsc;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -95,8 +95,14 @@ impl Shell for DesktopShell {
         }
     }
 
-    fn has_tray(&self) -> bool {
-        cfg!(any(target_os = "linux", target_os = "freebsd"))
+    fn keeper(&self) -> Option<Keeper> {
+        if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            Some(Keeper::Tray)
+        } else if cfg!(target_os = "macos") {
+            Some(Keeper::Dock)
+        } else {
+            None
+        }
     }
 
     fn show_tray(&self, tray: &Tray) {

@@ -23,7 +23,7 @@ mod support;
 
 use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
-use aspen_gpui::background::{self, Kept, Shell, Tray, TrayAction, TrayCall, TrayItem};
+use aspen_gpui::background::{self, Keeper, Kept, Shell, Tray, TrayAction, TrayCall, TrayItem};
 use futures::executor::block_on;
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
@@ -53,8 +53,8 @@ impl Shell for Recording {
         self.kept.set(kept);
     }
 
-    fn has_tray(&self) -> bool {
-        true
+    fn keeper(&self) -> Option<Keeper> {
+        Some(Keeper::Tray)
     }
 
     fn show_tray(&self, tray: &Tray) {

@@ -106,6 +106,11 @@ fn main() {
             }
         }
     });
+    // macOS's Dock: clicking the app's icon while its window is hidden shows it again.
+    app.on_reopen({
+        let handed = handed.clone();
+        move |_| drop(handed.unbounded_send(None))
+    });
     app.run(move |cx| {
         gpui_kit::init(cx);
         aspen_gpui::about::install(&shipped::SHIPPED, cx);
