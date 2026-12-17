@@ -832,6 +832,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     press may select, and after whatever inside it took the press.
   - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
     a press on its thumb focuses it (gpui-base's change above).
+  - A `Skeleton` stands still wherever motion is reduced: where `App::reduce_motion` is set, and
+    where the system asks for less motion (gpui-base's `SystemReducedMotion`, above) though the
+    application keeps the flag for its own setting, as the web client's skeletons stop under
+    `prefers-reduced-motion`. 1.0.0 reads the flag alone.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -841,7 +845,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
   placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
-  opened it, and shows its notifications within a region the app draws, as above.
+  opened it, shows its notifications within a region the app draws, and stops a skeleton's pulse
+  where the system reduces motion, as above.
 
 ### Running its tests
 
@@ -864,8 +869,11 @@ cp client/gpui/forks/gpui-component/src/sidebar/mod.rs <gpui-kit>/crates/compone
 cp client/gpui/forks/gpui-component/locales/ui.yml <gpui-kit>/crates/component/locales/
 cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
   <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-component/src/slider.rs <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs,slider.rs} <gpui-kit>/crates/base/src/
+cp client/gpui/forks/gpui-component/src/{slider.rs,skeleton.rs} <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs,slider.rs,reduce_motion.rs} \
+  <gpui-kit>/crates/base/src/
+sed -i 's/    ReduceMotionPreference, apply_system_reduce_motion,/    ReduceMotionPreference, SystemReducedMotion, apply_system_reduce_motion,/' \
+  <gpui-kit>/crates/base/src/lib.rs
 git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
   | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)

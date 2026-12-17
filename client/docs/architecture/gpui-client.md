@@ -2001,7 +2001,9 @@ client's axe audit holds by construction where it can:
   fork's `aria_busy`, which the `accesskit_atspi_common` fork says to AT-SPI. Skeletons make no node
   of their own, and are made only through `waiting::skeleton` (`app/clippy.toml` refuses gpui-kit's
   `Skeleton::new`), within such a region or as part of something whose own name says what it waits
-  for: a person's picture, a card, a table marked busy.
+  for: a person's picture, a card, a table marked busy. A skeleton pulses, and stands still where
+  the device asks for less motion or the reader turned animations off (the `gpui-component` fork's
+  `Skeleton`), as the web client's does.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
   fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at
