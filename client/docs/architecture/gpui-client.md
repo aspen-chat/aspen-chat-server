@@ -1820,12 +1820,14 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
   - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
-    lets the user send them, and leave; under them, why the camera or the screen is not sent
-    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`, `shareFailed`,
-    `shareUnsent`), until dismissed. A voice channel's header has Share screen (Stop sharing while
-    the user shares) too, while the user is in its call and may share (`ShareControl`'s `panel`),
-    and why the screen is not sent shows at the top of the channel's screen as well; a DM's call
-    shares from the call bar alone;
+    lets the user send them, and leave; under them, why the microphone, the camera, or the screen is
+    not sent (`microphoneUnsent`, `cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`,
+    `shareFailed`, `shareUnsent`, decided together by `calls::live::Unsent`), until dismissed or the
+    source is sent again. The TypeScript client keeps a microphone the voice server refused only in
+    the call's `error`, which its call bar shows only once the call has failed, so it shows nothing
+    of it. A voice channel's header has Share screen (Stop sharing while the user shares) too, while
+    the user is in its call and may share (`ShareControl`'s `panel`), and why the screen is not sent
+    shows at the top of the channel's screen as well; a DM's call shares from the call bar alone;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave

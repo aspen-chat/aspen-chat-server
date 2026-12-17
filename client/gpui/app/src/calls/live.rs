@@ -164,6 +164,61 @@ pub enum ShareFailure {
     Unsent,
 }
 
+/// Why the user's own sources are not sent, as the call bar says under its buttons, each until
+/// dismissed or the source is sent again. The bar destructures it whole, so a source added here
+/// is one it must say something of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    /// The voice server would not take the microphone, which the engine then stopped sending.
+    pub microphone: bool,
+    pub camera: Option<CameraFailure>,
+    pub share: Option<ShareFailure>,
+}
+
+impl Unsent {
+    /// From the engine's `state`, and why the camera and the screen last failed to open here
+    /// (`camera`, `share`), which a source sent since outlives.
+    pub fn of(
+        state: &CallState,
+        camera: Option<CameraFailure>,
+        share: Option<ShareFailure>,
+    ) -> Unsent {
+        let sent = |source: MediaSource| state.sources.iter().any(|sent| sent.source == source);
+        let refused = |source: MediaSource| {
+            state
+                .source_refused
+                .as_ref()
+                .is_some_and(|refusal| refusal.source == source)
+        };
+        let unsent = |source: MediaSource| !sent(source) && refused(source);
+        // What failed here stands until the source is sent; the server's refusal over it.
+        fn failure<F>(sent: bool, unsent: bool, opened: Option<F>, refused: F) -> Option<F> {
+            if sent {
+                None
+            } else if unsent {
+                Some(refused)
+            } else {
+                opened
+            }
+        }
+        Unsent {
+            microphone: unsent(MediaSource::Microphone),
+            camera: failure(
+                sent(MediaSource::Camera),
+                unsent(MediaSource::Camera),
+                camera,
+                CameraFailure::Unsent,
+            ),
+            share: failure(
+                sent(MediaSource::Screen),
+                unsent(MediaSource::Screen),
+                share,
+                ShareFailure::Unsent,
+            ),
+        }
+    }
+}
+
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
 /// at a time, so joining one leaves whichever other they are in (`accounts.md`).
 #[derive(Default)]
@@ -712,13 +767,12 @@ impl Calls {
     }
 
     pub fn camera_failure(&self) -> Option<CameraFailure> {
-        if self.camera_on() {
-            None
-        } else if self.refused(MediaSource::Camera) {
-            Some(CameraFailure::Unsent)
-        } else {
-            self.camera_failure
-        }
+        self.unsent().camera
+    }
+
+    /// Why each of the user's sources is not sent.
+    pub fn unsent(&self) -> Unsent {
+        Unsent::of(&self.state, self.camera_failure, self.share_failure)
     }
 
     /// Turns the camera on: the one `CallCamera` names, else the one the user chose, else the
@@ -755,7 +809,7 @@ impl Calls {
         cx.notify();
     }
 
-    /// Dismisses why the camera or the screen is not sent.
+    /// Dismisses why the microphone, the camera, or the screen is not sent.
     pub fn clear_source_failure(&mut self, cx: &mut Context<Self>) {
         self.camera_failure = None;
         self.share_failure = None;
@@ -784,13 +838,7 @@ impl Calls {
     }
 
     pub fn share_failure(&self) -> Option<ShareFailure> {
-        if self.sent(MediaSource::Screen).is_some() {
-            None
-        } else if self.refused(MediaSource::Screen) {
-            Some(ShareFailure::Unsent)
-        } else {
-            self.share_failure
-        }
+        self.unsent().share
     }
 
     /// Opens the portal's picker (or what `CallScreen` names) for a screen to share; it is sent
@@ -1228,4 +1276,75 @@ async fn portal_shares_screens() -> bool {
 #[cfg(not(target_os = "linux"))]
 async fn portal_shares_screens() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CameraFailure, ShareFailure, Unsent};
+    use voice_client::peer_connection::TrackId;
+    use voice_client::state::{CallState, LocalSource, Refusal, SourceRefusal};
+    use voice_protocol::signal::MediaSource;
+
+    fn refused(source: MediaSource) -> Option<SourceRefusal> {
+        Some(SourceRefusal {
+            source,
+            refusal: Refusal {
+                detail: "too many send frames".into(),
+                retry_after_seconds: None,
+            },
+        })
+    }
+
+    fn sending(source: MediaSource) -> LocalSource {
+        LocalSource {
+            source,
+            track: TrackId(format!("{source:?}")),
+            live: false,
+            external: false,
+        }
+    }
+
+    /// The voice server refusing a source says so until the source is sent again, whatever
+    /// failed here before; each refusal is of its own source alone.
+    #[test]
+    fn a_refused_source_is_unsent_until_it_is_sent_again() {
+        let microphone = CallState {
+            source_refused: refused(MediaSource::Microphone),
+            ..CallState::default()
+        };
+        assert_eq!(
+            Unsent::of(&microphone, None, None),
+            Unsent {
+                microphone: true,
+                camera: None,
+                share: None,
+            }
+        );
+        let sent_again = CallState {
+            sources: vec![sending(MediaSource::Microphone)],
+            ..microphone.clone()
+        };
+        assert!(!Unsent::of(&sent_again, None, None).microphone);
+
+        let camera = CallState {
+            source_refused: refused(MediaSource::Camera),
+            ..CallState::default()
+        };
+        assert_eq!(
+            Unsent::of(&camera, Some(CameraFailure::Failed), Some(ShareFailure::Failed)),
+            Unsent {
+                microphone: false,
+                camera: Some(CameraFailure::Unsent),
+                share: Some(ShareFailure::Failed),
+            }
+        );
+        let camera_on = CallState {
+            sources: vec![sending(MediaSource::Camera)],
+            ..camera
+        };
+        assert_eq!(
+            Unsent::of(&camera_on, Some(CameraFailure::Failed), None).camera,
+            None
+        );
+    }
 }
