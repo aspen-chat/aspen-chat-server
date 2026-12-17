@@ -641,6 +641,10 @@ impl Home {
             answered,
             #[cfg(calls)]
             account,
+            #[cfg(calls)]
+            account_key: self.accounts.account().to_owned(),
+            #[cfg(calls)]
+            notifications: crate::notify::shows(&self.home_sync),
         };
         self.rings.follow(ringing, window, cx);
     }

@@ -38,7 +38,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -133,15 +133,6 @@ impl Gate {
 
     fn reopen(&self) {
         self.shut.store(false, Ordering::SeqCst);
-    }
-}
-
-/// An empty window, brought to the front to put the app's behind it.
-struct Elsewhere;
-
-impl Render for Elsewhere {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
     }
 }
 
@@ -274,11 +265,13 @@ fn main() {
     let window = sign_in(&mut cx, &io, &gate.origin, &me);
     settle(&mut cx, window, |window| shows_box(window, "general"));
     let elsewhere: AnyWindowHandle = cx
-        .open_window(size(px(200.), px(200.)), |_, cx| cx.new(|_| Elsewhere))
+        .open_window(size(px(200.), px(200.)), |_, cx| {
+            cx.new(|_| support::drive::Elsewhere)
+        })
         .unwrap()
         .into();
 
-    turn_on_notifications(&mut cx, window, &directory);
+    support::drive::turn_on_notifications(&mut cx, window, &directory);
     activate(&mut cx, window);
     linger(&mut cx, window, Duration::from_millis(300));
     assert!(active(&mut cx, window), "the app's window is in front");
@@ -375,23 +368,6 @@ fn main() {
         )
     );
     println!("notify: every step held");
-}
-
-/// Turns the system's notifications on in Settings, then closes it.
-fn turn_on_notifications(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
-    click_label(cx, window, &tr::settings::title());
-    let desktop = tr::notifications::desktop();
-    wait_for(cx, window, &desktop);
-    reveal_in_settings(cx, window, &desktop);
-    click_label(cx, window, &desktop);
-    settle(cx, window, |window| {
-        window.find_by_label(&desktop).checked() == Some(true)
-    });
-    reveal_in_settings(cx, window, &tr::settings::notification_output());
-    save(cx, window, directory, "settings");
-    cx.update_window(window, |_, window, cx| window.press("escape", cx))
-        .unwrap();
-    settle(cx, window, |window| !shows(window, &desktop));
 }
 
 /// Turns several accounts on in Settings, then closes it.

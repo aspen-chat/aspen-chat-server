@@ -691,6 +691,41 @@ pub fn clear_toasts(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         .unwrap();
 }
 
+/// An empty window, brought to the front to put the app's behind it.
+pub struct Elsewhere;
+
+impl Render for Elsewhere {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Turns the system's notifications on in Settings, saving it as `settings` in `directory`,
+/// then closes it.
+pub fn turn_on_notifications(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    click_label(cx, window, &tr::settings::title());
+    let desktop = tr::notifications::desktop();
+    settle(cx, window, |window| {
+        !window.find_all_by_label(&desktop).is_empty()
+    });
+    reveal_in_settings(cx, window, &desktop);
+    click_label(cx, window, &desktop);
+    settle(cx, window, |window| {
+        window.find_by_label(&desktop).checked() == Some(true)
+    });
+    reveal_in_settings(cx, window, &tr::settings::notification_output());
+    save(cx, window, directory, "settings");
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    settle(cx, window, |window| {
+        window.find_all_by_label(&desktop).is_empty()
+    });
+}
+
 /// The menu item named `name`, said alone or followed by what it is set to, as a submenu with a
 /// detail is ("Notifications, All messages"), while one shows.
 pub fn menu_item(window: &Window, name: &str) -> Option<ElementSnapshot> {

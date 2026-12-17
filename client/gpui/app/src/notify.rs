@@ -44,6 +44,9 @@ pub(crate) fn shows(sync: &Sync) -> bool {
 
 pub(crate) use platform::{allowed, show};
 
+#[cfg(calls)]
+pub(crate) use platform::withdraw;
+
 #[cfg(target_family = "wasm")]
 pub(crate) use platform::ask;
 
@@ -79,6 +82,12 @@ mod platform {
                 }),
             cx,
         );
+    }
+
+    /// Takes back the notification of `tag`, shown or not: what it told of is over.
+    #[cfg(calls)]
+    pub(crate) fn withdraw(tag: &str, window: &mut Window, cx: &mut App) {
+        window.remove_notification1::<Told>(SharedString::from(tag.to_owned()), cx);
     }
 }
 

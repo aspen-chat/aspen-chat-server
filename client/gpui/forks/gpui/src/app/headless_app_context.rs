@@ -111,6 +111,12 @@ impl HeadlessAppContext {
         self.platform.shown_system_notifications()
     }
 
+    /// Aspen fork: the system notifications still showing, one per tag (the latest shown under
+    /// it), those dismissed since taken away.
+    pub fn delivered_system_notifications(&self) -> Vec<SystemNotification> {
+        self.platform.delivered_system_notifications()
+    }
+
     /// Aspen fork: answers a system notification as the user clicking it would.
     pub fn simulate_system_notification_response(&self, response: SystemNotificationResponse) {
         self.platform

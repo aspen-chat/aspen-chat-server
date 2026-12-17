@@ -105,10 +105,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
-  - `HeadlessAppContext::shown_system_notifications` and `simulate_system_notification_response`
-    read the system notifications an app has shown and answer one as a click would, as
-    `TestAppContext` already can, so the client's `notify` driver checks what it posts without a
-    notification service. 0.3.0's `HeadlessAppContext` keeps no handle on its test platform.
+  - `HeadlessAppContext::shown_system_notifications`, `delivered_system_notifications`, and
+    `simulate_system_notification_response` read the system notifications an app has shown and those
+    still showing, and answer one as a click would, as `TestAppContext` already can, so the client's
+    `notify` and `dm_calls` drivers check what they post, and take back, without a notification
+    service. 0.3.0's `HeadlessAppContext` keeps no handle on its test platform.
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.

@@ -86,6 +86,13 @@ pub struct Ringing<'a> {
     /// The account's name, which the dialog says while several accounts are held.
     #[cfg(calls)]
     pub account: Option<String>,
+    /// The account's key among those held, which names its rings' notifications apart from
+    /// another account's.
+    #[cfg(calls)]
+    pub account_key: String,
+    /// Whether the system's notifications show (`notify::shows`, by the home's preferences).
+    #[cfg(calls)]
+    pub notifications: bool,
 }
 
 /// The ring whose end the window wakes at: the deployment's domain, and the end by its clock.
@@ -115,10 +122,22 @@ impl Rings {
                 sounds,
                 answered,
                 account,
+                account_key,
+                notifications,
                 ..
             } = ringing;
-            self.incoming
-                .follow(sources, quiet, answered, account, window, cx);
+            self.incoming.follow(
+                sources,
+                incoming::Told {
+                    quiet,
+                    answered,
+                    account,
+                    account_key,
+                    notifications,
+                },
+                window,
+                cx,
+            );
             let dial_tone = sources.iter().any(|source| {
                 source.calls.as_ref().is_some_and(|calls| {
                     let calls = calls.read(cx);
@@ -189,7 +208,9 @@ pub mod incoming {
     //! The incoming call dialog: who calls and from where, Decline (Escape too) and Accept,
     //! which opens the DM and joins its call. It has no close button: answering is the way out.
     //! A ring answered here shows no more, though the store holds it until the server's event
-    //! of the decline or the join.
+    //! of the decline or the join. While the window is not the one in front, a ring also posts
+    //! one system notification (`IncomingCall.tsx`'s `postRingNotification`), unless the DM is
+    //! muted or the caller is not known yet, and it is taken back once the ring stops showing.
 
     use super::{RingSource, in_force};
     use crate::avatar::{AvatarSize, avatar};
@@ -217,12 +238,27 @@ pub mod incoming {
     /// A ring by the domain of its deployment (`None` for the home) and its session there.
     type RingKey = (Option<String>, VoiceSessionId);
 
+    /// How a ring is told of, beside the sources it rings on.
+    pub(super) struct Told {
+        /// Whether nothing rings the user: the home's do not disturb.
+        pub quiet: bool,
+        pub answered: Answered,
+        /// The account's name, which the dialog and the notification say while several
+        /// accounts are held.
+        pub account: Option<String>,
+        pub account_key: String,
+        /// Whether the system's notifications show.
+        pub notifications: bool,
+    }
+
     #[derive(Default)]
     pub(super) struct Incoming {
         /// The ring the dialog shows, and the dialog.
         pub(super) shown: Option<(RingKey, DialogId)>,
         /// The ring last answered here, shared with the dialog's buttons.
         answered: Rc<RefCell<Option<RingKey>>>,
+        /// The tag of the system notification posted for the ring showing, once posted.
+        posted: Option<String>,
     }
 
     impl Incoming {
@@ -259,20 +295,55 @@ pub mod incoming {
         }
 
         /// Opens the dialog for the ring that rings the user now, closing the one for a ring
-        /// that no longer does.
+        /// that no longer does, and tells of it in a system notification while the window is
+        /// not in front.
         pub(super) fn follow(
             &mut self,
             sources: &[RingSource],
-            quiet: bool,
-            answered: Answered,
-            account: Option<String>,
+            told: Told,
             window: &mut Window,
             cx: &mut App,
         ) {
+            let Told {
+                quiet,
+                answered,
+                account,
+                account_key,
+                notifications,
+            } = told;
             let current = self.current(sources, quiet);
             let key = current
                 .as_ref()
                 .map(|(source, ring)| (source.domain.clone(), ring.session));
+            let tag = key.as_ref().map(|(domain, session)| {
+                format!(
+                    "ring/{account_key}/{}/{session}",
+                    domain.as_deref().unwrap_or("")
+                )
+            });
+            if let Some(posted) = self.posted.take_if(|posted| Some(&*posted) != tag.as_ref()) {
+                crate::notify::withdraw(&posted, window, cx);
+            }
+            if let (Some((source, ring)), Some(tag)) = (&current, tag)
+                && self.posted.is_none()
+                && notifications
+                && !window.is_window_active()
+                && let Some(title) = notification_title(&source.sync, ring, account.as_deref())
+            {
+                crate::notify::show(
+                    crate::notify::Told {
+                        title,
+                        body: tr::voice::incoming_call_body(),
+                        tag: tag.clone(),
+                        // The notification brings the window to the front, where the dialog
+                        // answers the ring.
+                        open: Rc::new(|_, _| {}),
+                    },
+                    window,
+                    cx,
+                );
+                self.posted = Some(tag);
+            }
             if self.shown.as_ref().map(|(shown, _)| shown) == key.as_ref() {
                 return;
             }
@@ -293,6 +364,20 @@ pub mod incoming {
                 self.shown = Some((key, dialog));
             }
         }
+    }
+
+    /// The title of `ring`'s notification, the dialog's heading; none while its caller is not
+    /// known, so the title never changes, or its DM is muted, which rings silently.
+    fn notification_title(sync: &Sync, ring: &VoiceRing, account: Option<&str>) -> Option<String> {
+        let store = sync.store();
+        if store.mute(ring.channel).is_some() {
+            return None;
+        }
+        let heading = tr::voice::incoming_call(shown_name(store.user(ring.caller)?).to_owned());
+        Some(match account {
+            Some(account) => tr::accounts::notification_title(heading, account),
+            None => heading,
+        })
     }
 
     #[expect(

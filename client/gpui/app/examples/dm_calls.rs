@@ -2,11 +2,14 @@
 //! server, saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example dm_calls -- http://127.0.0.1:19540 <directory>`.
 //! Two accounts share a community and a DM: the app's user, and a caller who acts from a call engine of their
-//! own, speaking a tone. The caller rings the app, which must open the incoming call with its
-//! ringtone and mark the DM's row; Escape declines it, which must stop the ringtone and not ring
-//! again. The caller rings again and the app lets it run out, after which the dialog must close
-//! and the ringtone stop by themselves. The third ring the app accepts, which must open the DM
-//! with its call above the messages and join it, the caller heard. Then the app starts a call
+//! own, speaking a tone. The caller rings the app while another window is in front, which must
+//! open the incoming call with its ringtone, mark the DM's row, and post one system
+//! notification, whose click brings the window to the front; Escape declines it, which must stop
+//! the ringtone, take the notification back, and not ring again. The caller rings again, in
+//! front now, which posts no notification, and the app lets it run out, after which the dialog
+//! must close and the ringtone stop by themselves. The third ring the app accepts, which must
+//! open the DM with its call above the messages, and the two missed calls before it noted in
+//! them, and join it, the caller heard. Then the app starts a call
 //! from the DM's header, which must show the caller as rung and play the dial tone until the
 //! caller joins. The app's call speaks a tone (`CallAudio`), and its sounds are measured rather
 //! than played, so the machine's microphone and speakers are never opened. The deployment must
@@ -21,7 +24,7 @@
 mod support;
 
 use aspen_client_api::operations;
-use aspen_client_core::i18n::tr;
+use aspen_client_core::i18n::{self, Part, Value, tr};
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice};
@@ -35,7 +38,10 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, press, save, settle, sign_in};
+use support::drive::{
+    Elsewhere, click, click_label, linger, press, save, settle, settle_on, sign_in,
+    turn_on_notifications,
+};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
 
@@ -148,6 +154,50 @@ fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     shows(cx, window, &tr::dms::new_message());
 }
 
+/// The system notifications still showing that tell of `caller_name`'s ring.
+fn ring_notifications(cx: &HeadlessAppContext, caller_name: &str) -> Vec<SystemNotification> {
+    let title = tr::voice::incoming_call(caller_name);
+    cx.delivered_system_notifications()
+        .into_iter()
+        .filter(|shown| shown.title.as_ref() == title)
+        .collect()
+}
+
+/// Waits until the ring notifications showing ([`ring_notifications`]) are as `done` wants.
+fn told(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    caller_name: &str,
+    what: &str,
+    done: impl Fn(&[SystemNotification]) -> bool,
+) -> Vec<SystemNotification> {
+    let started = Instant::now();
+    loop {
+        let showing = ring_notifications(cx, caller_name);
+        if done(&showing) {
+            return showing;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{what}: showing {showing:?}"
+        );
+        linger(cx, window, Duration::from_millis(100));
+    }
+}
+
+/// How many missed calls the conversation open notes, by the words of the notice before its
+/// caller's chip, as a screen reader finds them.
+fn missed_calls(window: &Window) -> usize {
+    let words = i18n::parts(tr::voice::MISSED_CALL, &[("name", Value::Slot)])
+        .into_iter()
+        .find_map(|part| match part {
+            Part::Text(text) => Some(text),
+            Part::Slot(_) => None,
+        })
+        .expect("a missed call's words");
+    window.find_all_by_label(&words).len()
+}
+
 /// Waits for the caller's engine to reach `status`.
 fn caller_reaches(
     cx: &mut HeadlessAppContext,
@@ -199,8 +249,15 @@ fn main() {
         }));
         cx.set_global(CallCamera(CameraChoice::Pattern));
         cx.set_global(CallScreen(ScreenChoice::Pattern));
+        // The test platform records notifications only for an app that says who it is.
+        cx.set_app_identity("com.aspen_chat.Aspen", "Aspen");
     });
     let window = sign_in(&mut cx, &io, &origin, app_name);
+    let elsewhere: AnyWindowHandle = cx
+        .open_window(size(px(200.), px(200.)), |_, cx| cx.new(|_| Elsewhere))
+        .unwrap()
+        .into();
+    turn_on_notifications(&mut cx, window, &screens);
     open_dms(&mut cx, window);
     shows(&mut cx, window, caller_name);
 
@@ -218,17 +275,49 @@ fn main() {
     .expect("the caller's call engine starts");
     cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
 
-    // The caller rings the app: the incoming call opens with the ringtone, and the DM's row is
-    // marked. Escape declines, which stops the ringtone, and the ring does not open again.
+    // The caller rings the app behind another window: the incoming call opens with the
+    // ringtone, the DM's row is marked, and one notification tells of it, whose click brings
+    // the window to the front. Escape declines, which stops the ringtone and takes the
+    // notification back, and the ring does not open again.
+    cx.update_window(elsewhere, |_, window, _| window.activate_window())
+        .unwrap();
+    settle(&mut cx, window, |window| !window.is_window_active());
     caller_engine.join(dm);
     caller_reaches(&mut cx, window, &caller_state, CallStatus::Connected);
     shows(&mut cx, window, &tr::voice::incoming_call(caller_name));
     shows(&mut cx, window, &tr::voice::call_under_way());
     settle(&mut cx, window, |_| app_sounds.get() >= SOUNDING);
     println!("the ringtone played at {:.3}", app_sounds.get());
+    let posted = told(
+        &mut cx,
+        window,
+        caller_name,
+        "no notification told of the ring",
+        |shown| !shown.is_empty(),
+    );
+    assert_eq!(posted.len(), 1, "one notification per ring: {posted:?}");
+    assert_eq!(posted[0].body.as_ref(), tr::voice::incoming_call_body());
     save(&mut cx, window, &screens, "01-incoming");
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag: posted[0].tag.clone(),
+        action_id: None,
+    });
+    settle_on(
+        &mut cx,
+        window,
+        "the window brought to the front",
+        |window| window.is_window_active(),
+    );
+    shows(&mut cx, window, &tr::voice::incoming_call(caller_name));
     press(&mut cx, window, "escape");
     gone(&mut cx, window, &tr::voice::incoming_call(caller_name));
+    told(
+        &mut cx,
+        window,
+        caller_name,
+        "the declined ring's notification stays",
+        |shown| shown.is_empty(),
+    );
     linger(&mut cx, window, DRAIN);
     app_sounds.reset();
     linger(&mut cx, window, SILENCE);
@@ -243,8 +332,15 @@ fn main() {
     gone(&mut cx, window, &tr::voice::call_under_way());
 
     // A ring left unanswered runs out: its dialog closes and its ringtone stops by themselves.
+    // With the window in front, nothing else tells of it.
+    let told_before = cx.shown_system_notifications().len();
     caller_engine.join(dm);
     shows(&mut cx, window, &tr::voice::incoming_call(caller_name));
+    assert_eq!(
+        cx.shown_system_notifications().len(),
+        told_before,
+        "a ring in front is told of by its dialog alone"
+    );
     let rang = Instant::now();
     // The app wakes for the ring's end on the executor's clock, which stands still here unless
     // moved, so it is moved with real time, which the deployment's clock keeps.
@@ -283,13 +379,17 @@ fn main() {
     caller_reaches(&mut cx, window, &caller_state, CallStatus::Idle);
     gone(&mut cx, window, &tr::voice::call_under_way());
 
-    // Accepting opens the DM, with its call above the messages, and joins it.
+    // Accepting opens the DM, with its call above the messages and the two calls missed
+    // before it noted in them, and joins it.
     caller_engine.join(dm);
     shows(&mut cx, window, &tr::voice::incoming_call(caller_name));
     click_label(&mut cx, window, &tr::voice::accept());
     gone(&mut cx, window, &tr::voice::incoming_call(caller_name));
     shows(&mut cx, window, &tr::voice::connected());
     shows(&mut cx, window, &tr::voice::dm_call_label());
+    settle_on(&mut cx, window, "the two missed calls", |window| {
+        missed_calls(window) == 2
+    });
     app_heard.reset();
     settle(&mut cx, window, |_| app_heard.get() >= HEARD);
     // In the call, the header offers no call to start or join.

@@ -41,12 +41,10 @@ pub fn notice(
     let (icon, line) = match message.kind {
         MessageKind::Call => (
             glyph(Icon::Phone),
-            div()
-                .child(call_record(
-                    &plain_name(message.author, sync),
-                    message.call_seconds,
-                ))
-                .into_any_element(),
+            said(
+                "notice-words",
+                call_record(&plain_name(message.author, sync), message.call_seconds),
+            ),
         ),
         MessageKind::MissedCall => (
             KitIcon::new(Icon::X.weight(Weight::Bold))
@@ -68,9 +66,7 @@ pub fn notice(
                 .unwrap_or_else(tr::community_grew::this_community);
             (
                 glyph(Icon::UsersThree),
-                div()
-                    .child(growth_text(message.growth.as_ref(), &name))
-                    .into_any_element(),
+                said("notice-words", growth_text(message.growth.as_ref(), &name)),
             )
         }
         MessageKind::PollClosed => (
@@ -120,7 +116,7 @@ fn naming(
         .into_iter()
         .enumerate()
         .map(|(at, part)| match part {
-            Part::Text(text) => div().child(text).into_any_element(),
+            Part::Text(text) => said(("notice-words", at), text),
             Part::Slot(_) => {
                 let place = Place {
                     community,
@@ -130,6 +126,13 @@ fn naming(
             }
         });
     words_and(pieces, cx)
+}
+
+/// `text` of a notice, as a screen reader finds it (`spoken::said`).
+fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> AnyElement {
+    crate::spoken::said(id, text)
+        .test_support()
+        .into_any_element()
 }
 
 /// Pieces of one line, laid one after another in the reading direction and wrapping between
@@ -178,7 +181,10 @@ fn poll_closed(poll: PollId, sync: &Sync, on_jump: &OnJump, cx: &App) -> AnyElem
         .child(tr::poll::show_poll());
     words_and(
         [
-            div().me(rems(0.25), cx).child(said).into_any_element(),
+            div()
+                .me(rems(0.25), cx)
+                .child(self::said("notice-words", said))
+                .into_any_element(),
             link.into_any_element(),
         ],
         cx,

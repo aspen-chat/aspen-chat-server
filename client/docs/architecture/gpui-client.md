@@ -1402,10 +1402,12 @@ deployment holds after each.
   `icu_experimental` crate, whose version follows the other ICU4X crates'), as `Intl.NumberFormat`
   writes it in `callLength.ts`; `spec/call_length_vectors.json` holds the two to the same words. A
   person named in a notice is `app::person_chip`, whose press opens their card
-  (`profile_card::open`).
+  (`profile_card::open`); its words are drawn through `spoken::said`, so a screen reader finds them
+  beside the chip.
 
 `app/examples/polls.rs` drives these against a deployment whose large-community threshold is two
-members. A call's notice cannot be caused by a request, so `core::notices`' tests hold its words.
+members, and `app/examples/dm_calls.rs` the missed calls of rings declined or left to run out. A
+call's notice cannot be caused by a request, so `core::notices`' tests hold its words.
 
 ## Profiles, settings, and presence
 
@@ -2057,15 +2059,21 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   set it: the first ring of the user still in force, on any deployment the account is signed in to
   (the home's first), opens a dialog naming the caller and where from, read from that deployment,
   with Decline (Escape too) and Accept, which shows that deployment's DM and joins its call there,
-  and no close button; nothing rings in the home's do not disturb. While it shows, the ringtone
-  loops, unless the DM is muted; while the user is connected to a call that rings someone else, the
-  dial tone loops under it. The dial tone plays through the call's sounds (`WebRtc::play`), so the
-  echo canceller hears it; the ringtone through the speaker notification sounds play through (see
-  Notifications and sounds). `Home` follows the rings again whenever the store or the call changes,
-  and wakes when the next ring runs out, since a ring ends with no event. `--example dm_calls`
-  drives this against a deployment with a caller ringing the app from an engine of their own:
-  declining, a ring left to run out, accepting, and the app ringing them, checking the ringtone and
-  dial tone by what the app plays.
+  and no close button; nothing rings in the home's do not disturb. While the window is not the one
+  in front, the ring also posts one system notification, titled as the dialog is (with the account
+  while several are held), saying to open Aspen to answer, unless the DM is muted, its caller is not
+  known yet, or the system's notifications are off (see Notifications and sounds); clicking it
+  brings the window to the front, and it is taken back once the ring stops showing, tagged
+  `ring/{account}/{domain}/{session}` as `ringNotifications.ts` tags it. While it shows, the
+  ringtone loops, unless the DM is muted; while the user is connected to a call that rings someone
+  else, the dial tone loops under it. The dial tone plays through the call's sounds
+  (`WebRtc::play`), so the echo canceller hears it; the ringtone through the speaker notification
+  sounds play through (see Notifications and sounds). `Home` follows the rings again whenever the
+  store or the call changes, and wakes when the next ring runs out, since a ring ends with no event.
+  `--example dm_calls` drives this against a deployment with a caller ringing the app from an engine
+  of their own: declining a ring told of behind another window by a notification, which a click
+  brings to the front, a ring left to run out, accepting, with the two missed calls noted in the DM,
+  and the app ringing them, checking the ringtone and dial tone by what the app plays.
 
   The engine hears of the call from the event stream as well as from its voice server:
   `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which
