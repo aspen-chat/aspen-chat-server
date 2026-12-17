@@ -3,9 +3,9 @@
 //!
 //! A file is read from the deployment's storage a range at a time ([`source`]), only as far as
 //! its length needs until it is played ([`probe`]), then demuxed by Symphonia and decoded: its
-//! sound by Symphonia's decoders and Opus's ([`audio`]), its picture by the platform's
-//! ([`video`]): OpenH264 on Linux, VideoToolbox on macOS, Media Foundation on Windows, and the
-//! WebRTC library's libvpx and dav1d where the app links it. What is heard is the clock
+//! sound by Symphonia's decoders and Opus's ([`audio`]), its picture by the decoders the app
+//! hands it ([`video`]): the WebRTC library's libvpx and dav1d where the app links it, and on
+//! Linux Cisco's OpenH264 ([`openh264`]). What is heard is the clock
 //! ([`output`]): each picture is shown when the sound beside it is heard, so the two stay in step
 //! whatever the speaker's delay ([`player`]).
 //!
@@ -17,6 +17,8 @@
 pub mod audio;
 #[cfg(not(target_family = "wasm"))]
 pub mod frame;
+#[cfg(target_os = "linux")]
+pub mod openh264;
 #[cfg(not(target_family = "wasm"))]
 pub mod output;
 #[cfg(not(target_family = "wasm"))]

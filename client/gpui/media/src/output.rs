@@ -1,8 +1,8 @@
 //! Where a player's sound goes, and the clock it plays by.
 //!
 //! A player writes its sound into a [`Ring`], stereo at [`RATE`], and a speaker takes it from
-//! there as its device asks ([`Ring::pull`]): the WebRTC library's audio device module on Linux,
-//! mixed with the call's voices and the app's sounds, or the system's output elsewhere. What the
+//! there as its device asks ([`Ring::pull`]): in the app, the WebRTC library's audio device
+//! module, mixed with the call's voices and the app's sounds (`WebRtc::media_speaker`). What the
 //! ring has handed over, less what the device still holds, is what has been heard
 //! ([`Ring::heard`]), and that is the clock a video's pictures are shown by, so the picture keeps
 //! to the sound whatever the device's delay, and waits when the sound waits.

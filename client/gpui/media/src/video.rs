@@ -1,11 +1,10 @@
 //! A file's picture: the decoders a build has, what they give, and which packets they can start
 //! from.
 //!
-//! A player is handed its build's decoders ([`VideoDecoders`]): on Linux, OpenH264 for H.264 and
-//! the WebRTC library's libvpx and dav1d for VP8, VP9, and AV1; on macOS, VideoToolbox; on
-//! Windows, Media Foundation. A codec none of them decodes leaves the file unplayable, and the
-//! message offers it as a file to download, as the TypeScript client does when the browser
-//! cannot play it.
+//! A player is handed its build's decoders ([`VideoDecoders`]): the WebRTC library's libvpx and
+//! dav1d for VP8, VP9, and AV1 where the app links it, and on Linux Cisco's OpenH264 for H.264
+//! ([`crate::openh264`]). A codec none of them decodes leaves the file unplayable (`Status::Failed`
+//! with `PlayFailure::Unplayable`), and the app says what becomes of it.
 
 pub use symphonia::core::codecs::video::VideoCodecParameters;
 /// The codecs a track may name, which a build's decoders choose by.
@@ -106,6 +105,26 @@ pub struct NoVideo;
 impl VideoDecoders for NoVideo {
     fn open(&self, _: &VideoCodecParameters) -> Result<Box<dyn VideoDecoder>, String> {
         Err("this build decodes no video".into())
+    }
+}
+
+/// The decoders of several sources, each tried in turn: the first that opens a track decodes it.
+pub struct Chain(pub Vec<std::sync::Arc<dyn VideoDecoders>>);
+
+impl VideoDecoders for Chain {
+    fn open(&self, params: &VideoCodecParameters) -> Result<Box<dyn VideoDecoder>, String> {
+        let mut refusals = Vec::new();
+        for decoders in &self.0 {
+            match decoders.open(params) {
+                Ok(decoder) => return Ok(decoder),
+                Err(why) => refusals.push(why),
+            }
+        }
+        Err(if refusals.is_empty() {
+            "this build decodes no video".into()
+        } else {
+            refusals.join("; ")
+        })
     }
 }
 
@@ -233,8 +252,8 @@ fn leb128(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-/// An H.264 or HEVC decoder configuration record's parameter sets, and the packets of the track,
-/// rewritten from lengths to Annex B start codes, as OpenH264 and Media Foundation take them.
+/// An H.264 decoder configuration record's parameter sets, and the packets of the track,
+/// rewritten from lengths to Annex B start codes, as OpenH264 takes them.
 pub mod annex_b {
     use super::nal_units;
 
@@ -272,36 +291,6 @@ pub mod annex_b {
         at += 1;
         if !take(usize::from(pps), &mut at, &mut out) {
             return Vec::new();
-        }
-        out
-    }
-
-    /// The parameter sets of an HEVCDecoderConfigurationRecord (ISO/IEC 14496-15, 8.3.3.1), in
-    /// Annex B; empty where the record is malformed.
-    pub fn hevc_parameter_sets(record: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let Some(&arrays) = record.get(22) else {
-            return out;
-        };
-        let mut at = 23;
-        for _ in 0..arrays {
-            let Some(count) = record.get(at + 1..at + 3) else {
-                return Vec::new();
-            };
-            let count = u16::from_be_bytes([count[0], count[1]]);
-            at += 3;
-            for _ in 0..count {
-                let Some(length) = record.get(at..at + 2) else {
-                    return Vec::new();
-                };
-                let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
-                let Some(unit) = record.get(at + 2..at + 2 + length) else {
-                    return Vec::new();
-                };
-                out.extend_from_slice(&START);
-                out.extend_from_slice(unit);
-                at += 2 + length;
-            }
         }
         out
     }
