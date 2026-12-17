@@ -546,7 +546,7 @@ fn emoji_are_managed_in_community_settings(
     click_within(cx, window, &rename, &tr::emoji_panel::rename());
     let row = format!("emoji-row-{}", added.id);
     shows_within(cx, window, &row, &tr::emoji_panel::name_label());
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     input(cx, window, "parrot_renamed");
     save(cx, window, directory, "emoji-renaming");
     press(cx, window, "enter");

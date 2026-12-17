@@ -4,8 +4,8 @@ The desktop app keeps running without its window, so messages, notifications, an
 the reader. It is the Electron process itself that keeps running: the window is hidden, not
 destroyed, so its page, its event streams, and any call go on as they were.
 
-The GPUI desktop app does the same, on Linux so far, with its own window hidden in place of a page;
-[the GPUI client](gpui-client.md) says how, under The shell around the app.
+The GPUI desktop app does the same, on Linux and macOS so far, with its own window hidden in place
+of a page; [the GPUI client](gpui-client.md) says how, under The shell around the app.
 
 | Piece                                    | Where                                                              |
 | ---------------------------------------- | ------------------------------------------------------------------ |

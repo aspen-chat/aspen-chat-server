@@ -4,12 +4,12 @@
 //! and any call go on as they were (`Window::set_shown`, which the `gpui` fork adds).
 //!
 //! What only the desktop shell can do, it gives as a [`Shell`]: keeping `background.json`, the
-//! tray icon and its menu, and opening at sign-in. The rest is decided here, for every shell
-//! alike: whether a close hides the window or closes it, the first hide's notice, asking before
-//! a close that would stop messages still sending, what the tray shows (its words in the reader's
-//! language, whether the window is shown, and the call under any account), and what its menu
-//! does. A build without a shell (the web, the phones, the drivers that install none) closes
-//! as it always did.
+//! tray icon and its menu, where the app stays while its window is closed (the tray, or macOS's
+//! Dock), and opening at sign-in. The rest is decided here, for every shell alike: whether a close
+//! hides the window or closes it, the first hide's notice, asking before a close that would stop
+//! messages still sending, what the tray shows (its words in the reader's language, whether the
+//! window is shown, and the call under any account), and what its menu does. A build without a
+//! shell (the web, the phones, the drivers that install none) closes as it always did.
 
 use crate::home::Home;
 use aspen_client_core::i18n::{self, Direction, tr};
@@ -35,14 +35,26 @@ impl Default for Kept {
     }
 }
 
+/// Where the app stays while its window is closed, so that it keeps running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeper {
+    /// A tray icon: closing the window hides it there while the reader keeps the app running
+    /// (`Kept::hide_on_close`), the first time saying where it went, and the tray's menu quits.
+    Tray,
+    /// macOS's Dock, which keeps every app that runs: closing the window always hides it, as a
+    /// Mac app's window closes without quitting, the Dock's icon brings it back, and the app menu
+    /// quits. Nothing is told, and there is no choice to offer.
+    Dock,
+}
+
 /// What the desktop shell does for running in the background.
 pub trait Shell {
     /// What this install keeps, read once and then as last kept.
     fn kept(&self) -> Kept;
     fn keep(&self, kept: Kept);
-    /// Whether this platform keeps the app in a tray, so that closing the window may hide it
-    /// there. macOS keeps it in the Dock instead.
-    fn has_tray(&self) -> bool;
+    /// Where this platform keeps the app while its window is closed; `None` where it keeps it
+    /// nowhere, and closing the window ends the app.
+    fn keeper(&self) -> Option<Keeper>;
     /// Shows the tray as `tray` says, making its icon the first time.
     fn show_tray(&self, tray: &Tray);
     /// Whether the app opens, hidden, when the reader signs in to the computer, read back from
@@ -185,18 +197,24 @@ pub(crate) fn follow(home: &Entity<Home>, cx: &mut App) {
 }
 
 /// Answers a request to close `window` (the system's, or the title bar's X): `false` to keep it.
-/// While the reader keeps the app running and it is not quitting, the window hides instead
-/// where the platform can hide it, the first time saying so; otherwise it closes, once the
-/// sending guard allows.
+/// Unless the app is quitting, the window hides instead where the platform can hide it: in the
+/// Dock always, and in the tray while the reader keeps the app running, the first time saying
+/// so. Otherwise it closes, once the sending guard allows.
 pub fn close_requested(window: &mut Window, cx: &mut App) -> bool {
     let Some(background) = cx.try_global::<Background>() else {
         return true;
     };
+    let keeper = background.shell.keeper();
     let hides = !background.quitting
-        && background.shell.has_tray()
-        && background.shell.kept().hide_on_close;
+        && match keeper {
+            Some(Keeper::Tray) => background.shell.kept().hide_on_close,
+            Some(Keeper::Dock) => true,
+            None => false,
+        };
     if hides && hide(window, cx) {
-        tell_hidden(cx);
+        if keeper == Some(Keeper::Tray) {
+            tell_hidden(cx);
+        }
         return false;
     }
     // A close that does not hide ends the app, as quitting does.
@@ -227,8 +245,8 @@ pub fn act(action: TrayAction, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shows the window, if hidden, and brings it to the front: from the tray, a second launch, or
-/// a link the system hands the app.
+/// Shows the window, if hidden, and brings it to the front: from the tray, the Dock, a second
+/// launch, or a link the system hands the app.
 pub fn reveal(window: &mut Window, cx: &mut App) {
     if window.set_shown(true, cx) && cx.has_global::<Background>() {
         cx.global_mut::<Background>().shown = true;
@@ -249,7 +267,7 @@ fn hide(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Quits the app, once the sending guard allows: the tray's Quit.
+/// Quits the app, once the sending guard allows: the tray's Quit, and the app menu's.
 pub fn quit(window: &mut Window, cx: &mut App) {
     if cx.has_global::<Background>() {
         cx.global_mut::<Background>().quitting = true;
@@ -406,7 +424,7 @@ pub(crate) fn offered(cx: &App) -> crate::settings_search::index::Desktop {
         return crate::settings_search::index::Desktop::default();
     };
     crate::settings_search::index::Desktop {
-        hide_on_close: background.shell.has_tray(),
+        hide_on_close: background.shell.keeper() == Some(Keeper::Tray),
         open_at_login: background.shell.opens_at_login().is_some(),
     }
 }
@@ -419,7 +437,7 @@ pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
     use crate::settings::{section, toggle};
     use crate::settings_search::index::Setting;
     let shell = cx.try_global::<Background>()?.shell.clone();
-    let hide_on_close = shell.has_tray().then(|| shell.kept().hide_on_close);
+    let hide_on_close = (shell.keeper() == Some(Keeper::Tray)).then(|| shell.kept().hide_on_close);
     let opens_at_login = shell.opens_at_login();
     if hide_on_close.is_none() && opens_at_login.is_none() {
         return None;
@@ -474,4 +492,150 @@ pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
         ));
     }
     Some(section.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Keeper, Kept, Shell, Tray, close_requested, install, offered};
+    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Fixed {
+        keeper: Option<Keeper>,
+        kept: Cell<Kept>,
+    }
+
+    impl Shell for Fixed {
+        fn kept(&self) -> Kept {
+            self.kept.get()
+        }
+
+        fn keep(&self, kept: Kept) {
+            self.kept.set(kept);
+        }
+
+        fn keeper(&self) -> Option<Keeper> {
+            self.keeper
+        }
+
+        fn show_tray(&self, _: &Tray) {}
+
+        fn opens_at_login(&self) -> Option<bool> {
+            None
+        }
+
+        fn set_opens_at_login(&self, _: bool) -> Result<(), String> {
+            Err("not offered".to_owned())
+        }
+    }
+
+    struct Empty;
+
+    impl Render for Empty {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    /// What one close request did.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Closed {
+        closes: bool,
+        shown: bool,
+        told: usize,
+        kept: Kept,
+    }
+
+    fn close(keeper: Option<Keeper>, kept: Kept, cx: &mut TestAppContext) -> Closed {
+        let shell = Rc::new(Fixed {
+            keeper,
+            kept: Cell::new(kept),
+        });
+        cx.update(|cx| {
+            // The test platform shows notifications only for an app that names itself.
+            cx.set_app_identity("com.aspen_chat.client.gpui", "Aspen GPUI");
+            install(shell.clone(), cx);
+        });
+        let window = cx.add_window(|_, _| Empty);
+        let (closes, shown) = window
+            .update(cx, |_, window, cx| {
+                (close_requested(window, cx), window.is_shown())
+            })
+            .unwrap();
+        cx.run_until_parked();
+        Closed {
+            closes,
+            shown,
+            told: cx.shown_system_notifications().len(),
+            kept: shell.kept.get(),
+        }
+    }
+
+    const TOLD: Kept = Kept {
+        hide_on_close: true,
+        told: true,
+    };
+    const UNTOLD: Kept = Kept {
+        hide_on_close: true,
+        told: false,
+    };
+    const CLOSING: Kept = Kept {
+        hide_on_close: false,
+        told: false,
+    };
+
+    /// In the Dock, closing hides the window whatever `background.json` says and tells nothing,
+    /// as a Mac app's window closes without quitting it.
+    #[gpui_kit::test]
+    fn the_dock_keeps_the_app_on_every_close_and_says_nothing(cx: &mut TestAppContext) {
+        for kept in [UNTOLD, CLOSING] {
+            assert_eq!(
+                close(Some(Keeper::Dock), kept, cx),
+                Closed {
+                    closes: false,
+                    shown: false,
+                    told: 0,
+                    kept,
+                }
+            );
+        }
+        cx.update(|cx| assert!(!offered(cx).hide_on_close));
+    }
+
+    /// In the tray, closing hides the window while the reader keeps the app running, saying so
+    /// the first time; with it off, and where nothing keeps the app, the window closes.
+    #[gpui_kit::test]
+    fn the_tray_keeps_the_app_while_the_reader_chooses_it(cx: &mut TestAppContext) {
+        assert_eq!(
+            close(Some(Keeper::Tray), UNTOLD, cx),
+            Closed {
+                closes: false,
+                shown: false,
+                told: 1,
+                kept: TOLD,
+            }
+        );
+        cx.update(|cx| assert!(offered(cx).hide_on_close));
+        assert_eq!(
+            close(Some(Keeper::Tray), TOLD, cx),
+            Closed {
+                closes: false,
+                shown: false,
+                told: 1,
+                kept: TOLD,
+            }
+        );
+        for keeper in [Some(Keeper::Tray), None] {
+            assert_eq!(
+                close(keeper, CLOSING, cx),
+                Closed {
+                    closes: true,
+                    shown: true,
+                    told: 1,
+                    kept: CLOSING,
+                }
+            );
+        }
+    }
 }

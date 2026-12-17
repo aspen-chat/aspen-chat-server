@@ -100,7 +100,7 @@ fn press_in_panel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &
 fn retype(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, text: &str) {
     shows(cx, window, label);
     type_into(cx, window, label, "");
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
     type_into(cx, window, label, text);
 }

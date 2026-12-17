@@ -782,7 +782,7 @@ fn type_time(
 /// Searches the users directory for `name` alone.
 fn search_users(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     type_into(cx, window, &tr::admin::search_users(), "");
-    support::drive::press(cx, window, "ctrl-a");
+    support::drive::press(cx, window, "secondary-a");
     support::drive::input(cx, window, name);
     searched(cx, window);
 }

@@ -58,7 +58,7 @@ fn retype(
     text: &str,
 ) {
     press_within(cx, window, label, container);
-    support::drive::press(cx, window, "ctrl-a");
+    support::drive::press(cx, window, "secondary-a");
     support::drive::press(cx, window, "backspace");
     support::drive::input(cx, window, text);
 }

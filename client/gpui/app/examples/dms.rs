@@ -275,7 +275,7 @@ fn pick_people(
         cx.update_window(window, |_, window, cx| {
             let input = window.find_by_label(&search);
             click(window, &input, cx);
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.press("backspace", cx);
             window.input(&person.name, cx);
         })

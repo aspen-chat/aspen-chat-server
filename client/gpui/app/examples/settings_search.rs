@@ -78,7 +78,7 @@ fn search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, query: &str) {
         click(window, &field, cx);
     })
     .unwrap();
-    press(cx, window, "ctrl-a");
+    press(cx, window, "secondary-a");
     press(cx, window, "backspace");
     input(cx, window, query);
 }

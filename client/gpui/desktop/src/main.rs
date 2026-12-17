@@ -9,6 +9,8 @@ mod background;
 mod file_log;
 #[cfg(not(target_os = "ios"))]
 mod instance;
+#[cfg(target_os = "macos")]
+mod login_item;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod tray;
 mod shipped {
@@ -50,15 +52,7 @@ fn main() {
     let launched = std::env::args_os()
         .skip(1)
         .find_map(|arg| aspen_gpui::app_link(arg.to_str()?).map(str::to_owned));
-    // The launch at sign-in opens the window hidden, where the platform can show it again from
-    // the tray; a launch with a link to open shows it.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    let hidden = launched.is_none()
-        && std::env::args_os()
-            .skip(1)
-            .any(|arg| arg == autostart::BACKGROUND_ARG);
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-    let hidden = false;
+    let opened_with_link = launched.is_some();
     let (handed, arriving) = mpsc::unbounded::<Handed>();
     #[cfg(not(target_os = "ios"))]
     match &data_dir {
@@ -115,8 +109,15 @@ fn main() {
             }
         }
     });
+    // macOS's Dock: clicking the app's icon while its window is hidden shows it again.
+    app.on_reopen({
+        let handed = handed.clone();
+        move |_| drop(handed.unbounded_send(None))
+    });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        aspen_gpui::menu_bar::install(cx);
         aspen_gpui::about::install(&shipped::SHIPPED, cx);
         if let Err(error) = aspen_gpui::fonts::install(cx) {
             log::error!("{error}");
@@ -133,6 +134,9 @@ fn main() {
         if let Some((setup, io, storage)) = h264 {
             aspen_gpui::h264::install(setup, io, storage, cx);
         }
+        // The launch at sign-in opens the window hidden, where the tray or the Dock shows it again;
+        // a launch with a link to open shows it.
+        let hidden = !opened_with_link && launched_at_login();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
             show: !hidden,
@@ -185,6 +189,20 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
         .inspect_err(|error| log::error!("the window's icon could not be decoded: {error}"))
         .ok()
         .map(|decoded| std::sync::Arc::new(decoded.into_rgba8()))
+}
+
+/// Whether the system started the app as the reader signed in: with `--background`, as the XDG
+/// autostart entry starts it, or by the Apple event macOS opens a login item with, which is read
+/// while the app finishes launching (inside `Application::run`).
+fn launched_at_login() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == autostart::BACKGROUND_ARG);
+    #[cfg(target_os = "macos")]
+    return login_item::launched_at_login();
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    false
 }
 
 #[cfg(not(target_os = "ios"))]

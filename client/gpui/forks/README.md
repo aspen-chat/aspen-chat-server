@@ -1017,6 +1017,45 @@ Hiding and showing need a compositor, which no unit test has: run the desktop ap
 window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
 it was.
 
+## `gpui_platform_macos`
+
+- **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),
+  `crates/gpui_platform_macos`, version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit
+  `531fd5df`): GPUI's macOS platform (AppKit windows, the app delegate, menus, the pasteboard,
+  system notifications, and AccessKit's macOS adapter). Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui_platform_macos 0.3.0 to fork": the published
+  manifest, sources, and licence, without cargo's `Cargo.toml.orig`, `.cargo_vcs_info.json`, and
+  `Cargo.lock`.
+- **What differs:** its windows implement the `gpui` fork's `PlatformWindow::set_shown`, so the
+  desktop app hides its window in the Dock and shows it again with everything in it: a window hides
+  by being ordered out (`orderOut:`) and shows by being ordered in where it was (`orderFront:`). An
+  ordered-out window is not visible to AppKit, so the Dock's click asks the app to reopen
+  (`applicationShouldHandleReopen:hasVisibleWindows:`, GPUI's `on_reopen`), which shows it.
+
+  Its pasteboard's tests hold a copied picture too: written as `public.png`, which other apps paste,
+  and read back whole (`a_copied_picture_reads_back`).
+
+  Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_platform_apple`,
+  `gpui_renderer_wgpu`, `cosmic-text`, and `harfrust` forks, so it builds on what the client builds,
+  and a `[[test]]` added, all marked.
+
+- **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
+  again on macOS, and call that from `aspen_gpui::background`.
+
+### Running its tests
+
+Its library's tests, upstream's and Aspen's, need `test-support`. Aspen's `tests/hide.rs` opens real
+windows, so it runs on a Mac signed in at its screen (over SSH as well), on AppKit's main thread
+(`harness = false`): it hides a window and shows it again, and opens one unshown, checking which
+windows AppKit counts as visible after each. `runtime_shaders` compiles the Metal shaders at run
+time, for a Mac without Xcode's Metal Toolchain. CI runs both in `gpui-macos`:
+
+```sh
+cd client/gpui/forks/gpui_platform_macos
+cp ../../Cargo.lock .   # ignored
+cargo test --features runtime_shaders,test-support
+```
+
 ## `symphonia-format-isomp4`
 
 - **Upstream:** [pdeljanov/Symphonia](https://github.com/pdeljanov/Symphonia),

@@ -1388,8 +1388,10 @@ own); another deployment's link, an invite among them, opens on that deployment,
 first as a route there does; and a link naming no route of the app says there is nothing there, with
 a way home, as `NotFound` does.
 
-Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
-none yet; until then a link reaches the app only on its command line.
+Registering the scheme with the system is packaging's. The macOS bundle claims it in its
+`Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
+starting it first when it is not running and never starting a second; the other desktops have no
+package yet, so there a link reaches the app only on its command line.
 
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
 message linked to, and saves a screen of where each leads and of what each link finds; then hands
@@ -1925,6 +1927,15 @@ other's.
   as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
   each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
   its own says what zooms it instead. The title bar's strip grows with it.
+- **The menu bar** (`app::menu_bar`, on macOS): the menus every Mac app has, as the Electron app's
+  default menu offers them, with Settings… (⌘,) added and its reload, developer, speech, and help
+  items left out: the app menu (About Aspen, Settings…, Services, Hide Aspen, Hide Others, Show All,
+  Quit Aspen), File's Close Window, Edit's Undo, Redo, Cut, Copy, Paste, and Select All (the inputs'
+  own actions, taken by the input focused, with the shortcuts it binds), View's zoom steps and
+  Toggle Full Screen, and Window's Minimize and Zoom, in the reader's language and set again when it
+  changes. Close Window does what the title bar's close button does. Quit asks first while messages
+  still send, as the tray's does, and works with the window hidden in the Dock. About and Settings
+  are the account in front's, greyed out while none is signed in.
 - **Running in the background** (`app::background`, as
   [Running in the background](background-and-tray.md) describes the Electron app's): closing the
   window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and
@@ -1948,8 +1959,18 @@ other's.
   (`desktop/src/autostart.rs`, the same text as the Electron app's,
   `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
   starting the app with `--background`, which opens its window hidden. Settings shows both choices,
-  the second read back from the entry and offered only in a release build outside Flatpak. Windows
-  and macOS have neither hiding nor a tray yet, so their window closes.
+  the second read back from the entry and offered only in a release build outside Flatpak. On macOS
+  the Dock keeps the app instead (`background::Keeper::Dock`): closing the window always hides it,
+  as a Mac app's window closes without quitting, with nothing told and no choice offered, and the
+  Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no window is visible).
+  Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
+  `SMAppService.mainAppService`, macOS 13 and later), which System Settings' Login Items lists by
+  the bundle's name, offered in any app bundle and read back from the system, so one the reader
+  turned off there reads as off; turning it on where the reader had turned it off there opens Login
+  Items, where only they can allow it. A launch at sign-in is told apart, while the app finishes
+  launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`, as the Electron app's
+  `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has neither hiding nor a
+  tray yet, so its window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -2373,7 +2394,7 @@ the reason, and the run fails when one is no longer found.
 
 ## Forks
 
-Thirteen crates are built from copies under `client/gpui/forks/`. Twelve are put in place of the
+Fourteen crates are built from copies under `client/gpui/forks/`. Thirteen are put in place of the
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
@@ -2383,29 +2404,52 @@ column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`
 a window hidden and shown again in place (`Window::set_shown`), and what an element paints scaled
 and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion;
 `gpui_platform_linux`, whose Wayland and X11 windows can be hidden and shown again, keeping their
-title, size, and state; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight
-asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation,
-and places a line's baseline by the font asked for, and whose text system builds without the
-renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the
-glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each
-grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does;
-`gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named and
-leave a menu to be the menu, which tells a context menu a control's own right click and a selection
-beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs), which
-reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
-Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
-AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, which nodes are in a live region, which are busy, and a heading's level; `gpui-component`,
-whose Close buttons are named in the app's language, whose icon-only buttons' tooltips are their
-names, whose overlays start below the title bar the app draws, whose context menus open where and as
-a browser's do, whose dialogs can show beside what opened them, whose toasts show in a region the
-app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's
-composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
-late, plays each picture at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
-dropped.
+title, size, and state; `gpui_platform_macos`, whose windows can be hidden in the Dock and shown
+again; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints
+COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
+baseline by the font asked for, and whose text system builds without the renderer;
+`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
+chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
+face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
+input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
+the menu, which tells a context menu a control's own right click and a selection beneath it, and
+whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
+written against each other as micromark does; `accesskit_android`, which sends Android no
+accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which
+landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts, which
+nodes are in a live region, which are busy, and a heading's level; `gpui-component`, whose Close
+buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
+overlays start below the title bar the app draws, whose context menus open where and as a browser's
+do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
+whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition
+offsets, sync samples, and first edit, so a video with B-frames, or one that starts late, plays each
+picture at its time (see Media). The fourteenth, `gpui_platform_android`, is GPUI's Android
+platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
+each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+
+## macOS
+
+`desktop/macos/bundle.py` builds `aspen-desktop` and the app bundle around it, `Aspen GPUI.app`,
+beside the executable in the target directory. The bundle is the app's identity on the Mac: its
+`Info.plist`, written by the script, names it Aspen GPUI, `com.aspen-chat.client.gpui` (the Android
+app's id with a hyphen, since a bundle identifier takes no underscore, as the Electron app's
+`com.aspen-chat.client` does), claims `aspen://` (`CFBundleURLTypes`), lists the app's languages
+from the TypeScript client's catalogue, and asks for macOS 12, the floor the build targets too
+(`MACOSX_DEPLOYMENT_TARGET`). Its icon is the Electron app's `packages/desktop/build/icon-mac.png`,
+which `scripts/export_icons.py` draws on macOS's grid, made into an `.icns` by `sips` and
+`iconutil`. It is signed ad hoc, which seals the `Info.plist` and names no developer; a Developer ID
+signature and notarization are not done yet. Several things work only from the bundle: GPUI's system
+notifications, which it posts only from a process with a bundle identifier, as
+`UNUserNotificationCenter` requires, opening at sign-in, and links the system hands the app.
+
+- **The Dock and the menu bar**: see The shell around the app.
+- **The vault's key** is kept in the login keychain (`apple-native-keyring-store`'s `keychain`
+  store), as `io::native_profile` says.
+- **The clipboard** is GPUI's: text, pictures copied as PNG (`public.png`, which other apps paste),
+  and files a Finder copy holds, attached as the composer's paste attaches them.
+- **Not yet on macOS**: calls, which need WebRTC built for macOS, and the browser helper, which CEF
+  loads from a bundle of helper apps inside the app's, which the script does not lay out yet.
 
 ## Android
 

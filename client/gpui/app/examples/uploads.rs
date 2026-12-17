@@ -180,7 +180,7 @@ fn main() {
         )))
     });
     click_box(&mut cx, window, "general");
-    press(&mut cx, window, "ctrl-v");
+    press(&mut cx, window, "secondary-v");
     settle(&mut cx, window, |window| {
         window
             .try_find_by_label(&tr::pending_attachments_label())
@@ -217,7 +217,7 @@ fn main() {
         })
     });
     click_box(&mut cx, window, "general");
-    press(&mut cx, window, "ctrl-v");
+    press(&mut cx, window, "secondary-v");
     wait_arrived(&mut cx, window, &["notes.txt"]);
     assert_eq!(input_value(&mut cx, window, "general"), "");
     save(&mut cx, window, &directory, "pasted-file");
@@ -228,7 +228,7 @@ fn main() {
     let long = "x".repeat(MESSAGE_CHARS + 5);
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(long.clone())));
     click_box(&mut cx, window, "general");
-    press(&mut cx, window, "ctrl-v");
+    press(&mut cx, window, "secondary-v");
     let text_file = tr::pasted_text_file_name();
     wait_arrived(&mut cx, window, &[&text_file]);
     assert_eq!(input_value(&mut cx, window, "general"), "");
@@ -333,7 +333,7 @@ fn main() {
     save(&mut cx, window, &directory, "dropped-after-typing");
     click_label(&mut cx, window, &tr::remove_attachment("notes.txt"));
     wait_tray_empty(&mut cx, window);
-    press(&mut cx, window, "ctrl-a");
+    press(&mut cx, window, "secondary-a");
     press(&mut cx, window, "backspace");
 
     // Where the member may not attach files, the button is gone and a paste of a file says why.
@@ -349,7 +349,7 @@ fn main() {
         )))
     });
     click_box(&mut cx, window, "random");
-    press(&mut cx, window, "ctrl-v");
+    press(&mut cx, window, "secondary-v");
     // The refusal is the box's alert, which has no name but its text; the screen shows which.
     settle(&mut cx, window, |window| {
         window

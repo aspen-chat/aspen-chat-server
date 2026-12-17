@@ -50,6 +50,7 @@ mod manage;
 mod markdown;
 mod media;
 mod members;
+pub mod menu_bar;
 mod message_actions;
 mod message_end;
 mod message_text;

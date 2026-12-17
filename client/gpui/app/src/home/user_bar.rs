@@ -20,6 +20,25 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl Home {
+    /// Opens Settings for this account: the user bar's button, and the menu bar's on macOS.
+    pub(crate) fn open_settings(&self, window: &mut Window, cx: &mut App) {
+        crate::settings::open(
+            &self.home_sync,
+            &self.io,
+            &self.deployments,
+            &self.accounts,
+            #[cfg(calls)]
+            &self.home_calls,
+            window,
+            cx,
+        )
+    }
+
+    /// Opens About Aspen for the deployment shown: the menu bar's, on macOS.
+    pub(crate) fn open_about(&self, window: &mut Window, cx: &mut App) {
+        crate::about::open(&self.home_sync, window, cx)
+    }
+
     /// The user bar, as tall as a channel's foot beside it at rest ([`foot_height`]).
     pub(super) fn footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
@@ -94,11 +113,6 @@ impl Home {
                 })
         });
         let (edit_sync, edit_io) = (self.home_sync.clone(), self.io.clone());
-        let (settings_sync, settings_io) = (self.home_sync.clone(), self.io.clone());
-        #[cfg(calls)]
-        let settings_calls = self.home_calls.clone();
-        let deployments = self.deployments.clone();
-        let accounts = self.accounts.clone();
         div()
             .flex_row_dir(cx)
             .flex_none()
@@ -130,18 +144,7 @@ impl Home {
                     .icon(Icon::Gear)
                     .accessibility_label(tr::settings::title())
                     .tooltip(tr::settings::title())
-                    .on_click(move |_, window, cx| {
-                        crate::settings::open(
-                            &settings_sync,
-                            &settings_io,
-                            &deployments,
-                            &accounts,
-                            #[cfg(calls)]
-                            &settings_calls,
-                            window,
-                            cx,
-                        )
-                    }),
+                    .on_click(cx.listener(|home, _, window, cx| home.open_settings(window, cx))),
             )
             .into_any_element()
     }

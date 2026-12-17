@@ -69,10 +69,10 @@ release (`release`).
   not build there), and its tests, then each fork's tests from the fork's own directory with the
   client's lockfile copied in (`client/gpui/forks/README.md`), and `gpui_renderer_wgpu`'s text
   system linted without its renderer, as the Apple platform builds it, since no job builds the
-  client for macOS or iOS. Its API crate is generated from the `openapi.yaml` the `servers` job
-  writes; its core is built from the emoji picker's data, and its tests and text checks draw from
-  the faces the TypeScript client ships, as the desktop app does on Linux: the Fontsource packages,
-  which `pnpm install --ignore-scripts` lays out in `client/`, and the emoji face in
+  client for iOS. Its API crate is generated from the `openapi.yaml` the `servers` job writes; its
+  core is built from the emoji picker's data, and its tests and text checks draw from the faces the
+  TypeScript client ships, as the desktop app does on Linux: the Fontsource packages, which
+  `pnpm install --ignore-scripts` lays out in `client/`, and the emoji face in
   `client/packages/app/fonts/noto-color-emoji/`. GPUI's Linux platform needs fontconfig, FreeType,
   and xkbcommon with its X11 half, and its text checks draw what those faces leave to the system
   from the Noto faces (`fonts-noto-core`, `fonts-noto-cjk`, `fonts-noto-color-emoji`) and DejaVu
@@ -85,6 +85,15 @@ release (`release`).
   lets unprivileged processes make user namespaces
   (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and Chromium's
   sandbox, under which the helper's tests run, needs.
+- The GPUI client for macOS (`gpui-macos`), on `macos-26`: `cargo clippy -- -D warnings` and its
+  library, binary, and integration tests (its text checks among them), built without debug
+  information to fit a Mac runner's disk; the doc tests are `gpui-client`'s, and the drivers are
+  linted, not linked. The browser helper's frame tests are left out, since CEF on macOS loads its
+  framework from an app bundle's layout, which the helper is not packaged in yet. Then the macOS
+  platform fork's tests (`gpui_platform_macos`, which open real windows), and the app bundle
+  `client/gpui/desktop/macos/bundle.py` assembles, unsigned. Every build there compiles its Metal
+  shaders at run time, as the gpui-component fork's dev-dependencies ask, the bundle's too, so the
+  job needs no Metal Toolchain, which Xcode leaves to a download of its own.
 - The GPUI client's Android APK (`gpui-android`), built by `client/gpui/android/build.py` for
   `x86_64` and `arm64-v8a` without debug information, with the NDK that script names (installed by
   the runner's `sdkmanager`) and cargo-ndk, and kept as an artifact. It is the only build of the
