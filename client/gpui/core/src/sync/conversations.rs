@@ -11,7 +11,7 @@ use aspen_client_api::operations::{
     self as ops, EchoReplyAnswer, ListDmsQuery, ListReactorsQuery, ReplyInThreadAnswer,
 };
 use aspen_client_api::{DmCreateRequest, DmInclude, Included, PageUser, ProblemCode};
-use aspen_wire::message_enum::server_event::ServerEvent;
+use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
 use aspen_wire::message_enum::{Channel, Message};
 use aspen_wire::{AttachmentId, ChannelId, MessageId, UserId};
 
@@ -305,10 +305,12 @@ impl Sync {
         Ok(page)
     }
 
-    /// Takes someone else's reaction off a message, which a holder of Manage messages may. The
-    /// store drops it when the stream says so, and not before: a summary names only a few of
-    /// those who reacted, so it cannot tell another person's removal told twice from two
-    /// removals, and would count the one out twice.
+    /// Takes someone else's reaction off a message, which a holder of Manage messages may. Where
+    /// the caller reads the channel's events the store drops it when the stream says so, and
+    /// not before: a summary names only a few of those who reacted, so it cannot tell another
+    /// person's removal told twice from two removals, and would count the one out twice. A
+    /// moderator in a community or DM they are not in reads no event of it, so the store drops
+    /// it at once, as that event would (`#readsEventsOf`).
     pub async fn remove_users_reaction(
         &self,
         message: MessageId,
@@ -319,6 +321,16 @@ impl Sync {
             .client
             .call(ops::remove_users_reaction(&message, &emoji, &user))
             .await?;
+        let channel = self.store().message(message).map(|held| held.channel_id);
+        if channel.is_some_and(|channel| !self.reads_events_in(channel)) {
+            self.write(|store| {
+                store.apply_event(ServerEvent::React(ReactEvent::Delete {
+                    message_id: message,
+                    emoji,
+                    user_id: user,
+                }))
+            });
+        }
         Ok(())
     }
 

@@ -42,8 +42,28 @@ pub enum OverrideTarget {
 impl Sync {
     /// Whether the event stream brings what happens in `community`: it does for one the caller
     /// belongs to. A deployment moderator acting in one they are not in reads no events of it.
-    fn reads_events_of(&self, community: Option<CommunityId>) -> bool {
+    pub(super) fn reads_events_of(&self, community: Option<CommunityId>) -> bool {
         community.is_some_and(|community| self.store().is_member(community))
+    }
+
+    /// Whether the event stream brings what happens in `channel`: a community's channel by its
+    /// community ([`Sync::reads_events_of`]), a DM by whether the caller is one of its people.
+    /// A channel the store does not hold is read as one whose events do not come.
+    pub(super) fn reads_events_in(&self, channel: ChannelId) -> bool {
+        let (community, in_dm) = {
+            let store = self.store();
+            let Some(held) = store.channel(channel) else {
+                return false;
+            };
+            let in_dm = store
+                .my_user_id()
+                .is_some_and(|me| held.recipients.contains(&me));
+            (held.community, in_dm)
+        };
+        match community {
+            Some(_) => self.reads_events_of(community),
+            None => in_dm,
+        }
     }
 
     /// Makes a channel at the end of its community's order, filed under `parent_category` when

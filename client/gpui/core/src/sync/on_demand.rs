@@ -18,6 +18,12 @@ impl Sync {
         if self.store().message(message).is_some() {
             return Ok(());
         }
+        self.read_message(message).await
+    }
+
+    /// Reads `message` into the store whether or not it is there, as [`Sync::load_message`]
+    /// reads one it lacks.
+    async fn read_message(&self, message: MessageId) -> Result<(), Error> {
         let generation = self.0.state.borrow().generation;
         let since = self.0.runtime.now_ms();
         let query = GetMessageQuery {
@@ -242,7 +248,8 @@ impl Sync {
     }
 
     /// Takes a file off a message, as its author or a holder of Manage messages; the message's
-    /// update event brings what is left.
+    /// update event brings what is left. A moderator in a community or DM they are not in reads
+    /// no event of it, so the message is read again instead (`#readsEventsOf`).
     pub async fn remove_attachment(
         &self,
         message: MessageId,
@@ -251,6 +258,11 @@ impl Sync {
         self.0
             .client
             .call(ops::remove_attachment(&message, &attachment))
-            .await
+            .await?;
+        let channel = self.store().message(message).map(|held| held.channel_id);
+        if channel.is_some_and(|channel| !self.reads_events_in(channel)) {
+            self.read_message(message).await?;
+        }
+        Ok(())
     }
 }
