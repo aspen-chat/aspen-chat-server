@@ -350,20 +350,37 @@ fn direct_messages(
     .expect("answering");
     assert!(matches!(answer, CreateMessageAnswer::Status201(_)));
     linger(cx, window, Duration::from_secs(1));
-    // The row is the DM's, named after the other person, and the one open.
-    cx.update_window(window, |_, window, _| {
-        let row = window
+    // The row is the DM's, the one open, which shows the other person's card rather than
+    // going where the reader is.
+    let shows_card = tr::profile::show(&pal.name);
+    let row = |window: &Window| {
+        window
             .find_all_by_role(Role::ListBoxOption)
             .into_iter()
             .find(|row| {
                 row.label()
-                    .is_some_and(|label| label.starts_with(&pal.name))
+                    .is_some_and(|label| label.starts_with(&shows_card))
             })
-            .expect("the DM's row");
+    };
+    cx.update_window(window, |_, window, _| {
+        let row = row(window).expect("the DM's row offers the other person's card");
         assert_eq!(row.selected(), Some(true));
     })
     .unwrap();
     save(cx, window, directory, "dm");
+    cx.update_window(window, |_, window, cx| {
+        let row = row(window).unwrap();
+        support::drive::click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, |window| {
+        shows(window, &tr::profile::card_label(&pal.name))
+    });
+    save(cx, window, directory, "dm-row-card");
+    press(cx, window, "escape");
+    settle(cx, window, |window| {
+        !shows(window, &tr::profile::card_label(&pal.name)) && shows_box(window, dm_box)
+    });
 }
 
 /// Starting a group, adding someone to it, and leaving it, here and on another device while it

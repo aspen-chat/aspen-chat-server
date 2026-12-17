@@ -475,10 +475,28 @@ impl Home {
             self.dm_menu(dm),
             cx,
         );
+        // The row of the one-to-one DM already open shows the other person's card at its end
+        // rather than going where the reader is, so an unwanted conversation is a press away
+        // from a block (`DmRow`). The row's bounds are those it was last painted at.
+        let card = dm.other.filter(|_| dm.current && !dm.group);
+        let placed = Rc::new(Cell::new(Bounds::default()));
+        let anchor = placed.clone();
+        let card_sync = dm.sync.clone();
+        let label = match card {
+            Some(_) => tr::profile::show(accessible_name),
+            None => accessible_name.clone(),
+        };
         let row = div()
             .flex_row_dir(cx)
             .id(ElementId::Name(format!("channel-{key}").into()))
             .relative()
+            .when(card.is_some(), |row| {
+                row.child(
+                    canvas(move |bounds, _, _| placed.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+            })
             .items_center()
             .gap_2()
             .rounded_md()
@@ -503,7 +521,7 @@ impl Home {
             .group(row_group)
             .track_focus(focus)
             .role(Role::ListBoxOption)
-            .aria_label(accessible_name.clone())
+            .aria_label(label)
             .aria_selected(dm.current)
             .aria_position_in_set(at + 1)
             .aria_size_of_set(count)
@@ -513,9 +531,25 @@ impl Home {
                     .border_1()
                     .border_color(Hsla::from(tokens.accent).opacity(0.5))
             })
-            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
-                home.show_dm_at(domain.as_deref(), id, window, cx)
-            }))
+            .on_click(
+                cx.listener(move |home, _: &ClickEvent, window, cx| match card {
+                    Some(other) => {
+                        let place = Place {
+                            community: None,
+                            channel: Some(id),
+                        };
+                        profile_card::open_beside_row(
+                            &card_sync,
+                            other,
+                            place,
+                            anchor.get(),
+                            window,
+                            cx,
+                        )
+                    }
+                    None => home.show_dm_at(domain.as_deref(), id, window, cx),
+                }),
+            )
             .child(picture)
             .child(
                 v_flex()
