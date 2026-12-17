@@ -21,7 +21,9 @@ use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
-use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
+use crate::message_actions::{
+    self, ActionsFocus, BarButton, Chosen, OnChosen, Pointer, Target, Under,
+};
 use crate::message_text::{self, MessageText};
 use crate::motion;
 use crate::named_menu::NamedContextMenu as _;
@@ -221,6 +223,17 @@ pub struct Conversation {
     stop: Option<MessageId>,
     /// The message whose actions' menu is open, whose actions stay while it is.
     menu_open: Option<MessageId>,
+    /// The focus of each drawn row's one button standing in for its actions while they are not
+    /// drawn (`ActionsStandIn`), made as the row is first drawn and kept while its message is in
+    /// the window.
+    stand_ins: RefCell<HashMap<MessageId, FocusHandle>>,
+    /// The focus of each row's actions, made as they are first drawn or given focus, and kept
+    /// while its message is in the window, so what they opened gives focus back to its button
+    /// though the row was put away meanwhile.
+    actions_focus: RefCell<HashMap<MessageId, Rc<ActionsFocus>>>,
+    /// Where each row whose actions are drawn last had them, the block its time and saved mark
+    /// trail, and those, by which they are dropped clear of the actions (`trailingDrop`).
+    trails: RefCell<HashMap<MessageId, Rc<Trail>>>,
     editing: Option<Editing>,
     /// The messages replies answer that were read on their own, so each is asked for once.
     asked: RefCell<HashSet<MessageId>>,
@@ -251,6 +264,7 @@ pub struct Conversation {
     unsent_pictures: RefCell<HashMap<UploadKey, String>>,
     _activation: Subscription,
     _arrivals: Subscription,
+    _tabbed: Subscription,
     _release: Subscription,
     _text_size: [Subscription; 2],
 }
@@ -429,6 +443,17 @@ impl Conversation {
         let on_jump: OnJump = Rc::new(move |message, _, cx| {
             let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
         });
+        // Shift+Tab onto a stand-in arrives from after the actions it stands for, and goes on
+        // to the last of them; any other way there goes on to the first (`settle_stop`).
+        let tabbed = cx.observe_keystrokes(|conversation, event, window, cx| {
+            let keystroke = &event.keystroke;
+            if keystroke.key == "tab"
+                && keystroke.modifiers.shift
+                && let Some(id) = conversation.stand_in_focused(window)
+            {
+                conversation.reach_actions(id, ActionsEnd::Last, window, cx);
+            }
+        });
         let shown = ShownSet::new(sync.clone());
         let text = MessageText::current(cx);
         let mut conversation = Conversation {
@@ -481,6 +506,9 @@ impl Conversation {
             focus_in: None,
             stop: None,
             menu_open: None,
+            stand_ins: RefCell::default(),
+            trails: RefCell::default(),
+            actions_focus: RefCell::default(),
             editing: None,
             asked: RefCell::default(),
             on_chosen,
@@ -497,6 +525,7 @@ impl Conversation {
             unsent_pictures: RefCell::default(),
             _activation: activation,
             _arrivals: arrivals,
+            _tabbed: tabbed,
             _release: release,
             _text_size: message_text::observe(cx, Conversation::text_size_changed),
         };
@@ -789,6 +818,11 @@ impl Conversation {
         }
         self.pointer.retain(|message| held.contains(&message));
         self.row_focus.retain(|id, _| held.contains(id));
+        self.stand_ins.get_mut().retain(|id, _| held.contains(id));
+        self.actions_focus
+            .get_mut()
+            .retain(|id, _| held.contains(id));
+        self.trails.get_mut().retain(|id, _| held.contains(id));
         self.reshape();
         self.regroup();
         cx.notify();
@@ -1252,6 +1286,9 @@ impl Conversation {
                 conversation.load_near_ends(cx);
                 // Which rows are on screen is known only once the list is laid out, so the Tab
                 // stop is settled here and the list drawn again when it moves.
+                if let Some(id) = conversation.stand_in_focused(window) {
+                    conversation.reach_actions(id, ActionsEnd::First, window, cx);
+                }
                 let settled = (conversation.focus_in, conversation.stop);
                 conversation.settle_stop(window, cx);
                 if (conversation.focus_in, conversation.stop) != settled {
@@ -1329,13 +1366,20 @@ impl Conversation {
     /// else the row it last went into while that is on screen, else the newest on screen, else
     /// the newest held. A row off screen is not drawn, so Tab could not reach it.
     fn settle_stop(&mut self, window: &Window, cx: &App) {
+        // The actions' buttons count before they are drawn: focus is handed to one ahead of the
+        // frame drawing it (`reach_actions`), and given back to one by what it opened.
+        let actions_focus = self.actions_focus.borrow();
         let focus_in = window.focused(cx).and_then(|_| {
             self.ids.iter().copied().find(|id| {
                 self.row_focus
                     .get(id)
                     .is_some_and(|focus| focus.contains_focused(window, cx))
+                    || actions_focus
+                        .get(id)
+                        .is_some_and(|focus| focus.holds_focus(window))
             })
         });
+        drop(actions_focus);
         if focus_in.is_some() {
             self.chosen_row = focus_in;
         }
@@ -1405,8 +1449,8 @@ impl Conversation {
         cx.notify();
     }
 
-    /// Brings the row at `at`, which the keyboard moved focus to, into view: the reader's own
-    /// move where the list had to scroll for it.
+    /// Brings the row at `at`, which the reader moved focus to, into view: the reader's own move
+    /// where the list had to scroll for it.
     fn reveal_by_key(&mut self, at: usize, cx: &mut Context<Self>) {
         let before = self.list.scroll_px_offset_for_scrollbar();
         self.list.scroll_to_reveal_item(at);
@@ -2027,56 +2071,12 @@ impl Conversation {
                 .child(notice)
                 .into_any_element();
         }
-        let in_thread = store
-            .channel(self.channel)
-            .is_some_and(|channel| channel.parent_channel.is_some());
         let permissions = store.channel_access(self.channel);
         let editing = self
             .editing
             .as_ref()
             .filter(|editing| editing.message == id);
-        let actions = MessageActions::of(
-            message,
-            Reader {
-                me: store.my_user_id(),
-                permissions,
-                in_thread,
-                threads_offered: !starter,
-            },
-            store
-                .user(message.author)
-                .is_some_and(|author| author.system),
-        );
-        let echo_target = store
-            .channel(self.channel)
-            .and_then(|thread| thread.parent_channel)
-            .filter(|_| actions.echo)
-            .map(|parent| echo_target(&store, parent));
-        let target = Target {
-            message: id,
-            actions,
-            can_reply: permissions.contains(if in_thread {
-                Permissions::SEND_IN_THREADS
-            } else {
-                Permissions::SEND_MESSAGES
-            }),
-            text: message.content.clone().into(),
-            link: message_url(
-                self.sync.client().base_url(),
-                community
-                    .map(|community| community.0.to_string())
-                    .as_deref(),
-                &self.channel.0.to_string(),
-                &id.0.to_string(),
-            )
-            .unwrap_or_default()
-            .into(),
-            community,
-            has_reactions: store
-                .reactions(id)
-                .is_some_and(|reactions| !reactions.is_empty()),
-            echo_target,
-        };
+        let target = self.target(message, community, starter, &store);
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
         let after = self.after_marks(message, &store);
         let column = self.metrics.map_or(f32::MAX, |metrics| metrics.body);
@@ -2156,9 +2156,21 @@ impl Conversation {
             poll.is_some(),
         );
         let tail = saved && (grouped || !touch);
+        let focused_in = self.focused_in(id, starter);
+        let shows_actions =
+            (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
+                && editing.is_none();
+        let sent_at = self.io.local_time(message.timestamp.timestamp_millis());
+        // A continuation's time, which its header would show, follows what it ends with while
+        // the pointer is over it or focus is in it, on a computer (`MessageItem`'s `trailing`).
+        let time = (grouped && !touch && (self.pointer.over() == Some(id) || focused_in))
+            .then(|| (i18n::time_of_day(sent_at), i18n::date_time(sent_at)));
         let mut after = after;
         if tail && ending == Ending::Text {
             after.push(AfterMark::Saved);
+        }
+        if let Some((shown, full)) = time.clone().filter(|_| ending == Ending::Text) {
+            after.push(AfterMark::Time { shown, full });
         }
         let echoed = message
             .echo_of
@@ -2220,24 +2232,48 @@ impl Conversation {
                 })
             }
         };
+        // Where the actions are drawn, what trails the block the message ends with is placed
+        // against them, and dropped clear of them where it would reach under them.
+        let trail = (shows_actions && ending != Ending::Text && (tail || time.is_some()))
+            .then(|| self.trails.borrow_mut().entry(id).or_default().clone());
         let trailing = |block: Ending, cx: &App| {
-            (tail && ending == block).then(|| {
-                message_actions::saved_mark(ElementId::Name(format!("saved-{}", id.0).into()), cx)
-            })
+            let mut trailing = Vec::new();
+            if ending != block {
+                return trailing;
+            }
+            if tail {
+                trailing.push(message_actions::saved_mark(
+                    ElementId::Name(format!("saved-{}", id.0).into()),
+                    cx,
+                ));
+            }
+            if let Some((shown, full)) = &time {
+                trailing.push(markdown::time_mark(
+                    ElementId::Name(format!("time-{}", id.0).into()),
+                    shown,
+                    full,
+                    cx,
+                ));
+            }
+            trailing
         };
+        let trail = trail.as_ref();
         let poll = poll.map(|poll| {
             trailed(
                 poll.into_any_element(),
                 true,
                 trailing(Ending::Poll, cx),
+                trail,
                 cx,
             )
         });
-        let card = card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), cx));
-        let files = files.map(|files| trailed(files, false, trailing(Ending::Media, cx), cx));
+        let card =
+            card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), trail, cx));
+        let files =
+            files.map(|files| trailed(files, false, trailing(Ending::Media, cx), trail, cx));
         let mut cards = cards;
         if let Some(last) = cards.pop() {
-            cards.push(trailed(last, true, trailing(Ending::Cards, cx), cx));
+            cards.push(trailed(last, true, trailing(Ending::Cards, cx), trail, cx));
         }
         let body = v_flex()
             .w_full()
@@ -2280,7 +2316,7 @@ impl Conversation {
             }))
             .into_any_element();
         let author = author_name(message, community, &store);
-        let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
+        let sent = i18n::date_time(sent_at);
         let contents = if grouped {
             div()
                 .relative()
@@ -2295,30 +2331,38 @@ impl Conversation {
         let tags_me = store.mentions_me(message);
         let arriving = self.arriving_since(id, store.arrived_within(id, ARRIVING_MS), cx);
         drop(store);
-        let focused_in = self.focused_in(id, starter);
-        let shows_actions =
-            (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
-                && editing.is_none();
         let menu = self.this.clone();
-        // A row whose actions are not drawn keeps one unseen button in their place, which hands
-        // focus to the row and so draws them (`ActionsStandIn`): a screen reader moving through
-        // the messages without moving focus comes upon it in every row. It is no Tab stop, since
-        // the row itself is one, and the pointer never meets it, as hovering draws the actions.
-        let stand_in = (!shows_actions && editing.is_none())
-            .then(|| self.row_focus_of(id, starter).cloned())
-            .flatten()
-            .map(|focus| {
-                div()
-                    .id(SharedString::from(format!("actions-stand-in-{id}")))
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(tr::show_message_actions())
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .size(px(1.))
-                    .on_click(move |_, window, cx| focus.focus(window, cx))
-            });
+        // A row whose actions are not drawn keeps one unseen button in their place, a stop of
+        // the Tab key where they would be (`ActionsStandIn`): focus reaching it draws them and
+        // goes on to the first of them, or to the last from after them (`reach_actions`), so
+        // Tab and Shift+Tab meet the actions in one order whether they were drawn or not, and a
+        // screen reader moving through the messages without moving focus comes upon it in every
+        // row. The pointer never meets it, as hovering draws the actions.
+        let stand_in = (!shows_actions && editing.is_none() && !starter).then(|| {
+            let focus = self
+                .stand_ins
+                .borrow_mut()
+                .entry(id)
+                .or_insert_with(|| cx.focus_handle())
+                .clone()
+                .tab_stop(true);
+            let this = self.this.clone();
+            div()
+                .id(SharedString::from(format!("actions-stand-in-{id}")))
+                .test_support()
+                .track_focus(&focus)
+                .role(Role::Button)
+                .aria_label(tr::show_message_actions())
+                .absolute()
+                .top_0()
+                .right_0()
+                .size(px(1.))
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |conversation, cx| {
+                        conversation.reach_actions(id, ActionsEnd::First, window, cx)
+                    });
+                })
+        });
         let row = self
             .row_frame(id, starter, cx)
             // A row continuing its author's group shows neither, so it says them.
@@ -2344,14 +2388,18 @@ impl Conversation {
                         cx.notify();
                     });
                 };
-                row.child(message_actions::bar(
-                    &target,
-                    &self.on_chosen,
-                    &self.sync,
-                    on_menu,
-                    self.on_pointer(Under::Bar, id),
-                    cx,
-                ))
+                row.child(
+                    message_actions::bar(
+                        &target,
+                        &self.on_chosen,
+                        &self.sync,
+                        &self.actions_focus_of(id),
+                        on_menu,
+                        self.on_pointer(Under::Bar, id),
+                        cx,
+                    )
+                    .children(trail.map(|trail| trail.clone().measure_bar(self.this.clone()))),
+                )
             });
         // A message being rewritten offers no menu, as it offers no actions.
         let row = if editing.is_some() {
@@ -2371,6 +2419,64 @@ impl Conversation {
                 motion::appearing_since(started, motion::Appear::Rise, row, cx).into_any_element()
             }
             None => row,
+        }
+    }
+
+    /// What `message`'s actions are offered for, in this conversation, drawn in its row or, for
+    /// a `starter`, at the head of its thread's panel.
+    fn target(
+        &self,
+        message: &Message,
+        community: Option<CommunityId>,
+        starter: bool,
+        store: &RecordStore,
+    ) -> Target {
+        let id = message.id;
+        let in_thread = store
+            .channel(self.channel)
+            .is_some_and(|channel| channel.parent_channel.is_some());
+        let permissions = store.channel_access(self.channel);
+        let actions = MessageActions::of(
+            message,
+            Reader {
+                me: store.my_user_id(),
+                permissions,
+                in_thread,
+                threads_offered: !starter,
+            },
+            store
+                .user(message.author)
+                .is_some_and(|author| author.system),
+        );
+        let echo_target = store
+            .channel(self.channel)
+            .and_then(|thread| thread.parent_channel)
+            .filter(|_| actions.echo)
+            .map(|parent| echo_target(store, parent));
+        Target {
+            message: id,
+            actions,
+            can_reply: permissions.contains(if in_thread {
+                Permissions::SEND_IN_THREADS
+            } else {
+                Permissions::SEND_MESSAGES
+            }),
+            text: message.content.clone().into(),
+            link: message_url(
+                self.sync.client().base_url(),
+                community
+                    .map(|community| community.0.to_string())
+                    .as_deref(),
+                &self.channel.0.to_string(),
+                &id.0.to_string(),
+            )
+            .unwrap_or_default()
+            .into(),
+            community,
+            has_reactions: store
+                .reactions(id)
+                .is_some_and(|reactions| !reactions.is_empty()),
+            echo_target,
         }
     }
 
@@ -2416,6 +2522,62 @@ impl Conversation {
     /// Whether focus is in `id`'s row of the list, or in a control inside it.
     fn focused_in(&self, id: MessageId, starter: bool) -> bool {
         self.row_focus_of(id, starter).is_some() && self.focus_in == Some(id)
+    }
+
+    /// The focus of `id`'s actions.
+    fn actions_focus_of(&self, id: MessageId) -> Rc<ActionsFocus> {
+        self.actions_focus
+            .borrow_mut()
+            .entry(id)
+            .or_default()
+            .clone()
+    }
+
+    /// The message whose stand-in for its actions holds focus.
+    fn stand_in_focused(&self, window: &Window) -> Option<MessageId> {
+        self.stand_ins
+            .borrow()
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| *id)
+    }
+
+    /// Hands focus from `id`'s stand-in to the `end` of its actions, drawn from the next frame
+    /// as focus in the row draws them (`ActionsStandIn`'s `onReach`). A row focus arrives in this
+    /// way is brought into view, as a browser brings the button it focuses.
+    fn reach_actions(
+        &mut self,
+        id: MessageId,
+        end: ActionsEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let button = {
+            let store = self.sync.store();
+            let Some(message) = store.message(id) else {
+                return;
+            };
+            let community = store
+                .channel(self.channel)
+                .and_then(|channel| channel.community);
+            let target = self.target(message, community, false, &store);
+            match end {
+                ActionsEnd::First => message_actions::offered(&target, &self.sync)
+                    .first()
+                    .copied()
+                    .unwrap_or(BarButton::More),
+                ActionsEnd::Last => BarButton::More,
+            }
+        };
+        self.actions_focus_of(id).of(button, cx).focus(window, cx);
+        if self.focus_in != Some(id)
+            && let Some(at) = self.ids.iter().position(|row| *row == id)
+        {
+            self.reveal_by_key(at, cx);
+        }
+        self.focus_in = Some(id);
+        self.chosen_row = Some(id);
+        cx.notify();
     }
 
     /// An echo's text, which is its thread reply's, drawn from the reply so the reply's edits
@@ -2736,6 +2898,13 @@ impl ScrollbarHandle for SteeredList {
     }
 }
 
+/// An end of a row's actions, as the tab order meets them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionsEnd {
+    First,
+    Last,
+}
+
 /// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ending {
@@ -2768,10 +2937,34 @@ impl Ending {
 /// `MessageBody.tsx`): beside the block's top where the line has room, and under it where it has
 /// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
 /// narrower than that and the trailing together; anything else is as wide as what it holds.
-fn trailed(block: AnyElement, card: bool, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
-    let Some(trailing) = trailing else {
+/// Where the row's actions are drawn, `trail` measures the block and the trailing, and beside the
+/// block the trailing starts as far below its top as `trail` says.
+fn trailed(
+    block: AnyElement,
+    card: bool,
+    trailing: Vec<AnyElement>,
+    trail: Option<&Rc<Trail>>,
+    cx: &App,
+) -> AnyElement {
+    if trailing.is_empty() {
         return block;
+    }
+    // Each measure covers what holds it, pinned to its corner: left where it would flow, it would
+    // lie under the block rather than over it.
+    let measured = |place: fn(&Trail) -> &Cell<Bounds<Pixels>>| {
+        trail.map(|trail| {
+            let trail = trail.clone();
+            canvas(
+                move |bounds, _, _| place(&trail).set(bounds),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        })
     };
+    let drop = trail.and_then(|trail| trail.drop.get());
     div()
         .flex()
         .flex_row_dir(cx)
@@ -2784,19 +2977,75 @@ fn trailed(block: AnyElement, card: bool, trailing: Option<AnyElement>, cx: &App
                 .when(card, |block| {
                     block.flex_grow(0.).flex_shrink(1.).flex_basis(rems(32.))
                 })
-                .child(block),
+                .child(block)
+                .children(measured(|trail| &trail.block)),
         )
         // Level with the block's top edge, below the margin every block opens with.
         .child(
             div()
-                .mt_1()
+                .map(|line| match drop {
+                    Some(drop) => line.mt(drop),
+                    None => line.mt_1(),
+                })
                 .flex()
                 .flex_row_dir(cx)
                 .items_center()
                 .gap_x_1()
-                .child(trailing),
+                .children(trailing)
+                .children(measured(|trail| &trail.trailing)),
         )
         .into_any_element()
+}
+
+/// The room between the bottom of a row's actions and the time and saved mark dropped under them.
+const TRAILING_CLEARANCE: Pixels = px(2.);
+
+/// Where a row's actions, the block its time and saved mark trail, and those were last drawn,
+/// and how far below the block's top those start to clear the actions (`actionsPlace` in
+/// `MessageItem.tsx`), which is only where they sit beside the block and reach across under the
+/// actions. Under the block, where the line has no room beside it, they are clear already.
+#[derive(Default)]
+struct Trail {
+    block: Cell<Bounds<Pixels>>,
+    trailing: Cell<Bounds<Pixels>>,
+    drop: Cell<Option<Pixels>>,
+}
+
+impl Trail {
+    /// Measures the row's actions, which are prepainted after the block and its trailing, and
+    /// draws the conversation again when the drop they call for changes. A drop changes neither
+    /// whether the trailing is beside the block nor its span along the line, so it settles in
+    /// one frame.
+    fn measure_bar(self: Rc<Self>, conversation: WeakEntity<Conversation>) -> impl IntoElement {
+        canvas(
+            move |bar, _, cx| {
+                let drop = self.drop_under(bar);
+                if drop != self.drop.get() {
+                    self.drop.set(drop);
+                    cx.defer(move |cx| {
+                        let _ = conversation.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        // The bar's bottom edge, outside its border, which offsets measured from inside it
+        // reach by the border's width.
+        .absolute()
+        .left(-message_actions::BAR_BORDER)
+        .right(-message_actions::BAR_BORDER)
+        .bottom(-message_actions::BAR_BORDER)
+        .h_0()
+    }
+
+    fn drop_under(&self, bar: Bounds<Pixels>) -> Option<Pixels> {
+        let (block, trailing) = (self.block.get(), self.trailing.get());
+        // Beside the block, on either side of it as the line runs, rather than wrapped under it.
+        let beside = trailing.left() >= block.right() - px(0.5)
+            || trailing.right() <= block.left() + px(0.5);
+        let under_bar = trailing.right() > bar.left() && trailing.left() < bar.right();
+        (beside && under_bar).then(|| (bar.bottom() + TRAILING_CLEARANCE - block.top()).max(px(0.)))
+    }
 }
 
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the

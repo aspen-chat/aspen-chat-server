@@ -455,15 +455,25 @@ and holds the view by the row at its top and an offset into it. It does what the
   window holds; the last brought into view leaves the list at its end, following what arrives, as
   scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
   shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row whose
-  actions are not drawn holds an unseen button, "Show message actions", that focuses the row and so
-  draws them, as `ActionsStandIn` does, so a screen reader moving through the messages without
-  moving focus finds them in every row; it is no Tab stop, the row being one. A message being edited
-  offers none, and a system notice, a row like the rest, has neither actions nor menu. Each row is
-  an article, and a row continuing its author's group is labelled with the author and time it does
-  not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
-  Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
-  view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
-  screen at a time.
+  actions are not drawn holds an unseen button, "Show message actions", a Tab stop that hands focus
+  to the first of them, or to the last when Shift+Tab reached it, as `ActionsStandIn` does, so Tab
+  and Shift+Tab pass through a row's actions as though they were always drawn, and a screen reader
+  moving through the messages without moving focus finds them in every row. The actions' focus
+  handles are the conversation's (`message_actions::ActionsFocus`), kept while the bar is put away,
+  so focus can be handed to a button before it is drawn, and a dialog one of them opened gives focus
+  back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so
+  Add reaction and View reactions take it as they are pressed. A message being edited offers none,
+  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article,
+  and a row continuing its author's group is labelled with the author and time it does not show. On
+  a computer that time shows while the pointer is over the row or focus is in it, after what the
+  message ends with (`MessageItem`'s `trailing`): after the last word of its text, faint and held
+  together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`), and not read
+  out; or after the saved mark beside the poll, plugin card, files, or last link card that ends it,
+  level with the block's top, or just below the actions where it would reach under them, measured
+  from where the actions were last drawn (`conversation::Trail`, `trailingDrop`). A concealed
+  spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a
+  click reveals, and its words are not read out until then. The list is a scroll view with a scroll
+  bar; Page Up and Page Down, and assistive technology's scrolling, move it a screen at a time.
 - **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
@@ -509,8 +519,6 @@ What differs from the TypeScript client:
 
 - **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
   and Tab reaches the list only at a row on screen.
-- **A row's actions are drawn only while it is engaged**, with nothing standing in for them, so
-  Shift+Tab into a row from after it reaches the row, not the last of its actions.
 - **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
   the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
@@ -1531,24 +1539,24 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   as every one does where the device reduces motion. A change to the window while a space closes (a
   page read, an arrival, another deletion) is held until every space has closed, then taken in
   (`Conversation::window_held`, `useShownWindow`), since laying the list out afresh meanwhile would
-  use the closing up unseen. The Jump to latest pill rises, the sync banner
-  drops, the thread panel and the member pane slide in from the inline end, the member drawer slides
-  its whole width in and back out, fading in place where the device reduces motion (the
-  gpui-component fork's sheet), and call tiles and the composer's files grow in. Unfolding a
-  category drops in the channels it revealed, and opening a folder its communities
-  (`motion::Unfolding`); the channel list, the rail, and the channel layout settings glide each row
-  that moved to its new place (`motion::Glides`); speaking rings fade (`motion::transitioned`). A
-  reaction chip added while its message is shown pops in, and a chip's count and a mention badge pop
-  each time they grow, for as long as they stay drawn (`motion::Pops`, `useGrowthKey`). A scale is
-  drawn through the GPUI fork's `Window::with_element_scale`, which stretches glyphs and pictures
-  from the size they were rasterized at, as a browser's compositor does while a transform animates;
-  layout, hitboxes, and the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives
-  these against a deployment, moving the executor's clock itself to catch each at its start, midway,
-  and settled. gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript
-  client's durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip
-  arrives by one rule, as `[data-placement]` moves them: from the motion distance off the side it
-  opened on, fading in, over the fast duration (`motion::apply` sets the gpui-base fork's
-  `PopupArrival`, which its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
+  use the closing up unseen. The Jump to latest pill rises, the sync banner drops, the thread panel
+  and the member pane slide in from the inline end, the member drawer slides its whole width in and
+  back out, fading in place where the device reduces motion (the gpui-component fork's sheet), and
+  call tiles and the composer's files grow in. Unfolding a category drops in the channels it
+  revealed, and opening a folder its communities (`motion::Unfolding`); the channel list, the rail,
+  and the channel layout settings glide each row that moved to its new place (`motion::Glides`);
+  speaking rings fade (`motion::transitioned`). A reaction chip added while its message is shown
+  pops in, and a chip's count and a mention badge pop each time they grow, for as long as they stay
+  drawn (`motion::Pops`, `useGrowthKey`). A scale is drawn through the GPUI fork's
+  `Window::with_element_scale`, which stretches glyphs and pictures from the size they were
+  rasterized at, as a browser's compositor does while a transform animates; layout, hitboxes, and
+  the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives these against a
+  deployment, moving the executor's clock itself to catch each at its start, midway, and settled.
+  gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript client's
+  durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip arrives by
+  one rule, as `[data-placement]` moves them: from the motion distance off the side it opened on,
+  fading in, over the fast duration (`motion::apply` sets the gpui-base fork's `PopupArrival`, which
+  its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
 
   Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
   nothing is kept built to fade it out as it closes.

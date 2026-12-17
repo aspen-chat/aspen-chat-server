@@ -140,6 +140,11 @@ pub enum AfterMark {
     /// The bookmark of a message the reader saved (`SavedMark`), named for assistive technology
     /// and on hover, where the message ends with its text.
     Saved,
+    /// When a message continuing its author's group was sent, shown while the pointer is over it
+    /// or focus is in it (`MessageItem`'s `trailing`): `shown`, the time of day, faint, with
+    /// `full`, its date and time, on hover. Its row says both to assistive technology, so it is
+    /// not read out here.
+    Time { shown: String, full: String },
 }
 
 /// Whether a message by `author` is drawn with its links ([`Drawing::links`]): unless the
@@ -228,7 +233,22 @@ pub fn after_line(
                 ElementId::Name(format!("saved-{}", message.0).into()),
                 cx,
             ),
+            AfterMark::Time { shown, full } => time_mark(("after-time", at), shown, full, cx),
         }))
+}
+
+/// A grouped message's time ([`AfterMark::Time`]) drawn on its own, after a block.
+pub fn time_mark(id: impl Into<ElementId>, shown: &str, full: &str, cx: &App) -> AnyElement {
+    let full = SharedString::from(full.to_owned());
+    div()
+        .id(id)
+        .test_support()
+        .text_xs()
+        .text_color(cx.tokens().ink_faint)
+        .whitespace_nowrap()
+        .child(shown.to_owned())
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .into_any_element()
 }
 
 struct Drawer<'a, 'b> {
@@ -257,6 +277,9 @@ struct Written {
     after: Vec<(Range<usize>, String)>,
     /// The room [`AfterMark::Saved`]'s bookmark is drawn over.
     saved: Option<Range<usize>>,
+    /// Whether `text` holds what is not read out ([`AfterMark::Time`]), so the line is read as
+    /// `spoken`.
+    unspoken: bool,
 }
 
 impl Drawer<'_, '_> {
@@ -633,6 +656,7 @@ impl Drawer<'_, '_> {
             glyphs,
             after,
             saved,
+            unspoken,
         } = line;
         tips.extend(after);
         tips.extend(saved.clone().map(|room| (room, tr::saved::marker())));
@@ -679,7 +703,7 @@ impl Drawer<'_, '_> {
                 text,
             )
         };
-        if glyphs.is_empty() && keys.is_empty() && saved.is_none() {
+        if glyphs.is_empty() && keys.is_empty() && saved.is_none() && !unspoken {
             return self.tags_menu(
                 line.child(selectable(interactive.into_any_element())),
                 &people,
@@ -961,11 +985,11 @@ impl Drawer<'_, '_> {
             Piece::AfterText => {
                 for mark in self.after {
                     line.text.push(' ');
-                    line.spoken.push(' ');
                     match mark {
                         AfterMark::Words { text, tip } => {
                             let start = line.text.len();
                             line.text.push_str(text);
+                            line.spoken.push(' ');
                             line.spoken.push_str(text);
                             line.after.push((start..line.text.len(), tip.clone()));
                         }
@@ -974,7 +998,15 @@ impl Drawer<'_, '_> {
                                 custom_emoji::room_len(&fonts::text(self.cx), self.cx)
                             });
                             line.saved = Some(custom_emoji::write_room(&mut line.text, len));
+                            line.spoken.push(' ');
                             line.spoken.push_str(&tr::saved::marker());
+                        }
+                        // A no-break space holds the time together as the line wraps.
+                        AfterMark::Time { shown, full } => {
+                            let start = line.text.len();
+                            line.text.push_str(&shown.replace(' ', "\u{a0}"));
+                            line.after.push((start..line.text.len(), full.clone()));
+                            line.unspoken = true;
                         }
                     }
                 }

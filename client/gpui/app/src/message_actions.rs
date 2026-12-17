@@ -27,6 +27,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// What a message's actions are offered for.
@@ -112,25 +114,91 @@ impl Pointer {
     }
 }
 
-/// The row of buttons at the message's corner, risen over its top edge. Its last button opens the
-/// menu, telling `on_menu` as the menu opens and closes, so the row stays while it is open. It
-/// tells `on_hover` as the pointer enters and leaves it (see [`Pointer`]). It does not occlude
-/// what lies beneath: occluding would hide the list holding it too, which would take the pointer
-/// on the bar as the pointer leaving the list.
+/// A button of the row at a message's corner, by what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BarButton {
+    React,
+    Reply,
+    Thread,
+    Save,
+    Pin,
+    ViewReactions,
+    Echo,
+    Edit,
+    /// Opens the menu, and is always last.
+    More,
+}
+
+/// The buttons the row at `target`'s corner draws, in their order: never empty, since Save and
+/// More are always offered.
+pub fn offered(target: &Target, sync: &Sync) -> Vec<BarButton> {
+    [
+        (target.actions.react, BarButton::React),
+        (target.can_reply, BarButton::Reply),
+        (target.actions.thread, BarButton::Thread),
+        (true, BarButton::Save),
+        (pin_state(target, sync).is_some(), BarButton::Pin),
+        (target.has_reactions, BarButton::ViewReactions),
+        (target.echo_target.is_some(), BarButton::Echo),
+        (target.actions.edit, BarButton::Edit),
+        (true, BarButton::More),
+    ]
+    .into_iter()
+    .filter_map(|(shown, button)| shown.then_some(button))
+    .collect()
+}
+
+/// The focus of each button of one message's row of actions, kept by the view holding the
+/// message rather than by the buttons, so focus can be given to a button before the row is drawn
+/// (the stand-in handing it on) and given back to it after something it opened closes, though
+/// the row was put away meanwhile. Each is made the first time it is asked for.
+#[derive(Default)]
+pub struct ActionsFocus {
+    buttons: RefCell<HashMap<BarButton, FocusHandle>>,
+}
+
+impl ActionsFocus {
+    /// The focus of `button`.
+    pub fn of(&self, button: BarButton, cx: &App) -> FocusHandle {
+        self.buttons
+            .borrow_mut()
+            .entry(button)
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Whether one of the buttons has focus, drawn or not.
+    pub fn holds_focus(&self, window: &Window) -> bool {
+        self.buttons
+            .borrow()
+            .values()
+            .any(|focus| focus.is_focused(window))
+    }
+}
+
+/// The row of buttons at the message's corner, risen over its top edge, each taking its focus
+/// from `focus`. A button opening a dialog takes focus as it is pressed, which a press does not
+/// give it, so the dialog gives focus back to it on closing. Its last button opens the menu,
+/// telling `on_menu` as the menu opens and closes, so the row stays while it is open. It tells
+/// `on_hover` as the pointer enters and leaves it (see [`Pointer`]). It does not occlude what lies
+/// beneath: occluding would hide the list holding it too, which would take the pointer on the bar
+/// as the pointer leaving the list.
 pub fn bar(
     target: &Target,
     on_chosen: &OnChosen,
     sync: &Sync,
+    focus: &ActionsFocus,
     on_menu: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + ParentElement {
     let theme = cx.theme();
-    let button = |id: &'static str, icon: Glyph, label: String| {
+    let button = |id: &'static str, of: BarButton, icon: Glyph, label: String| {
         Button::new(id)
             .ghost()
             .small()
             .icon(icon)
+            .track_focus(&focus.of(of, cx))
             .accessibility_label(label.clone())
             .tooltip(label)
     };
@@ -140,7 +208,106 @@ pub fn bar(
             on_chosen(message, chosen, window, cx)
         }
     };
-    let (menu_target, menu_chosen, menu_sync) = (target.clone(), on_chosen.clone(), sync.clone());
+    let mut on_menu = Some(on_menu);
+    let buttons = offered(target, sync).into_iter().filter_map(|offered| {
+        let (message, community) = (target.message, target.community);
+        // `offered` names Echo only where there is a channel to echo to.
+        let drawn = match offered {
+            BarButton::React => {
+                let (sync, opener) = (sync.clone(), focus.of(offered, cx));
+                button("react", offered, Icon::Smiley.into(), tr::add_reaction())
+                    .on_click(move |_, window, cx| {
+                        opener.focus(window, cx);
+                        pick_reaction(message, community, &sync, window, cx)
+                    })
+                    .into_any_element()
+            }
+            BarButton::Reply => button(
+                "reply",
+                offered,
+                Icon::ArrowBendUpLeft.along_text(),
+                tr::replies::reply(),
+            )
+            .on_click(chosen(Chosen::Reply))
+            .into_any_element(),
+            BarButton::Thread => button(
+                "thread",
+                offered,
+                Icon::ChatsCircle.into(),
+                tr::threads::reply_in_thread(),
+            )
+            .on_click(chosen(Chosen::Thread))
+            .into_any_element(),
+            BarButton::Save => {
+                let (saved, sync) = (sync.store().is_saved(message), sync.clone());
+                button("save", offered, save_glyph(saved), save_label(saved))
+                    .on_click(move |_, window, cx| toggle_saved(&sync, message, window, cx))
+                    .into_any_element()
+            }
+            BarButton::Pin => {
+                let pinned = pin_state(target, sync).flatten();
+                let sync = sync.clone();
+                button("pin", offered, pin_glyph(pinned), pin_label(pinned))
+                    .disabled(pinned.is_none())
+                    .on_click(move |_, window, cx| {
+                        set_pinned(&sync, message, pinned != Some(true), window, cx)
+                    })
+                    .into_any_element()
+            }
+            BarButton::ViewReactions => {
+                let (sync, opener) = (sync.clone(), focus.of(offered, cx));
+                button(
+                    "view-reactions",
+                    offered,
+                    Icon::Users.into(),
+                    tr::view_reactions(),
+                )
+                .on_click(move |_, window, cx| {
+                    opener.focus(window, cx);
+                    open_reactions(message, community, None, &sync, window, cx)
+                })
+                .into_any_element()
+            }
+            BarButton::Echo => {
+                let parent = target.echo_target.clone()?;
+                let sync = sync.clone();
+                button(
+                    "echo",
+                    offered,
+                    Icon::ArrowSquareOut.into(),
+                    tr::threads::echo_to_parent(&parent),
+                )
+                .on_click(move |_, window, cx| echo(&sync, message, &parent, window, cx))
+                .into_any_element()
+            }
+            BarButton::Edit => button(
+                "edit",
+                offered,
+                Icon::PencilSimple.into(),
+                tr::edit_message(),
+            )
+            .on_click(chosen(Chosen::Edit))
+            .into_any_element(),
+            BarButton::More => {
+                let (menu_target, menu_chosen, menu_sync) =
+                    (target.clone(), on_chosen.clone(), sync.clone());
+                let more = button(
+                    "more",
+                    offered,
+                    Icon::DotsThree.into(),
+                    tr::more_message_actions(),
+                )
+                .named_menu(tr::message_actions_label(), move |popup, _, _| {
+                    menu(popup, &menu_target, &menu_chosen, &menu_sync, None)
+                });
+                match on_menu.take() {
+                    Some(on_menu) => more.on_open_change(on_menu).into_any_element(),
+                    None => more.into_any_element(),
+                }
+            }
+        };
+        Some(drawn)
+    });
     h_flex()
         .id("message-actions")
         .test_support()
@@ -155,89 +322,24 @@ pub fn bar(
         .gap_0p5()
         .p_0p5()
         .rounded_lg()
-        .border_1()
+        .map(|mut bar| {
+            let side = Some(BAR_BORDER.into());
+            bar.style().border_widths = EdgesRefinement {
+                top: side,
+                right: side,
+                bottom: side,
+                left: side,
+            };
+            bar
+        })
         .border_color(theme.border)
         .bg(theme.popover)
         .shadow_sm()
-        .when(target.actions.react, |row| {
-            let (message, community, sync) = (target.message, target.community, sync.clone());
-            row.child(
-                button("react", Icon::Smiley.into(), tr::add_reaction()).on_click(
-                    move |_, window, cx| pick_reaction(message, community, &sync, window, cx),
-                ),
-            )
-        })
-        .when(target.can_reply, |row| {
-            row.child(
-                button(
-                    "reply",
-                    Icon::ArrowBendUpLeft.along_text(),
-                    tr::replies::reply(),
-                )
-                .on_click(chosen(Chosen::Reply)),
-            )
-        })
-        .when(target.actions.thread, |row| {
-            row.child(
-                button(
-                    "thread",
-                    Icon::ChatsCircle.into(),
-                    tr::threads::reply_in_thread(),
-                )
-                .on_click(chosen(Chosen::Thread)),
-            )
-        })
-        .child({
-            let (saved, sync) = (sync.store().is_saved(target.message), sync.clone());
-            let message = target.message;
-            button("save", save_glyph(saved), save_label(saved))
-                .on_click(move |_, window, cx| toggle_saved(&sync, message, window, cx))
-        })
-        .when_some(pin_state(target, sync), |row, pinned| {
-            let (sync, message) = (sync.clone(), target.message);
-            row.child(
-                button("pin", pin_glyph(pinned), pin_label(pinned))
-                    .disabled(pinned.is_none())
-                    .on_click(move |_, window, cx| {
-                        set_pinned(&sync, message, pinned != Some(true), window, cx)
-                    }),
-            )
-        })
-        .when(target.has_reactions, |row| {
-            let (message, community, sync) = (target.message, target.community, sync.clone());
-            row.child(
-                button("view-reactions", Icon::Users.into(), tr::view_reactions()).on_click(
-                    move |_, window, cx| {
-                        open_reactions(message, community, None, &sync, window, cx)
-                    },
-                ),
-            )
-        })
-        .when_some(target.echo_target.clone(), |row, parent| {
-            let (message, sync) = (target.message, sync.clone());
-            row.child(
-                button(
-                    "echo",
-                    Icon::ArrowSquareOut.into(),
-                    tr::threads::echo_to_parent(&parent),
-                )
-                .on_click(move |_, window, cx| echo(&sync, message, &parent, window, cx)),
-            )
-        })
-        .when(target.actions.edit, |row| {
-            row.child(
-                button("edit", Icon::PencilSimple.into(), tr::edit_message())
-                    .on_click(chosen(Chosen::Edit)),
-            )
-        })
-        .child(
-            button("more", Icon::DotsThree.into(), tr::more_message_actions())
-                .named_menu(tr::message_actions_label(), move |popup, _, _| {
-                    menu(popup, &menu_target, &menu_chosen, &menu_sync, None)
-                })
-                .on_open_change(on_menu),
-        )
+        .children(buttons.collect::<Vec<_>>())
 }
+
+/// The width of the border around a message's actions ([`bar`]).
+pub const BAR_BORDER: Pixels = px(1.);
 
 /// Every action the reader may take with the message, as a menu: after its quick reactions, Open
 /// link and Copy link address for `link`, the link in its text a right click landed on, opened

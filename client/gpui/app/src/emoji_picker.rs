@@ -142,9 +142,14 @@ impl EmojiPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr::emoji_search()));
-        // In a popover the search takes the keyboard; docked, the box keeps it.
+        // In a popover the search takes the keyboard; docked, the box keeps it. It takes it once
+        // what opens the picker has run, so a dialog holding it remembers the focus it was
+        // opened from, not the search, to give back on closing.
         if placement == Placement::Popover {
-            search.update(cx, |search, cx| search.focus(window, cx));
+            let search = search.downgrade();
+            window.defer(cx, move |window, cx| {
+                let _ = search.update(cx, |search, cx| search.focus(window, cx));
+            });
         }
         let search_events = cx.subscribe(&search, |picker, _, event, cx| {
             if matches!(event, InputEvent::Change) {
