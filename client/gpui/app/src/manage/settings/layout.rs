@@ -113,6 +113,16 @@ impl Layout {
         }
     }
 
+    /// What dropping `dragged` at `side` of `target` would change, where the caller may move
+    /// it; `None` where the drop is refused.
+    fn plan(&self, dragged: LayoutRow, target: LayoutRow, side: Side) -> Option<LayoutMove> {
+        if !self.manages(dragged) {
+            return None;
+        }
+        let rows: Vec<LayoutRow> = self.shown().into_iter().map(|s| s.row).collect();
+        plan_move(&rows, dragged, target, side)
+    }
+
     /// Moves `dragged` to `side` of `target`; whether that asked for a change.
     fn drop_row(
         &mut self,
@@ -122,11 +132,7 @@ impl Layout {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.manages(dragged) {
-            return false;
-        }
-        let rows: Vec<LayoutRow> = self.shown().into_iter().map(|s| s.row).collect();
-        let Some(planned) = plan_move(&rows, dragged, target, side) else {
+        let Some(planned) = self.plan(dragged, target, side) else {
             return false;
         };
         self.error = None;
@@ -468,7 +474,12 @@ impl Render for Layout {
                                 (true, true) => Side::On,
                                 (false, true) => Side::After,
                             };
-                            let at = (dragged != row).then_some((row, side));
+                            // Marked only where dropping would move something, as
+                            // `getDropOperation` refuses everywhere else.
+                            let at = layout
+                                .plan(dragged, row, side)
+                                .is_some()
+                                .then_some((row, side));
                             if layout.drop_at != at {
                                 layout.drop_at = at;
                                 cx.notify();
