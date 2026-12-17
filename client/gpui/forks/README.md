@@ -777,6 +777,9 @@ cargo test
     sort, so a reader cannot tell which column a table is sorted by.
   - A busy node is in AT-SPI's busy state, as a browser says `aria-busy`. 0.19.1 drops AccessKit's
     busy flag, so a region standing in skeletons cannot say it waits.
+  - A heading says its level in its `level` attribute, as Firefox and Chromium say `aria-level`.
+    0.19.1 says no level, so Orca reads every heading without one and cannot move between them by
+    level.
 
   Its manifest has a `[workspace]` table, marked.
 

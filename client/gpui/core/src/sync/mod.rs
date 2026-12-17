@@ -72,7 +72,9 @@ use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
 use aspen_wire::held::{HeldMessage, HeldWaiting, ScheduledStatus};
 use aspen_wire::message_enum::Message;
-use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent, VoiceMuteEvent};
+use aspen_wire::message_enum::server_event::{
+    MessageEvent, ReactEvent, ServerEvent, VoiceMuteEvent,
+};
 use aspen_wire::plugin::PluginText;
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{
@@ -1485,6 +1487,12 @@ impl Sync {
             }
             _ => false,
         };
+        let reactor_left = match &event {
+            ServerEvent::React(ReactEvent::Delete {
+                message_id, emoji, ..
+            }) => Some((*message_id, emoji.clone())),
+            _ => None,
+        };
         let resamples = self.may_resample_members(&event);
         let call_event = self.call_event(&event);
         self.write(|store| store.apply_event(event));
@@ -1512,6 +1520,9 @@ impl Sync {
         }
         if let Some(author) = author {
             self.ensure_user(author);
+        }
+        if let Some((message, emoji)) = reactor_left {
+            self.name_next_reactor(message, &emoji);
         }
         if mutes_changed {
             self.schedule_mute_end();

@@ -1,8 +1,9 @@
 //! Drives DMs, threads, reactions, and blocking headlessly against a running deployment,
 //! checking what the deployment holds after each change and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example dms -- http://127.0.0.1:19100 <directory>`.
-//! Registers four accounts who share a community, so the deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! Registers four accounts who share a community, and a dozen more who start enough group DMs
+//! with one of them to fill more than a page, so the deployment must allow registration without
+//! an invite. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -14,14 +15,16 @@ mod support;
 use aspen_client_api::operations;
 use aspen_client_api::operations::{
     CreateMessageAnswer, GetMessageQuery, ListBlocksQuery, ListDmsQuery, ListReactorsQuery,
+    ReplyInThreadAnswer,
 };
 use aspen_client_core::emoji::data;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Client;
+use aspen_client_core::sync::DM_PAGE;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
-use aspen_wire::{ChannelId, MessageId, UserId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -157,7 +160,9 @@ fn main() {
         seeded.newest,
         &directory,
     );
+    thread_first_read(&mut cx, window, &pal, seeded.channel, &directory);
     blocking(&mut cx, window, &me, &pal, &directory);
+    older_dms_on_sight(&mut cx, &io, &origin, &community, &invite.code, &directory);
 }
 
 /// A request as JSON names its fields.
@@ -350,23 +355,41 @@ fn direct_messages(
     .expect("answering");
     assert!(matches!(answer, CreateMessageAnswer::Status201(_)));
     linger(cx, window, Duration::from_secs(1));
-    // The row is the DM's, named after the other person, and the one open.
-    cx.update_window(window, |_, window, _| {
-        let row = window
+    // The row is the DM's, the one open, which shows the other person's card rather than
+    // going where the reader is.
+    let shows_card = tr::profile::show(&pal.name);
+    let row = |window: &Window| {
+        window
             .find_all_by_role(Role::ListBoxOption)
             .into_iter()
             .find(|row| {
                 row.label()
-                    .is_some_and(|label| label.starts_with(&pal.name))
+                    .is_some_and(|label| label.starts_with(&shows_card))
             })
-            .expect("the DM's row");
+    };
+    cx.update_window(window, |_, window, _| {
+        let row = row(window).expect("the DM's row offers the other person's card");
         assert_eq!(row.selected(), Some(true));
     })
     .unwrap();
     save(cx, window, directory, "dm");
+    cx.update_window(window, |_, window, cx| {
+        let row = row(window).unwrap();
+        support::drive::click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, |window| {
+        shows(window, &tr::profile::card_label(&pal.name))
+    });
+    save(cx, window, directory, "dm-row-card");
+    press(cx, window, "escape");
+    settle(cx, window, |window| {
+        !shows(window, &tr::profile::card_label(&pal.name)) && shows_box(window, dm_box)
+    });
 }
 
-/// Starting a group, adding someone to it, and leaving it.
+/// Starting a group, adding someone to it, and leaving it, here and on another device while it
+/// is shown here.
 fn group_messages(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -460,8 +483,32 @@ fn group_messages(
         |held| !held.recipients.contains(&me.id),
     );
     assert!(dms(me).iter().all(|dm| dm.id != group.id));
+    // Left here, the DMs show with none open, not a note that it is gone.
     settle(cx, window, |window| !shows_box(window, dm_box));
     save(cx, window, directory, "group-left");
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            !shows(window, &tr::dms::not_found()),
+            "a group left here closes rather than saying it is gone"
+        );
+    })
+    .unwrap();
+
+    // Left on another device while it is shown here, a group says in its place that it is
+    // gone, and its box goes.
+    let elsewhere = block_on(me.client.call(operations::open_dm(&request(json!({
+        "recipients": [pal.id, fourth.id],
+    })))))
+    .expect("starting a group");
+    let titled = title(&elsewhere);
+    let dm_box = BoxOf::Dm(&titled);
+    support::drive::open_app_link(cx, window, &format!("aspen://app/dms/{}", elsewhere.id.0));
+    settle(cx, window, |window| shows_box(window, dm_box));
+    block_on(me.client.call(operations::leave_dm(&elsewhere.id))).expect("leaving elsewhere");
+    settle(cx, window, |window| {
+        shows(window, &tr::dms::not_found()) && !shows_box(window, dm_box)
+    });
+    save(cx, window, directory, "group-gone");
 }
 
 /// Who reacted to `message` with `emoji`, as the deployment holds it.
@@ -715,6 +762,138 @@ fn threads(
     click_label(cx, window, &tr::threads::close());
     settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
     save(cx, window, directory, "thread-closed");
+}
+
+/// A thread another started, opened from its starter's summary: until its replies are first
+/// read, a skeleton stands in for them (`HistorySkeleton`), and then the reply shows.
+fn thread_first_read(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    pal: &Person,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let starter = block_on(pal.client.call(operations::create_message(
+        &general,
+        &request(json!({ "content": "Start a thread here" })),
+    )))
+    .expect("posting the starter");
+    let CreateMessageAnswer::Status201(starter) = starter else {
+        panic!("the starter was held");
+    };
+    let reply = block_on(pal.client.call(operations::reply_in_thread(
+        &starter.id,
+        &request(json!({ "content": "The thread's first reply" })),
+    )))
+    .expect("replying in a thread");
+    let ReplyInThreadAnswer::Status201(reply) = reply else {
+        panic!("the reply was held");
+    };
+    let summary = format!("thread-summary-{}", reply.channel_id.0);
+    let replied = tr::threads::replies(1);
+    let link = |window: &Window| {
+        window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| within(link, &summary))
+            .filter(|link| {
+                link.label()
+                    .is_some_and(|label| label.starts_with(&replied))
+            })
+    };
+    settle(cx, window, |window| link(window).is_some());
+    // The press opens the panel as its effects are flushed, and the next frame draws it before
+    // the executor runs again to take in any answer.
+    cx.update_window(window, |_, window, cx| {
+        let link = link(window).unwrap();
+        click(window, &link, cx);
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shows_box(window, BoxOf::Thread), "the thread's panel opens");
+        let reading = window
+            .find_all_by_role(Role::Status)
+            .into_iter()
+            .any(|status| {
+                within(&status, "history-loading") && status.label() == Some(tr::loading().as_str())
+            });
+        assert!(reading, "a skeleton stands in for the thread's replies");
+    })
+    .unwrap();
+    save(cx, window, directory, "thread-first-read");
+    let reply_row = ElementId::Name(format!("message-{}", reply.id).into());
+    settle(cx, window, |window| {
+        let drawn = window
+            .elements()
+            .iter()
+            .any(|element| element.path().last() == Some(&reply_row));
+        drawn
+            && !window
+                .find_all_by_role(Role::Status)
+                .iter()
+                .any(|status| within(status, "history-loading"))
+    });
+    save(cx, window, directory, "thread-read");
+    click_label(cx, window, &tr::threads::close());
+    settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
+}
+
+/// Someone in more DMs than a page holds: the list's end, scrolled into view, reads the next
+/// page without being pressed (`OlderDms`), and the list then holds them all.
+fn older_dms_on_sight(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    community: &CommunityId,
+    invite: &str,
+    directory: &Path,
+) {
+    let crowded = Person::new(io, origin, support::register(io, origin));
+    // Each makes as many groups as the deployment lets one person make at once.
+    const EACH: usize = 10;
+    let wanted = DM_PAGE as usize + 1;
+    let makers: Vec<Person> = (0..wanted.div_ceil(EACH))
+        .map(|_| Person::new(io, origin, support::register(io, origin)))
+        .collect();
+    for joining in std::iter::once(&crowded).chain(&makers) {
+        block_on(joining.client.call(operations::join_community(
+            community,
+            &request(json!({ "inviteCode": invite })),
+        )))
+        .expect("joining");
+    }
+    for made in 0..wanted {
+        let (maker, other) = (
+            &makers[made / EACH],
+            &makers[(made / EACH + 1) % makers.len()],
+        );
+        block_on(maker.client.call(operations::open_dm(&request(json!({
+            "recipients": [crowded.id, other.id],
+        })))))
+        .expect("starting a group");
+    }
+    let window = sign_in(cx, io, origin, &crowded.name);
+    settle(cx, window, |window| shows_box(window, "general"));
+    open_dms(cx, window);
+    let rows = |window: &Window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .filter(|row| within(row, "dm-rows"))
+            .count()
+    };
+    let older = tr::dms::older();
+    // The first page, and any DM read beside it, until the list's end is in view.
+    settle(cx, window, |window| {
+        rows(window) >= DM_PAGE as usize && !window.find_all_by_label(&older).is_empty()
+    });
+    save(cx, window, directory, "dms-first-page");
+    support::drive::reveal_in(cx, window, &older, |window| window.try_find("dms"));
+    settle(cx, window, |window| {
+        rows(window) == wanted && window.find_all_by_label(&older).is_empty()
+    });
+    save(cx, window, directory, "dms-every-page");
 }
 
 /// Blocking the other person from their DM's menu, the DM's box then saying so, and unblocking

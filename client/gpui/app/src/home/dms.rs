@@ -42,6 +42,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// What a row shows of its DM.
@@ -67,11 +68,28 @@ fn row_key_of(domain: Option<&str>, channel: ChannelId) -> String {
 }
 
 /// Asks whether to leave the group DM `channel` of the deployment `sync` is of, and leaves
-/// it when the caller agrees. Its event takes it from the store, and the DMs then show none
-/// open.
-fn confirm_leave(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
-    let work: crate::manage::Send<()> =
-        Rc::new(move |sync: Sync, ()| async move { sync.leave_dm(channel).await }.boxed_local());
+/// it when the caller agrees. Its event takes it from the store; `leaving` is the home's
+/// `leaving_dm`, so that the home, while the group is open there, shows the DMs with none open
+/// rather than saying in its place that it is gone, as it does for one left elsewhere.
+fn confirm_leave(
+    sync: Sync,
+    channel: ChannelId,
+    leaving: Rc<Cell<Option<ChannelId>>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let work: crate::manage::Send<()> = Rc::new(move |sync: Sync, ()| {
+        let leaving = leaving.clone();
+        async move {
+            leaving.set(Some(channel));
+            let left = sync.leave_dm(channel).await;
+            if left.is_err() && leaving.get() == Some(channel) {
+                leaving.set(None);
+            }
+            left
+        }
+        .boxed_local()
+    });
     let confirm = crate::confirm::Confirm::new(
         &sync,
         tr::dms::leave_hint().into(),
@@ -318,20 +336,43 @@ impl Home {
             .collect();
         let older = (!complete).then(|| {
             let loading = self.older_dms.is_some();
-            Button::new("dms-older")
-                .ghost()
-                .small()
-                .w_full()
-                .label(if loading {
-                    tr::dms::loading_older()
-                } else {
-                    tr::dms::older()
-                })
-                .disabled(loading)
-                .on_click(cx.listener(|home, _, window, cx| home.load_older_dms(window, cx)))
+            // The next page is read as the list's end is drawn in view, and again after each page
+            // while it stays there (`OlderDms`), unless the last read failed.
+            let on_sight = (!loading && !self.older_dms_failed).then(|| {
+                let home = cx.entity().downgrade();
+                canvas(
+                    move |bounds, window, cx| {
+                        if window.content_mask().bounds.intersects(&bounds) {
+                            window.defer(cx, move |window, cx| {
+                                let _ = home.update(cx, |home, cx| home.load_older_dms(window, cx));
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            });
+            div().relative().w_full().children(on_sight).child(
+                Button::new("dms-older")
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .label(if loading {
+                        tr::dms::loading_older()
+                    } else {
+                        tr::dms::older()
+                    })
+                    .disabled(loading)
+                    .on_click(cx.listener(|home, _, window, cx| {
+                        home.older_dms_failed = false;
+                        home.load_older_dms(window, cx)
+                    })),
+            )
         });
         v_flex()
             .id("dms")
+            .test_support()
             .role(Role::Navigation)
             .aria_label(tr::dms::label())
             .flex_1()
@@ -391,6 +432,7 @@ impl Home {
                 home.older_dms = None;
                 for (sync, read) in syncs.iter().zip(reads) {
                     if let Err(error) = read {
+                        home.older_dms_failed = true;
                         say_failure(sync, &error, window, cx);
                     }
                 }
@@ -457,10 +499,28 @@ impl Home {
             self.dm_menu(dm),
             cx,
         );
+        // The row of the one-to-one DM already open shows the other person's card at its end
+        // rather than going where the reader is, so an unwanted conversation is a press away
+        // from a block (`DmRow`). The row's bounds are those it was last painted at.
+        let card = dm.other.filter(|_| dm.current && !dm.group);
+        let placed = Rc::new(Cell::new(Bounds::default()));
+        let anchor = placed.clone();
+        let card_sync = dm.sync.clone();
+        let label = match card {
+            Some(_) => tr::profile::show(accessible_name),
+            None => accessible_name.clone(),
+        };
         let row = div()
             .flex_row_dir(cx)
             .id(ElementId::Name(format!("channel-{key}").into()))
             .relative()
+            .when(card.is_some(), |row| {
+                row.child(
+                    canvas(move |bounds, _, _| placed.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+            })
             .items_center()
             .gap_2()
             .rounded_md()
@@ -485,7 +545,7 @@ impl Home {
             .group(row_group)
             .track_focus(focus)
             .role(Role::ListBoxOption)
-            .aria_label(accessible_name.clone())
+            .aria_label(label)
             .aria_selected(dm.current)
             .aria_position_in_set(at + 1)
             .aria_size_of_set(count)
@@ -495,9 +555,25 @@ impl Home {
                     .border_1()
                     .border_color(Hsla::from(tokens.accent).opacity(0.5))
             })
-            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
-                home.show_dm_at(domain.as_deref(), id, window, cx)
-            }))
+            .on_click(
+                cx.listener(move |home, _: &ClickEvent, window, cx| match card {
+                    Some(other) => {
+                        let place = Place {
+                            community: None,
+                            channel: Some(id),
+                        };
+                        profile_card::open_beside_row(
+                            &card_sync,
+                            other,
+                            place,
+                            anchor.get(),
+                            window,
+                            cx,
+                        )
+                    }
+                    None => home.show_dm_at(domain.as_deref(), id, window, cx),
+                }),
+            )
             .child(picture)
             .child(
                 v_flex()
@@ -548,17 +624,17 @@ impl Home {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let actions =
             super::channels::channel_actions(&dm.sync, &self.io, dm.id, &dm.title, ChannelType::Dm);
-        let sync = dm.sync.clone();
+        let (sync, leaving) = (dm.sync.clone(), self.leaving_dm.clone());
         let (id, other, group) = (dm.id, dm.other, dm.group);
         move |popup, window, cx| {
             let popup = actions(popup, window, cx);
             if group {
-                let leaving = sync.clone();
+                let (leaving_sync, leaving) = (sync.clone(), leaving.clone());
                 let popup = popup.separator().item(
                     PopupMenuItem::new(tr::dms::leave())
                         .icon(Icon::SignOut)
                         .on_click(move |_, window, cx| {
-                            confirm_leave(leaving.clone(), id, window, cx);
+                            confirm_leave(leaving_sync.clone(), id, leaving.clone(), window, cx);
                         }),
                 );
                 return copy_id::menu_item(popup, &sync, id.0, IdThing::Dm);
@@ -684,7 +760,7 @@ impl Home {
                     div()
                         .id("channel-heading")
                         .role(Role::Heading)
-                        .aria_level(2)
+                        .aria_level(crate::layout::pane_heading_level(window))
                         .aria_label(title.clone())
                         .flex_row_dir(cx)
                         .flex_1()
@@ -734,7 +810,8 @@ impl Home {
                                 .accessibility_label(tr::dms::leave())
                                 .tooltip(tr::dms::leave())
                                 .on_click(cx.listener(move |home, _, window, cx| {
-                                    confirm_leave(home.sync.clone(), channel, window, cx)
+                                    let leaving = home.leaving_dm.clone();
+                                    confirm_leave(home.sync.clone(), channel, leaving, window, cx)
                                 })),
                         )
                 })

@@ -19,11 +19,12 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
-use crate::markdown::{self, AfterMark, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
+use crate::markdown::{self, Clicked, Drawing, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{
     self, ActionsFocus, BarButton, Chosen, OnChosen, Pointer, Target, Under,
 };
+use crate::message_end::{Ending, Tail, Trail};
 use crate::message_text::{self, MessageText};
 use crate::motion;
 use crate::named_menu::NamedContextMenu as _;
@@ -254,6 +255,8 @@ pub struct Conversation {
     gallery: Option<Entity<Gallery>>,
     /// What heads a thread's replies, drawn above its first once the window reaches it.
     head: Option<Head>,
+    /// Whether the list stands from its top, as a thread's does, rather than its bottom.
+    from_top: bool,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
     loopback: bool,
     /// The deployment's host, as a player that must name the page framing it is told.
@@ -492,6 +495,7 @@ impl Conversation {
             linked: None,
             steered_by_bar: Rc::default(),
             head: None,
+            from_top: matches!(alignment, ListAlignment::Top),
             arriving: RefCell::default(),
             departing: Vec::new(),
             window_held: false,
@@ -2155,7 +2159,6 @@ impl Conversation {
             card.is_some(),
             poll.is_some(),
         );
-        let tail = saved && (grouped || !touch);
         let focused_in = self.focused_in(id, starter);
         let shows_actions =
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
@@ -2165,13 +2168,16 @@ impl Conversation {
         // the pointer is over it or focus is in it, on a computer (`MessageItem`'s `trailing`).
         let time = (grouped && !touch && (self.pointer.over() == Some(id) || focused_in))
             .then(|| (i18n::time_of_day(sent_at), i18n::date_time(sent_at)));
+        let tail = Tail::new(id, ending)
+            .saved(saved && (grouped || !touch))
+            .time(time);
+        // Where the actions are drawn, what trails the block the message ends with is placed
+        // against them, and dropped clear of them where it would reach under them.
+        let trail = (shows_actions && tail.trails_a_block())
+            .then(|| self.trails.borrow_mut().entry(id).or_default().clone());
+        let tail = tail.measured_by(trail.clone());
         let mut after = after;
-        if tail && ending == Ending::Text {
-            after.push(AfterMark::Saved);
-        }
-        if let Some((shown, full)) = time.clone().filter(|_| ending == Ending::Text) {
-            after.push(AfterMark::Time { shown, full });
-        }
+        after.extend(tail.after_text());
         let echoed = message
             .echo_of
             .filter(|_| message.kind == MessageKind::ThreadEcho);
@@ -2232,48 +2238,12 @@ impl Conversation {
                 })
             }
         };
-        // Where the actions are drawn, what trails the block the message ends with is placed
-        // against them, and dropped clear of them where it would reach under them.
-        let trail = (shows_actions && ending != Ending::Text && (tail || time.is_some()))
-            .then(|| self.trails.borrow_mut().entry(id).or_default().clone());
-        let trailing = |block: Ending, cx: &App| {
-            let mut trailing = Vec::new();
-            if ending != block {
-                return trailing;
-            }
-            if tail {
-                trailing.push(message_actions::saved_mark(
-                    ElementId::Name(format!("saved-{}", id.0).into()),
-                    cx,
-                ));
-            }
-            if let Some((shown, full)) = &time {
-                trailing.push(markdown::time_mark(
-                    ElementId::Name(format!("time-{}", id.0).into()),
-                    shown,
-                    full,
-                    cx,
-                ));
-            }
-            trailing
-        };
-        let trail = trail.as_ref();
-        let poll = poll.map(|poll| {
-            trailed(
-                poll.into_any_element(),
-                true,
-                trailing(Ending::Poll, cx),
-                trail,
-                cx,
-            )
-        });
-        let card =
-            card.map(|card| trailed(card, true, trailing(Ending::PluginCard, cx), trail, cx));
-        let files =
-            files.map(|files| trailed(files, false, trailing(Ending::Media, cx), trail, cx));
+        let poll = poll.map(|poll| tail.place(Ending::Poll, poll.into_any_element(), true, cx));
+        let card = card.map(|card| tail.place(Ending::PluginCard, card, true, cx));
+        let files = files.map(|files| tail.place(Ending::Media, files, false, cx));
         let mut cards = cards;
         if let Some(last) = cards.pop() {
-            cards.push(trailed(last, true, trailing(Ending::Cards, cx), trail, cx));
+            cards.push(tail.place(Ending::Cards, last, true, cx));
         }
         let body = v_flex()
             .w_full()
@@ -2398,7 +2368,7 @@ impl Conversation {
                         self.on_pointer(Under::Bar, id),
                         cx,
                     )
-                    .children(trail.map(|trail| trail.clone().measure_bar(self.this.clone()))),
+                    .children(trail.map(|trail| trail.measure_bar(self.this.clone()))),
                 )
             });
         // A message being rewritten offers no menu, as it offers no actions.
@@ -2905,149 +2875,6 @@ enum ActionsEnd {
     Last,
 }
 
-/// What a message ends with, which its saved mark follows (`MessageBody`'s `last`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ending {
-    Text,
-    Poll,
-    PluginCard,
-    Media,
-    Cards,
-}
-
-impl Ending {
-    /// The last of what a message shows: its link cards, below its files and pictures, below a
-    /// plugin's card, below its poll, below its text.
-    fn of(cards: bool, media: bool, plugin_card: bool, poll: bool) -> Ending {
-        if cards {
-            Ending::Cards
-        } else if media {
-            Ending::Media
-        } else if plugin_card {
-            Ending::PluginCard
-        } else if poll {
-            Ending::Poll
-        } else {
-            Ending::Text
-        }
-    }
-}
-
-/// `block`, a part of a message, with `trailing` after it where given (`Trailed` in
-/// `MessageBody.tsx`): beside the block's top where the line has room, and under it where it has
-/// not. A `card` keeps the width it has alone, up to 32rem, and gives way only when the line is
-/// narrower than that and the trailing together; anything else is as wide as what it holds.
-/// Where the row's actions are drawn, `trail` measures the block and the trailing, and beside the
-/// block the trailing starts as far below its top as `trail` says.
-fn trailed(
-    block: AnyElement,
-    card: bool,
-    trailing: Vec<AnyElement>,
-    trail: Option<&Rc<Trail>>,
-    cx: &App,
-) -> AnyElement {
-    if trailing.is_empty() {
-        return block;
-    }
-    // Each measure covers what holds it, pinned to its corner: left where it would flow, it would
-    // lie under the block rather than over it.
-    let measured = |place: fn(&Trail) -> &Cell<Bounds<Pixels>>| {
-        trail.map(|trail| {
-            let trail = trail.clone();
-            canvas(
-                move |bounds, _, _| place(&trail).set(bounds),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-        })
-    };
-    let drop = trail.and_then(|trail| trail.drop.get());
-    div()
-        .flex()
-        .flex_row_dir(cx)
-        .flex_wrap()
-        .items_start()
-        .gap_x_2()
-        .child(
-            div()
-                .min_w_0()
-                .when(card, |block| {
-                    block.flex_grow(0.).flex_shrink(1.).flex_basis(rems(32.))
-                })
-                .child(block)
-                .children(measured(|trail| &trail.block)),
-        )
-        // Level with the block's top edge, below the margin every block opens with.
-        .child(
-            div()
-                .map(|line| match drop {
-                    Some(drop) => line.mt(drop),
-                    None => line.mt_1(),
-                })
-                .flex()
-                .flex_row_dir(cx)
-                .items_center()
-                .gap_x_1()
-                .children(trailing)
-                .children(measured(|trail| &trail.trailing)),
-        )
-        .into_any_element()
-}
-
-/// The room between the bottom of a row's actions and the time and saved mark dropped under them.
-const TRAILING_CLEARANCE: Pixels = px(2.);
-
-/// Where a row's actions, the block its time and saved mark trail, and those were last drawn,
-/// and how far below the block's top those start to clear the actions (`actionsPlace` in
-/// `MessageItem.tsx`), which is only where they sit beside the block and reach across under the
-/// actions. Under the block, where the line has no room beside it, they are clear already.
-#[derive(Default)]
-struct Trail {
-    block: Cell<Bounds<Pixels>>,
-    trailing: Cell<Bounds<Pixels>>,
-    drop: Cell<Option<Pixels>>,
-}
-
-impl Trail {
-    /// Measures the row's actions, which are prepainted after the block and its trailing, and
-    /// draws the conversation again when the drop they call for changes. A drop changes neither
-    /// whether the trailing is beside the block nor its span along the line, so it settles in
-    /// one frame.
-    fn measure_bar(self: Rc<Self>, conversation: WeakEntity<Conversation>) -> impl IntoElement {
-        canvas(
-            move |bar, _, cx| {
-                let drop = self.drop_under(bar);
-                if drop != self.drop.get() {
-                    self.drop.set(drop);
-                    cx.defer(move |cx| {
-                        let _ = conversation.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        )
-        // The bar's bottom edge, outside its border, which offsets measured from inside it
-        // reach by the border's width.
-        .absolute()
-        .left(-message_actions::BAR_BORDER)
-        .right(-message_actions::BAR_BORDER)
-        .bottom(-message_actions::BAR_BORDER)
-        .h_0()
-    }
-
-    fn drop_under(&self, bar: Bounds<Pixels>) -> Option<Pixels> {
-        let (block, trailing) = (self.block.get(), self.trailing.get());
-        // Beside the block, on either side of it as the line runs, rather than wrapped under it.
-        let beside = trailing.left() >= block.right() - px(0.5)
-            || trailing.right() <= block.left() + px(0.5);
-        let under_bar = trailing.right() > bar.left() && trailing.left() < bar.right();
-        (beside && under_bar).then(|| (bar.bottom() + TRAILING_CLEARANCE - block.top()).max(px(0.)))
-    }
-}
-
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the
 /// words of `commands.sentTo` with the bot as a chip in its `{bot}`.
 fn sent_to(
@@ -3250,6 +3077,57 @@ impl EventEmitter<OpenThread> for Conversation {}
 
 impl EventEmitter<LeftLinked> for Conversation {}
 
+/// Line widths, as fractions of a message's column, that a run of skeleton messages cycles
+/// through so they read as messages rather than bars (`MessageSkeleton`'s).
+const SKELETON_LINES: [&[f32]; 5] = [
+    &[0.75],
+    &[11. / 12., 0.4],
+    &[0.5],
+    &[5. / 6., 0.75, 1. / 3.],
+    &[2. / 3.],
+];
+/// How many skeleton messages stand in for a history on its way (`HistorySkeleton`'s).
+const SKELETON_MESSAGES: usize = 8;
+
+/// A history on its way (`HistorySkeleton`): messages shaped like a row, their author's picture,
+/// name, and a line or three, filling the list from its top or its bottom as the history will.
+fn history_skeleton(from_top: bool) -> AnyElement {
+    let line = rems(0.875);
+    waiting::loading("history-loading")
+        .test_support()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .when(!from_top, |region| region.justify_end())
+        .children((0..SKELETON_MESSAGES).map(|at| {
+            let name = if at % 2 == 0 { rems(7.) } else { rems(5.) };
+            h_flex()
+                .flex_none()
+                .items_start()
+                .gap_3()
+                .px_2()
+                .py_1p5()
+                .child(waiting::skeleton().size(AVATAR).flex_none().rounded_full())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1p5()
+                        .pt_0p5()
+                        .child(waiting::skeleton().h(line).w(name))
+                        .children(
+                            SKELETON_LINES[at % SKELETON_LINES.len()]
+                                .iter()
+                                .map(|width| waiting::skeleton().h(line).w(relative(*width))),
+                        ),
+                )
+        }))
+        .into_any_element()
+}
+
 impl Conversation {
     /// The note a thread with no replies shows where they would be.
     fn no_replies(&self, cx: &App) -> Option<AnyElement> {
@@ -3356,8 +3234,13 @@ impl Render for Conversation {
                             });
                         }
                     }))
-                    // With no reply to draw it above, the head stands alone over the note.
+                    // Until the history is first read a skeleton stands in for all of it, the
+                    // head too (`MessageList`); with no reply to draw it above, the head stands
+                    // alone over the note.
                     .when(self.ids.is_empty(), |list| {
+                        if self.sync.store().messages(self.channel).is_none() {
+                            return list.child(history_skeleton(self.from_top));
+                        }
                         list.child(
                             v_flex()
                                 .w_full()

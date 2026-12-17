@@ -4,7 +4,7 @@
 use super::Sync;
 use super::reads::ingest_message_read;
 use crate::net::Error;
-use crate::store::Missing;
+use crate::store::{Missing, REACTION_SUMMARY_USERS};
 use aspen_client_api::operations::{self as ops, GetMessageQuery};
 use aspen_client_api::{Included, MessageInclude, ProblemCode};
 use aspen_wire::{AttachmentId, IconId, MessageId};
@@ -67,6 +67,46 @@ impl Sync {
             })
         });
         Ok(())
+    }
+}
+
+impl Sync {
+    /// Reads `message`'s reactions again when one of the few its summary of `emoji` names left
+    /// while others who reacted go unnamed: who reacted next only the deployment knows
+    /// (`AspenSync.reloadReactions`). A failed read leaves the summary naming fewer, logged.
+    pub(super) fn name_next_reactor(&self, message: MessageId, emoji: &str) {
+        let unnamed = self
+            .store()
+            .reactions(message)
+            .and_then(|reactions| reactions.get(emoji))
+            .is_some_and(|summary| {
+                let count = usize::try_from(summary.count).unwrap_or(0);
+                summary.users.len() < count.min(REACTION_SUMMARY_USERS)
+            });
+        if !unnamed {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let query = GetMessageQuery {
+                include: Some(vec![MessageInclude::Reactions]),
+            };
+            let read = sync.0.client.call(ops::get_message(&message, &query)).await;
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(read) => {
+                    let reactions = read.included.reactions.unwrap_or_default();
+                    sync.write(|store| store.set_reactions(&[message], reactions, Some(since)));
+                }
+                Err(error) => {
+                    log::warn!("reading the reactions of {message} again failed: {error}");
+                }
+            }
+        });
     }
 }
 

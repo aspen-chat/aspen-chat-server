@@ -379,7 +379,12 @@ impl Home {
         Found::Coming
     }
 
-    fn show_missing(&mut self, absent: Absent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_missing(
+        &mut self,
+        absent: Absent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.going = None;
         self.open(None, window, cx);
         self.dms = absent == Absent::Dm;

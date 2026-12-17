@@ -40,6 +40,11 @@ use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// The size of a chip's count in rems, before the message's size scales it (`text_sm`).
+const CHIP_TEXT: f32 = 0.875;
+/// How much larger than its count a chip's emoji is drawn (`EmojiKey`'s `1.5em`).
+const CHIP_EMOJI: f32 = 1.5;
+
 /// How many emoji show as chips under a message; the rest are counted in a "+N" chip.
 const VISIBLE_REACTIONS: usize = 20;
 
@@ -145,20 +150,28 @@ impl Chips<'_> {
             None => emoji.to_owned(),
             Some(glyph) => glyph.spoken(),
         };
-        // An emoji glyph is drawn as text, at the text's size rather than larger as among words,
-        // since the chip is sized for it; a custom emoji's picture in the box one takes in text
-        // this size (`text_sm`, as the message's size scales it).
+        // An emoji is drawn half again as large as the count beside it (`EmojiKey`), whose size
+        // is `text_sm` as the message's size scales it: a glyph as text that tall, set solid, and
+        // a custom emoji's picture in a box that tall.
+        let tall = self.text.sized(rems(CHIP_TEXT * CHIP_EMOJI));
         let shown = match &glyph {
             None => div()
                 .font(fonts::emoji_unscaled(cx))
+                .text_size(tall)
+                .line_height(relative(1.))
                 .child(named.clone())
                 .into_any_element(),
             Some(glyph) => div()
                 .flex_none()
-                .size(self.text.sized(rems(TEXT_BOX * 0.875)))
+                .size(tall)
                 .child(glyph.draw(cx))
                 .into_any_element(),
         };
+        let shown = div()
+            .id(("reaction-emoji", at))
+            .flex_none()
+            .test_support()
+            .child(shown);
         let names = reactions
             .users
             .iter()
@@ -189,20 +202,27 @@ impl Chips<'_> {
             emoji.to_owned(),
         );
         let (who_sync, who_emoji, community) = (sync.clone(), emoji.clone(), self.community);
+        // The reader's own reaction is marked by a darker outline alone, in the chips' neutral
+        // colours, so a message's reactions never outshine it (`Reactions.tsx`).
+        let tokens = cx.tokens();
         let chip = Button::new(("reaction", at))
             .outline()
             .compact()
             .rounded(px(999.))
-            .selected(mine)
+            .border_color(if mine { tokens.ink_faint } else { tokens.line })
             .toggled(mine)
             .disabled(!mine && !self.can_react)
             .accessibility_label(label)
             .tooltip(who)
             .child(
-                h_flex()
-                    .gap_1()
-                    .child(shown)
-                    .child(counted.draw(div().child(reactions.count.to_string()))),
+                h_flex().gap_1().child(shown).child(
+                    counted.draw(
+                        div()
+                            .id(("reaction-count", at))
+                            .test_support()
+                            .child(reactions.count.to_string()),
+                    ),
+                ),
             )
             .on_click(move |_, window, cx| {
                 toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)

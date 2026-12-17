@@ -251,11 +251,18 @@ impl Home {
         let Some(domain) = self.domain_of(&sync) else {
             return;
         };
+        // A notice from a plugin the catalogue does not hold yet is not told, as the TypeScript
+        // client's `NotifyOnMessages` does not tell it: the sync reads the catalogue again on
+        // it (`names_unknown_plugin`), and a notice with no plugin's name has none to show.
         let Some((title, body)) = sync
             .store()
             .plugin(&notice.plugin)
             .map(|plugin| (plugin.name.clone(), plugin_text(plugin, &notice.text)))
         else {
+            log::warn!(
+                "a notice from plugin {} went untold: the catalogue does not hold it",
+                notice.plugin
+            );
             return;
         };
         if self.quiet(&domain, notice.channel, window, cx) {

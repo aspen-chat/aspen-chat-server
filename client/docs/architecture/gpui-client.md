@@ -741,12 +741,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
   it, whose arrows follow the reading direction.
 - **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
-  is its channel list and the DMs' their list, a channel or a DM shows alone, and its header leads
-  with the way back. An open thread is the page in its channel's place (`ThreadPanel`), the main
-  landmark, headed at level 1, with no edge to drag, until it closes. The rail stays beside
-  everything but an open channel (`RootLayout`), so the empty home, an invite, or a missing place
-  still reaches the DMs and other communities. At medium and wider, opening a community opens a
-  channel (`home::landing_in`).
+  is its channel list and the DMs' their list, a channel or a DM shows alone, its header leading
+  with the way back and its title the page's heading, at level 1 (`layout::pane_heading_level`;
+  level 2 beside the sidebar, whose title is the page's). An open thread is the page in its
+  channel's place (`ThreadPanel`), the main landmark, headed at level 1, with no edge to drag, until
+  it closes. The rail stays beside everything but an open channel (`RootLayout`), so the empty home,
+  an invite, or a missing place still reaches the DMs and other communities. At medium and wider,
+  opening a community opens a channel (`home::landing_in`).
 - **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
   `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
   channel's head ends with the members button.
@@ -1091,39 +1092,50 @@ state.
   ("{name}, on {domain}"); pressing one shows its deployment with it open. Each row is named as
   `dmName.ts` names it (`core::dms::dm_title`) and carries its deployment's channel items
   (`home::channels::channel_items`), then blocking the other person of a one-to-one DM or leaving a
-  group. "New message" and a group's "Add people" open one people picker (`app::people_picker`),
-  which offers those the caller shares a community with and holds the choice to the deployment's
-  `dm_recipients`; "New message" asks which deployment to start on while the account uses several,
-  the one shown at first, which hosts the DM. Older DMs are read a page at a time, of every
-  deployment with more, from a button at the list's foot. On `foreignDmJoined` the app signs in at
-  that deployment if it has not and reads the DM (`Home::read_foreign_dm`). A DM's message box
-  closes with a note where its other person is blocked (with Unblock beside it) or is the system
-  account.
+  group. The row of the one-to-one DM already open shows the other person's profile card at its end,
+  as `DmRow` does, so an unwanted conversation is a press from a block. "New message" and a group's
+  "Add people" open one people picker (`app::people_picker`), which offers those the caller shares a
+  community with and holds the choice to the deployment's `dm_recipients`; "New message" asks which
+  deployment to start on while the account uses several, the one shown at first, which hosts the DM.
+  A group left here closes to the DMs with none open, as `DmHeader`'s Leave goes to them; a DM taken
+  away while open (a group left on another device) says in its place that it is not found, as
+  `ChannelScreen` does (`Home::leaving_dm`). Older DMs are read a page at a time, of every
+  deployment with more, as the list's end comes into view and again after each page while it stays
+  there, or from the button there; after a failed read only the button reads again (`OlderDms`). On
+  `foreignDmJoined` the app signs in at that deployment if it has not and reads the DM
+  (`Home::read_foreign_dm`). A DM's message box closes with a note where its other person is blocked
+  (with Unblock beside it) or is the system account.
 - **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
   thread's own conversation and message box, its starter, drawn by the parent conversation, heading
   the replies as the first row of the same scrolling list once the window reaches the thread's
   beginning (`Conversation::set_head`), alone over the note when there are none, and laid out again
-  as the parent conversation changes what it shows of it. A thread not yet started shows the starter
-  over the box, and its first reply starts it (`reply_in_thread`); the panel turns into the thread's
-  as that reply's thread is announced. The box is `Composer`, told which message it starts a thread
-  of, so drafts, held messages, and failures are kept per place (`thread-of:{message}` until the
-  thread exists), and files go with a reply as with any message; the first reply's box offers no
-  time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
-  parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
-  reply, so the reply's edits show in it. The bell follows and unfollows the thread, named Follow
-  thread or Unfollow thread by its tooltip and described by what following does; `--example a11y`
-  audits the panel.
-- **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
-  "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
-  messages takes another's reaction away. The menu offers the quick reactions first
-  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults), then,
-  right-clicked on a link that opens elsewhere, Open link and Copy link address
-  (`markdown::Pointed`, set by the press on the line), as `MessageContextMenu`'s under-pointer
-  section offers. Picking any other emoji goes through `reactions::pick_reaction`, the one place the
-  emoji picker opens from for a reaction: in a dialog titled Add a reaction, its search taking the
-  keyboard, closing on a pick, where the TypeScript client opens it in a popover by the control. A
-  refusal is said in a toast once the dialog has gone, where the TypeScript client says it in the
-  picker.
+  as the parent conversation changes what it shows of it. Until a conversation's history is first
+  read, a channel's or a thread's, skeleton messages stand in for all of it, the starter too, from
+  the top in a thread and from the bottom in a channel (`HistorySkeleton`). A thread not yet started
+  shows the starter over the box, and its first reply starts it (`reply_in_thread`); the panel turns
+  into the thread's as that reply's thread is announced. The box is `Composer`, told which message
+  it starts a thread of, so drafts, held messages, and failures are kept per place
+  (`thread-of:{message}` until the thread exists), and files go with a reply as with any message;
+  the first reply's box offers no time to send it at, since a scheduled message cannot start a
+  thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
+  menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
+  unfollows the thread, named Follow thread or Unfollow thread by its tooltip and described by what
+  following does; `--example a11y` audits the panel.
+- **Reactions.** A message's chips add and take back the reader's reaction, each emoji drawn half
+  again as large as its count and the reader's own chip marked by a darker outline alone, in the
+  chips' neutral colours (`Reactions.tsx`); a right click on one, "+N", or "View reactions" opens
+  everyone who reacted, a page at a time, where a holder of Manage messages takes another's reaction
+  away. The menu offers the quick reactions first (`core::quick_reactions`, the reader's frequent
+  emoji then `quickReactions.ts`'s defaults), then, right-clicked on a link that opens elsewhere,
+  Open link and Copy link address (`markdown::Pointed`, set by the press on the line), as
+  `MessageContextMenu`'s under-pointer section offers. Picking any other emoji goes through
+  `reactions::pick_reaction`, the one place the emoji picker opens from for a reaction: in a dialog
+  titled Add a reaction, its search taking the keyboard, closing on a pick, where the TypeScript
+  client opens it in a popover by the control. A refusal is said in a toast once the dialog has
+  gone, where the TypeScript client says it in the picker. A chip's tooltip names the first few to
+  react, as the store keeps them from each read and event; when one of them takes theirs back while
+  others go unnamed, the sync reads the message's reactions again to name the next
+  (`Sync::name_next_reactor`, `AspenSync`'s).
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
@@ -1167,18 +1179,22 @@ shown, drawn and read on demand through its own sync (`personal::Abroad`), place
 going there (`Destination::at`) for another deployment, a failed read named by its deployment, each
 removable from its row; saving and pinning are also in every message's actions, the bookmark filled
 while saved, and a saved message carries a quiet filled bookmark named Saved after what it ends with
-(`MessageBody`'s tail): its last word, inside the text as a custom emoji's room is and read with it,
-or beside the top of the poll, plugin card, files, or last link card that ends it, each card keeping
-its own width. On a touch screen (`layout::touch_only`) a message with a header carries the mark
-after the header's time instead, and a grouped one after its end. The channel and DM headers' pin
-control (`app/src/pins.rs`) opens the channel's pins, newest first, through the same rows, with
-Unpin for those who may pin there; going to one closes the list. The list is the store's, read the
-first time it shows and kept by `pin` events; a pin of a message the store lacks drops every held
-list, and the list shown reads its own again as it is drawn. `--example personal` drives the feed's
-tabs, its filters, Mark all read, the saved page, the saved mark and where it stands after a
-message's words and picture, the pins list with Unpin and going to a pin, and a thread's starter
-heading its replies, checking what the deployment holds after each; `--example a11y` audits the
-pins, the feed, and the saved page.
+(`MessageBody`'s tail, `app::message_end::Tail`, which also carries a grouped message's time): its
+last word, inside the text as a custom emoji's room is and read with it, or beside the top of the
+poll, plugin card, files, or last link card that ends it, each card keeping its own width. On a
+touch screen (`layout::touch_only`) a message with a header carries the mark after the header's time
+instead, and a grouped one after its end. The activity feed, the saved page, and the pins draw each
+message's body through the same tail (`listed::Bodies`), the mark after its end on a touch screen
+too, as `ListedMessage` does; search results carry no mark, as `SearchResult` carries none. The
+channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins, newest first,
+through the same rows, with Unpin for those who may pin there; going to one closes the list. The
+list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
+store lacks drops every held list, and the list shown reads its own again as it is drawn.
+`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
+mark and where it stands after a message's words and picture, the mark on a saved message in the
+feed, the saved page, and the pins, and none on an unsaved pin, the pins list with Unpin and going
+to a pin, and a thread's starter heading its replies, checking what the deployment holds after each;
+`--example a11y` audits the pins, the feed, and the saved page.
 
 ## Message search
 
@@ -1552,13 +1568,23 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   drawn (`motion::Pops`, `useGrowthKey`). A scale is drawn through the GPUI fork's
   `Window::with_element_scale`, which stretches glyphs and pictures from the size they were
   rasterized at, as a browser's compositor does while a transform animates; layout, hitboxes, and
-  the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives these against a
-  deployment, moving the executor's clock itself to catch each at its start, midway, and settled.
-  gpui-kit's own motion tokens, which its dialogs and sheets read, take the TypeScript client's
-  durations and curves (`motion::apply`). Every popover, menu, select list, and tooltip arrives by
-  one rule, as `[data-placement]` moves them: from the motion distance off the side it opened on,
-  fading in, over the fast duration (`motion::apply` sets the gpui-base fork's `PopupArrival`, which
-  its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
+  the accessibility tree keep the unscaled bounds. `examples/motion.rs` drives against a deployment,
+  moving the executor's clock itself to catch each at its start, midway, and settled: history
+  arriving still, a message arriving rising, the Jump to latest pill rising, the member list sliding
+  in, a category's channels dropping in, a channel moved gliding, a menu arriving from its side, the
+  member drawer sliding in and out, a deleted message's space closing and an arrival held until it
+  has closed, a reaction chip popping in and its count popping as it grows, a mention badge popping
+  as it grows, a file attached growing into the tray, reduced motion fading in place, and the
+  animation speed. `app::motion`'s unit tests hold the poses (a pop's height halfway, an arrival
+  from its pose to rest, a scale about the centre), a count popping only as it grows, the speed, and
+  reduced motion. No driver shows the sync banner, which needs the stream to fail, or a call's tiles
+  and speaking rings, which need the WebRTC library: the banner and the tiles appear through
+  `motion::appear`, whose poses those tests hold, and the rings fade through `motion::transitioned`,
+  which no test holds. gpui-kit's own motion tokens, which its dialogs and sheets read, take the
+  TypeScript client's durations and curves (`motion::apply`). Every popover, menu, select list, and
+  tooltip arrives by one rule, as `[data-placement]` moves them: from the motion distance off the
+  side it opened on, fading in, over the fast duration (`motion::apply` sets the gpui-base fork's
+  `PopupArrival`, which its `Positioner`, `Popup`, tooltips, and `Arriving` follow).
 
   Not yet as the TypeScript client moves: no popover, menu, select list, or tooltip has an exit, so
   nothing is kept built to fade it out as it closes.
@@ -1653,7 +1679,10 @@ it.
   (`Sync::on_change`). A change the deployment refuses for want of a recent verification asks for
   one (`security::reauth::with_reauth`, `useReauth`): a password, an authenticator or recovery code,
   a passkey, or a linked provider; closing the dialog declines, which is `Ok(None)`, not a failure.
-  Recovery codes are shown once in a dialog that only "I've saved them" closes (`security::codes`).
+  `app/examples/reauth.rs` waits out the deployment's `[auth] reverify_seconds`, then signs out
+  everywhere else twice: declined, which leaves the other sign-in and says no failure, and confirmed
+  with the password, which ends it. Recovery codes are shown once in a dialog that only "I've saved
+  them" closes (`security::codes`).
 - **Email** (`app::email`, `EmailPanel.tsx`) opens from Settings' account section as a dialog where
   the deployment sends email and the account is a person of it (`email::offered`, on the policy
   Settings reads as it opens). It adds, changes, and removes the address (each through
@@ -2231,13 +2260,17 @@ window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside
 its own with an AT-SPI bus, reads it back through `gi.repository.Atspi`
 (`examples/support/atspi_audit.py`), and audits each screen by rules after axe's: every control
 named and pressable, images named, headings and labels not empty, dialogs named, list items in
-lists, every landmark saying its kind, one main landmark, named regions named by their headings, no
-content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. It
-presses Settings' announce switch through AT-SPI, as a screen reader would, and checks that a
-message posted by someone else is heard and the reader's own is not, and that nothing is heard while
-the setting is off. It checks the tree is the same in every palette, scheme, and contrast, whose
-colours `theme.rs`'s tests hold to WCAG's contrast. A violation the kit causes and this client does
-not fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
+lists, every landmark saying its kind, one main landmark, a heading of level 1 titling the page (but
+on the age gate, which as the TypeScript client's has none), named regions named by their headings,
+no content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A
+screen may expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or
+a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
+level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
+AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
+reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
+same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
+contrast. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
+the reason, and the run fails when one is no longer found.
 
 ## Forks
 
@@ -2263,16 +2296,17 @@ beneath it, and whose popups arrive from the side they open on; `markdown` (mark
 reads `*` and `_` written against each other as micromark does; `accesskit_android`, which sends
 Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
 AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, which nodes are in a live region, and which are busy; `gpui-component`, whose Close buttons
-are named in the app's language, whose icon-only buttons' tooltips are their names, whose overlays
-start below the title bar the app draws, whose context menus open where and as a browser's do, whose
-dialogs can show beside what opened them, whose toasts show in a region the app draws, and whose
-sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition offsets,
-sync samples, and first edit, so a video with B-frames, or one that starts late, plays each picture
-at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's Android platform, which
-`aspen-android` names by path (see Android). Each changes as little as it can, marks each change
-`Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+sorts, which nodes are in a live region, which are busy, and a heading's level; `gpui-component`,
+whose Close buttons are named in the app's language, whose icon-only buttons' tooltips are their
+names, whose overlays start below the title bar the app draws, whose context menus open where and as
+a browser's do, whose dialogs can show beside what opened them, whose toasts show in a region the
+app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's
+composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
+late, plays each picture at its time (see Media). The thirteenth, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
 
 ## Android
 

@@ -208,6 +208,8 @@ impl Conversation {
             .channel(self.channel)
             .and_then(|channel| channel.community);
         let me = store.my_user_id().and_then(|me| store.user(me));
+        let color =
+            me.and_then(|me| crate::manage::colors::name_color(&self.sync, me.id, community, cx));
         let name: SharedString = me
             .map(|user| {
                 community
@@ -459,8 +461,11 @@ impl Conversation {
                                     .items_baseline()
                                     .child(
                                         div()
+                                            .id("unsent-author")
+                                            .test_support()
                                             .text_size(message_text::BODY)
                                             .font_medium()
+                                            .when_some(color, |name, color| name.text_color(color))
                                             .child(name),
                                     )
                                     .when(message.command(), |head| {
