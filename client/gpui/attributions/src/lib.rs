@@ -12,6 +12,16 @@ mod license_files;
 use serde::{Deserialize, Serialize};
 use std::io::{Read as _, Write as _};
 
+/// Whether a build for `target_os` (as Cargo names it: `CARGO_CFG_TARGET_OS` in a build script,
+/// `std::env::consts::OS` in the build itself) draws what Aspen's faces lack from the faces the
+/// TypeScript client ships, its Fontsource packages and Noto Color Emoji (`aspen_gpui::fonts`).
+/// The app gives them to its text system, and the attributions list them ([`collect`]), where this
+/// says so: Linux's, FreeBSD's, and macOS's text systems read them as lazy faces; Windows' does
+/// not, and Android, iOS, and the web build ship no copy of them.
+pub fn draws_fallback_fonts(target_os: &str) -> bool {
+    matches!(target_os, "linux" | "freebsd" | "macos")
+}
+
 /// Every package of each part a build ships, and the licence texts they name, each kept once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attributions {

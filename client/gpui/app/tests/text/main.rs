@@ -359,6 +359,19 @@ fn describe(text: &str, range: Range<usize>) -> String {
     format!("{range:?} {:?} ({})", &text[range.clone()], codes.join(" "))
 }
 
+/// This platform's text system draws the faces the TypeScript client ships exactly where the build
+/// credits them on the attributions page (`aspen_attributions::draws_fallback_fonts`), which also
+/// decides whether the app gives them to it (`fonts::install`).
+#[test]
+fn the_faces_drawn_are_the_faces_credited() {
+    let os = std::env::consts::OS;
+    assert_eq!(
+        platform::new().add_lazy_fonts(Vec::new()),
+        aspen_attributions::draws_fallback_fonts(os),
+        "{os}'s text system reads lazy faces where, and only where, the build credits them",
+    );
+}
+
 /// GPUI shapes each run of one face, direction, and script as HarfBuzz shapes it in the same face:
 /// the same glyphs, the same clusters, and the same positions.
 #[test]

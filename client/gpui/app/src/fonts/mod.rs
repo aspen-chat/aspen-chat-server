@@ -2,9 +2,10 @@
 //! TypeScript client sets `--font-sans` and `--font-mono`. The faces are google/fonts' whole
 //! variable files (`client/gpui/fonts/`, fetched by `faces.py`), one per family and slant.
 //!
-//! What they do not draw falls back, where the platform's text system reads lazy faces (Linux and
-//! macOS), to the faces the TypeScript client ships, read as it reads them (`bundled`), and
-//! elsewhere to the system's Noto faces; code to the system's monospace faces first
+//! What they do not draw falls back, where the build draws and credits them
+//! ([`aspen_attributions::draws_fallback_fonts`]: Linux, FreeBSD, and macOS), to the faces the
+//! TypeScript client ships, read as it reads them (`bundled`), and elsewhere to the system's Noto
+//! faces; code to the system's monospace faces first
 //! ([`system_monospace`]). On Linux, FreeBSD, and macOS the reader may choose a family of their
 //! own for either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the
 //! stack still draws what the chosen family lacks ([`font_for`]).
@@ -145,15 +146,18 @@ pub fn faces() -> Vec<Cow<'static, [u8]>> {
 }
 
 /// Adds the faces to the text system, and the faces the TypeScript client falls back to where the
-/// text system reads them (`bundled`), and sets the theme's families to them. Called before any
-/// window opens: GPUI panics on the first line it lays out in a family it cannot find. Fails
-/// where the faces to fall back to cannot all be found, naming where it looked.
+/// build credits them ([`aspen_attributions::draws_fallback_fonts`], `bundled`), and sets the
+/// theme's families to them. Called before any window opens: GPUI panics on the first line it
+/// lays out in a family it cannot find. Fails where the faces to fall back to cannot all be found,
+/// naming where it looked.
 pub fn install(cx: &mut App) -> Result<(), String> {
     cx.text_system()
         .add_fonts(faces())
         .map_err(|error| format!("Aspen's fonts did not load: {error}"))?;
     #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
-    add_bundled(|faces| cx.text_system().add_lazy_fonts(faces))?;
+    if aspen_attributions::draws_fallback_fonts(std::env::consts::OS) {
+        add_bundled(|faces| cx.text_system().add_lazy_fonts(faces))?;
+    }
     Theme::update(cx, |theme| {
         theme.font_family = TEXT_FAMILY.into();
         theme.mono_font_family = CODE_FAMILY.into();
@@ -162,13 +166,18 @@ pub fn install(cx: &mut App) -> Result<(), String> {
 }
 
 /// Gives a text system the faces the TypeScript client ships through `add` (its
-/// `add_lazy_fonts`), where it reads faces so, reading them first where no text system was given
-/// them yet. Fails where they cannot all be found, naming where it looked; [`face`] and
-/// [`fall_back`] name them from then on.
+/// `add_lazy_fonts`), reading them first where no text system was given them yet. Fails where
+/// they cannot all be found, naming where it looked, and where the text system reads no lazy
+/// faces, which would leave the faces credited but never drawn; [`font_for`] and [`fall_back`] name
+/// them from then on.
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub fn add_bundled(add: impl Fn(Vec<gpui_kit::LazyFont>) -> bool) -> Result<(), String> {
     if !add(Vec::new()) {
-        return Ok(());
+        return Err(format!(
+            "{}'s text system reads no lazy faces, so it cannot draw the fallback faces this \
+             build credits (aspen_attributions::draws_fallback_fonts)",
+            std::env::consts::OS
+        ));
     }
     let (_, faces) = match BUNDLE.get() {
         Some(bundle) => bundle,

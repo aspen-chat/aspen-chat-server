@@ -1911,11 +1911,13 @@ other's.
   publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
-  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop),
-  with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A package it
-  cannot attribute fails the build. The list is packed with deflate and included in the binary,
-  unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's own
-  Chromium notices are not crates and are not listed yet.
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop;
+  and on Linux, FreeBSD, and macOS the faces the app falls back to, where one decision,
+  `aspen_attributions::draws_fallback_fonts`, says both that the app draws them and that the list
+  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A
+  package it cannot attribute fails the build. The list is packed with deflate and included in the
+  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
+  own Chromium notices are not crates and are not listed yet.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
