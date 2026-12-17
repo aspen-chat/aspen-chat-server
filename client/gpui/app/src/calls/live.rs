@@ -219,6 +219,46 @@ impl Unsent {
     }
 }
 
+/// One of the user's sources a line under the call bar can say is not sent, each dismissed on
+/// its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsentSource {
+    Microphone,
+    Camera,
+    Screen,
+}
+
+impl UnsentSource {
+    fn media(self) -> MediaSource {
+        match self {
+            UnsentSource::Microphone => MediaSource::Microphone,
+            UnsentSource::Camera => MediaSource::Camera,
+            UnsentSource::Screen => MediaSource::Screen,
+        }
+    }
+}
+
+/// Dismisses why `source` is not sent and nothing else: its failure to open here (`camera`,
+/// `share`), and the voice server's refusal in `state` when that is of `source`, which the
+/// caller clears from the engine when this answers true. The engine holds one refusal at a
+/// time, so another source's stays.
+fn dismiss(
+    source: UnsentSource,
+    camera: &mut Option<CameraFailure>,
+    share: &mut Option<ShareFailure>,
+    state: &CallState,
+) -> bool {
+    match source {
+        UnsentSource::Microphone => {}
+        UnsentSource::Camera => *camera = None,
+        UnsentSource::Screen => *share = None,
+    }
+    state
+        .source_refused
+        .as_ref()
+        .is_some_and(|refusal| refusal.source == source.media())
+}
+
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
 /// at a time, so joining one leaves whichever other they are in (`accounts.md`).
 #[derive(Default)]
@@ -809,11 +849,15 @@ impl Calls {
         cx.notify();
     }
 
-    /// Dismisses why the microphone, the camera, or the screen is not sent.
-    pub fn clear_source_failure(&mut self, cx: &mut Context<Self>) {
-        self.camera_failure = None;
-        self.share_failure = None;
-        if let Some(engine) = &self.engine {
+    /// Dismisses why `source` is not sent, leaving what is said of the others.
+    pub fn dismiss_unsent(&mut self, source: UnsentSource, cx: &mut Context<Self>) {
+        let refused = dismiss(
+            source,
+            &mut self.camera_failure,
+            &mut self.share_failure,
+            &self.state,
+        );
+        if refused && let Some(engine) = &self.engine {
             engine.engine().clear_source_refusal();
         }
         cx.notify();
@@ -1280,7 +1324,7 @@ async fn portal_shares_screens() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraFailure, ShareFailure, Unsent};
+    use super::{CameraFailure, ShareFailure, Unsent, UnsentSource, dismiss};
     use voice_client::peer_connection::TrackId;
     use voice_client::state::{CallState, LocalSource, Refusal, SourceRefusal};
     use voice_protocol::signal::MediaSource;
@@ -1349,6 +1393,76 @@ mod tests {
         assert_eq!(
             Unsent::of(&camera_on, Some(CameraFailure::Failed), None).camera,
             None
+        );
+    }
+
+    /// Dismisses `source` as the call bar's line for it does, clearing the engine's refusal
+    /// where it is told to, and says what the bar shows then.
+    fn dismissed(
+        source: UnsentSource,
+        state: &mut CallState,
+        camera: &mut Option<CameraFailure>,
+        share: &mut Option<ShareFailure>,
+    ) -> Unsent {
+        if dismiss(source, camera, share, state) {
+            state.source_refused = None;
+        }
+        Unsent::of(state, *camera, *share)
+    }
+
+    /// Each line under the call bar dismisses its own source's problem alone, whether it failed
+    /// here or the voice server refused it.
+    #[test]
+    fn dismissing_one_unsent_source_leaves_the_others() {
+        let mut state = CallState {
+            source_refused: refused(MediaSource::Microphone),
+            ..CallState::default()
+        };
+        let (mut camera, mut share) = (Some(CameraFailure::Failed), Some(ShareFailure::Failed));
+        assert_eq!(
+            dismissed(UnsentSource::Camera, &mut state, &mut camera, &mut share),
+            Unsent {
+                microphone: true,
+                camera: None,
+                share: Some(ShareFailure::Failed),
+            }
+        );
+        assert_eq!(
+            dismissed(
+                UnsentSource::Microphone,
+                &mut state,
+                &mut camera,
+                &mut share
+            ),
+            Unsent {
+                microphone: false,
+                camera: None,
+                share: Some(ShareFailure::Failed),
+            }
+        );
+
+        // The server's refusal of the camera outlives dismissing the screen's failure, and goes
+        // with the camera's own line.
+        let mut state = CallState {
+            source_refused: refused(MediaSource::Camera),
+            ..CallState::default()
+        };
+        let (mut camera, mut share) = (None, Some(ShareFailure::Unsupported));
+        assert_eq!(
+            dismissed(UnsentSource::Screen, &mut state, &mut camera, &mut share),
+            Unsent {
+                microphone: false,
+                camera: Some(CameraFailure::Unsent),
+                share: None,
+            }
+        );
+        assert_eq!(
+            dismissed(UnsentSource::Camera, &mut state, &mut camera, &mut share),
+            Unsent {
+                microphone: false,
+                camera: None,
+                share: None,
+            }
         );
     }
 }

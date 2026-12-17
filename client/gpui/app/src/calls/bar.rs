@@ -6,7 +6,7 @@
 //! microphone, the camera, or the screen is not sent, each until it is dismissed.
 
 use super::devices::{self, Kind};
-use super::live::{Calls, CameraFailure, ShareFailure, Unsent};
+use super::live::{Calls, CameraFailure, ShareFailure, Unsent, UnsentSource};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
@@ -141,21 +141,26 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             [
                 (
                     "call-microphone-problem",
+                    UnsentSource::Microphone,
                     microphone.then(tr::voice::microphone_unsent),
                 ),
-                ("call-camera-problem", camera),
-                ("call-share-problem", share.map(share_failure_text)),
+                ("call-camera-problem", UnsentSource::Camera, camera),
+                (
+                    "call-share-problem",
+                    UnsentSource::Screen,
+                    share.map(share_failure_text),
+                ),
             ]
         })
         .into_iter()
         .flatten()
-        .filter_map(|(id, text)| {
+        .filter_map(|(id, source, text)| {
             let calls = calls.clone();
             Some(problem(
                 id,
                 text?,
                 move |cx| {
-                    calls.update(cx, |calls, cx| calls.clear_source_failure(cx));
+                    calls.update(cx, |calls, cx| calls.dismiss_unsent(source, cx));
                 },
                 cx,
             ))
@@ -212,7 +217,11 @@ pub(crate) fn share_problem(calls: &Entity<Calls>, cx: &App) -> Option<AnyElemen
     Some(problem(
         "voice-share-problem",
         text,
-        move |cx| calls.update(cx, |calls, cx| calls.clear_source_failure(cx)),
+        move |cx| {
+            calls.update(cx, |calls, cx| {
+                calls.dismiss_unsent(UnsentSource::Screen, cx)
+            })
+        },
         cx,
     ))
 }
