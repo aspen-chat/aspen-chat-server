@@ -85,6 +85,14 @@ pub struct CallScreen(pub ScreenChoice);
 
 impl Global for CallScreen {}
 
+/// The devices this app's calls list in place of the system's, which the drivers set so the lists
+/// they open hold devices of their own, never the machine's, and change while open as they
+/// change these.
+#[derive(Clone)]
+pub struct CallDevices(pub Arc<std::sync::Mutex<Devices>>);
+
+impl Global for CallDevices {}
+
 /// The devices the system lists, as last asked (`Calls::list_devices`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Devices {
@@ -94,9 +102,16 @@ pub struct Devices {
 }
 
 impl Devices {
-    /// What the system lists now. PulseAudio is asked for its microphones and speakers, so this
-    /// can take some milliseconds.
-    fn read(webrtc: &WebRtc) -> Devices {
+    /// What the system lists now, or `listed` where a driver set it (`CallDevices`). PulseAudio is
+    /// asked for its microphones and speakers, so this can take some milliseconds.
+    fn read(webrtc: &WebRtc, listed: Option<&CallDevices>) -> Devices {
+        if let Some(listed) = listed {
+            return listed
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+        }
         Devices {
             microphones: webrtc.devices(true),
             speakers: webrtc.devices(false),
@@ -108,7 +123,7 @@ impl Devices {
 /// How often a [`DeviceWatch`] reads the devices again: nothing tells of a device coming or
 /// going (WebRTC's audio device module on Linux has no such callback), so a change shows within
 /// this.
-const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Keeps [`Calls::devices`] current for as long as it is held, as a list of them shows
 /// (`Calls::watch_devices`).
@@ -269,6 +284,19 @@ pub fn connected(status: CallStatus) -> bool {
             false
         }
     }
+}
+
+/// The camera to open: the one `CallCamera` names, else the one the user chose, else the first
+/// that opens.
+fn camera_choice(sync: &Sync, engine: &CallEngine, cx: &App) -> CameraChoice {
+    cx.try_global::<CallCamera>().map_or_else(
+        || {
+            let choice = sync.preferences().device(&VIDEO_INPUT);
+            let cameras = engine.webrtc().cameras();
+            CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
+        },
+        |camera| camera.0.clone(),
+    )
 }
 
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
@@ -627,8 +655,7 @@ impl Calls {
                 .as_ref()
                 .is_some_and(|engine| engine.camera().is_some());
             if camera {
-                self.stop_camera(cx);
-                self.start_camera(cx);
+                self.swap_camera(cx);
             }
         }
     }
@@ -648,7 +675,7 @@ impl Calls {
                 return;
             }
         };
-        self.devices = Devices::read(&webrtc);
+        self.devices = Devices::read(&webrtc, cx.try_global::<CallDevices>());
         cx.notify();
     }
 
@@ -658,6 +685,7 @@ impl Calls {
     pub fn watch_devices(&mut self, cx: &mut Context<Self>) -> DeviceWatch {
         self.list_devices(cx);
         let webrtc = self.webrtc.clone();
+        let listed = cx.try_global::<CallDevices>().cloned();
         DeviceWatch {
             _polling: cx.spawn(async move |calls, cx| {
                 let Some(webrtc) = webrtc else {
@@ -665,9 +693,9 @@ impl Calls {
                 };
                 loop {
                     cx.background_executor().timer(DEVICE_POLL).await;
-                    let reading = webrtc.clone();
+                    let (reading, listed) = (webrtc.clone(), listed.clone());
                     let read = cx
-                        .background_spawn(async move { Devices::read(&reading) })
+                        .background_spawn(async move { Devices::read(&reading, listed.as_ref()) })
                         .await;
                     let updated = calls.update(cx, |calls, cx| {
                         if calls.devices != read {
@@ -839,15 +867,25 @@ impl Calls {
             return;
         };
         self.camera_failure = None;
-        let choice = cx.try_global::<CallCamera>().map_or_else(
-            || {
-                let choice = self.sync.preferences().device(&VIDEO_INPUT);
-                let cameras = engine.webrtc().cameras();
-                CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
-            },
-            |camera| camera.0.clone(),
-        );
-        if let Err(error) = engine.start_camera(&choice, self.refused(MediaSource::Camera)) {
+        let choice = camera_choice(&self.sync, engine, cx);
+        let opened = engine.start_camera(&choice, self.refused(MediaSource::Camera));
+        self.camera_opened(opened, cx);
+    }
+
+    /// Moves the camera sent to the one chosen now, on its sender with no new offer
+    /// (`CallEngine::swap_camera`); a camera that cannot open turns the camera off, saying why.
+    fn swap_camera(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        self.camera_failure = None;
+        let choice = camera_choice(&self.sync, engine, cx);
+        let opened = engine.swap_camera(&choice);
+        self.camera_opened(opened, cx);
+    }
+
+    fn camera_opened(&mut self, opened: Result<(), CameraError>, cx: &mut Context<Self>) {
+        if let Err(error) = opened {
             log::warn!("the camera did not open: {error:?}");
             self.camera_failure = Some(match error {
                 CameraError::NoCamera => CameraFailure::None,

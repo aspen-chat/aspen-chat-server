@@ -171,6 +171,35 @@ impl CallEngine {
         Ok(())
     }
 
+    /// Sends the camera `choice` in place of the one open, on the camera's sender with no new
+    /// offer (`voice.ts`'s `#swapCamera`). The open camera closes first, since a camera may be
+    /// open once at a time; one that cannot open stops the camera, as it would have stopped had
+    /// the user turned it off. Nothing changes while no camera is open.
+    pub fn swap_camera(&self, choice: &CameraChoice) -> Result<(), CameraError> {
+        let mut camera = self.camera.borrow_mut();
+        let Some(open) = camera.take() else {
+            return Ok(());
+        };
+        self.webrtc.close_track(&open.track);
+        match self.webrtc.open_camera(choice) {
+            Ok(track) => {
+                self.engine
+                    .replace_source(MediaSource::Camera, track.clone());
+                *camera = Some(Opened {
+                    track,
+                    held: false,
+                    clear: open.clear,
+                    given: true,
+                });
+                Ok(())
+            }
+            Err(error) => {
+                self.engine.stop_source(MediaSource::Camera);
+                Err(error)
+            }
+        }
+    }
+
     pub fn stop_camera(&self) {
         if let Some(camera) = self.camera.borrow_mut().take() {
             self.engine.stop_source(MediaSource::Camera);

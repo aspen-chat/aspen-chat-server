@@ -1,12 +1,13 @@
 //! Choosing the microphone, the speaker, the speaker notification sounds play through, and the
 //! camera, and how loud the microphone is sent and the call plays (`DeviceSelect.tsx`,
 //! `VolumeSlider.tsx`, `DeviceArrows.tsx`): in Settings' Audio and video, and behind the arrow at
-//! the end of the call bar's mute, deafen, and camera.
+//! the end of the call bar's mute, deafen, and camera, each kept current while open as devices
+//! come and go.
 //! Each choice is a device preference under the TypeScript client's key, kept by id and label
 //! (`DeviceChoice`), and the call follows it at once (`Calls::preferences_changed`). A device
 //! remembered but not connected stays chosen, shown as such, so the choice is not lost.
 
-use super::live::{Calls, chosen};
+use super::live::{Calls, DEVICE_POLL, chosen};
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -214,9 +215,16 @@ pub fn device_select(kind: Kind, sync: &Sync, calls: &Entity<Calls>, cx: &App) -
                     .label(shown)
                     .icon(KitIcon::new(Icon::CaretDown).xsmall())
                     .accessibility_label(kind.label())
-                    .named_menu(kind.label(), move |menu, _, cx| {
-                        let offered = choices(kind, &sync, calls.read(cx));
-                        with_choices(menu, kind, offered, &sync, &calls)
+                    .named_menu(kind.label(), move |menu, window, cx| {
+                        let items = {
+                            let (sync, calls) = (sync.clone(), calls.clone());
+                            move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                                let offered = choices(kind, &sync, calls.read(cx));
+                                with_choices(menu, kind, offered, &sync, &calls)
+                            }
+                        };
+                        keep_current(&calls, items.clone(), window, cx);
+                        items(menu, window, cx)
                     }),
             ),
         )
@@ -292,7 +300,7 @@ pub fn volume(label: String, slider: &Entity<SliderState>, cx: &App) -> AnyEleme
 }
 
 /// The arrow at the end of a call bar button, opening the choice of `kind` above it, and for a
-/// microphone or speaker how loud it is.
+/// microphone or speaker how loud it is. The choice is kept current while open.
 pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
     let label = match kind {
         Kind::Microphone => tr::voice::microphone_options(),
@@ -306,21 +314,13 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
         .icon(KitIcon::new(Icon::CaretUp).xsmall())
         .accessibility_label(label.clone())
         .tooltip(label.clone())
-        .named_menu(label.clone(), move |menu, _, cx| {
+        .named_menu(label.clone(), move |menu, window, cx| {
             let capabilities = super::CAPABILITIES;
             let lists = match kind {
                 Kind::Microphone | Kind::Speaker | Kind::NotificationSpeaker => {
                     capabilities.audio_device_choice
                 }
                 Kind::Camera => true,
-            };
-            let menu = menu.accessibility_label(label.clone()).label(kind.label());
-            let menu = if lists {
-                calls.update(cx, |calls, cx| calls.list_devices(cx));
-                let offered = choices(kind, &sync, calls.read(cx));
-                with_choices(menu, kind, offered, &sync, &calls)
-            } else {
-                menu
             };
             let volume_of = match kind {
                 Kind::Microphone => capabilities
@@ -329,16 +329,71 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
                 Kind::Speaker => Some((OUTPUT_VOLUME, tr::voice::output_volume())),
                 Kind::NotificationSpeaker | Kind::Camera => None,
             };
-            match volume_of {
-                Some((preference, name)) => {
-                    let slider = volume_slider(preference, &sync, &calls, cx);
-                    menu.separator().item(PopupMenuItem::element(move |_, cx| {
-                        div().w(px(240.)).child(volume(name.clone(), &slider, cx))
-                    }))
+            let slider = volume_of
+                .map(|(preference, name)| (volume_slider(preference, &sync, &calls, cx), name));
+            let menu = menu.accessibility_label(label.clone()).label(kind.label());
+            let items = {
+                let (sync, calls) = (sync.clone(), calls.clone());
+                move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                    let menu = if lists {
+                        let offered = choices(kind, &sync, calls.read(cx));
+                        with_choices(menu, kind, offered, &sync, &calls)
+                    } else {
+                        menu
+                    };
+                    match &slider {
+                        Some((slider, name)) => {
+                            let (slider, name) = (slider.clone(), name.clone());
+                            menu.separator().item(PopupMenuItem::element(move |_, cx| {
+                                div().w(px(240.)).child(volume(name.clone(), &slider, cx))
+                            }))
+                        }
+                        None => menu,
+                    }
                 }
-                None => menu,
+            };
+            if lists {
+                keep_current(&calls, items.clone(), window, cx);
             }
+            items(menu, window, cx)
         })
         .anchor(Anchor::BottomLeft)
         .into_any_element()
+}
+
+/// Keeps the open menu `cx` is of current as devices come and go: the devices are read again
+/// every [`DEVICE_POLL`] while it is open (`Calls::watch_devices`), and `items` draws its items
+/// again when what the system lists changed. Both stop once the menu has gone.
+fn keep_current(
+    calls: &Entity<Calls>,
+    items: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) {
+    let watch = calls.update(cx, |calls, cx| calls.watch_devices(cx));
+    let calls = calls.clone();
+    let mut drawn = calls.read(cx).devices().clone();
+    cx.spawn_in(window, async move |menu, cx| {
+        let _watch = watch;
+        loop {
+            cx.background_executor().timer(DEVICE_POLL).await;
+            if menu.upgrade().is_none() {
+                return;
+            }
+            let Ok(listed) = cx.update(|_, cx| calls.read(cx).devices().clone()) else {
+                return;
+            };
+            if listed == drawn {
+                continue;
+            }
+            drawn = listed;
+            let redrawn = menu.update_in(cx, |menu, window, cx| {
+                menu.refresh(window, cx, |menu, window, cx| items(menu, window, cx))
+            });
+            if redrawn.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }

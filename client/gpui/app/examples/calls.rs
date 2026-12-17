@@ -7,14 +7,18 @@
 //! set the other's volume and mute them for themself, from a right click on their row or the
 //! dots on their row and tile. Then video: the other sends a camera, whose picture the app draws
 //! in their tile and makes full screen and back; the app turns its camera on, which shows in its
-//! own tile and whose frames the other counts as they arrive; and the app shares a screen from
+//! own tile and whose frames the other counts as they arrive, its arrow lists a camera plugged in
+//! while it is open, and choosing another camera there keeps the other receiving on the same
+//! video without the camera ever stopping (its track replaced, with no new offer); and the app
+//! shares a screen from
 //! the channel's header, which shows above the tiles and whose frames the other counts too, makes
 //! it full screen by a double click and by F and back the same ways, and stops it from the call
 //! bar. The microphone's arrow and Settings offer
 //! the devices and volumes. The other leaves, which the app must play the call's leaving sound
 //! for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
-//! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
-//! the machine's microphone, cameras, and screen are never opened. The deployment must allow
+//! (`CallAudio`), send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), and
+//! list cameras of the driver's own (`CallDevices`), so the machine's microphone, cameras, and
+//! screen are never opened. The deployment must allow
 //! registration without an invite. A development build only, since the address is plain HTTP at
 //! this machine, and one with WebRTC.
 
@@ -27,13 +31,14 @@ mod support;
 
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
+use aspen_client_webrtc::Device;
 use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice, VideoWatch};
 use aspen_gpui::calls::engine::CallEngine;
-use aspen_gpui::calls::live::{CallAudio, CallCamera, CallScreen};
+use aspen_gpui::calls::live::{CallAudio, CallCamera, CallDevices, CallScreen, Devices};
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
@@ -80,12 +85,29 @@ impl Loudest {
     }
 }
 
-/// The second account's engine's latest snapshot.
+/// The second account's engine's latest snapshot, and, while `watching_camera` is set, whether
+/// any snapshot since showed the app's user sending no camera.
 #[derive(Default)]
-struct Latest(Mutex<CallState>);
+struct Latest(Mutex<CallState>, CameraGap);
+
+#[derive(Default)]
+struct CameraGap {
+    watching_camera: AtomicBool,
+    camera_stopped: AtomicBool,
+}
 
 impl CallObserver for Latest {
     fn state_changed(&self, state: &CallState) {
+        if self.1.watching_camera.load(Ordering::Relaxed)
+            && !state.participants.first().is_some_and(|app_user| {
+                app_user
+                    .sources
+                    .iter()
+                    .any(|sent| sent.source == MediaSource::Camera)
+            })
+        {
+            self.1.camera_stopped.store(true, Ordering::Relaxed);
+        }
         *self.0.lock().unwrap() = state.clone();
     }
 
@@ -169,6 +191,15 @@ fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
         );
     })
     .unwrap();
+}
+
+/// A camera the drivers' device list holds (`CallDevices`): the pattern stands in for each.
+fn camera(index: u16, name: &str) -> Device {
+    Device {
+        index,
+        name: name.to_owned(),
+        id: format!("pattern-{index}"),
+    }
 }
 
 /// Presses `name` in the sidebar's list of who is in the call, at the middle of their name, and
@@ -274,6 +305,10 @@ fn main() {
     let channel = support::voice_community(&io, &origin, &first, &second);
 
     let mut cx = support::drive::app();
+    let listed = Arc::new(Mutex::new(Devices {
+        cameras: vec![camera(0, "Pattern one"), camera(1, "Pattern two")],
+        ..Devices::default()
+    }));
     let app_heard = Arc::new(Loudest::default());
     let app_cues = Arc::new(Loudest::default());
     cx.update(|cx| {
@@ -284,6 +319,7 @@ fn main() {
         }));
         cx.set_global(CallCamera(CameraChoice::Pattern));
         cx.set_global(CallScreen(ScreenChoice::Pattern));
+        cx.set_global(CallDevices(listed.clone()));
     });
     let window = sign_in(&mut cx, &io, &origin, &first);
     shows(&mut cx, window, "Lounge");
@@ -460,6 +496,46 @@ fn main() {
             camera_frames.load(Ordering::Relaxed)
         );
         save(&mut cx, window, &screens, "08-cameras");
+
+        // The camera's arrow lists the cameras, and one plugged in while it is open joins the
+        // list there.
+        click_label(&mut cx, window, &tr::voice::camera_options());
+        shows(&mut cx, window, "Pattern two");
+        listed
+            .lock()
+            .unwrap()
+            .cameras
+            .push(camera(2, "Pattern three"));
+        // The devices are read again on the executor's clock, which stands still here.
+        for _ in 0..5 {
+            cx.advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        shows(&mut cx, window, "Pattern three");
+        save(&mut cx, window, &screens, "08-camera-plugged-in");
+
+        // Choosing another camera while it is sent replaces its track on the same sender, with
+        // no new offer: the other keeps receiving it on the video it already watches, and never
+        // sees the camera stop.
+        other_state.1.watching_camera.store(true, Ordering::Relaxed);
+        click_label(&mut cx, window, "Pattern two");
+        camera_frames.store(0, Ordering::Relaxed);
+        settle_on(&mut cx, window, "the swapped camera's frames", |_| {
+            camera_frames.load(Ordering::Relaxed) >= FRAMES
+        });
+        other_state
+            .1
+            .watching_camera
+            .store(false, Ordering::Relaxed);
+        assert!(
+            !other_state.1.camera_stopped.load(Ordering::Relaxed),
+            "the other saw the app's camera stop as it moved to another"
+        );
+        shows(&mut cx, window, &tr::voice::camera_off());
+        println!(
+            "the other received {} frames of the camera chosen anew",
+            camera_frames.load(Ordering::Relaxed)
+        );
 
         // A screen shared from the voice channel's header shows above the tiles, and reaches
         // the other; the call bar's control and the header's both say so.
