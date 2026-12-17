@@ -238,6 +238,8 @@ pub struct Conversation {
     gallery: Option<Entity<Gallery>>,
     /// What heads a thread's replies, drawn above its first once the window reaches it.
     head: Option<Head>,
+    /// Whether the list stands from its top, as a thread's does, rather than its bottom.
+    from_top: bool,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
     loopback: bool,
     /// The deployment's host, as a player that must name the page framing it is told.
@@ -464,6 +466,7 @@ impl Conversation {
             linked: None,
             steered_by_bar: Rc::default(),
             head: None,
+            from_top: matches!(alignment, ListAlignment::Top),
             arriving: RefCell::default(),
             departing: Vec::new(),
             heights: Rc::default(),
@@ -2919,6 +2922,57 @@ impl EventEmitter<OpenThread> for Conversation {}
 
 impl EventEmitter<LeftLinked> for Conversation {}
 
+/// Line widths, as fractions of a message's column, that a run of skeleton messages cycles
+/// through so they read as messages rather than bars (`MessageSkeleton`'s).
+const SKELETON_LINES: [&[f32]; 5] = [
+    &[0.75],
+    &[11. / 12., 0.4],
+    &[0.5],
+    &[5. / 6., 0.75, 1. / 3.],
+    &[2. / 3.],
+];
+/// How many skeleton messages stand in for a history on its way (`HistorySkeleton`'s).
+const SKELETON_MESSAGES: usize = 8;
+
+/// A history on its way (`HistorySkeleton`): messages shaped like a row, their author's picture,
+/// name, and a line or three, filling the list from its top or its bottom as the history will.
+fn history_skeleton(from_top: bool) -> AnyElement {
+    let line = rems(0.875);
+    waiting::loading("history-loading")
+        .test_support()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .gap_1()
+        .px_4()
+        .py_3()
+        .when(!from_top, |region| region.justify_end())
+        .children((0..SKELETON_MESSAGES).map(|at| {
+            let name = if at % 2 == 0 { rems(7.) } else { rems(5.) };
+            h_flex()
+                .flex_none()
+                .items_start()
+                .gap_3()
+                .px_2()
+                .py_1p5()
+                .child(waiting::skeleton().size(AVATAR).flex_none().rounded_full())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1p5()
+                        .pt_0p5()
+                        .child(waiting::skeleton().h(line).w(name))
+                        .children(
+                            SKELETON_LINES[at % SKELETON_LINES.len()]
+                                .iter()
+                                .map(|width| waiting::skeleton().h(line).w(relative(*width))),
+                        ),
+                )
+        }))
+        .into_any_element()
+}
+
 impl Conversation {
     /// The note a thread with no replies shows where they would be.
     fn no_replies(&self, cx: &App) -> Option<AnyElement> {
@@ -3025,8 +3079,13 @@ impl Render for Conversation {
                             });
                         }
                     }))
-                    // With no reply to draw it above, the head stands alone over the note.
+                    // Until the history is first read a skeleton stands in for all of it, the
+                    // head too (`MessageList`); with no reply to draw it above, the head stands
+                    // alone over the note.
                     .when(self.ids.is_empty(), |list| {
+                        if self.sync.store().messages(self.channel).is_none() {
+                            return list.child(history_skeleton(self.from_top));
+                        }
                         list.child(
                             v_flex()
                                 .w_full()

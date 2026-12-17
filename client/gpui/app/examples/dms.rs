@@ -14,6 +14,7 @@ mod support;
 use aspen_client_api::operations;
 use aspen_client_api::operations::{
     CreateMessageAnswer, GetMessageQuery, ListBlocksQuery, ListDmsQuery, ListReactorsQuery,
+    ReplyInThreadAnswer,
 };
 use aspen_client_core::emoji::data;
 use aspen_client_core::i18n::{self, tr};
@@ -157,6 +158,7 @@ fn main() {
         seeded.newest,
         &directory,
     );
+    thread_first_read(&mut cx, window, &pal, seeded.channel, &directory);
     blocking(&mut cx, window, &me, &pal, &directory);
 }
 
@@ -757,6 +759,81 @@ fn threads(
     click_label(cx, window, &tr::threads::close());
     settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
     save(cx, window, directory, "thread-closed");
+}
+
+/// A thread another started, opened from its starter's summary: until its replies are first
+/// read, a skeleton stands in for them (`HistorySkeleton`), and then the reply shows.
+fn thread_first_read(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    pal: &Person,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let starter = block_on(pal.client.call(operations::create_message(
+        &general,
+        &request(json!({ "content": "Start a thread here" })),
+    )))
+    .expect("posting the starter");
+    let CreateMessageAnswer::Status201(starter) = starter else {
+        panic!("the starter was held");
+    };
+    let reply = block_on(pal.client.call(operations::reply_in_thread(
+        &starter.id,
+        &request(json!({ "content": "The thread's first reply" })),
+    )))
+    .expect("replying in a thread");
+    let ReplyInThreadAnswer::Status201(reply) = reply else {
+        panic!("the reply was held");
+    };
+    let summary = format!("thread-summary-{}", reply.channel_id.0);
+    let replied = tr::threads::replies(1);
+    let link = |window: &Window| {
+        window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| within(link, &summary))
+            .filter(|link| {
+                link.label()
+                    .is_some_and(|label| label.starts_with(&replied))
+            })
+    };
+    settle(cx, window, |window| link(window).is_some());
+    // The press opens the panel as its effects are flushed, and the next frame draws it before
+    // the executor runs again to take in any answer.
+    cx.update_window(window, |_, window, cx| {
+        let link = link(window).unwrap();
+        click(window, &link, cx);
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shows_box(window, BoxOf::Thread), "the thread's panel opens");
+        let reading = window
+            .find_all_by_role(Role::Status)
+            .into_iter()
+            .any(|status| {
+                within(&status, "history-loading") && status.label() == Some(tr::loading().as_str())
+            });
+        assert!(reading, "a skeleton stands in for the thread's replies");
+    })
+    .unwrap();
+    save(cx, window, directory, "thread-first-read");
+    let reply_row = ElementId::Name(format!("message-{}", reply.id).into());
+    settle(cx, window, |window| {
+        let drawn = window
+            .elements()
+            .iter()
+            .any(|element| element.path().last() == Some(&reply_row));
+        drawn
+            && !window
+                .find_all_by_role(Role::Status)
+                .iter()
+                .any(|status| within(status, "history-loading"))
+    });
+    save(cx, window, directory, "thread-read");
+    click_label(cx, window, &tr::threads::close());
+    settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
 }
 
 /// Blocking the other person from their DM's menu, the DM's box then saying so, and unblocking

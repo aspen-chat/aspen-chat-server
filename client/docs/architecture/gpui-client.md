@@ -1100,16 +1100,18 @@ state.
   thread's own conversation and message box, its starter, drawn by the parent conversation, heading
   the replies as the first row of the same scrolling list once the window reaches the thread's
   beginning (`Conversation::set_head`), alone over the note when there are none, and laid out again
-  as the parent conversation changes what it shows of it. A thread not yet started shows the starter
-  over the box, and its first reply starts it (`reply_in_thread`); the panel turns into the thread's
-  as that reply's thread is announced. The box is `Composer`, told which message it starts a thread
-  of, so drafts, held messages, and failures are kept per place (`thread-of:{message}` until the
-  thread exists), and files go with a reply as with any message; the first reply's box offers no
-  time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
-  parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
-  reply, so the reply's edits show in it. The bell follows and unfollows the thread, named Follow
-  thread or Unfollow thread by its tooltip and described by what following does; `--example a11y`
-  audits the panel.
+  as the parent conversation changes what it shows of it. Until a conversation's history is first
+  read, a channel's or a thread's, skeleton messages stand in for all of it, the starter too, from
+  the top in a thread and from the bottom in a channel (`HistorySkeleton`). A thread not yet started
+  shows the starter over the box, and its first reply starts it (`reply_in_thread`); the panel turns
+  into the thread's as that reply's thread is announced. The box is `Composer`, told which message
+  it starts a thread of, so drafts, held messages, and failures are kept per place
+  (`thread-of:{message}` until the thread exists), and files go with a reply as with any message;
+  the first reply's box offers no time to send it at, since a scheduled message cannot start a
+  thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
+  menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
+  unfollows the thread, named Follow thread or Unfollow thread by its tooltip and described by what
+  following does; `--example a11y` audits the panel.
 - **Reactions.** A message's chips add and take back the reader's reaction, each emoji drawn half
   again as large as its count and the reader's own chip marked by a darker outline alone, in the
   chips' neutral colours (`Reactions.tsx`); a right click on one, "+N", or "View reactions" opens
