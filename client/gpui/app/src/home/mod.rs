@@ -201,6 +201,9 @@ pub struct Home {
     join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.
     linked: Option<MessageId>,
+    /// The message a link opened the channel shown around, which the page's address names
+    /// (`/…/messages/{id}`) until another channel or a thread is opened.
+    shown_message: Option<MessageId>,
     /// Keeps the open channel's online count current.
     presence: Option<PresenceWatch>,
     rail: RailState,
@@ -396,6 +399,7 @@ impl Home {
             invite: None,
             join: None,
             linked: None,
+            shown_message: None,
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
@@ -717,6 +721,7 @@ impl Home {
             return;
         }
         self.channel = channel;
+        self.shown_message = None;
         let text = channel.filter(|channel| {
             self.sync.store().channel(*channel).is_some_and(|held| {
                 matches!(
@@ -951,6 +956,7 @@ impl Home {
             home.close_thread(cx)
         }));
         self.thread = Some(thread);
+        self.shown_message = None;
         cx.notify();
     }
 

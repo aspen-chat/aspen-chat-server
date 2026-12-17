@@ -476,7 +476,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example moderation -- <origin> <directory>` drives managing a community (channels, settings,
   roles, bans) as its owner, and what a member is and is not offered, reporting a message among it,
   checking what the deployment holds after each. `--example links -- <origin> <directory>` presses
-  links in messages and hands the app `aspen://app` links, and saves where each leads.
+  links in messages and hands the app `aspen://app` links, and saves where each leads, checking the
+  address the web build's page would show at a message, a channel, and a thread.
   `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
   manages a community's invites, reading their QR codes back from the screen.
   `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,

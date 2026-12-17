@@ -1166,10 +1166,12 @@ deployment says it opens once signed in there. Any other route waits for a sessi
 a link of the home would. Signed in, the address follows what is shown (`Home::follow_page_address`,
 through `core::route::page_path`), replaced rather than pushed, while the account is in front, so a
 reload, an address shared, and a flow that leaves the page come back to it; a screen a link opened
-in place of a channel leaves the address at the link's. Another deployment's route opens there on
-its own web client (`navigate::route_page`, which builds the address under that deployment's root).
-The page is served by the deployment at every route, so its script is named from the root
-(`web/index.html`).
+in place of a channel leaves the address at the link's. A channel a link opened around a message
+keeps the message in the address (`/…/messages/{id}`) until another channel or a thread opens, as
+the web client's route does; the links driver reads the address through `Root::shown_path`. Another
+deployment's route opens there on its own web client (`navigate::route_page`, which builds the
+address under that deployment's root). The page is served by the deployment at every route, so its
+script is named from the root (`web/index.html`).
 
 ### Links the system hands the app
 

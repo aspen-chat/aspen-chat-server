@@ -490,15 +490,15 @@ impl Home {
         } else {
             let community = if self.dms { None } else { self.community };
             match (self.channel, community) {
-                (Some(channel), community) => Destination::Channel {
-                    community,
-                    channel,
-                    message: None,
-                    thread: self
-                        .thread
-                        .as_ref()
-                        .and_then(|thread| thread.read(cx).thread()),
-                },
+                (Some(channel), community) => {
+                    let thread = self.thread.as_ref().map(|thread| thread.read(cx).thread());
+                    Destination::Channel {
+                        community,
+                        channel,
+                        message: self.shown_message.filter(|_| thread.is_none()),
+                        thread: thread.flatten(),
+                    }
+                }
                 (None, Some(community)) => Destination::Community(community),
                 (None, None) if self.dms => Destination::Dms,
                 (None, None) => Destination::Home,
@@ -507,12 +507,17 @@ impl Home {
         Some(shown.at(self.shown.as_deref()))
     }
 
+    /// The page address of what is shown ([`Self::shown_destination`]).
+    pub(crate) fn shown_path(&self, cx: &App) -> Option<String> {
+        self.shown_destination(cx).as_ref().and_then(page_path)
+    }
+
     /// Puts what is shown in the web build's page address, while this account is in front.
     pub(super) fn follow_page_address(&mut self, cx: &App) {
         if !self.in_front.get() {
             return;
         }
-        let Some(path) = self.shown_destination(cx).as_ref().and_then(page_path) else {
+        let Some(path) = self.shown_path(cx) else {
             return;
         };
         if self.page_path.as_ref() != Some(&path) {
@@ -542,11 +547,13 @@ impl Home {
             self.missing = None;
             self.close_thread(cx);
             conversation.update(cx, |conversation, cx| conversation.show_linked(message, cx));
+            self.shown_message = Some(message);
             return;
         }
         self.linked = linked;
         self.open(channel, window, cx);
         self.linked = None;
+        self.shown_message = linked.filter(|_| channel.is_some());
     }
 
     /// What is said in place of a channel a link led to that is not there, or could not be
