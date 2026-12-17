@@ -10,9 +10,9 @@ use crate::dialogs::{self, Enter};
 use crate::home::{AccountSummary, Home};
 use crate::saved::Saved;
 use crate::signed_out::{SignedIn, SignedOut};
-use aspen_client_core::accounts::{Account, MAX_ACCOUNTS};
+use aspen_client_core::accounts::{Account, MAX_ACCOUNTS, keep_window_front};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, StorageDeviceCredentialStore};
+use aspen_client_core::net::{Client, Storage, StorageDeviceCredentialStore};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
@@ -129,6 +129,19 @@ fn client_of(screen: &Screen) -> Option<&Client> {
 }
 
 impl Root {
+    /// The window's own storage, which keeps the account it shows: a browser tab's, so two tabs
+    /// may show two accounts. A native app has one window, which shows the account the install
+    /// had last in front.
+    pub(super) fn window_storage(&self) -> Option<std::rc::Rc<dyn Storage>> {
+        #[cfg(target_family = "wasm")]
+        return self
+            .io
+            .tab_storage()
+            .map(|storage| -> std::rc::Rc<dyn Storage> { storage });
+        #[cfg(not(target_family = "wasm"))]
+        None
+    }
+
     fn several(&self) -> bool {
         self.registry.as_ref().is_some_and(|registry| {
             let saved = self.saved.as_ref().expect("the registry follows opening");
@@ -316,6 +329,7 @@ impl Root {
         if let (Some(registry), Some(saved)) = (&self.registry, &self.saved) {
             registry.set_front(&Self::chosen_server(saved), id);
         }
+        keep_window_front(self.window_storage().as_deref(), id);
         self.settle_front(window, cx);
         for home in self.homes() {
             home.update(cx, |home, cx| home.dialogs_closed(window, cx));

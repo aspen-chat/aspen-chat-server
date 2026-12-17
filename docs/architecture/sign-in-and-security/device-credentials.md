@@ -10,7 +10,7 @@ be.
 | Part                               | Where                                                                                                        |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Challenges, credentials, redeeming | `app::device_credential`                                                                                     |
-| The puzzle                         | `aspen_limits::puzzle`, `spec/device_puzzle_vectors.json`                                                    |
+| The puzzle                         | `aspen_limits::puzzle`, `spec/device_puzzle_vectors.json`, `spec/device_puzzle_range_vectors.json`           |
 | The key                            | `app::server_secret::HmacKey`, the `devices` row of `server_secret`                                          |
 | Endpoints                          | `api::device_credential`                                                                                     |
 | Requiring and counting one         | `api::rate_limit::limit_requests`, `RateLimiter::requires_device`                                            |
@@ -132,6 +132,9 @@ they count by the client.
     JavaScript number holds exactly) into contiguous ranges that neither overlap nor leave a gap,
     one per worker. The first nonce any worker finds is sent, and every worker is ended. The server
     takes any nonce that earns the bits, not only the smallest, and reads it as a `u64`.
+    `spec/device_puzzle_range_vectors.json` holds the split, which the GPUI client's
+    `net::device::puzzle_ranges` makes alike for its threads, one per core up to the same eight,
+    each searching its range from its first nonce (`aspen_limits::puzzle::Search::from`).
   - **When one fails:** a worker that cannot be started, errors, or reaches the end of its range
     with nothing ends alone, and the rest go on. Only once every worker has ended without an answer
     does `solvePuzzle` solve it on the page's thread, a slice at a time, as it does where workers

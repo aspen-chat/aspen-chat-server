@@ -13,7 +13,7 @@ use crate::security::gates::{Enrollment, Verification};
 use crate::signed_out::{SignedIn, SignedOut};
 use crate::theme::{self, Choices, Look};
 use crate::title_bar;
-use aspen_client_core::accounts::{Account, AccountRegistry, PRIMARY_ACCOUNT};
+use aspen_client_core::accounts::{Account, AccountRegistry, PRIMARY_ACCOUNT, window_front};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
@@ -306,13 +306,14 @@ impl Root {
         );
         let registry = AccountRegistry::new(self.profile.storage.clone());
         let state = registry.state(&Self::chosen_server(&saved));
+        let front = window_front(&state, self.window_storage().as_deref());
         self.saved = Some(saved.clone());
         // Those behind are made first, so the one in front is the window's last word on what
         // its screen registers.
         self.behind = state
             .accounts
             .iter()
-            .filter(|account| account.id != state.front)
+            .filter(|account| account.id != front)
             .map(|account| {
                 let saved = saved.for_account(account);
                 let screen = match saved.starting_server() {
@@ -327,7 +328,7 @@ impl Root {
         self.front = state
             .accounts
             .iter()
-            .find(|account| account.id == state.front)
+            .find(|account| account.id == front)
             .cloned()
             .expect("the account in front is one of those held");
         self.registry = Some(registry);

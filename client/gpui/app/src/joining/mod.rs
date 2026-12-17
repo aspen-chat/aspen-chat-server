@@ -11,13 +11,13 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
-use crate::navigate::{Navigate, invite_page};
+use crate::navigate::Navigate;
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::servers::{OtherServer, OtherServerForm, Prefill, Servers};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::route::{Destination, aspen_link};
+use aspen_client_core::route::{Destination, aspen_link, invite_destination};
 use aspen_client_core::sync::{Status, Sync};
 use aspen_client_markup::links::{AspenLink, pasted_invite};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -35,8 +35,8 @@ pub fn bootstrapped(sync: &Sync) -> bool {
 }
 
 /// Takes a pasted invite link or code and opens its invite screen (`JoinForm`): a bare code, or
-/// a link on the home or naming it, is the home's, and opens here; another deployment's opens on
-/// its own web client, as this client signs in to its home alone. In a dialog, the dialog closes
+/// a link on the home or naming it, is the home's; another deployment's opens on that
+/// deployment, signing in there first with the account from home. In a dialog, the dialog closes
 /// once it has gone.
 pub struct JoinForm {
     sync: Sync,
@@ -119,17 +119,14 @@ impl JoinForm {
             cx.notify();
             return;
         };
-        let elsewhere = domain.filter(|domain| !homes.contains(domain));
         if self.in_dialog {
             window.close_dialog(cx);
         }
-        match elsewhere {
-            None => (self.navigate)(Destination::Invite(code), window, cx),
-            Some(domain) => match invite_page(&domain, &code) {
-                Some(page) => cx.open_url(&page),
-                None => log::info!("not opening an invite of a deployment named {domain:?}"),
-            },
-        }
+        let destination = match domain {
+            Some(domain) => invite_destination(&code, &domain, &homes),
+            None => Destination::Invite(code),
+        };
+        (self.navigate)(destination, window, cx);
     }
 }
 

@@ -288,10 +288,12 @@ impl SignedOut {
                 }
                 false
             }
+            // An invite naming its deployment, even the one chosen, may be joined from an account
+            // anywhere, as `SignedOut` tells for any `?at=`.
             AspenLink::Invite {
                 domain: Some(domain),
                 ..
-            } if !homes.contains(&domain) => {
+            } => {
                 self.tell_invite_on(&domain, window, cx);
                 false
             }
@@ -315,9 +317,9 @@ impl SignedOut {
 
     /// Opens `route`, read from the address of the web build's page, where it opens while no
     /// one is signed in (`RootLayout`'s `SignedOut`): the create-account form, a sign-in code,
-    /// the return from an identity provider, and the documents and attributions. An invite to
-    /// a community on another deployment says it opens once signed in. `false` for a route that
-    /// waits for a session.
+    /// the return from an identity provider, and the documents and attributions. An invite naming
+    /// its deployment says it opens once signed in, wherever the account is. `false` for a route
+    /// that waits for a session.
     pub fn open_page(
         &mut self,
         route: &PageRoute,

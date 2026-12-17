@@ -323,8 +323,46 @@ fn the_sliced_solver_finds_what_the_server_checks() {
     let runtime: Rc<dyn Runtime> = TestRuntime::new(0, 0.5);
     let nonce = futures::executor::block_on(SlicedSolver(runtime).solve(b"c".to_vec(), 12));
     assert_eq!(nonce, Some(aspen_limits::puzzle::solve(b"c", 12)));
-    let nonce = futures::executor::block_on(ThreadSolver.solve(b"c".to_vec(), 12));
-    assert_eq!(nonce, Some(aspen_limits::puzzle::solve(b"c", 12)));
+    // Split across threads, the first answer found may lie in any thread's range.
+    let nonce = futures::executor::block_on(ThreadSolver.solve(b"c".to_vec(), 12)).unwrap();
+    assert!(aspen_limits::puzzle::work(b"c", nonce) >= 12);
+}
+
+#[test]
+fn the_nonces_are_split_among_threads_as_the_typescript_client_splits_them() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../spec/device_puzzle_range_vectors.json"
+    ))
+    .unwrap();
+    for vector in vectors["vectors"].as_array().unwrap() {
+        let parts = vector["parts"].as_u64().unwrap() as usize;
+        let ranges: Vec<(u64, u64)> = vector["ranges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|range| {
+                (
+                    range["from"].as_u64().unwrap(),
+                    range["to"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        let split: Vec<(u64, u64)> = device::puzzle_ranges(parts)
+            .into_iter()
+            .map(|range| (range.start, range.end))
+            .collect();
+        assert_eq!(split, ranges, "{parts} parts");
+    }
+}
+
+#[test]
+fn a_puzzle_takes_a_thread_a_core_up_to_eight() {
+    use device::puzzle_thread_count;
+    assert_eq!(puzzle_thread_count(None), 1);
+    assert_eq!(puzzle_thread_count(Some(0)), 1);
+    assert_eq!(puzzle_thread_count(Some(3)), 3);
+    assert_eq!(puzzle_thread_count(Some(8)), 8);
+    assert_eq!(puzzle_thread_count(Some(32)), 8);
 }
 
 #[test]

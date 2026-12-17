@@ -102,33 +102,53 @@ pub fn open_typing(client: &Client, io: &Io, window: &mut Window, cx: &mut App) 
     });
 }
 
-/// Opens a sign-in code this signed-in device was handed as a link, in a dialog.
-pub fn open_link(
-    client: &Client,
-    io: &Io,
-    server: String,
-    id: String,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let screen = cx.new(|cx| {
-        Taking::new(
-            client.clone(),
-            io.clone(),
-            server,
-            id,
-            None,
-            true,
-            window,
-            cx,
-        )
-    });
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
-        dialog
-            .w(px(400.))
-            .title(tr::device_link::screen_heading())
-            .child(screen.clone())
-    });
+/// A sign-in code this signed-in device was handed as a link, as a screen of its own in place
+/// of the channel (`DeviceLinkRoute`, signed in): its heading over the code's [`Taking`], which
+/// tells [`Left`] once its person leaves it.
+pub struct LinkPage {
+    taking: Entity<Taking>,
+    _left: Subscription,
+}
+
+impl EventEmitter<Left> for LinkPage {}
+
+impl LinkPage {
+    pub fn new(
+        client: Client,
+        io: Io,
+        server: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let taking = cx.new(|cx| Taking::new(client, io, server, id, None, false, window, cx));
+        let left = cx.subscribe(&taking, |_, _, _: &Left, cx| cx.emit(Left));
+        LinkPage {
+            taking,
+            _left: left,
+        }
+    }
+}
+
+impl Render for LinkPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("device-link-page")
+            .flex_1()
+            .items_center()
+            .p_6()
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(rems(24.))
+                    .gap_4()
+                    .child(crate::sign_in::title(
+                        "device-link-heading",
+                        tr::device_link::screen_heading(),
+                    ))
+                    .child(self.taking.clone()),
+            )
+    }
 }
 
 enum Shown {
@@ -703,17 +723,13 @@ impl Render for CodeShown {
                         .size(px(CODE_SIZE))
                         .rounded_md()
                         .bg(tokens.surface_sunken)
-                        // The spent code stays where it was, faded under what says it is spent,
-                        // so nothing scans it.
-                        .children(drawing.clone().map(|drawing| {
-                            div().opacity(0.12).child(crate::qr::qr_code(
-                                "device-link-spent-code",
-                                drawing,
-                                tr::device_link::code_label().into(),
-                                px(CODE_SIZE),
-                                window,
-                            ))
-                        }))
+                        // The spent code stays where it was, blurred under what says it is
+                        // spent, so nothing scans it.
+                        .children(
+                            drawing
+                                .as_deref()
+                                .map(|drawing| crate::qr::covered_code(drawing, px(CODE_SIZE))),
+                        )
                         .child(
                             v_flex()
                                 .absolute()

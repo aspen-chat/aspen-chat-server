@@ -339,6 +339,17 @@ impl Sync {
         }
     }
 
+    /// Whether the app is in the reader's sight: a page's `visibilityState`, a window's
+    /// visibility. Out of it, presence polls keep their time but read nothing, since nobody would
+    /// see what they read; back in it, a live sync reads at once rather than at the next poll. A
+    /// sync starts in sight, and one made abroad as its home stands.
+    pub fn set_shown(&self, shown: bool) {
+        let was_hidden = std::mem::replace(&mut self.0.state.borrow_mut().hidden, !shown);
+        if shown && was_hidden && self.status() == Status::Live {
+            self.poll_presence_soon();
+        }
+    }
+
     fn poll_presence_soon(&self) {
         let sync = self.clone();
         self.spawn(async move { sync.poll_presence().await });
@@ -346,8 +357,8 @@ impl Sync {
 
     /// Reads the online count of each channel shown and, at most every `PRESENCE_READ_MS`, the
     /// presence of everyone shown, then again after `PRESENCE_POLL` for as long as the sync
-    /// stays live. A round whose limits cannot be read reads nothing and is tried again at the
-    /// next.
+    /// stays live. A round while the app is hidden (`set_shown`), or whose limits cannot be read,
+    /// reads nothing and is tried again at the next.
     pub(super) async fn poll_presence(&self) {
         self.0.state.borrow_mut().presence_timer = None;
         if self.status() != Status::Live {
@@ -379,6 +390,10 @@ impl Sync {
             }
             self.tell_watching();
         }
+        if self.0.state.borrow().hidden {
+            self.poll_presence_later();
+            return;
+        }
         let ids = if read_due {
             self.0.state.borrow_mut().presence_read_at = Some(now);
             self.store().presence_candidates()
@@ -407,9 +422,13 @@ impl Sync {
             }
             Err(error) => log::info!("presence poll skipped, its limits unread: {error}"),
         }
-        if !self.current(generation) || self.status() != Status::Live {
-            return;
+        if self.current(generation) && self.status() == Status::Live {
+            self.poll_presence_later();
         }
+    }
+
+    /// Polls again after `PRESENCE_POLL`, unless a poll is already due.
+    fn poll_presence_later(&self) {
         if self.0.state.borrow().presence_timer.is_none() {
             let timer = self.after(PRESENCE_POLL, |sync| sync.poll_presence_soon());
             self.0.state.borrow_mut().presence_timer = Some(timer);

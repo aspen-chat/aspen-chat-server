@@ -156,14 +156,41 @@ impl QrDrawing {
     /// accessible name `title` (`qrSvgDocument`): what is saved, and what the PNG is made from.
     pub fn svg_document(&self, title: &str, pixels: u32) -> String {
         let extent = self.extent;
-        let mut modules = String::new();
-        for (row, column, length) in self.dark_runs() {
-            let _ = write!(modules, "M{column} {row}h{length}v1h-{length}z");
-        }
         let escaped = title
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('"', "&quot;");
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {extent} {extent}\" \
+             width=\"{pixels}\" height=\"{pixels}\" shape-rendering=\"crispEdges\" \
+             role=\"img\" aria-label=\"{escaped}\"><title>{escaped}</title>{}</svg>\n",
+            self.svg_body()
+        )
+    }
+
+    /// The code blurred past reading, `pixels` across, as a code that has stopped working is
+    /// shown under what says so (`QrCode`'s `cover`, Tailwind's `blur-md`): blurred by
+    /// `blur_pixels`, a Gaussian's standard deviation in the pixels it is drawn at. It names
+    /// nothing, as what covers it says what it was.
+    pub fn covered_document(&self, pixels: u32, blur_pixels: f32) -> String {
+        let extent = self.extent;
+        let deviation = blur_pixels * extent as f32 / pixels.max(1) as f32;
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {extent} {extent}\" \
+             width=\"{pixels}\" height=\"{pixels}\" shape-rendering=\"crispEdges\">\
+             <filter id=\"cover\"><feGaussianBlur stdDeviation=\"{deviation}\"/></filter>\
+             <g filter=\"url(#cover)\">{}</g></svg>\n",
+            self.svg_body()
+        )
+    }
+
+    /// The white ground, the dark modules, and the mark, in module units.
+    fn svg_body(&self) -> String {
+        let extent = self.extent;
+        let mut modules = String::new();
+        for (row, column, length) in self.dark_runs() {
+            let _ = write!(modules, "M{column} {row}h{length}v1h-{length}z");
+        }
         let MarkBox {
             x,
             y,
@@ -172,13 +199,10 @@ impl QrDrawing {
         } = self.mark;
         let Mark { view_box, body, .. } = &*MARK;
         format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {extent} {extent}\" \
-             width=\"{pixels}\" height=\"{pixels}\" shape-rendering=\"crispEdges\" \
-             role=\"img\" aria-label=\"{escaped}\"><title>{escaped}</title>\
-             <rect width=\"{extent}\" height=\"{extent}\" fill=\"#ffffff\"/>\
+            "<rect width=\"{extent}\" height=\"{extent}\" fill=\"#ffffff\"/>\
              <path d=\"{modules}\" fill=\"#000000\"/>\
              <svg x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" viewBox=\"{view_box}\" \
-             shape-rendering=\"geometricPrecision\">{body}</svg></svg>\n"
+             shape-rendering=\"geometricPrecision\">{body}</svg>"
         )
     }
 }

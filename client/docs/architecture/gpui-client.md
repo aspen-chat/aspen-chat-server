@@ -212,6 +212,7 @@ the other's files or both run the same vectors.
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
   | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                                                                   | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/device_puzzle_range_vectors.json`         | `core/src/net/tests.rs`                                                                  | `packages/protocol/test/device.test.ts`                                                               |
   | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                                                            | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
   | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                                                          | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
   | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                                                                | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
@@ -1122,24 +1123,26 @@ and pressed, `app::navigate::follow` takes it where it leads:
   `CommunityScreen` and `ChannelScreen` say them.
 - **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
   deployment's own address: `Sync::known_hosts` names them, each sync told by `Home` which the
-  account uses) is `Destination::At` it, which `Home::go` shows on that deployment, or, while the
-  app is not signed in there, opens on that deployment's web client (`navigate::route_page`). A
-  message of another deployment names its own routes by its own address, so a link there to it opens
-  on the deployment shown. One to the account's home from there opens in the app too: every other
-  deployment's sync is told each name the home goes by (`Sync::home_names`), and `Home::go` takes
-  any of them as the home.
+  account uses) is `Destination::At` it, which `Home::go` shows on that deployment. While the app is
+  not signed in there, a screen naming the deployment takes the channel's place
+  (`home::foreign::ForeignScope`, as `ForeignScope` does): it offers to sign in there with the
+  account from home, says it is signing in, or why it could not, with Try again, and goes on to the
+  route once signed in. A message of another deployment names its own routes by its own address, so
+  a link there to it opens on the deployment shown. One to the account's home from there opens in
+  the app too: every other deployment's sync is told each name the home goes by
+  (`Sync::home_names`), and `Home::go` takes any of them as the home.
 - **A thread's starter** (`/{domain}/{community}/{channel}/{starter}/thread`, as `selfLinkRoute`
   reads it; `Destination::StarterThread`) opens the thread started from that message beside its
   channel, found by its starter in the store.
-- **An invite of the home** opens its invite screen, and a registration link its community invite's,
-  or home (see Getting into a community).
+- **An invite** opens its invite screen on the deployment it names, signing in there first, and a
+  registration link of the home its community invite's, or home (see Getting into a community).
 - **The home's dashboard** (`/admin`, `/admin/{tab}`) opens the Administration Dashboard at that
   tab, or at the first the caller may open, as `AdminDashboard` does; someone it is not offered to
   is told so, with no tabs.
 - **The home's attributions** open in place of the screen (see The shell around the app).
 - **A route of a deployment the account does not use**, and another deployment's dashboard, which
   this client draws only for the home, open in the system's browser, at that deployment's web
-  client; another deployment's invite opens on that deployment's web client.
+  client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -1167,18 +1170,18 @@ The web build reads its own page's address as the TypeScript client's router doe
 (`markup::links::page_route`, `PageRoute`): signed out, `Root` holds it until the signed-out screen
 can open it (`SignedOut::open_page`), which opens the create-account form with `/register`'s
 `?invite=` filled in, a sign-in code, the return from an identity provider (`/sign-in/provider`,
-`app::provider_return`), and the documents and attributions; an invite of a community on another
-deployment says it opens once signed in there. Any other route waits for a session and then opens as
-a link of the home would. Signed in, the address follows what is shown (`Home::follow_page_address`,
-through `core::route::page_path`), replaced rather than pushed, while the account is in front, so a
-reload, an address shared, and a flow that leaves the page come back to it; a screen a link opened
-in place of a channel leaves the address at the link's. A channel a link opened around a message
-keeps the message in the address (`/…/messages/{id}`) while the conversation holds it out
-(`Conversation::linked`, which the reader's wheel lets go of, telling the home by `LeftLinked`) and
-no thread is open beside it, as the web client's route does; the links driver reads the address
-through `Root::shown_path`. Another deployment's route opens there on its own web client
-(`navigate::route_page`, which builds the address under that deployment's root). The page is served
-by the deployment at every route, so its script is named from the root (`web/index.html`).
+`app::provider_return`), and the documents and attributions; an invite naming its deployment
+(`?at=`) says it opens once signed in, whichever deployment the account is on, as `SignedOut` says
+it. Any other route waits for a session and then opens as a link of the home would. Signed in, the
+address follows what is shown (`Home::follow_page_address`, through `core::route::page_path`),
+replaced rather than pushed, while the account is in front, so a reload, an address shared, and a
+flow that leaves the page come back to it; a screen a link opened in place of a channel leaves the
+address at the link's. A channel a link opened around a message keeps the message in the address
+(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`, which the reader's
+wheel lets go of, telling the home by `LeftLinked`) and no thread is open beside it, as the web
+client's route does; the links driver reads the address through `Root::shown_path`. Another
+deployment's route opens in the app, as a link to it does. The page is served by the deployment at
+every route, so its script is named from the root (`web/index.html`).
 
 ### Links the system hands the app
 
@@ -1197,19 +1200,25 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
-in); every other link is held until a deployment is signed in to. Then `Home::open_app_link` opens
+in); every other link is held until a deployment is signed in to, an invite naming its deployment
+saying it opens once signed in, as `SignedOut` says for any `?at=`. Then `Home::open_app_link` opens
 it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
 link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
-TypeScript client gives a bare path; a sign-in code opens its screen in a dialog; another
-deployment's link opens on that deployment's web client; and a link naming no route of the app says
-there is nothing there, with a way home, as `NotFound` does.
+TypeScript client gives a bare path; a sign-in code opens on a screen of its own in the channel's
+place, whose leaving goes home (`device_link::LinkPage`, as `DeviceLinkRoute` is a route of its
+own); another deployment's link, an invite among them, opens on that deployment, signing in there
+first as a route there does; and a link naming no route of the app says there is nothing there, with
+a way home, as `NotFound` does.
 
 Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
 none yet; until then a link reaches the app only on its command line.
 
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
 message linked to, and saves a screen of where each leads and of what each link finds; then hands
-the app links to a channel, an invite, and no page.
+the app links to a channel, an invite, another device's sign-in code, and no page, and ends a code
+this device shows, read back from the screen before it ends and unreadable after.
+`app/examples/foreign.rs` hands the app, against two deployments that federate, an invite of the one
+it is not signed in to, signs in there from the screen naming it, and joins.
 
 ## Getting into a community
 
@@ -1220,15 +1229,16 @@ saying the account owns no community (`Home::escape_hatches`). The rail ends in 
 dialog that makes one, joins one, or, its third choice, signs in at another server
 (`AddCommunityDialog`; see Other deployments). The join form reads what is pasted as `parseInvite`
 does (`markup::links::pasted_invite`, held to it by `spec/markup/pasted_invites.json`): a code or a
-link of the home opens its invite screen, and another deployment's invite opens on that deployment's
-web client. A registration invite of another deployment (`routeJoinLink`) opens the add-a-server
-form filled in with its domain and code, in place of the join form in the add dialog or in a dialog
-of its own from the empty home, or, where the home takes no part in federation, is refused naming
-that deployment. A link names the home by either name it goes by (`Sync::home_names`): the address
-this client reaches it at, or its federation domain, which its own invite links name with `?at=` and
-which may differ from that address. The join form, an invite link in a message (`navigate::follow`,
-through `core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all
-judge by it, as `InviteScreen` judges `?at=` by the home's federation domain.
+link opens its invite screen on the deployment it names, signing in there first with the account
+from home where the app is not signed in there yet (`core::route::invite_destination`). A
+registration invite of another deployment (`routeJoinLink`) opens the add-a-server form filled in
+with its domain and code, in place of the join form in the add dialog or in a dialog of its own from
+the empty home, or, where the home takes no part in federation, is refused naming that deployment. A
+link names the home by either name it goes by (`Sync::home_names`): the address this client reaches
+it at, or its federation domain, which its own invite links name with `?at=` and which may differ
+from that address. The join form, an invite link in a message (`navigate::follow`, through
+`core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all judge
+by it, as `InviteScreen` judges `?at=` by the home's federation domain.
 
 The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
 (`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
@@ -1471,9 +1481,14 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   away, a barred disc for do not disturb, and a ring offline or invisible. The user bar's menu
   chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`, set
   on every deployment the account is signed in to, each that refuses named in a toast. The window
-  reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a key, and
-  the window gaining focus; it stops attending when the window loses focus. GPUI has no signal for a
-  window hidden or shown, so only focus says so.
+  reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a key, the
+  window gaining focus, and the window coming into sight; it stops attending when the window loses
+  focus or goes out of sight. Sight is the window's visibility as the platform tells it
+  (`Window::observe_window_visibility`: a page's `visibilityState` on the web, minimized, hidden to
+  the tray, or, on macOS, covered on the desktop), told to every deployment of every account
+  (`Sync::set_shown`): out of sight the presence polls keep their time but read nothing, and coming
+  back into sight reads at once, as `#pollPresence` does over `visibilitychange`. A sync made abroad
+  starts as its home stands.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 
@@ -1530,8 +1545,17 @@ it.
 - **Sign-in codes** (`app::device_link`, `core::device_link`): a computer shows a code (a QR code
   and the user code beside it, counted down on the deployment's clock, cancelled when its dialog
   closes) and takes a typed one, normalized as the server reads it before anything is sent. A device
-  names itself from its platform alone (`device_name`). A code that has expired stays faded under
-  the notice saying so, as `DeviceLinkShow` fades it.
+  names itself from its platform alone (`device_name`). A code that has stopped working stays where
+  it was, blurred past scanning under the notice saying so, as `QrCode`'s `cover` blurs it: the same
+  document with a Gaussian blur of `blur-md`'s 12 pixels (`core::qr::QrDrawing::covered_document`,
+  `app::qr::covered_code`), which `app::qr`'s tests render and fail to read back. Another device's
+  code opened as a link shows on a screen of its own (see Links the system hands the app).
+- **Device credentials** (`core::net::device`) are earned as `device.ts` earns them
+  ([Device credentials](../../../docs/architecture/sign-in-and-security/device-credentials.md)). The
+  desktop and phones solve the puzzle on a thread per core, up to eight, each searching the range
+  `puzzle_ranges` gives it, which `spec/device_puzzle_range_vectors.json` holds to `puzzleRanges`
+  (`ThreadSolver`); the web build, which has no threads, solves a slice at a time between frames
+  (`SlicedSolver`).
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
@@ -1586,9 +1610,12 @@ where this one does it.
   message box says which account it posts as while several are held (`home::acting_as`) and the
   incoming call dialog which account is rung. An account behind still rings: answering brings it to
   the front, and its call's bar shows over the account in front, following it bringing its account
-  forward.
-- **Not yet**: each window remembering its own account in front and each account its last route, and
-  a call of an account behind drawn full screen.
+  forward. On the web each tab keeps the account it shows in the tab's own storage, under
+  `AccountsHub`'s key (`accounts::window_front`, `keep_window_front`), and a reload opens on it, a
+  new tab on the one last in front; the desktop has one window. Each account behind keeps its
+  `Home`, and with it the place it showed, for as long as the app runs, as `AccountsHub` keeps each
+  account's last route for the page's life.
+- **Not yet**: a call of an account behind drawn full screen.
 
 `app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the

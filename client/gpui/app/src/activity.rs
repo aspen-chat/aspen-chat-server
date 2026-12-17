@@ -7,9 +7,12 @@
 //!
 //! Whether the window is in front of them is told too, which keeps their phones from being woken
 //! while they use it: input in a focused window says it is (`note_attending`), and the window
-//! losing focus says at once that it no longer is (`note_not_attending`). GPUI tells a window's
-//! activation and not whether it is shown, so a window hidden while focused is told by the focus
-//! it loses.
+//! losing focus or going out of sight says at once that it no longer is (`note_not_attending`).
+//! The window coming back into sight (unminimized, uncovered, its tab shown on the web) counts as
+//! using the app, as focus does.
+//!
+//! Whether it is in sight at all is told apart from that, to every account's deployments, since
+//! presence nobody can see is not worth reading (`Sync::set_shown`).
 //!
 //! Each is told to every deployment the account is signed in to, as each reports for itself.
 
@@ -93,6 +96,30 @@ pub fn follow_focus<V: 'static>(
             noted(&syncs, window);
         } else {
             for sync in syncs() {
+                sync.note_not_attending();
+            }
+        }
+    })
+}
+
+/// Follows whether the window is in the reader's sight: what `shown` returns reads presence only
+/// while it is, and reads it at once on coming back into sight, while what `attended` returns
+/// hears coming into sight as using the app and going out of it as no longer being in front of
+/// the reader. Applies the window's sight as it stands at once.
+pub fn follow_sight(shown: Syncs, attended: Syncs, window: &Window) -> Subscription {
+    let visible = window.is_visible();
+    for sync in shown() {
+        sync.set_shown(visible);
+    }
+    window.observe_window_visibility(move |visibility, window, _| {
+        let visible = visibility.is_visible();
+        for sync in shown() {
+            sync.set_shown(visible);
+        }
+        if visible {
+            noted(&attended, window);
+        } else {
+            for sync in attended() {
                 sync.note_not_attending();
             }
         }

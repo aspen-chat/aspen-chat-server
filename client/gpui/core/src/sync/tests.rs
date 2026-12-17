@@ -763,6 +763,49 @@ fn the_first_whole_read_of_presence_waits_for_the_watch_to_be_taken_up() {
 }
 
 #[test]
+fn a_hidden_app_reads_no_presence_and_reads_it_at_once_when_shown_again() {
+    let mut h = live(|_| None, vec![]);
+    let statuses = "/api/v1/users/statuses";
+    h.sync.set_shown(false);
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    assert_eq!(h.asked(statuses), 0);
+    assert!(
+        h.runtime.waiting().contains(&PRESENCE_POLL),
+        "the polls keep their time"
+    );
+    h.pass(PRESENCE_POLL.as_millis() as i64, PRESENCE_POLL);
+    assert_eq!(h.asked(statuses), 0);
+    assert!(h.runtime.waiting().contains(&PRESENCE_POLL));
+
+    // A sync made abroad while hidden starts hidden.
+    let script = Script::new(empty);
+    let (abroad, _connector) = abroad_of(&h, &script);
+    abroad.start();
+    h.run();
+    assert_eq!(abroad.status(), Status::Live, "{:?}", abroad.last_error());
+    abroad.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    let read_abroad = || {
+        script
+            .paths()
+            .iter()
+            .filter(|sent| sent.ends_with(statuses))
+            .count()
+    };
+    assert_eq!(read_abroad(), 0);
+
+    h.sync.set_shown(true);
+    abroad.set_shown(true);
+    h.run();
+    assert_eq!(h.asked(statuses), 1, "coming into view reads at once");
+    assert_eq!(read_abroad(), 1);
+    h.sync.set_shown(true);
+    h.run();
+    assert_eq!(h.asked(statuses), 1, "staying in view reads nothing more");
+}
+
+#[test]
 fn a_watch_never_taken_up_is_sent_again_and_everyone_read_anyway() {
     let mut h = live(|_| None, vec![]);
     let watched = ClientMessage::WatchPresence {
@@ -2349,22 +2392,9 @@ fn the_homes_word_of_other_deployments_reaches_its_listener_and_changes_nothing_
     assert!(h.sync.store().channel(channel_id()).is_none());
 }
 
-#[test]
-fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_clears_them() {
-    use crate::preferences::TYPING_NOTICES;
-    let mut home = live(
-        |request| {
-            (path(request) == "/api/v1/users/@me/preferences").then(|| {
-                json(
-                    200,
-                    json!({ "values": { "privacy.typingNotices": false }, "updatedAt": "2027-01-15T08:00:00Z" }),
-                )
-            })
-        },
-        vec![],
-    );
-    assert!(!home.sync.preferences().account(&TYPING_NOTICES));
-    let script = Script::new(empty);
+/// A sync on `b.example`, made abroad from `home`'s, whose requests `script` answers and whose
+/// stream opens live.
+fn abroad_of(home: &Harness, script: &Rc<Script>) -> (Sync, Rc<Scripted>) {
     let sessions = MemorySessionStore::default();
     sessions.save(&Session {
         server: Some("https://b.example".into()),
@@ -2373,7 +2403,7 @@ fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_c
     let client = Client::new(ClientOptions {
         base_url: "https://b.example".into(),
         loopback_plain_text: false,
-        transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
+        transport: Rc::new(ScriptedTransport(Rc::clone(script))),
         runtime: Rc::clone(&home.runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
         unrecorded_session: UnrecordedSession::Adopt,
@@ -2392,6 +2422,26 @@ fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_c
         &home.sync,
     )
     .unwrap();
+    (abroad, connector)
+}
+
+#[test]
+fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_clears_them() {
+    use crate::preferences::TYPING_NOTICES;
+    let mut home = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences").then(|| {
+                json(
+                    200,
+                    json!({ "values": { "privacy.typingNotices": false }, "updatedAt": "2027-01-15T08:00:00Z" }),
+                )
+            })
+        },
+        vec![],
+    );
+    assert!(!home.sync.preferences().account(&TYPING_NOTICES));
+    let script = Script::new(empty);
+    let (abroad, connector) = abroad_of(&home, &script);
     abroad.start();
     home.run();
     assert_eq!(abroad.status(), Status::Live, "{:?}", abroad.last_error());

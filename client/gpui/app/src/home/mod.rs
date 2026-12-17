@@ -14,6 +14,7 @@ mod abroad;
 mod accounts;
 mod channels;
 mod dms;
+mod foreign;
 mod going;
 mod header;
 pub(crate) mod marks;
@@ -194,8 +195,10 @@ pub struct Home {
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
     /// The screen a link opened in place of a channel: an invite's
-    /// ([`crate::joining::invite::InviteScreen`]), or a bot's add screen
-    /// ([`crate::bots::add::BotAddScreen`]).
+    /// ([`crate::joining::invite::InviteScreen`]), a bot's add screen
+    /// ([`crate::bots::add::BotAddScreen`]), a sign-in code's
+    /// ([`crate::device_link::LinkPage`]), or another deployment's, waiting to be signed in to
+    /// ([`foreign::ForeignScope`]).
     invite: Option<AnyView>,
     /// The join form the home shows while the caller belongs to no community.
     join: Option<Entity<JoinForm>>,
@@ -222,6 +225,8 @@ pub struct Home {
     _arrivals: Subscription,
     /// Tells the sync when the window gains and loses focus ([`crate::activity`]).
     _focus: Subscription,
+    /// Tells every sync whether the window is in sight ([`crate::activity::follow_sight`]).
+    _sight: Subscription,
     /// The calls of the deployment shown, one of `every_call`.
     #[cfg(calls)]
     calls: Entity<crate::calls::live::Calls>,
@@ -345,6 +350,7 @@ impl Home {
                 }
             })
         };
+        let sight = crate::activity::follow_sight(everywhere.clone(), attended.clone(), window);
         let focus = crate::activity::follow_focus(attended, window, cx);
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
@@ -413,6 +419,7 @@ impl Home {
             _notes: notes,
             _arrivals: arrivals,
             _focus: focus,
+            _sight: sight,
             #[cfg(calls)]
             calls: calls.clone(),
             #[cfg(calls)]
