@@ -6,8 +6,8 @@
 //! What only the desktop shell can do, it gives as a [`Shell`]: keeping `background.json`, the
 //! tray icon and its menu, where the app stays while its window is closed (the tray, or macOS's
 //! Dock), and opening at sign-in. The rest is decided here, for every shell alike: whether a close
-//! hides the window or closes it, the first hide's notice, asking before a close that would stop
-//! messages still sending, what the tray shows (its words in the reader's language, whether the
+//! hides the window or closes it, the first hide's notice, asking before a close or a quit (the
+//! app's own, or the system's) that would stop messages still sending, what the tray shows (its words in the reader's language, whether the
 //! window is shown, and the call under any account), and what its menu does. A build without a
 //! shell (the web, the phones, the drivers that install none) closes as it always did.
 
@@ -150,6 +150,11 @@ struct Background {
     /// Set once the app is on its way out (the tray's Quit, or a close that does not hide), after
     /// which a close closes; a close the reader refuses at the sending guard clears it.
     quitting: bool,
+    /// Whether the reader is being asked before leaving, whose answer also answers the system's
+    /// request to quit made meanwhile.
+    asking: bool,
+    /// Whether a quit the system asked for waits for the reader's answer (`App::on_should_quit`).
+    held_quit: bool,
     /// Every account's home, whose uploads the sending guard asks after and whose call the tray
     /// mutes.
     homes: Vec<WeakEntity<Home>>,
@@ -168,10 +173,13 @@ pub fn install(shell: Rc<dyn Shell>, cx: &mut App) {
         shell,
         shown: true,
         quitting: false,
+        asking: false,
+        held_quit: false,
         homes: Vec::new(),
         tray: None,
         refreshing: false,
     });
+    cx.on_should_quit(quit_requested);
 }
 
 /// Starts following `window`, the app's one window: whether it opened shown, and its close
@@ -281,6 +289,35 @@ pub fn quit(window: &mut Window, cx: &mut App) {
     ask_before_leaving(Leaving::Quit, window, cx);
 }
 
+/// Answers the system asking the app to quit (macOS's Quit from the Dock, logging out, shutting
+/// down): quitting at once unless messages still send, when the window is shown to ask, as the app
+/// menu's Quit asks, and the quit is held until the reader answers.
+fn quit_requested(cx: &mut App) -> bool {
+    let Some(background) = cx.try_global::<Background>() else {
+        return true;
+    };
+    if background.asking {
+        cx.global_mut::<Background>().held_quit = true;
+        return false;
+    }
+    if !sending(cx) {
+        return true;
+    }
+    let Some(window) = cx.windows().into_iter().next() else {
+        return true;
+    };
+    let asked = window.update(cx, |_, window, cx| {
+        cx.global_mut::<Background>().quitting = true;
+        reveal(window, cx);
+        ask_before_leaving(Leaving::Quit, window, cx);
+    });
+    if asked.is_err() {
+        return true;
+    }
+    cx.global_mut::<Background>().held_quit = true;
+    false
+}
+
 /// What the reader is asked about before.
 #[derive(Clone, Copy)]
 enum Leaving {
@@ -308,6 +345,9 @@ fn sending(cx: &App) -> bool {
 /// Asks whether to leave while messages are still sending, as the Electron app's sending guard
 /// does: leaving goes on, and staying ends the quit, so the next close hides again.
 fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Background>() {
+        cx.global_mut::<Background>().asking = true;
+    }
     window.open_alert_dialog(cx, move |dialog, _, _| {
         dialog
             .confirm()
@@ -316,16 +356,32 @@ fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
             .ok_text(tr::pending::leave_quit())
             .cancel_text(tr::pending::leave_stay())
             .on_ok(move |_, window, cx| {
+                let held_quit = cx.has_global::<Background>() && {
+                    let background = cx.global_mut::<Background>();
+                    background.asking = false;
+                    std::mem::take(&mut background.held_quit)
+                };
                 match leaving {
-                    Leaving::Close => window.remove_window(),
+                    Leaving::Close => {
+                        window.remove_window();
+                        // Leaving answers the system's quit too, which closing does not end.
+                        if held_quit {
+                            cx.quit();
+                        }
+                    }
                     Leaving::Quit => cx.quit(),
                 }
                 true
             })
             .on_cancel(|_, _, cx| {
                 if cx.has_global::<Background>() {
-                    cx.global_mut::<Background>().quitting = false;
+                    let background = cx.global_mut::<Background>();
+                    background.quitting = false;
+                    background.asking = false;
+                    background.held_quit = false;
                 }
+                // A quit the system asked for, held for this answer, ends.
+                cx.cancel_quit();
                 true
             })
     });
@@ -496,7 +552,7 @@ pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keeper, Kept, Shell, Tray, close_requested, install, offered};
+    use super::{Background, Keeper, Kept, Shell, Tray, close_requested, install, offered};
     use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
     use std::cell::Cell;
     use std::rc::Rc;
@@ -637,5 +693,25 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// The system's request to quit (the Dock's Quit, logging out) quits at once while nothing
+    /// sends, and while the reader is being asked before leaving it waits for their answer (the
+    /// question itself, and the answer, are the `background` driver's).
+    #[gpui_kit::test]
+    fn the_system_quit_waits_for_the_question_open(cx: &mut TestAppContext) {
+        let shell = Rc::new(Fixed {
+            keeper: Some(Keeper::Dock),
+            kept: Cell::new(UNTOLD),
+        });
+        cx.update(|cx| install(shell, cx));
+        cx.add_window(|_, _| Empty);
+        cx.run_until_parked();
+        assert!(cx.simulate_quit_request(), "nothing sends, so it quits");
+        assert!(!cx.quit_is_held());
+        cx.update(|cx| cx.global_mut::<Background>().asking = true);
+        assert!(!cx.simulate_quit_request(), "the question open holds it");
+        assert!(cx.quit_is_held());
+        cx.update(|cx| assert!(cx.global::<Background>().held_quit));
     }
 }

@@ -33,10 +33,10 @@ use objc2::{
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark,
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
-    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSApplicationOcclusionState, NSApplicationTerminateReply, NSControlStateValueOn, NSCursor,
+    NSDocumentController, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse,
+    NSModalResponseOK, NSOpenPanel, NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
@@ -89,6 +89,12 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
                 should_handle_reopen as extern "C-unwind" fn(_, Sel, *mut AnyObject, Bool) -> Bool,
+            );
+            // Aspen fork: asks the app before the system quits it (`App::on_should_quit`).
+            decl.add_method(
+                sel!(applicationShouldTerminate:),
+                should_terminate
+                    as extern "C-unwind" fn(_, Sel, *mut AnyObject) -> NSApplicationTerminateReply,
             );
             decl.add_method(
                 sel!(applicationWillTerminate:),
@@ -185,6 +191,14 @@ pub(crate) struct MacPlatformState {
     on_system_wake: Option<Box<dyn FnMut()>>,
     system_power_observers_registered: bool,
     quit: Option<Box<dyn FnMut() -> bool>>,
+    /// Aspen fork: what the app answers the system asking it to quit (`on_should_quit`).
+    should_quit: Option<Box<dyn FnMut() -> bool>>,
+    /// Aspen fork: whether AppKit waits for the app's answer to a quit the system asked for
+    /// (`NSTerminateLater`), which `quit` or `cancel_quit` gives.
+    quit_held: bool,
+    /// Aspen fork: set once the app quits of its own accord (`quit`), whose quit AppKit's
+    /// question does not pass on.
+    quitting: bool,
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
@@ -248,6 +262,9 @@ impl MacPlatform {
             find_pasteboard: Pasteboard::find(),
             reopen: None,
             quit: None,
+            should_quit: None,
+            quit_held: false,
+            quitting: false,
             menu_command: None,
             validate_menu_command: None,
             will_open_menu: None,
@@ -586,14 +603,46 @@ impl Platform for MacPlatform {
         // this, we make quitting the application asynchronous so that we aren't holding borrows to
         // the app state on the stack when we actually terminate the app.
 
+        let platform = self as *const MacPlatform as *mut c_void;
         unsafe {
-            DispatchQueue::main().exec_async_f(ptr::null_mut(), quit);
+            DispatchQueue::main().exec_async_f(platform, quit);
         }
 
-        extern "C" fn quit(_: *mut c_void) {
+        extern "C" fn quit(context: *mut c_void) {
+            let platform = unsafe { &*(context as *const MacPlatform) };
+            // Aspen fork: the app's own quit is decided, so `applicationShouldTerminate:` does not
+            // ask it again, and a quit the system asked for and the app held is answered.
+            let held = {
+                let mut lock = platform.0.lock();
+                lock.quitting = true;
+                std::mem::take(&mut lock.quit_held)
+            };
             unsafe {
                 let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                let _: () = msg_send![app, terminate: ptr::null_mut::<AnyObject>()];
+                if held {
+                    let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::YES];
+                } else {
+                    let _: () = msg_send![app, terminate: ptr::null_mut::<AnyObject>()];
+                }
+            }
+        }
+    }
+
+    // Aspen fork: AppKit waits for the answer to a quit the app held until it is given here or by
+    // `quit`, on the main queue, as `quit` answers, so neither is given while the app is borrowed.
+    fn cancel_quit(&self) {
+        let platform = self as *const MacPlatform as *mut c_void;
+        unsafe {
+            DispatchQueue::main().exec_async_f(platform, stay);
+        }
+
+        extern "C" fn stay(context: *mut c_void) {
+            let platform = unsafe { &*(context as *const MacPlatform) };
+            if std::mem::take(&mut platform.0.lock().quit_held) {
+                unsafe {
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::NO];
+                }
             }
         }
     }
@@ -1044,6 +1093,11 @@ impl Platform for MacPlatform {
         self.0.lock().quit = Some(callback);
     }
 
+    // Aspen fork: asked by `applicationShouldTerminate:`.
+    fn on_should_quit(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.0.lock().should_quit = Some(callback);
+    }
+
     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().reopen = Some(callback);
     }
@@ -1434,6 +1488,35 @@ extern "C-unwind" fn should_handle_reopen(
         }
     }
     Bool::YES
+}
+
+/// Aspen fork: AppKit asks before it quits the app, whether the Dock's Quit, logging out, shutting
+/// down, or `terminate:` asked. The app's own quit (`quit`) goes on; any other is the app's to
+/// answer (`on_should_quit`): at once, or later through `quit` or `cancel_quit`, AppKit running
+/// its event loop in the modal panel mode while it waits (`NSTerminateLater`).
+extern "C-unwind" fn should_terminate(
+    this: &AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+) -> NSApplicationTerminateReply {
+    let platform = unsafe { get_mac_platform(this) };
+    let mut lock = platform.0.lock();
+    if lock.quitting {
+        return NSApplicationTerminateReply::TerminateNow;
+    }
+    let Some(mut callback) = lock.should_quit.take() else {
+        return NSApplicationTerminateReply::TerminateNow;
+    };
+    drop(lock);
+    let quits = callback();
+    let mut lock = platform.0.lock();
+    lock.should_quit.get_or_insert(callback);
+    if quits {
+        NSApplicationTerminateReply::TerminateNow
+    } else {
+        lock.quit_held = true;
+        NSApplicationTerminateReply::TerminateLater
+    }
 }
 
 extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) {

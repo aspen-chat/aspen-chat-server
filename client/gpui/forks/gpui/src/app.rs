@@ -1460,6 +1460,36 @@ impl App {
         self.platform.quit();
     }
 
+    /// Aspen fork: answers the system asking the app to quit (macOS's Quit from the Dock, logging
+    /// out, shutting down), replacing any answer set before: `true` quits now, and `false` holds
+    /// the quit until the app calls [`App::quit`] to go on or [`App::cancel_quit`] to stay. The
+    /// app's own [`App::quit`] is never asked. On platforms the system never asks, it is never
+    /// called.
+    pub fn on_should_quit(&self, mut callback: impl FnMut(&mut App) -> bool + 'static) {
+        let this = self.this.clone();
+        self.platform.on_should_quit(Box::new(move || {
+            let Some(app) = this.upgrade() else {
+                return true;
+            };
+            match app.try_borrow_mut() {
+                Ok(mut cx) => callback(&mut cx),
+                Err(_) => {
+                    // The platform asks from its own event loop, never while the app is being
+                    // updated; were it to, nothing could be asked, and the quit goes on as a
+                    // platform without this answer quits.
+                    log::warn!("the system asked to quit while the app was busy; quitting");
+                    true
+                }
+            }
+        }));
+    }
+
+    /// Aspen fork: ends a quit the [`App::on_should_quit`] callback held, the app staying open;
+    /// nothing while no quit is held.
+    pub fn cancel_quit(&self) {
+        self.platform.cancel_quit();
+    }
+
     /// Switches the platform between headless and windowed modes.
     ///
     /// On Linux, headless means no display server: windows opened afterwards lay out and handle

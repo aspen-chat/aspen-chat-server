@@ -1947,8 +1947,12 @@ other's.
   own actions, taken by the input focused, with the shortcuts it binds), View's zoom steps and
   Toggle Full Screen, and Window's Minimize and Zoom, in the reader's language and set again when it
   changes. Close Window does what the title bar's close button does. Quit asks first while messages
-  still send, as the tray's does, and works with the window hidden in the Dock. About and Settings
-  are the account in front's, greyed out while none is signed in.
+  still send, as the tray's does, and works with the window hidden in the Dock. So does a quit the
+  system asks for (the Dock's Quit, logging out, shutting down): AppKit asks the app first
+  (`applicationShouldTerminate:`, answered through the `gpui` fork's `App::on_should_quit`), which
+  shows the window to ask while messages still send and holds the quit until the reader answers
+  (`NSTerminateLater`); staying ends it, and logging out with it. About and Settings are the account
+  in front's, greyed out while none is signed in.
 - **Running in the background** (`app::background`, as
   [Running in the background](background-and-tray.md) describes the Electron app's): closing the
   window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and
@@ -2437,32 +2441,34 @@ what the message list needs to hold the view still, lines laid out from their cl
 order (see Text), what its accessibility tree says of pressed controls, labels, and busy regions,
 Click pressing an element wherever it is, a test window that says its title, which way a sorted
 column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
-a window hidden and shown again in place (`Window::set_shown`), and what an element paints scaled
-and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion;
-`gpui_platform_linux`, whose Wayland and X11 windows can be hidden and shown again, keeping their
-title, size, and state; `gpui_platform_macos`, whose windows can be hidden in the Dock and shown
-again; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints
-COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
-baseline by the font asked for, and whose text system builds without the renderer;
-`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
-chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
-face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
-input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
-the menu, which tells a context menu a control's own right click and a selection beneath it, and
-whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
-written against each other as micromark does; `accesskit_android`, which sends Android no
-accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which
-landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts, which
-nodes are in a live region, which are busy, and a heading's level; `gpui-component`, whose Close
-buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
-overlays start below the title bar the app draws, whose context menus open where and as a browser's
-do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
-whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition
-offsets, sync samples, and first edit, so a video with B-frames, or one that starts late, plays each
-picture at its time (see Media). The fourteenth, `gpui_platform_android`, is GPUI's Android
-platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
-each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+a window hidden and shown again in place (`Window::set_shown`), the app's answer when the system
+asks it to quit (`App::on_should_quit`), and what an element paints scaled and faded in place
+(`Window::with_element_scale`, `with_element_opacity`) for the app's motion; `gpui_platform_linux`,
+whose Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
+`gpui_platform_macos`, whose windows can be hidden in the Dock and shown again, and which asks the
+app before the system quits it; `gpui_renderer_wgpu`, whose text system draws a variable font at the
+weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its
+presentation, and places a line's baseline by the font asked for, and whose text system builds
+without the renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s
+and draws the glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole
+and each grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz
+does; `gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named
+and leave a menu to be the menu, which tells a context menu a control's own right click and a
+selection beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs),
+which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
+sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
+tells AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted
+heading sorts, which nodes are in a live region, which are busy, and a heading's level;
+`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, whose overlays start below the title bar the app draws, whose context
+menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts
+show in a region the app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`,
+which reads an MP4's composition offsets, sync samples, and first edit, so a video with B-frames, or
+one that starts late, plays each picture at its time (see Media). The fourteenth,
+`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
+Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
+its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
+its tests, and when it can be dropped.
 
 ## macOS
 

@@ -115,6 +115,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     still showing, and answer one as a click would, as `TestAppContext` already can, so the client's
     `notify` and `dm_calls` drivers check what they post, and take back, without a notification
     service. 0.3.0's `HeadlessAppContext` keeps no handle on its test platform.
+  - `App::on_should_quit` answers the system asking the app to quit (macOS's Quit from the Dock,
+    logging out, shutting down; never the app's own `App::quit`): at once, or held until the app
+    quits or stays (`App::cancel_quit`), through `Platform::on_should_quit` and
+    `Platform::cancel_quit`, which `gpui_platform_macos` below implements and other platforms leave
+    as their default, never asking. The test platform keeps the answer, and `TestAppContext` and
+    `HeadlessAppContext` ask it as the system would (`simulate_quit_request`) and say whether the
+    quit is held (`quit_is_held`) and how many times the app quit (`quit_count`). 0.3.0 has no way
+    to keep the system from quitting the app, so the client's sending guard asks only when the app
+    menu's Quit is chosen.
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
@@ -179,18 +188,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
 
 Upstream's unit tests (`src/`), these among them, read fonts and test helpers from elsewhere in the
 GPUI repository and do not compile here. Run them with the fork's sources laid over a checkout of
-GPUI at `v0.3.0`:
+GPUI at `v0.3.0`, whose manifest is given the two dependencies the fork adds for its line layout:
 
 ```sh
-cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
-  <gpui>/crates/gpui/src/
-cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
-  <gpui>/crates/gpui/src/elements/
-cp client/gpui/forks/gpui/src/window/a11y.rs <gpui>/crates/gpui/src/window/
-cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
-cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
-cp client/gpui/forks/gpui/src/app.rs <gpui>/crates/gpui/src/
-cp client/gpui/forks/gpui/src/elements/animation.rs <gpui>/crates/gpui/src/elements/
+rsync -a client/gpui/forks/gpui/src/ <gpui>/crates/gpui/src/
+sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features = false, features = ["compiled_data", "unicode_bidi"] }\nunicode-bidi = { version = "0.3", default-features = false, features = ["std"] }' \
+  <gpui>/crates/gpui/Cargo.toml
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -1032,6 +1035,13 @@ it was.
   ordered-out window is not visible to AppKit, so the Dock's click asks the app to reopen
   (`applicationShouldHandleReopen:hasVisibleWindows:`, GPUI's `on_reopen`), which shows it.
 
+  Its app delegate answers `applicationShouldTerminate:`, which AppKit asks before any quit, through
+  the `gpui` fork's `Platform::on_should_quit`: the app's own quit (`quit`, which marks it) goes on,
+  and any other (the Dock's Quit, logging out, shutting down) is the app's to answer, at once or by
+  holding it (`NSTerminateLater`) until `quit` or `cancel_quit` gives AppKit the answer
+  (`replyToApplicationShouldTerminate:`) on the main queue. Upstream's delegate does not answer, so
+  AppKit quits at once whatever the app is doing.
+
   Its pasteboard's tests hold a copied picture too: written as `public.png`, which other apps paste,
   and read back whole (`a_copied_picture_reads_back`).
 
@@ -1047,8 +1057,10 @@ it was.
 Its library's tests, upstream's and Aspen's, need `test-support`. Aspen's `tests/hide.rs` opens real
 windows, so it runs on a Mac signed in at its screen (over SSH as well), on AppKit's main thread
 (`harness = false`): it hides a window and shows it again, and opens one unshown, checking which
-windows AppKit counts as visible after each. `runtime_shaders` compiles the Metal shaders at run
-time, for a Mac without Xcode's Metal Toolchain. CI runs both in `gpui-macos`:
+windows AppKit counts as visible after each. `tests/terminate.rs` runs AppKit's event loop the same
+way and asks it to quit the app from that loop, as the Dock's Quit arrives: the app holds the quit
+and keeps running, stays, is asked again, and quits by answering. `runtime_shaders` compiles the
+Metal shaders at run time, for a Mac without Xcode's Metal Toolchain. CI runs both in `gpui-macos`:
 
 ```sh
 cd client/gpui/forks/gpui_platform_macos
