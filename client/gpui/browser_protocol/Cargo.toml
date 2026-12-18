@@ -10,5 +10,5 @@ description = "What the desktop client and its browser helper, aspen-browser, sa
 aspen_embed_shell = { path = "../embed_shell" }
 # Each message as compact bytes, a frame's pixels among them.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_bytes = "0.11"

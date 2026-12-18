@@ -17,6 +17,17 @@ pub enum FontStyle {
     Oblique,
 }
 
+impl FontStyle {
+    /// As CSS's `font-style` writes it.
+    pub fn css(self) -> &'static str {
+        match self {
+            FontStyle::Normal => "normal",
+            FontStyle::Italic => "italic",
+            FontStyle::Oblique => "oblique",
+        }
+    }
+}
+
 /// One weight, or the bounds of a variable font's weight axis, each from 1 to 1000 as CSS
 /// accepts them. Written as a number or a pair, as the TypeScript client writes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -31,6 +42,14 @@ impl FontWeight {
     pub fn lightest(self) -> u16 {
         match self {
             FontWeight::One(weight) | FontWeight::Range(weight, _) => weight,
+        }
+    }
+
+    /// As CSS's `font-weight` descriptor writes it.
+    pub fn css(self) -> String {
+        match self {
+            FontWeight::One(weight) => weight.to_string(),
+            FontWeight::Range(lightest, heaviest) => format!("{lightest} {heaviest}"),
         }
     }
 }

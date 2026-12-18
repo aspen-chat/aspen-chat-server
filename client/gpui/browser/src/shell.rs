@@ -80,7 +80,12 @@ fn answer(shared: &Shared, request: &mut Request) -> Answer {
     match (method.as_str(), url.path()) {
         ("GET", path) if path == format!("/view/{}", shared.view) => {
             let context = shared.context.lock().ok().and_then(|held| held.clone());
-            let page = aspen_embed_shell::page(&shared.page, context.as_ref(), TRANSPORT);
+            let faces = shared
+                .faces
+                .lock()
+                .map(|held| held.clone())
+                .unwrap_or_default();
+            let page = aspen_embed_shell::page(&shared.page, context.as_ref(), &faces, TRANSPORT);
             Answer::new(200, "text/html", page.into_bytes())
         }
         ("POST", "/host") if plugin_view => {

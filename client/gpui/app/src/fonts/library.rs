@@ -22,6 +22,7 @@ use super::FontRole;
 use aspen_client_core::font_file::{self, FontFileProblem, FontFormat};
 use aspen_client_core::font_library::{self, FontFamily, StoredFace};
 use aspen_client_core::net::Storage;
+use aspen_embed_shell::{Face, MAX_FACES_BYTES};
 use gpui_kit::{App, AppContext as _, Global, SharedString, Task};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -125,6 +126,54 @@ pub fn alias_of(family: &str, cx: &App) -> Option<SharedString> {
         .get(family)
         .cloned()
         .flatten()
+}
+
+/// The files of the families registered under `aliases`, each face named by its family's alias, as
+/// the TypeScript client's `facesUnder` gives them. Reads them off the main thread, and leaves out
+/// a file that cannot be read and those past [`MAX_FACES_BYTES`], whose text the page draws in its
+/// stacks' next faces.
+pub fn faces_under(aliases: &[SharedString], cx: &App) -> Task<Vec<Face>> {
+    let Some(library) = cx.try_global::<Library>() else {
+        return Task::ready(Vec::new());
+    };
+    let listed: Vec<(SharedString, StoredFace, PathBuf)> = library
+        .faces
+        .iter()
+        .flatten()
+        .filter_map(|face| {
+            let alias = library.registered.get(&face.info.family)?.as_ref()?;
+            aliases.contains(alias).then(|| {
+                let path = file_path(&library.dir, &face.id);
+                (alias.clone(), face.clone(), path)
+            })
+        })
+        .collect();
+    cx.background_spawn(async move {
+        let mut left = MAX_FACES_BYTES;
+        listed
+            .into_iter()
+            .filter_map(|(alias, face, path)| {
+                let file = std::fs::read(&path)
+                    .map_err(|error| log::warn!("{} could not be read: {error}", path.display()))
+                    .ok()?;
+                let Some(after) = left.checked_sub(file.len()) else {
+                    log::warn!(
+                        "{} is too large to hand a plugin's view with the faces before it",
+                        face.file_name
+                    );
+                    return None;
+                };
+                left = after;
+                let info = &face.info;
+                Some(Face::new(
+                    alias.to_string(),
+                    info.weight.css(),
+                    info.style.css().to_owned(),
+                    &file,
+                ))
+            })
+            .collect()
+    })
 }
 
 /// Registers each of `families` neither registered nor being read, reading their files off the

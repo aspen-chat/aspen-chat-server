@@ -9,7 +9,7 @@
 //! The helper puts every page in the shell page of `aspen_embed_shell`, which it serves itself,
 //! and passes on what the shell says ([`Event::Bridge`], [`Event::Left`]).
 
-pub use aspen_embed_shell::Page;
+pub use aspen_embed_shell::{Face, MAX_FACES_BYTES, Page};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
@@ -17,7 +17,8 @@ use std::io::{self, Read, Write};
 /// each other rather than misreading each other.
 pub const VERSION: u32 = 2;
 
-/// The most bytes one message may hold: a frame of [`MAX_VIEW_PIXELS`] and what comes with it.
+/// The most bytes one message may hold: a frame of [`MAX_VIEW_PIXELS`] and what comes with it. The
+/// faces of a view ([`MAX_FACES_BYTES`], a third longer as text) fit it too.
 pub const MAX_MESSAGE_BYTES: usize = MAX_VIEW_PIXELS * 4 + 4096;
 
 /// The most device pixels a view is drawn at; the helper draws a larger view at this size.
@@ -39,13 +40,15 @@ pub enum Command {
     },
     /// Shows `page` in a new view of `size`, on a background of `background` (`0xAARRGGBB`), drawn
     /// until the page paints. A view starts hidden and unfocused. For a [`Page::PluginView`],
-    /// `context` (JSON) is what its `hello` says until a [`Command::Context`] replaces it.
+    /// `context` (JSON) is what its `hello` says until a [`Command::Context`] replaces it, and
+    /// `faces` the person's own faces its theme names until a [`Command::Faces`] does.
     Open {
         view: ViewId,
         page: Page,
         size: Size,
         background: u32,
         context: Option<String>,
+        faces: Vec<Face>,
     },
     Resize {
         view: ViewId,
@@ -84,6 +87,12 @@ pub enum Command {
     Context {
         view: ViewId,
         context: String,
+    },
+    /// For a [`Page::PluginView`]: the person's own faces drawn now, which every theme posted and
+    /// every `hello` names from now on. The app sends them before the theme that draws in them.
+    Faces {
+        view: ViewId,
+        faces: Vec<Face>,
     },
     /// For a [`Page::PluginView`]: posts `message` (JSON) to the page over its port, if the page
     /// still holds one. The app gives each message its `"aspen": 1`.
@@ -373,6 +382,15 @@ mod tests {
         }
     }
 
+    fn face() -> Face {
+        Face::new(
+            "AspenFont1".into(),
+            "400".into(),
+            "italic".into(),
+            &[0, 1, 0, 0, 255],
+        )
+    }
+
     fn round_trip<T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug>(
         message: T,
     ) {
@@ -406,6 +424,7 @@ mod tests {
                 size,
                 background: 0xff10_2030,
                 context: None,
+                faces: Vec::new(),
             },
             Command::Open {
                 view: 2,
@@ -416,6 +435,7 @@ mod tests {
                 size,
                 background: 0,
                 context: Some(r#"{"channel":"c"}"#.into()),
+                faces: vec![face()],
             },
             Command::Resize { view: 1, size },
             Command::Visible {
@@ -533,6 +553,10 @@ mod tests {
                 view: 2,
                 context: r#"{"plugin":"p"}"#.into(),
             },
+            Command::Faces {
+                view: 2,
+                faces: vec![face()],
+            },
             Command::Post {
                 view: 2,
                 message: r#"{"aspen":1,"type":"theme"}"#.into(),
@@ -637,6 +661,13 @@ mod tests {
             read::<Command>(&mut bytes.as_slice()).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn the_most_faces_fit_a_message() {
+        let file = vec![0; MAX_FACES_BYTES];
+        let faces = vec![Face::new("f".into(), "400".into(), "normal".into(), &file)];
+        write(&mut Vec::new(), &Command::Faces { view: 1, faces }).unwrap();
     }
 
     #[test]

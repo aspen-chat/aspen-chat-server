@@ -6,8 +6,8 @@
 
 use crate::{client, outbox, shell};
 use aspen_browser_protocol::{
-    Command, Event, Ime, Key, KeyKind, MAX_VIEW_PIXELS, Modifiers, Mouse, MouseButton, Page, Size,
-    ViewId,
+    Command, Event, Face, Ime, Key, KeyKind, MAX_VIEW_PIXELS, Modifiers, Mouse, MouseButton, Page,
+    Size, ViewId,
 };
 use aspen_embed_shell::ToShell;
 use cef::rc::Rc as _;
@@ -31,6 +31,8 @@ pub struct Shared {
     /// What the plugin view's next `hello` says, kept current by the app, and written into its
     /// shell page whenever the page is served.
     pub context: Mutex<Option<serde_json::Value>>,
+    /// The person's own faces a plugin view's theme names, kept and written so too.
+    pub faces: Mutex<Vec<Face>>,
 }
 
 struct View {
@@ -155,7 +157,8 @@ fn carry_out(command: Command) {
             size,
             background,
             context,
-        } => open(view, page, size, background, context),
+            faces,
+        } => open(view, page, size, background, context, faces),
         Command::Resize { view, size } => {
             let scaled = STATE.with_borrow_mut(|state| {
                 let view = state.views.get_mut(&view)?;
@@ -224,6 +227,16 @@ fn carry_out(command: Command) {
             });
             run_in_shell(view, &ToShell::Context { context });
         }
+        Command::Faces { view, faces } => {
+            STATE.with_borrow(|state| {
+                if let Some(view) = state.views.get(&view)
+                    && let Ok(mut held) = view.shared.faces.lock()
+                {
+                    held.clone_from(&faces);
+                }
+            });
+            run_in_shell(view, &ToShell::Faces { faces });
+        }
         Command::Post { view, message } => match serde_json::from_str(&message) {
             Ok(message) => run_in_shell(view, &ToShell::Post { message }),
             Err(_) => eprintln!("aspen-browser: a message for a view is not JSON"),
@@ -267,7 +280,14 @@ fn run_in_shell(view: ViewId, message: &ToShell) {
     }
 }
 
-fn open(view: ViewId, page: Page, size: Size, background: u32, context: Option<String>) {
+fn open(
+    view: ViewId,
+    page: Page,
+    size: Size,
+    background: u32,
+    context: Option<String>,
+    faces: Vec<Face>,
+) {
     let refused = STATE.with_borrow(|state| state.quitting || state.views.contains_key(&view));
     if refused {
         eprintln!("aspen-browser: view {view} cannot be opened");
@@ -285,6 +305,7 @@ fn open(view: ViewId, page: Page, size: Size, background: u32, context: Option<S
         view,
         page,
         context: Mutex::new(context),
+        faces: Mutex::new(faces),
     });
     let mut context = STATE.with_borrow_mut(|state| {
         state.views.insert(

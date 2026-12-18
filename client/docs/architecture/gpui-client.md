@@ -1163,8 +1163,12 @@ The app answers `request` (the plugin's route, called as the person), `users` (a
 people), and `open` (a channel the person holds, which the home navigates to), and passes on the
 plugin's events for the channel, its community, and the person, and every change of theme. An answer
 goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
-the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
-also names are not handed over.
+the app bundles, named by the stylesheet on the view's deployment, and the reader's own faces drawn
+now, as files under the aliases the stacks name (`fonts::chosen_faces`). Those files are read off
+the main thread when the choice changes, and reach the page apart from the theme, which is said and
+compared too often to carry them: the app sends them once (`Command::Faces`), up to
+`MAX_FACES_BYTES`, and the shell lays them, as `ArrayBuffer`s, over each `hello` and `theme` it
+passes on. The per-script Noto faces the TypeScript client's stacks also name are not named.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
 provider's player (and a page going full screen and back, and refused it as a plugin's view), and

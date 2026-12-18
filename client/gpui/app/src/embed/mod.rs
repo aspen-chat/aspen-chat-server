@@ -21,7 +21,7 @@ mod unavailable;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod view;
 
-pub use aspen_embed_shell::Page;
+pub use aspen_embed_shell::{Face, Page};
 
 /// The log target the browser helper's own lines, and its end, are logged under, which the
 /// desktop app's log file names as their source.

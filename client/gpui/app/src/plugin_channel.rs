@@ -8,10 +8,11 @@
 //! [`BrowserView::post`], [`BrowserView::set_context`]), so it is the same whatever hosts the
 //! page.
 
-use crate::embed::{BrowserView, EmbedEvent, Page, notice};
+use crate::embed::{BrowserView, EmbedEvent, Face, Page, notice};
+use crate::fonts::{self, FontRole};
 use crate::theme::{Look, Scheme};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::plugin_view::{self, Answer, Asked, THEME_TOKENS, Theme};
+use aspen_client_core::plugin_view::{self, Answer, Asked, ChosenFonts, THEME_TOKENS, Theme};
 use aspen_client_core::store::Topic;
 use aspen_client_core::sync::{PluginEvent, PluginEventSubscription, Sync};
 use aspen_wire::{ChannelId, CommunityId, MessageId};
@@ -46,7 +47,12 @@ pub struct PluginChannel {
     channel: ChannelId,
     /// The plugin's view, while a plugin the deployment runs declares the channel's kind.
     shown: Option<Shown>,
-    _look: Subscription,
+    /// The person's own faces drawn now, as last read for the page.
+    faces: Vec<Face>,
+    /// The families `faces` are of, or are being read for.
+    chosen: ChosenFonts,
+    reading_faces: Option<Task<()>>,
+    _look: [Subscription; 2],
 }
 
 /// A plugin's view of the channel, as one page: another plugin, or another page of it, is
@@ -69,11 +75,18 @@ impl EventEmitter<PluginChannelEvent> for PluginChannel {}
 impl PluginChannel {
     fn new(sync: Sync, channel: ChannelId, cx: &mut Context<Self>) -> PluginChannel {
         let look = cx.observe_global::<Look>(|this, cx| this.settle(cx));
+        let this = cx.entity().downgrade();
+        let chosen = fonts::observe_chosen(cx, move |cx| {
+            let _ = this.update(cx, |this, cx| this.settle(cx));
+        });
         let mut this = PluginChannel {
             sync,
             channel,
             shown: None,
-            _look: look,
+            faces: Vec::new(),
+            chosen: ChosenFonts::default(),
+            reading_faces: None,
+            _look: [look, chosen],
         };
         this.settle(cx);
         this
@@ -100,7 +113,16 @@ impl PluginChannel {
     /// another page, and tells the page what changed of its context and theme.
     fn settle(&mut self, cx: &mut Context<Self>) {
         let api_base = self.sync.client().base_url().to_owned();
-        let theme = bridge_theme(cx, &api_base);
+        let chosen = chosen_fonts(cx);
+        let theme = bridge_theme(cx, &chosen, &api_base);
+        if self.chosen != chosen {
+            self.chosen = chosen;
+            let reading = fonts::chosen_faces(cx);
+            self.reading_faces = Some(cx.spawn(async move |this, cx| {
+                let faces = reading.await;
+                let _ = this.update(cx, |this, cx| this.read_faces(faces, cx));
+            }));
+        }
         let found = {
             let store = self.sync.store();
             store.channel(self.channel).and_then(|channel| {
@@ -148,6 +170,8 @@ impl PluginChannel {
                 let browser = cx.new(|cx| {
                     BrowserView::new(page, None, Some(left.into()), Some(context.clone()), cx)
                 });
+                let faces = self.faces.clone();
+                browser.update(cx, |browser, _| browser.set_faces(faces));
                 let asked = cx.subscribe(&browser, Self::asked);
                 let (sender, mut heard) = mpsc::unbounded::<PluginEvent>();
                 // The sync tells its listeners while it applies an event, when no view may be
@@ -175,6 +199,18 @@ impl PluginChannel {
                 });
                 cx.notify();
             }
+        }
+    }
+
+    /// Hands the page the faces its theme's stacks already name.
+    fn read_faces(&mut self, faces: Vec<Face>, cx: &mut Context<Self>) {
+        self.faces.clone_from(&faces);
+        if let Some(shown) = &self.shown {
+            let told = plugin_view::theme_message(&shown.theme);
+            shown.browser.update(cx, |browser, _| {
+                browser.set_faces(faces);
+                browser.post(&told);
+            });
         }
     }
 
@@ -226,8 +262,17 @@ impl PluginChannel {
     }
 }
 
+/// The families the person draws in now.
+fn chosen_fonts(cx: &App) -> ChosenFonts {
+    let chosen = |role| fonts::chosen(role, cx).map(String::from);
+    ChosenFonts {
+        text: chosen(FontRole::Text),
+        code: chosen(FontRole::Code),
+    }
+}
+
 /// The theme drawn now, as a view of the deployment at `api_base` is handed it.
-fn bridge_theme(cx: &App, api_base: &str) -> Theme {
+fn bridge_theme(cx: &App, chosen: &ChosenFonts, api_base: &str) -> Theme {
     let look = cx.global::<Look>();
     let tokens = look.tokens();
     let colors: BTreeMap<&'static str, String> = THEME_TOKENS
@@ -249,7 +294,7 @@ fn bridge_theme(cx: &App, api_base: &str) -> Theme {
         Scheme::Light => plugin_view::Scheme::Light,
         Scheme::Dark => plugin_view::Scheme::Dark,
     };
-    Theme::new(colors, scheme, api_base)
+    Theme::new(colors, scheme, chosen, api_base)
 }
 
 impl Render for PluginChannel {

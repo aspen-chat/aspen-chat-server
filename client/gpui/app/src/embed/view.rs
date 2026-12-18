@@ -4,8 +4,8 @@
 use super::helper::{Heard, Link};
 use super::{EmbedEvent, NoticeAction, Port, full_screen, keys, notice, unavailable};
 use aspen_browser_protocol::{
-    Command, Cursor, Event, Ime, Modifiers, Mouse, MouseButton as PageButton, Page, Size, Span,
-    ViewId,
+    Command, Cursor, Event, Face, Ime, Modifiers, Mouse, MouseButton as PageButton, Page, Size,
+    Span, ViewId,
 };
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::ActiveTheme;
@@ -42,6 +42,7 @@ pub struct BrowserView {
     /// What a plugin's view says on leaving, from the plugin channel, which names the plugin.
     left: Option<SharedString>,
     context: Option<serde_json::Value>,
+    faces: Vec<Face>,
     link: Link,
     state: State,
     focus: FocusHandle,
@@ -87,6 +88,7 @@ impl BrowserView {
             outside,
             left,
             context,
+            faces: Vec::new(),
             link,
             state: State::Opening,
             focus: cx.focus_handle().tab_stop(true),
@@ -135,6 +137,13 @@ impl BrowserView {
             });
         }
         self.context = Some(context);
+    }
+
+    /// For a plugin's view: the person's own faces drawn now, which the theme of its next `hello`
+    /// and of each theme posted after names.
+    pub fn set_faces(&mut self, faces: Vec<Face>) {
+        self.faces.clone_from(&faces);
+        self.send(|view| Command::Faces { view, faces });
     }
 
     fn view(&self) -> Option<ViewId> {
@@ -343,6 +352,7 @@ impl BrowserView {
             State::Opening => {
                 let page = self.page.clone();
                 let context = self.context.as_ref().map(ToString::to_string);
+                let faces = self.faces.clone();
                 let background = background(cx.theme().background);
                 let opened = self.link.open(
                     cx.entity().downgrade(),
@@ -352,6 +362,7 @@ impl BrowserView {
                         size,
                         background,
                         context,
+                        faces,
                     },
                     cx,
                 );

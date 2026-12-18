@@ -20,9 +20,11 @@ pub mod library;
 pub mod section;
 
 pub use aspen_client_core::font_library::FontRole;
+use aspen_embed_shell::Face;
 use gpui_kit::component::Theme;
 use gpui_kit::{
-    App, Font, FontFallbacks, Global, SharedString, Styled, TextStyleRefinement, Window,
+    App, Font, FontFallbacks, Global, SharedString, Styled, Subscription, Task,
+    TextStyleRefinement, Window,
 };
 use std::borrow::Cow;
 
@@ -207,6 +209,29 @@ pub fn chosen(role: FontRole, cx: &App) -> Option<SharedString> {
     match role {
         FontRole::Text => chosen.text.clone(),
         FontRole::Code => chosen.code.clone(),
+    }
+}
+
+/// Runs `changed` whenever a family is chosen, or Aspen's own again.
+pub fn observe_chosen(cx: &mut App, changed: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<Chosen>(changed)
+}
+
+/// The files of the faces the reader chose for text and for code, read off the main thread, for a
+/// page that cannot read the library (a plugin's view); none where this build keeps no library.
+pub fn chosen_faces(cx: &App) -> Task<Vec<Face>> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+    {
+        let aliases: Vec<_> = FontRole::ALL
+            .into_iter()
+            .filter_map(|role| chosen(role, cx))
+            .collect();
+        library::faces_under(&aliases, cx)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    {
+        let _ = cx;
+        Task::ready(Vec::new())
     }
 }
 
