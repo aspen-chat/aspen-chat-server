@@ -204,12 +204,28 @@ impl WebWindowInner {
         EventListenerHandle::add(self.canvas.as_ref(), event_name, handler)
     }
 
-    fn listen_input(
+    /// Aspen fork: hears what the keyboard does wherever in the window the focus is: the element
+    /// typed through, a control's, or their container's own.
+    fn listen_keyboard(
         self: &Rc<Self>,
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add(self.ime_mirror.event_target(), event_name, handler)
+        EventListenerHandle::add(self.accessibility.container().as_ref(), event_name, handler)
+    }
+
+    /// Aspen fork: hears the element typed through, whichever it is at the time.
+    fn listen_input(
+        self: &Rc<Self>,
+        event_name: &'static str,
+        mut handler: impl FnMut(JsValue) + 'static,
+    ) -> EventListenerHandle {
+        let this = Rc::clone(self);
+        self.listen_keyboard(event_name, move |event: JsValue| {
+            if this.ime_mirror.is_target_of(event.unchecked_ref()) {
+                handler(event);
+            }
+        })
     }
 
     fn listen_non_passive(
@@ -305,7 +321,8 @@ impl WebWindowInner {
                 first_mouse: false,
             }));
 
-            this.ime_mirror.focus();
+            // Aspen fork: from a frame over the page too, which a press on the canvas leaves.
+            this.take_focus();
         })
     }
 
@@ -712,7 +729,7 @@ impl WebWindowInner {
 
     fn register_key_down(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keydown", move |event: JsValue| {
+        self.listen_keyboard("keydown", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -791,7 +808,7 @@ impl WebWindowInner {
 
     fn register_key_up(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keyup", move |event: JsValue| {
+        self.listen_keyboard("keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -1064,7 +1081,7 @@ impl WebWindowInner {
     /// application-level paste action would behave.
     fn register_paste(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("paste", move |event: JsValue| {
+        self.listen_keyboard("paste", move |event: JsValue| {
             let event: web_sys::ClipboardEvent = event.unchecked_into();
             let Some(clipboard_data) = event.clipboard_data() else {
                 return;

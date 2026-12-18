@@ -123,7 +123,7 @@ async function refused(app) {
 
 export default async function sending({ signed_in }) {
   const app = await signed_in("/", { init: keeping });
-  await app.click("random", "ListBoxOption");
+  await app.click("random", "Link");
   await app.find("random", "Heading");
   for (let turns = 0; turns < TURNS; turns += 1) {
     await send_after(app, turns);

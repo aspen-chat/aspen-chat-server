@@ -2579,9 +2579,12 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
 ## Accessibility
 
-What a screen reader meets is GPUI's AccessKit tree, which a node joins only when its element has an
-id and a role: text drawn as a div's child makes none. The app holds the rules the TypeScript
-client's axe audit holds by construction where it can:
+What a screen reader meets is GPUI's AccessKit tree, which each platform's adapter hands to it, and
+in a browser the elements it is kept as (below). An element joins it with an id and a role, and text
+drawn as a div's child joins it as it stands, unless what it is drawn in says it already (the `gpui`
+fork's `say_text`), so nothing a person reads is left out by being forgotten; what is only
+decoration is put in `aria_hidden`. The app holds the rules the TypeScript client's axe audit holds
+by construction where it can:
 
 - **Landmarks and the title.** Every screen draws inside one main landmark (`Root`, and the home's
   conversation column); the home's sidebar is a region named by its title (the community's name, or
@@ -2589,8 +2592,19 @@ client's axe audit holds by construction where it can:
   too narrow for two panes and the sidebar shows alone, it is the main landmark instead
   (`useOnePane`), which the accessibility driver audits. The window's title is the page and the
   app's name (`documentTitle`), as the web client's document title is.
-- **Text a screen reader must find** is drawn through `spoken`: `said` for a paragraph and `heading`
-  for a heading, each named by the text it draws.
+- **Text with a place of its own** is drawn through `spoken`: `heading` for a heading, `item` for
+  what stands in a list, and `said` for a paragraph something else names or a test finds.
+- **A message's text** is read in its order (`markdown.rs`, `custom_emoji::EmojiText`): headings,
+  lists and their items, quotes, tables, code, and the rules between as what they are, and a line
+  with a link, a concealed spoiler, or someone's tag in it as a paragraph of its words and those
+  controls where they stand. Each of them is a stop of the Tab key, and Enter opens a link. A line
+  that reads right to left says so. What the line is drawn as is kept from the tree
+  (`Window::unsaid`), since it holds a concealed spoiler's words. The language a message is written
+  in is nobody's to say: the app is told none.
+- **The places in the sidebar** (communities, channels, DMs) are links, the one open selected, as
+  the TypeScript client's are: each holds buttons of its own (its menu, its drag handle), which a
+  list box's option may not. A list one is chosen from whose rows hold buttons, as the roles do, is
+  a grid for that reason (`spoken::row_cell`).
 - **Menus are named** by the control that opens them, or by what they are of, as the web client's
   `ContextMenu` takes a `label`: `named_menu`'s `NamedDropdownMenu::named_menu` and
   `NamedContextMenu::named_context_menu` take the name, and `app/clippy.toml` refuses gpui-kit's
@@ -2675,43 +2689,75 @@ technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the
 since the window's title says what it shows. A violation the kit causes and this client does not
 fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
 
+### In a browser
+
+The canvas tells a browser nothing, so the tree is kept as elements over it, which browsers read to
+assistive technology as they read any page. `accesskit_dom` (`client/gpui/accesskit_dom`) is
+AccessKit's adapter for a page, beside its adapters for each system, and the `gpui_platform_web`
+fork gives it each frame's tree.
+
+- **One element a node**, of the ARIA role, name, states, and relations the node has, where it is
+  drawn, unseen (`opacity: 0`) and out of the pointer's way. `describe.rs` decides what each of
+  AccessKit's roles becomes, by name, with no case for the rest. A name is written as the element's
+  words where it holds nothing else, since screen readers read a page by its words and announce a
+  live region's, and is laid over it (`aria-label`) otherwise. The words and controls of a paragraph
+  follow one another in the line. Only what an update changed is written (`mirror.rs`), and an
+  element that holds the focus is never moved. Places are in the page's own pixels, by the size the
+  browser shows the canvas at, so they follow its zoom.
+- **The focus** of the document is the app's: the focused node's element, or while a text field is
+  focused, the field an input method types through (the conduit), which then says what the app's
+  field is and stands where it does in the reading order (`aria-owns`). So a screen reader is told
+  of a control as a control and of a field as a field, with its text, caret, selection, and the
+  current suggestion of its list (`aria-activedescendant`), and typing in any language starts with
+  the field already focused. A password's conduit is a password field, kept empty, so no screen
+  reader reads it. Where a screen reader moves the focus itself, the app is asked to follow, and is
+  waited for half a second before its own focus is put back.
+- **Presses, values, and focus** a screen reader asks for are AccessKit's actions on the node.
+- **The audit** is the web driver's (`web/drive`): the elements against the tree the app built, as
+  Chromium computes what assistive technology is told, and axe's rules over the screens
+  `--example a11y` audits. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
+- **An element drawn over the canvas**, as a player or a plugin's view would be, takes its place in
+  the reading order by the node that holds its place, an `Iframe`: that node's element
+  (`accesskit_dom::element_id`) names the element over the canvas in `aria-owns`.
+
 ## Forks
 
-Fourteen crates are built from copies under `client/gpui/forks/`. Thirteen are put in place of the
+Fifteen crates are built from copies under `client/gpui/forks/`. Fourteen are put in place of the
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
-order (see Text), what its accessibility tree says of pressed controls, labels, and busy regions,
-Click pressing an element wherever it is, a test window that says its title, which way a sorted
-column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
-a window hidden and shown again in place (`Window::set_shown`), the app's answer when the system
-asks it to quit (`App::on_should_quit`), and what an element paints scaled and faded in place
-(`Window::with_element_scale`, `with_element_opacity`) for the app's motion; `gpui_platform_linux`,
-whose Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
-`gpui_platform_macos`, whose windows can be hidden in the Dock and shown again, and which asks the
-app before the system quits it; `gpui_renderer_wgpu`, whose text system draws a variable font at the
-weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its
-presentation, and places a line's baseline by the font asked for, and whose text system builds
-without the renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s
-and draws the glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole
-and each grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz
-does; `gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named
-and leave a menu to be the menu, which tells a context menu a control's own right click and a
-selection beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs),
-which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
-sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
-tells AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted
-heading sorts, which nodes are in a live region, which are busy, and a heading's level;
-`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, whose overlays start below the title bar the app draws, whose context
-menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts
-show in a region the app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`,
-which reads an MP4's composition offsets, sync samples, and first edit, so a video with B-frames, or
-one that starts late, plays each picture at its time (see Media). The fourteenth,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+order (see Text), what its accessibility tree says of pressed controls, labels, busy regions, and
+text with no node of its own, Click pressing an element wherever it is, a test window that says its
+title, which way a sorted column heading sorts (`aria_sort`), a window zoomed as a browser zooms a
+page (`Window::set_zoom`), a window hidden and shown again in place (`Window::set_shown`), the app's
+answer when the system asks it to quit (`App::on_should_quit`), and what an element paints scaled
+and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion;
+`gpui_platform_linux`, whose Wayland and X11 windows can be hidden and shown again, keeping their
+title, size, and state; `gpui_platform_macos`, whose windows can be hidden in the Dock and shown
+again, and which asks the app before the system quits it; `gpui_platform_web`, which keeps the
+accessibility tree as elements over its canvas (see In a browser), among what it changes;
+`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints COLRv1
+colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
+baseline by the font asked for, and whose text system builds without the renderer;
+`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
+chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
+face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
+input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
+the menu, which tells a context menu a control's own right click and a selection beneath it, and
+whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
+written against each other as micromark does; `accesskit_android`, which sends Android no
+accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which
+landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts, which
+nodes are in a live region, which are busy, and a heading's level; `gpui-component`, whose Close
+buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
+overlays start below the title bar the app draws, whose context menus open where and as a browser's
+do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
+whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition
+offsets, sync samples, and first edit, so a video with B-frames, or one that starts late, plays each
+picture at its time (see Media). The fifteenth, `gpui_platform_android`, is GPUI's Android platform,
+which `aspen-android` names by path (see Android). Each changes as little as it can, marks each
+change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Linux
 

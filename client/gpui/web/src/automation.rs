@@ -10,9 +10,8 @@ thread_local! {
     static WINDOW: RefCell<Option<(AnyWindowHandle, AsyncApp)>> = const { RefCell::new(None) };
 }
 
-/// Lets the driver ask `window`, which builds its accessibility tree from now on.
+/// Lets the driver ask `window`.
 pub fn attach(window: &mut Window, cx: &mut App) {
-    window.build_a11y_tree();
     WINDOW.set(Some((window.window_handle(), cx.to_async())));
 }
 

@@ -1,3 +1,4 @@
+use crate::accessibility::Accessibility;
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
@@ -55,6 +56,8 @@ pub(crate) struct WebWindowMutableState {
 pub(crate) struct WebWindowInner {
     pub(crate) browser_window: web_sys::Window,
     pub(crate) canvas: web_sys::HtmlCanvasElement,
+    /// Aspen fork: what assistive technology reads of the canvas.
+    pub(crate) accessibility: Accessibility,
     pub(crate) ime_mirror: ImeMirror,
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
@@ -117,6 +120,10 @@ impl WebWindow {
             .dyn_into()
             .map_err(|error| anyhow::anyhow!("Created element is not a canvas: {error:?}"))?;
         canvas.set_tab_index(-1);
+        // Aspen fork: what it draws is read from the elements over it (`accessibility`).
+        canvas
+            .set_attribute("aria-hidden", "true")
+            .map_err(|error| anyhow::anyhow!("Failed to hide the canvas: {error:?}"))?;
 
         let style = canvas.style();
         for (property, value) in [
@@ -176,7 +183,8 @@ impl WebWindow {
             .ok()
             .flatten()
             .is_some_and(|query| query.matches());
-        let ime_mirror = ImeMirror::new(&document, &body, touch_input)?;
+        let accessibility = Accessibility::new(&document, &body)?;
+        let ime_mirror = ImeMirror::new(&document, accessibility.container(), touch_input)?;
         let mut viewport = WebViewport::new(&document)?;
         viewport.update(&browser_window, &canvas)?;
 
@@ -209,6 +217,7 @@ impl WebWindow {
         let inner = Rc::new(WebWindowInner {
             browser_window,
             canvas,
+            accessibility,
             ime_mirror,
             viewport: RefCell::new(viewport),
             has_device_pixel_support,
@@ -341,6 +350,10 @@ impl WebWindow {
             let max_texture_dimension = inner.state.borrow().max_texture_dimension;
             let clamped_width = physical_width.min(max_texture_dimension);
             let clamped_height = physical_height.min(max_texture_dimension);
+            let shown = entry.content_rect();
+            inner
+                .accessibility
+                .resize(shown.width(), shown.height(), clamped_width);
 
             // Recompute the logical size from the clamped physical size so
             // that scale_factor still maps GPUI's logical bounds exactly onto
@@ -627,7 +640,7 @@ impl Drop for WebWindow {
 
         let canvas: &web_sys::Element = self.inner.canvas.as_ref();
         canvas.remove();
-        self.inner.ime_mirror.remove();
+        self.inner.accessibility.remove();
         self.active_window.borrow_mut().take();
         self.lifecycle.set(WebWindowLifecycle::Closed);
     }
@@ -809,7 +822,7 @@ impl PlatformWindow for WebWindow {
                     && inner.state.borrow().is_active
                 {
                     inner.suppress_focus_status_events.set(true);
-                    inner.ime_mirror.focus();
+                    inner.take_focus();
                     inner.suppress_focus_status_events.set(false);
                 }
             }
@@ -839,31 +852,31 @@ impl PlatformWindow for WebWindow {
         self.inner.viewport.borrow().insets.clone()
     }
 
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        self.inner.keep_accessible(callbacks);
+    }
+
+    fn a11y_tree_update(&self, tree_update: gpui::accesskit::TreeUpdate) {
+        self.inner.update_accessibility(tree_update);
+    }
+
     fn text_input_state_changed(&self, change: TextInputStateChange) {
         // React to editability transitions, not each frame: manually dismissing
         // the keyboard must remain effective until another editing gesture.
-        // On desktop, the DOM input remains the keyboard event receiver even
-        // when GPUI focuses a read-only surface. Blurring it would also disable
-        // hardware shortcuts, unlike a native window.
-        if self.inner.touch_input {
-            match change {
-                TextInputStateChange::FocusGained => self.inner.show_virtual_keyboard(),
-                TextInputStateChange::FocusLost => self.hide_soft_keyboard(),
-                TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
-            }
-            return;
-        }
-        match change {
-            TextInputStateChange::FocusGained => {
-                self.inner.ime_mirror.set_read_only(false);
-                if !self.inner.ime_mirror.is_focused() {
-                    self.inner.focus_ime_mirror();
-                }
-            }
-            TextInputStateChange::FocusLost => {
-                self.inner.ime_mirror.set_read_only(true);
-            }
-            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
+        let typing = match change {
+            TextInputStateChange::FocusGained => true,
+            TextInputStateChange::FocusLost => false,
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => return,
+        };
+        // Aspen fork: which element has the document's focus, and so receives the keyboard, is
+        // the accessibility tree's to say (`accessibility`).
+        self.inner.set_typing(typing);
+        if !self.inner.touch_input {
+            self.inner.ime_mirror.set_read_only(!typing);
+        } else if typing {
+            self.inner.show_virtual_keyboard();
+        } else {
+            self.hide_soft_keyboard();
         }
     }
 

@@ -531,8 +531,11 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   serve a build made with `python3 gpui/web/build.py --automation` (for Ultra Lite, `web-client` in
   its `--runtime` directory). The canvas tells a browser nothing of what is on it, so the driver
   finds controls in the app's own accessibility tree, which `--automation` exports, and presses them
-  with the page's pointer and keys. A change to `web/`, or to what the app does only on the web,
-  runs it.
+  with the page's pointer and keys. What a screen reader is handed is checked against that tree:
+  `mirroring` that each node is an element of its role, name, and states, where it is drawn, at any
+  zoom; `acting` that presses, focus, values, and an input method's text go each way; `hearing` what
+  a live region adds; and `auditing` every screen by axe's rules. A change to `web/`, to
+  `accesskit_dom`, or to what the app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does
