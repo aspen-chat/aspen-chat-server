@@ -126,7 +126,9 @@ fn main() {
     moving_a_channel_by_keyboard(&mut cx, window, &owner, &seeds);
     carrying_a_channel_by_its_handle(&mut cx, window, &owner, &seeds);
     arranging_the_rail(&mut cx, window, &owner, &seeds, &directory);
+    carrying_a_community_by_its_handle(&mut cx, window, &owner, &seeds, &directory);
     resizing_the_pane(&mut cx, window, &directory);
+    one_pane_channel_menu(&mut cx, window, &directory);
 }
 
 /// What `seed_sidebar` adds to the seeded community and around it.
@@ -783,6 +785,62 @@ fn arranging_the_rail(
     save(cx, window, directory, "rail-arranged");
 }
 
+/// Presses a community's drag handle on the rail, as a screen reader does, moves the community a
+/// place with an arrow, puts it down with Enter, after which an arrow moves focus and not the
+/// community, each followed to the account's rail order.
+fn carrying_a_community_by_its_handle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    directory: &Path,
+) {
+    let order = rail_order(owner);
+    let games = folder_key(GAMES);
+    // A community beside another on the rail, so a step moves it past that one rather than into
+    // a folder.
+    let (name, at, step) = [
+        (seeds.main_name.as_str(), rail_key(seeds.main)),
+        ("Delta", rail_key(seeds.delta)),
+    ]
+    .into_iter()
+    .find_map(|(name, key)| {
+        let at = order.iter().position(|held| *held == key)?;
+        let community_at = |to: usize| order.get(to).is_some_and(|held| *held != games);
+        if at > 0 && community_at(at - 1) {
+            Some((name, at, "up"))
+        } else if community_at(at + 1) {
+            Some((name, at, "down"))
+        } else {
+            None
+        }
+    })
+    .unwrap_or_else(|| panic!("two communities side by side on the rail in {order:?}"));
+    let mut expected = order.clone();
+    expected.swap(at, if step == "up" { at - 1 } else { at + 1 });
+
+    click_label(cx, window, &tr::drag_community(name));
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, step);
+    until_held(
+        cx,
+        window,
+        "the community carried a place",
+        || rail_order(owner),
+        |held| held == &expected,
+    );
+    save(cx, window, directory, "rail-carried");
+    press(cx, window, "enter");
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, if step == "up" { "down" } else { "up" });
+    linger(cx, window, Duration::from_millis(500));
+    assert_eq!(
+        rail_order(owner),
+        expected,
+        "an arrow after Enter moves focus, not the community"
+    );
+}
+
 /// The channel list's edge widens and narrows from the keyboard, its arrows following the
 /// reading direction, and returns to its default width on Enter.
 fn resizing_the_pane(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
@@ -818,4 +876,65 @@ fn resizing_the_pane(cx: &mut HeadlessAppContext, window: AnyWindowHandle, direc
     assert_eq!(width(cx), Some(296.));
     save(cx, window, directory, "rtl");
     cx.update(|cx| LayoutDirection::Ltr.set_global(cx));
+}
+
+/// Where a channel's options button opens its menu: below the button at its start beside the
+/// conversation, and below it at its end on one pane, where the row spans the window, as the
+/// TypeScript client's `ChannelMenu` places it there ("bottom end").
+fn one_pane_channel_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let options = tr::mute::options("general");
+    let opened = |cx: &mut HeadlessAppContext| -> (Bounds<Pixels>, Bounds<Pixels>) {
+        settle(cx, window, |window| {
+            window
+                .find_all_by_label(&options)
+                .iter()
+                .any(|element| element.role() == Some(Role::Button))
+        });
+        cx.update_window(window, |_, window, cx| {
+            let button = find_with_role(window, &options, Role::Button);
+            click(window, &button, cx);
+        })
+        .unwrap();
+        settle(cx, window, |window| {
+            !window.find_all_by_role(Role::Menu).is_empty()
+        });
+        cx.update_window(window, |_, window, _| {
+            let button = find_with_role(window, &options, Role::Button).bounds();
+            let menu = window.find_all_by_role(Role::Menu)[0].bounds();
+            (button, menu)
+        })
+        .unwrap()
+    };
+    let close = |cx: &mut HeadlessAppContext| {
+        press(cx, window, "escape");
+        settle(cx, window, |window| {
+            window.find_all_by_role(Role::Menu).is_empty()
+        });
+    };
+    let (button, menu) = opened(cx);
+    assert!(
+        menu.top() >= button.bottom(),
+        "{menu:?} not below {button:?}"
+    );
+    assert!(
+        (menu.left() - button.left()).abs() < px(1.),
+        "beside the conversation, {menu:?} does not start where {button:?} does"
+    );
+    close(cx);
+
+    cx.simulate_window_resize(window, size(px(600.), px(720.)));
+    click_label(cx, window, &tr::back_to_channels());
+    let (button, menu) = opened(cx);
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "one-pane-channel-menu");
+    assert!(
+        menu.top() >= button.bottom(),
+        "{menu:?} not below {button:?}"
+    );
+    assert!(
+        (menu.right() - button.right()).abs() < px(1.),
+        "on one pane, {menu:?} does not end where {button:?} does"
+    );
+    close(cx);
+    cx.simulate_window_resize(window, support::drive::WINDOW);
 }

@@ -89,41 +89,53 @@ pub fn height(zoom: f32) -> Pixels {
     px(STRIP_HEIGHT.max(MIN_HEIGHT / zoom))
 }
 
-/// The strip, holding `title`, where [`shown`] says it is drawn.
+/// The strip, holding `title`, where [`shown`] says it is drawn. It is hidden from assistive
+/// technology, window buttons and all, as the TypeScript client's strip is: the window's title,
+/// which a screen reader reads, already says what it shows, and the window manager offers what
+/// its buttons do (the window menu, and its keys).
 pub fn strip(title: &str, zoom: f32, window: &Window, cx: &App) -> Option<AnyElement> {
     if !shown(window) {
         return None;
     }
     let tokens = cx.tokens();
+    let bar = TitleBar::new()
+        // Its X asks as the system's close does, so it may hide the window in the tray.
+        .on_close_window(|_, window, cx| {
+            if crate::background::close_requested(window, cx) {
+                window.remove_window();
+            }
+        })
+        .h(height(zoom))
+        .bg(tokens.surface_rail)
+        .border_color(tokens.line)
+        .text_color(tokens.ink)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_2()
+                .text_sm()
+                .text_color(tokens.ink_muted)
+                .truncate()
+                .child(title.to_owned()),
+        );
     Some(
-        TitleBar::new()
-            // Its X asks as the system's close does, so it may hide the window in the tray.
-            .on_close_window(|_, window, cx| {
-                if crate::background::close_requested(window, cx) {
-                    window.remove_window();
-                }
-            })
-            .h(height(zoom))
-            .bg(tokens.surface_rail)
-            .border_color(tokens.line)
-            .text_color(tokens.ink)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px_2()
-                    .text_sm()
-                    .text_color(tokens.ink_muted)
-                    .truncate()
-                    .child(title.to_owned()),
-            )
+        div()
+            .id(STRIP_ID)
+            .test_support()
+            .aria_hidden(true)
+            .flex_shrink_0()
+            .child(bar)
             .into_any_element(),
     )
 }
+
+/// The strip's element id, by which a driver finds it.
+pub const STRIP_ID: &str = "title-strip";
 
 #[cfg(test)]
 mod tests {

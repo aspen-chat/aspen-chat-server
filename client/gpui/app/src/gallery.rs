@@ -238,10 +238,11 @@ impl Gallery {
                                     .size_full()
                                     .object_fit(ObjectFit::Cover)
                                     .into_any_element(),
-                                Seen::Reading | Seen::Failed => div()
-                                    .size_full()
-                                    .bg(gpui_kit::white().opacity(0.2))
-                                    .into_any_element(),
+                                // Nothing, as a browser draws nothing for a picture it is
+                                // still reading or could not read that has no words of its own.
+                                Seen::Reading | Seen::Failed => {
+                                    div().size_full().into_any_element()
+                                }
                             }),
                     )
                     .on_click(cx.listener(move |gallery, _, _, cx| gallery.go(at, cx)))

@@ -161,7 +161,10 @@ fn main() {
     save(&mut cx, window, &directory, "commands-shared-name");
     press(&mut cx, window, "down");
     press(&mut cx, window, "enter");
-    let tagged = format!("/kick @{} ", moderator.bot.name);
+    let tagged = format!(
+        "/kick @{} ",
+        aspen_client_core::identity::username(&moderator.bot)
+    );
     settle(&mut cx, window, |window| {
         box_value(window, "general") == tagged
     });
@@ -190,7 +193,8 @@ fn main() {
     // Untagged, the shared name is refused in the box, naming both bots; nothing is sent.
     input(&mut cx, window, "/kick someone");
     press(&mut cx, window, "enter");
-    let names = [&dice, &moderator].map(|bot| format!("@{}", bot.bot.name));
+    let names = [&dice, &moderator]
+        .map(|bot| format!("@{}", aspen_client_core::identity::username(&bot.bot)));
     settle(&mut cx, window, |window| {
         window
             .find_all_by_role(Role::Alert)

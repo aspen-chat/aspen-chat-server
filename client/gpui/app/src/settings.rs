@@ -86,6 +86,7 @@ pub fn open(
             email_policy: None,
             sliders: Sliders::new(window, cx),
             fonts: fonts_section(cx),
+            planes: Default::default(),
             _searching: searching,
         }
     });
@@ -106,9 +107,11 @@ pub fn open(
         })
         .detach()
     });
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, _| {
+        // Wide enough for its sections to stand in three columns, as the TypeScript client's
+        // `columnPlanesModalClass` is, within the window.
         dialog
-            .w(px(560.))
+            .w(window.rem_size() * 72.)
             .title(tr::settings::title())
             .child(settings.clone())
     });
@@ -166,6 +169,8 @@ pub struct Settings {
     sliders: Sliders,
     /// The Fonts section, where this build keeps a font library (`fonts::library`).
     fonts: Option<AnyView>,
+    /// The sections, in two or three columns where Settings is wide enough.
+    planes: crate::plane_columns::PlaneColumns,
     _searching: Subscription,
 }
 
@@ -1531,30 +1536,48 @@ impl Render for Settings {
                     .track_scroll(&self.scroll)
                     .map(|sections| match found {
                         Some(found) => sections.child(found),
-                        None => sections
-                            .child(anchor(Setting::UserAccount, account, cx))
-                            .child(anchor(Setting::UserAccounts, accounts, cx))
-                            .children(audio.map(|audio| anchor(Setting::UserAudio, audio, cx)))
-                            .child(anchor(Setting::UserNotifications, notifications, cx))
-                            .children(
-                                desktop.map(|desktop| anchor(Setting::UserDesktop, desktop, cx)),
-                            )
-                            .child(anchor(Setting::UserLanguage, language, cx))
-                            .child(anchor(Setting::UserAppearance, appearance, cx))
-                            .child(messages)
-                            .child(accessibility)
-                            .children(
-                                self.fonts
-                                    .clone()
-                                    .map(|fonts| anchor(Setting::UserFonts, fonts, cx)),
-                            )
-                            .child(privacy)
-                            .child(anchor(Setting::UserBlocked, blocked, cx))
-                            .children(
-                                other_servers
-                                    .map(|servers| anchor(Setting::UserOtherServers, servers, cx)),
-                            )
-                            .child(developer),
+                        None => {
+                            let planes = [
+                                Some(anchor(Setting::UserAccount, account, cx).into_any_element()),
+                                Some(
+                                    anchor(Setting::UserAccounts, accounts, cx).into_any_element(),
+                                ),
+                                audio.map(|audio| {
+                                    anchor(Setting::UserAudio, audio, cx).into_any_element()
+                                }),
+                                Some(
+                                    anchor(Setting::UserNotifications, notifications, cx)
+                                        .into_any_element(),
+                                ),
+                                desktop.map(|desktop| {
+                                    anchor(Setting::UserDesktop, desktop, cx).into_any_element()
+                                }),
+                                Some(
+                                    anchor(Setting::UserLanguage, language, cx).into_any_element(),
+                                ),
+                                Some(
+                                    anchor(Setting::UserAppearance, appearance, cx)
+                                        .into_any_element(),
+                                ),
+                                Some(messages.into_any_element()),
+                                Some(accessibility.into_any_element()),
+                                self.fonts.clone().map(|fonts| {
+                                    anchor(Setting::UserFonts, fonts, cx).into_any_element()
+                                }),
+                                Some(privacy.into_any_element()),
+                                Some(anchor(Setting::UserBlocked, blocked, cx).into_any_element()),
+                                other_servers.map(|servers| {
+                                    anchor(Setting::UserOtherServers, servers, cx)
+                                        .into_any_element()
+                                }),
+                                Some(developer.into_any_element()),
+                            ];
+                            sections.child(self.planes.draw(
+                                "settings-planes",
+                                planes.into_iter().flatten().collect(),
+                                window,
+                            ))
+                        }
                     })
                     .test_support(),
             )

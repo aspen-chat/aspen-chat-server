@@ -289,6 +289,15 @@ pub fn quit(window: &mut Window, cx: &mut App) {
     ask_before_leaving(Leaving::Quit, window, cx);
 }
 
+/// Quits the app at once, asking nothing even while messages still send: the system's SIGTERM on
+/// Linux and macOS, which the session's end and a shutdown send and which waits for no answer.
+pub fn terminated(cx: &mut App) {
+    if cx.has_global::<Background>() {
+        cx.global_mut::<Background>().quitting = true;
+    }
+    cx.quit();
+}
+
 /// Answers the system asking the app to quit (macOS's Quit from the Dock, logging out, shutting
 /// down): quitting at once unless messages still send, when the window is shown to ask, as the app
 /// menu's Quit asks, and the quit is held until the reader answers.

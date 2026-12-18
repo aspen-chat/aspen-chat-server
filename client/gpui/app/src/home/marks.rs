@@ -4,10 +4,10 @@
 use crate::icons::Icon;
 use crate::motion::Pops;
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use aspen_client_core::channel_list::badge_text;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon as KitIcon;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
 /// The count of unread messages that tag the reader, in a red pill, which pops each time the
@@ -72,16 +72,14 @@ pub fn unread_dot(cx: &App) -> Div {
 /// technology, say until when it is muted and whether the mute is its category's. It is a stop of
 /// the Tab key, so the keyboard reaches what it says too.
 pub fn mute_bell(id: impl Into<ElementId>, text: SharedString, cx: &App) -> Stateful<Div> {
-    let tooltip = text.clone();
     div()
         .id(id)
         .flex_none()
         .rounded_sm()
         .tab_index(0)
         .role(Role::Image)
-        .aria_label(text)
+        .named_tip(text)
         .focus_visible(|style| style.border_1().border_color(cx.tokens().accent))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .child(
             KitIcon::new(Icon::BellSlash)
                 .size(px(14.))

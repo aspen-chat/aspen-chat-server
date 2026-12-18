@@ -170,12 +170,20 @@ impl Home {
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
         let (deployments, navigate) = (self.deployments.clone(), self.navigate.clone());
         let sources = self.sources.clone();
-        self.personal =
-            Some(cx.new(|cx| {
-                Personal::new(sync, sources, io, drafts, deployments, navigate, page, cx)
-            }));
+        self.personal = Some(cx.new(|cx| {
+            Personal::new(
+                sync,
+                sources,
+                io,
+                drafts,
+                deployments,
+                navigate,
+                page,
+                window,
+                cx,
+            )
+        }));
         self.close_thread(cx);
-        let _ = window;
     }
 
     /// Goes on to where a link leads once the store holds what it names, or says it is not

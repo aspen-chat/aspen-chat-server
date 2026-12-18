@@ -167,7 +167,7 @@ impl Render for About {
                 .child(div().text_color(tokens.ink_muted).child(label))
                 .child(div().text_right().child(value))
         };
-        let ours = Protocol::ours();
+        let ours = aspen_client_core::protocol::client_protocol();
         let (server, protocol) = match &self.server {
             None => (tr::loading(), tr::loading()),
             Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),

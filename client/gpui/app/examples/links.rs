@@ -1,7 +1,8 @@
 //! Drives links in messages headlessly against a running deployment: a link to a message, a
 //! channel, a DM, a thread, a community, and the dashboard opening where it leads, flashing the
 //! message it names, and what is said where it leads somewhere the reader may not go; and links
-//! the system hands the app (`aspen://app/…`), to a channel, to an invite, to another device's
+//! the system hands the app (`aspen://app/…`), to a channel (signed in, and signed out, where it
+//! opens once the reader signs in), to an invite, to another device's
 //! sign-in code, opening on a screen of its own, and to no page; and a sign-in code this device
 //! shows, blurred once it stops working. At a message, until the reader scrolls on from it, a
 //! channel, and a thread it checks the address the web build's page would show. Saves a PNG of
@@ -192,8 +193,56 @@ fn main() {
     links_in_messages(
         &mut cx, window, &origin, &me, &pal, &stranger, community, general, &directory,
     );
-    app_links(&mut cx, window, &me, &stranger, community, &directory);
+    app_links(
+        &mut cx, window, &io, &origin, &me, &stranger, community, &directory,
+    );
     sign_in_codes(&mut cx, window, &io, &origin, &directory);
+}
+
+/// A channel's link handed to a signed-out install leaves the sign-in screen showing, as the
+/// TypeScript client's router does at the link's path, and opens once the reader signs in.
+fn signed_out_channel_link(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    me: &Person,
+    community: CommunityId,
+    channel: ChannelId,
+    directory: &Path,
+) {
+    let window = support::drive::open(cx, io, support::drive::fresh_profile());
+    support::drive::answer_yes(cx, window);
+    settle(cx, window, |window| {
+        shows(window, &tr::deployment_url_label())
+    });
+    open_app_link(
+        cx,
+        window,
+        &format!(
+            "aspen://app/communities/{}/channels/{}",
+            community.0, channel.0
+        ),
+    );
+    linger(cx, window, Duration::from_millis(500));
+    assert!(
+        cx.update_window(window, |_, window, _| shows(
+            window,
+            &tr::deployment_url_label()
+        ))
+        .unwrap(),
+        "the sign-in screen stays while the link waits"
+    );
+    save(cx, window, directory, "app-link-signed-out");
+    support::drive::type_into(cx, window, &tr::deployment_url_label(), origin);
+    support::drive::click_label(cx, window, &tr::r#continue());
+    settle(cx, window, |window| shows(window, &tr::username_label()));
+    support::drive::type_into(cx, window, &tr::username_label(), &me.name);
+    support::drive::type_into(cx, window, &tr::password_label(), support::PASSWORD);
+    support::drive::press(cx, window, "enter");
+    settle(cx, window, |window| shows_box(window, "random"));
+    save(cx, window, directory, "app-link-signed-in");
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
 }
 
 /// Another device's sign-in code handed to the app opens on a screen of its own, which leaving
@@ -297,9 +346,15 @@ fn addressed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, expected: &st
 
 /// Links the system hands the app (`aspen://app/…`): a channel's opens it, an invite's shows
 /// the invite, and one naming no route of the app says there is nothing there, with a way home.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a step of the driver, given what it reaches"
+)]
 fn app_links(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    io: &Io,
+    origin: &str,
     me: &Person,
     stranger: &Person,
     community: CommunityId,
@@ -325,6 +380,7 @@ fn app_links(
     );
     settle(cx, window, |window| shows_box(window, "random"));
     save(cx, window, directory, "app-link-channel");
+    signed_out_channel_link(cx, io, origin, me, community, random, directory);
 
     let theirs_name = format!("Theirs {}", fastrand::u16(..));
     let theirs = block_on(

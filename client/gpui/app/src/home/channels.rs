@@ -466,8 +466,9 @@ impl Home {
     }
 
     /// The button that opens a row's or a heading's menu, for the keyboard, where there is no
-    /// right click. It shows while the pointer is over what it belongs to, while it or that has
-    /// the keyboard's focus, and while its menu is open.
+    /// right click, opening below it at its start, and on one pane below it at its end. It shows
+    /// while the pointer is over what it belongs to, while it or that has the keyboard's focus,
+    /// and while its menu is open.
     pub(super) fn options_button(
         &self,
         id: String,
@@ -489,6 +490,9 @@ impl Home {
             .when(!(shown || open), |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
             .named_menu(label, menu)
+            // Below the button, at its end, on one pane, as the TypeScript client's
+            // `ChannelMenu` places it there ("bottom end"); its top end is the corner it hangs by.
+            .one_pane_anchor(Anchor::TopRight)
             .on_open_change(move |open, _, cx| {
                 let (open, id) = (*open, id.clone());
                 let _ = home.update(cx, |home, cx| {

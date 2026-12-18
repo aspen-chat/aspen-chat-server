@@ -68,6 +68,8 @@ pub(crate) struct TestWindowState {
     scale_factor: f32,
     appearance: WindowAppearance,
     decorations: Decorations,
+    /// Aspen fork: how many times the window was asked to start a move (`start_window_move`).
+    window_moves_started: usize,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
 }
@@ -193,6 +195,7 @@ impl TestWindow {
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
             decorations: Decorations::default(),
+            window_moves_started: 0,
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
         })))
@@ -274,6 +277,12 @@ impl TestWindow {
             callback(insets);
             self.0.lock().insets_callback = Some(callback);
         }
+    }
+
+    /// Aspen fork: how many times the window was asked to start a move, as a title bar pressed
+    /// and dragged asks.
+    pub fn window_moves_started(&self) -> usize {
+        self.0.lock().window_moves_started
     }
 
     pub fn virtual_keyboard_requests(&self) -> usize {
@@ -800,8 +809,9 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
+    // Aspen fork: counted, so a test can tell whether a press started a move.
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().window_moves_started += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {
