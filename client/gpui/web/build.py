@@ -3,9 +3,10 @@
 the page by wasm-bindgen, `index.html`, `start.js`, which loads it, and the link-preview picture
 a deployment serving the page requires.
 
-    python3 client/gpui/web/build.py [--release] [--out DIR]
+    python3 client/gpui/web/build.py [--release] [--automation] [--out DIR]
 
-DIR is `web` in cargo's target directory unless given.
+DIR is `web` in cargo's target directory unless given. `--automation` exports what the driver in
+`drive/` reads; a build that ships leaves it out.
 
 wasm-bindgen's command must be the version of the `wasm-bindgen` crate in `client/gpui/Cargo.lock`
 (`cargo install wasm-bindgen-cli --version <it> --locked`), since the two write one format.
@@ -47,6 +48,7 @@ def target_directory() -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--automation", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     target = target_directory()
@@ -66,6 +68,8 @@ def main() -> None:
     build = ["cargo", "build", "-p", "aspen-web", "--target", TARGET]
     if args.release:
         build.append("--release")
+    if args.automation:
+        build += ["--features", "automation"]
     subprocess.run(build, cwd=WORKSPACE, check=True)
 
     out.mkdir(parents=True, exist_ok=True)

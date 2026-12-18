@@ -596,7 +596,7 @@ jobs:
       # alone.
       - run: >-
           cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
-          --exclude aspen-browser -- -D warnings
+          --exclude aspen-browser --features aspen-web/automation -- -D warnings
       - run: cargo test --locked --workspace
       # Each fork is a workspace of its own, its tests run from its directory against the client's
       # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build

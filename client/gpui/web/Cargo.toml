@@ -6,6 +6,11 @@ license.workspace = true
 publish.workspace = true
 description = "The GPUI client in a browser: the app compiled to WebAssembly and drawn on a canvas."
 
+[features]
+# What the web build's driver (`drive/`) reads and a person does not: the app's accessibility tree,
+# which says where each control is on the canvas. Shipping builds leave it off.
+automation = []
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

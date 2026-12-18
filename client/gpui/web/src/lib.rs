@@ -2,6 +2,9 @@
 //! on a canvas through GPUI's web platform, single-threaded so the page needs no cross-origin
 //! isolation and can frame other origins' embeds.
 
+#[cfg(all(target_family = "wasm", feature = "automation"))]
+mod automation;
+
 #[cfg(target_family = "wasm")]
 mod start {
     use aspen_client_io::Io;
@@ -34,6 +37,8 @@ mod start {
                     return;
                 }
                 gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    #[cfg(feature = "automation")]
+                    crate::automation::attach(window, cx);
                     cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
                 })
                 .detach_and_log_err(cx);
