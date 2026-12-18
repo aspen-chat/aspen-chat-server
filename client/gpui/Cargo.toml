@@ -91,6 +91,9 @@ gpui_platform_macos = { path = "forks/gpui_platform_macos" }
 # back through Core Text's cascade list, which joins Arabic apart where a face changes and draws
 # characters HarfBuzz and Chromium draw as nothing.
 gpui_platform_apple = { path = "forks/gpui_platform_apple" }
+# GPUI's browser platform, made to let the app say in its own words that the browser gives it nothing
+# to draw with: 0.3.0 writes an English sentence under the empty canvas.
+gpui_platform_web = { path = "forks/gpui_platform_web" }
 # gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
 # cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
 # keys follow the paragraph as Chromium's do, and the window's text selection holds the text between

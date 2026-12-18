@@ -738,15 +738,34 @@ struct Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        self.socket.set_onopen(None);
-        self.socket.set_onmessage(None);
-        self.socket.set_onclose(None);
-        let _ = self.socket.close();
+        OPEN.with_borrow_mut(|open| open.retain(|each| *each != self.socket));
+        end(&self.socket);
     }
+}
+
+thread_local! {
+    /// Each socket not yet dropped, for [`hang_up`].
+    static OPEN: RefCell<Vec<WebSocket>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Closes every socket still open, and has none of them call the app again. For the end of a page
+/// whose app panicked: nothing is dropped then, so a socket would keep its reader online.
+pub fn hang_up() {
+    for socket in OPEN.take() {
+        end(&socket);
+    }
+}
+
+fn end(socket: &WebSocket) {
+    socket.set_onopen(None);
+    socket.set_onmessage(None);
+    socket.set_onclose(None);
+    let _ = socket.close();
 }
 
 async fn open(url: String) -> Result<Connected, String> {
     let socket = WebSocket::new(&url).map_err(said)?;
+    OPEN.with_borrow_mut(|open| open.push(socket.clone()));
     socket.set_binary_type(BinaryType::Arraybuffer);
     let (arrived, incoming) = mpsc::unbounded::<Incoming>();
     let (opened, open) = oneshot::channel::<Result<(), String>>();

@@ -624,6 +624,8 @@ jobs:
           (cd forks/accesskit_android && cargo test)
           cp Cargo.lock forks/accesskit_atspi_common/
           (cd forks/accesskit_atspi_common && cargo test)
+          cp Cargo.lock forks/gpui_platform_web/
+          (cd forks/gpui_platform_web && cargo test)
           cp Cargo.lock forks/gpui_platform_linux/
           (cd forks/gpui_platform_linux && cargo update -p windows-capture --precise 1.4.4 \
             && cargo test --features test-support)

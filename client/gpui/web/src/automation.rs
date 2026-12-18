@@ -25,3 +25,12 @@ pub fn accessibility_tree() -> Option<String> {
         .ok()
         .flatten()
 }
+
+/// Fails as a defect in the app would, while it is drawing.
+#[wasm_bindgen]
+pub fn panic_in_drawing() {
+    let Some((window, mut cx)) = WINDOW.with_borrow(Clone::clone) else {
+        return;
+    };
+    let _ = window.update(&mut cx, |_, _, _| panic!("the driver asked for a panic"));
+}

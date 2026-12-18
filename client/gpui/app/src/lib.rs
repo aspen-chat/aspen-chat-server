@@ -43,7 +43,7 @@ pub mod handoff;
 mod home;
 pub mod icons;
 mod joining;
-mod language;
+pub mod language;
 mod layout;
 mod link_cards;
 mod listed;

@@ -69,6 +69,12 @@ pub fn choose(choice: &str, cx: &mut App) {
     crate::background::refresh(cx);
 }
 
+/// Calls `told` now and each time another language may have been shown since.
+pub fn observe(cx: &mut App, told: impl Fn(&mut App) + 'static) {
+    told(cx);
+    cx.observe_global::<Chosen>(told).detach();
+}
+
 /// Shows the account's choice, once its preferences are read; until then this install's stays.
 /// Answers whether they had been read.
 pub fn follow_account(sync: &Sync, cx: &mut App) -> bool {

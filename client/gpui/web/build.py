@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds the GPUI client's web page into a directory: the app compiled to WebAssembly, bound to
-the page by wasm-bindgen, `index.html`, `start.js`, which loads it, and the link-preview picture
-a deployment serving the page requires.
+the page by wasm-bindgen; `index.html`; `start.js`, which loads it; `failure.js`, which says so when
+it cannot, with its words in every language of the catalogue; and the link-preview picture a
+deployment serving the page requires.
 
     python3 client/gpui/web/build.py [--release] [--automation] [--out DIR]
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent
 WORKSPACE = WEB.parent
+LOCALES = WORKSPACE.parent / "packages" / "app" / "src" / "i18n" / "locales"
 TARGET = "wasm32-unknown-unknown"
 
 
@@ -43,6 +45,26 @@ def target_directory() -> Path:
         check=True,
     ).stdout
     return Path(json.loads(metadata)["target_directory"])
+
+
+def failure_words() -> str:
+    """`failure.js`'s words, which it needs before the app has run: those of each translation, in
+    English where one lacks them, by its tag."""
+    catalogues = {
+        path.stem: json.loads(path.read_text(encoding="utf-8")) for path in LOCALES.glob("*.json")
+    }
+    english = catalogues["en"]
+    words = {
+        tag: {
+            **english["failure"],
+            **catalogue.get("failure", {}),
+            "reload": catalogue.get("newRelease", {}).get(
+                "reload", english["newRelease"]["reload"]
+            ),
+        }
+        for tag, catalogue in sorted(catalogues.items())
+    }
+    return f"export const WORDS = {json.dumps(words, ensure_ascii=False, indent=2)};\n"
 
 
 def main() -> None:
@@ -86,8 +108,9 @@ def main() -> None:
         ],
         check=True,
     )
-    for page in ("index.html", "start.js"):
+    for page in ("index.html", "start.js", "failure.js"):
         shutil.copy(WEB / page, out / page)
+    (out / "failure_words.js").write_text(failure_words(), encoding="utf-8")
     # The picture a deployment's link previews name, which a server serving this page requires.
     shutil.copy(WORKSPACE.parent / "packages" / "app" / "public" / "open-graph.png", out)
     print(f"built {out}")

@@ -2686,3 +2686,25 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   platform (`native_profile`). TLS is verified by Android's own trust store, through
   `rustls-platform-verifier` and its Kotlin half, which the APK carries at the release the library
   links.
+
+## The web build
+
+`web/build.py` compiles `aspen-web` to WebAssembly, binds it to the page with wasm-bindgen, and lays
+out what a deployment serves in place of the TypeScript client (see
+[Serving](../../../docs/architecture/web-client/serving.md)): `index.html`, whose one script is
+`start.js`, which loads the app's module.
+
+- **When the app cannot go on.** A panic aborts WebAssembly, which stable Rust cannot unwind, so
+  nothing in the app can contain one as `contained` does natively. `failure.js` takes the app off
+  the page and says "Something went wrong", why, and Reload, which has the focus and loads the app
+  again at the same address. The page is plain elements, so a browser's own accessibility tree holds
+  it. It is shown by the panic hook (`failure::show_panics`, after the hook that logs the panic), by
+  a trap with no panic (memory or the stack running out), when the module cannot be fetched or
+  started, and when the browser offers neither WebGPU nor WebGL 2 (the `gpui_platform_web` fork's
+  `on_graphics_unavailable`), each with its own cause. Its words and colours are the app's, handed
+  over whenever the language or theme changes (`failure::follow`); before the app has run, they are
+  the catalogue's in the browser's language, which `build.py` writes to `failure_words.js`, and the
+  system's colours. A dead app drops nothing, so the page also closes its event streams
+  (`aspen_client_io::hang_up`) and cancels its timers, or its reader would stay online.
+- **The driver.** A build made with `--automation` exports the app's accessibility tree, which
+  `web/drive` finds controls by; `client/AGENTS.md` says how to run it.

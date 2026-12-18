@@ -1033,6 +1033,38 @@ Hiding and showing need a compositor, which no unit test has: run the desktop ap
 window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
 it was.
 
+## `gpui_platform_web`
+
+- **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),
+  `crates/gpui_platform_web`, version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit
+  `531fd5df`): GPUI's browser platform. Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui_platform_web 0.3.0 to fork": the published
+  manifest, sources, and licence.
+- **What differs:**
+  - `WebPlatform::on_graphics_unavailable` tells the application that the browser gives it neither
+    WebGPU nor WebGL2 to draw with, so the client says so on its own failure page, in the reader's
+    language. 0.3.0 writes an English sentence on the page.
+
+  Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
+  `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates
+  its native tests use, which the published one leaves to upstream's workspace, all marked.
+
+- **Upstream's own fix:** none. Drop this fork when a GPUI release has each of these and no other
+  change here is left.
+
+### Running its tests
+
+Upstream's unit tests run here natively, over the parts of the crate that need no browser:
+
+```sh
+cd client/gpui/forks/gpui_platform_web
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+What draws in a browser is checked by the web build's driver (`client/gpui/web/drive/check.mjs`,
+which `client/AGENTS.md` describes).
+
 ## `gpui_platform_macos`
 
 - **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),

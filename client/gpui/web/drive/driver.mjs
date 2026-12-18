@@ -3,8 +3,6 @@
 // `build.py --automation`), and then pressed and typed into as a person would, through the page's
 // own pointer and keys.
 
-/* global window -- what `page.evaluate` runs, runs in the page */
-
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

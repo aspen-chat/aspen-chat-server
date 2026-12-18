@@ -42,6 +42,8 @@ pub struct WebPlatform {
     wgpu_context: Rc<RefCell<Option<WgpuContext>>>,
     prepared_window: Rc<RefCell<Option<PreparedWebWindow>>>,
     window_lifecycle: Rc<Cell<WebWindowLifecycle>>,
+    /// Aspen fork: what is called in place of writing upstream's own message on the page.
+    graphics_unavailable: RefCell<Option<Box<dyn FnOnce()>>>,
     cursor_visible: Rc<Cell<bool>>,
     last_cursor_css: Rc<Cell<&'static str>>,
     gestures: Rc<WebGestures>,
@@ -206,11 +208,19 @@ impl WebPlatform {
             wgpu_context: Rc::new(RefCell::new(None)),
             prepared_window: Rc::new(RefCell::new(None)),
             window_lifecycle: Rc::new(Cell::new(WebWindowLifecycle::Available)),
+            graphics_unavailable: RefCell::new(None),
             cursor_visible,
             last_cursor_css,
             gestures,
             _cursor_restore_listeners: cursor_restore_listeners,
         }
+    }
+
+    /// Aspen fork: calls `told` when the browser gives neither WebGPU nor WebGL2 to draw with, so
+    /// the application says so in its own words; without it, the page says so in English.
+    pub fn on_graphics_unavailable(self, told: impl FnOnce() + 'static) -> Self {
+        *self.graphics_unavailable.borrow_mut() = Some(Box::new(told));
+        self
     }
 
     /// Returns an HTTP client that runs browser Fetch operations on this platform's main thread.
@@ -331,6 +341,7 @@ impl Platform for WebPlatform {
         let window_lifecycle = self.window_lifecycle.clone();
         let browser_window = self.browser_window.clone();
         let backend_preference = self.backend_preference;
+        let graphics_unavailable = self.graphics_unavailable.take();
         wasm_bindgen_futures::spawn_local(async move {
             match initialize_graphics(&browser_window, backend_preference).await {
                 Ok((canvas, context, surface)) => {
@@ -345,7 +356,11 @@ impl Platform for WebPlatform {
                 Err(error) => {
                     window_lifecycle.set(WebWindowLifecycle::Unavailable);
                     log::error!("Failed to initialize browser graphics: {error:#}");
-                    show_graphics_unavailable_message(&browser_window, &error);
+                    // Aspen fork: the application's own words, where it has them.
+                    match graphics_unavailable {
+                        Some(told) => told(),
+                        None => show_graphics_unavailable_message(&browser_window, &error),
+                    }
                 }
             }
         });

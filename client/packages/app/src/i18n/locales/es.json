@@ -2914,6 +2914,12 @@
     "copiedLink": "Enlace copiado",
     "openOriginal": "Abrir el enlace original"
   },
+  "failure": {
+    "title": "Algo salió mal",
+    "stopped": "Aspen dejó de funcionar. Recarga la página para seguir donde estabas.",
+    "notLoaded": "No se pudo cargar Aspen. Revisa tu conexión y recarga la página.",
+    "noGraphics": "Este navegador no ofrece WebGPU ni WebGL 2, con los que Aspen dibuja. Activa la aceleración por hardware en su configuración, o abre Aspen en otro navegador, y recarga la página."
+  },
   "newRelease": {
     "ready": "Hay una nueva versión de Aspen lista.",
     "reload": "Recargar"

@@ -4,44 +4,59 @@
 
 #[cfg(all(target_family = "wasm", feature = "automation"))]
 mod automation;
+#[cfg(target_family = "wasm")]
+mod failure;
 
 #[cfg(target_family = "wasm")]
 mod start {
+    use crate::failure::{self, Reason};
     use aspen_client_io::Io;
+    use gpui_kit::web::WebPlatform;
     use gpui_kit::*;
+    use std::rc::Rc;
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
     pub fn start() {
         gpui_kit::platform::web_init();
-        let io = match Io::new() {
-            Ok(io) => io,
-            Err(error) => {
-                log::error!("{error}");
-                return;
-            }
-        };
-        let profile = match io.profile() {
-            Ok(profile) => profile,
-            Err(error) => {
-                log::error!("{error}");
-                return;
-            }
-        };
-        gpui_kit::platform::single_threaded_web()
+        failure::show_panics();
+        if let Err(error) = run() {
+            not_loaded(&error);
+        }
+    }
+
+    fn run() -> Result<(), String> {
+        let io = Io::new()?;
+        let profile = io.profile()?;
+        // As `gpui_kit::platform::single_threaded_web` makes it.
+        let platform =
+            WebPlatform::new(false).on_graphics_unavailable(|| failure::show(Reason::NoGraphics));
+        Application::with_platform(Rc::new(platform))
             .with_assets(aspen_gpui::icons::Assets::default())
             .run(move |cx| {
                 gpui_kit::init(cx);
+                failure::follow(cx);
                 if let Err(error) = aspen_gpui::fonts::install(cx) {
-                    log::error!("{error}");
-                    return;
+                    return not_loaded(&error);
                 }
-                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                    #[cfg(feature = "automation")]
-                    crate::automation::attach(window, cx);
-                    cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
+                let opened =
+                    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                        #[cfg(feature = "automation")]
+                        crate::automation::attach(window, cx);
+                        cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
+                    });
+                cx.spawn(async move |_| {
+                    if let Err(error) = opened.await {
+                        not_loaded(&error);
+                    }
                 })
-                .detach_and_log_err(cx);
+                .detach();
             });
+        Ok(())
+    }
+
+    fn not_loaded(error: &impl std::fmt::Display) {
+        log::error!("the app could not start: {error}");
+        failure::show(Reason::NotLoaded);
     }
 }
