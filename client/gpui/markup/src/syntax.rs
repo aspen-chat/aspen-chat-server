@@ -230,7 +230,9 @@ pub(crate) fn parsed_with(
 ) -> (Node, Vec<WrittenPart>) {
     // The GFM constructs `remark-gfm` turns on, with its defaults (a single `~` strikes through).
     let options = markdown::ParseOptions::gfm();
-    let (mut tree, parts) = match markdown::to_mdast_with_parts(source, &options) {
+    // A container more than may nest makes the tree too deep, so none past it need be opened.
+    let containers = MAX_NESTING + 1;
+    let (mut tree, parts) = match markdown::to_mdast_with_parts(source, &options, containers) {
         Ok(read) => read,
         // Only MDX's constructs refuse a text, and those are off.
         Err(_) => return (as_plain_text(source), Vec::new()),

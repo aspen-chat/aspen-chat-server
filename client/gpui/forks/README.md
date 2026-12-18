@@ -803,8 +803,15 @@ cargo test
     a resource came after (`refused_title`), a run of punctuation after an address (`check_trail`),
     and an address refused for its `_` are each read once and kept. `attention::resolve` walks over
     no sequence twice for one kind of closer, `EditMap` finds an edit by its index, brackets around
-    more text than the longest identifier are not looked up, and `document::ends_in_text` does not
-    walk back over the empty lines of code with no closing fence.
+    more text than the longest identifier are not looked up, `document::ends_in_text` does not walk
+    back over the empty lines of code with no closing fence, and `to_mdast` keeps the nodes still
+    open beside the tree (`OpenTree`) where upstream walks down from the root at each event.
+  - `to_mdast_with_parts` opens no more containers (quotes, list items, and footnote definitions) in
+    one another than its caller asks. CommonMark reads each line against every container open before
+    it, so hundreds of footnotes nested on one line and the lines after them take time with the
+    product of the two however they are read. `aspen_client_markup` asks for one more than
+    `MAX_NESTING`, at which the message is its plain text whatever else it holds, so nothing it
+    shows depends on this.
   - Its manifest is the published one with a `[workspace]` table and a `[[test]]` for each of its
     tests added and the dev-dependencies removed (upstream's tests and benches, which used them, are
     not published), each marked.

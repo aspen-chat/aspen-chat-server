@@ -2702,20 +2702,20 @@ and each grapheme in the face that draws it; `harfrust`, which forms Bengali's r
 does; `gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named
 and leave a menu to be the menu, which tells a context menu a control's own right click and a
 selection beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs),
-which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
-sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
-tells AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted
-heading sorts, which nodes are in a live region, which are busy, and a heading's level;
-`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
-tooltips are their names, whose overlays start below the title bar the app draws, whose context
-menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts
-show in a region the app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`,
-which reads an MP4's composition offsets, sync samples, and first edit, so a video with B-frames, or
-one that starts late, plays each picture at its time (see Media). The fourteenth,
-`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
-Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
-its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
-its tests, and when it can be dropped.
+which reads `*` and `_` written against each other, and addresses in brackets, as micromark does,
+and any text in time that grows with its length; `accesskit_android`, which sends Android no
+accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which
+landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts, which
+nodes are in a live region, which are busy, and a heading's level; `gpui-component`, whose Close
+buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
+overlays start below the title bar the app draws, whose context menus open where and as a browser's
+do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
+whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition
+offsets, sync samples, and first edit, so a video with B-frames, or one that starts late, plays each
+picture at its time (see Media). The fourteenth, `gpui_platform_android`, is GPUI's Android
+platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
+each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Linux
 

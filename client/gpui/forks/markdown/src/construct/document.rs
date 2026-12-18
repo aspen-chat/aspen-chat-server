@@ -155,6 +155,11 @@ pub fn container_new_before(tokenizer: &mut Tokenizer) -> State {
         }
     }
 
+    // Aspen fork: as many are open as may be (`to_mdast_with_parts`).
+    if tokenizer.tokenize_state.document_continued >= tokenizer.parse_state.max_containers {
+        return State::Retry(StateName::DocumentContainersAfter);
+    }
+
     // Check for a new container.
     // Block quote?
     // Add a new container at the end of the stack.

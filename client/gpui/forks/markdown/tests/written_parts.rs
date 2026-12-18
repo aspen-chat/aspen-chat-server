@@ -5,7 +5,8 @@ use markdown::{to_mdast_with_parts, ParseOptions, WrittenPartKind as Kind};
 
 /// Each part of `source`, as it was written.
 fn parts(source: &str) -> Vec<(Kind, &str)> {
-    let (_, parts) = to_mdast_with_parts(source, &ParseOptions::gfm()).expect("no MDX to refuse");
+    let (_, parts) =
+        to_mdast_with_parts(source, &ParseOptions::gfm(), usize::MAX).expect("no MDX to refuse");
     parts
         .into_iter()
         .map(|part| (part.kind, &source[part.start..part.end]))

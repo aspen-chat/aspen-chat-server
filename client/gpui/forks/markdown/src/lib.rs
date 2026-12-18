@@ -131,7 +131,7 @@ pub fn to_html(value: &str) -> String {
 /// # }
 /// ```
 pub fn to_html_with_options(value: &str, options: &Options) -> Result<String, message::Message> {
-    let (events, parse_state) = parser::parse(value, &options.parse)?;
+    let (events, parse_state) = parser::parse(value, &options.parse, usize::MAX)?;
     Ok(to_html::compile(
         &events,
         parse_state.bytes,
@@ -163,7 +163,7 @@ pub fn to_html_with_options(value: &str, options: &Options) -> Result<String, me
 /// # }
 /// ```
 pub fn to_mdast(value: &str, options: &ParseOptions) -> Result<mdast::Node, message::Message> {
-    let (events, parse_state) = parser::parse(value, options)?;
+    let (events, parse_state) = parser::parse(value, options, usize::MAX)?;
     let node = to_mdast::compile(&events, parse_state.bytes)?;
     Ok(node)
 }
@@ -172,14 +172,21 @@ pub fn to_mdast(value: &str, options: &ParseOptions) -> Result<mdast::Node, mess
 /// parts of its links, images, and definitions, and its code spans, were written, which the tree
 /// does not: by where they start, one that holds another before it.
 ///
+/// Once `max_containers` block quotes, list items, and footnote definitions are open in one
+/// another, no more are opened: what would open one is read as text. Each line is read against
+/// every container open before it, so a text that nests hundreds takes the time of hundreds. A
+/// caller that does not use a tree nesting deeper than some limit asks for one container more than
+/// it, and learns from the tree as soon that it is too deep.
+///
 /// ## Errors
 ///
 /// As [`to_mdast()`][].
 pub fn to_mdast_with_parts(
     value: &str,
     options: &ParseOptions,
+    max_containers: usize,
 ) -> Result<(mdast::Node, alloc::vec::Vec<WrittenPart>), message::Message> {
-    let (events, parse_state) = parser::parse(value, options)?;
+    let (events, parse_state) = parser::parse(value, options, max_containers)?;
     let node = to_mdast::compile(&events, parse_state.bytes)?;
     Ok((node, written_parts::written_parts(&events)))
 }

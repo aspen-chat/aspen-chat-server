@@ -72,6 +72,9 @@ fn reading_time_grows_with_length_and_not_its_square() {
         "[a](b)**",
         "![",
         "[a][",
+        // Footnote definitions nested in one another, alone and in lists.
+        "[^a]: ",
+        "- - [^a]: ",
         // Code with no closing fence, in one list item after another.
         "- ```\n",
     ];
@@ -82,6 +85,11 @@ fn reading_time_grows_with_length_and_not_its_square() {
         ("[", "[a](b)"),
         ("[a](b (", "[a](b)"),
         ("**a ", "a* "),
+        // Attention nested as deep as the text is long.
+        ("*a>", "*a"),
+        // Lines read against each of the containers open before them.
+        ("[^a]: ", "\n"),
+        ("[^a]: ", "a~~"),
         // Code with no closing fence and an empty line for each character.
         ("`", "\n"),
         ("~", "\n"),
