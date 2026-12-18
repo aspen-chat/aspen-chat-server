@@ -179,8 +179,27 @@ pub fn sequence_open(tokenizer: &mut Tokenizer) -> State {
         tokenizer.tokenize_state.token_2 = Name::Data;
         tokenizer.tokenize_state.token_3 = Name::Data;
         State::Nok
+    }
+    // Aspen fork: the text was read to its end, and no closing sequence of this size is ahead.
+    else if tokenizer.tokenize_state.marker == b'`'
+        && tokenizer.point.index >= tokenizer.tokenize_state.missing.code
+        && !tokenizer
+            .tokenize_state
+            .missing
+            .code_runs
+            .get(&tokenizer.tokenize_state.size)
+            .is_some_and(|last| *last >= tokenizer.point.index)
+    {
+        tokenizer.tokenize_state.marker = 0;
+        tokenizer.tokenize_state.size = 0;
+        tokenizer.tokenize_state.token_1 = Name::Data;
+        tokenizer.tokenize_state.token_2 = Name::Data;
+        tokenizer.tokenize_state.token_3 = Name::Data;
+        State::Nok
     } else {
         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
+        // Aspen fork: where the content starts.
+        tokenizer.tokenize_state.start = tokenizer.point.index;
         State::Retry(StateName::RawTextBetween)
     }
 }
@@ -194,6 +213,12 @@ pub fn sequence_open(tokenizer: &mut Tokenizer) -> State {
 pub fn between(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
         None => {
+            // Aspen fork: every run of backticks from the content's start on is known now.
+            if tokenizer.tokenize_state.marker == b'`' {
+                let missing = &mut tokenizer.tokenize_state.missing;
+                missing.code = missing.code.min(tokenizer.tokenize_state.start);
+            }
+            tokenizer.tokenize_state.start = 0;
             tokenizer.tokenize_state.marker = 0;
             tokenizer.tokenize_state.size = 0;
             tokenizer.tokenize_state.token_1 = Name::Data;
@@ -250,8 +275,20 @@ pub fn sequence_close(tokenizer: &mut Tokenizer) -> State {
         State::Next(StateName::RawTextSequenceClose)
     } else {
         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
+        if tokenizer.tokenize_state.marker == b'`' {
+            let size = tokenizer.tokenize_state.size_b;
+            let start = tokenizer.point.index - size;
+            tokenizer
+                .tokenize_state
+                .missing
+                .code_runs
+                .entry(size)
+                .and_modify(|last| *last = start.max(*last))
+                .or_insert(start);
+        }
         if tokenizer.tokenize_state.size == tokenizer.tokenize_state.size_b {
             tokenizer.exit(tokenizer.tokenize_state.token_1.clone());
+            tokenizer.tokenize_state.start = 0;
             tokenizer.tokenize_state.marker = 0;
             tokenizer.tokenize_state.size = 0;
             tokenizer.tokenize_state.size_b = 0;

@@ -2,6 +2,19 @@
 
 use alloc::string::String;
 
+/// Aspen fork: whether `value`, once [normalized][normalize_identifier], is longer than `max`
+/// characters, told from no more of it than that.
+///
+/// Whitespace is not counted, and every other character stays at least one, so `false` may be
+/// answered of a value that is longer, and `true` never of one that is not.
+pub fn is_longer(value: &str, max: usize) -> bool {
+    value
+        .chars()
+        .filter(|char| !matches!(char, '\t' | '\n' | '\r' | ' '))
+        .nth(max)
+        .is_some()
+}
+
 /// Normalize an identifier, as found in [references][label_end] and
 /// [definitions][definition], so it can be compared when matching.
 ///

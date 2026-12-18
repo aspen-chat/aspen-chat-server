@@ -420,11 +420,7 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
     // …another because we parse each “rest” line as a paragraph, and we passed
     // a EOL already.
     if !document_lazy_continuation_current && !child.events.is_empty() {
-        let before = skip::opt_back(&child.events, child.events.len() - 1, &[Name::LineEnding]);
-        let name = &child.events[before].name;
-        if name == &Name::Content || name == &Name::HeadingSetextUnderline {
-            document_lazy_continuation_current = true;
-        }
+        document_lazy_continuation_current = ends_in_text(&child.events);
     }
 
     // Reset “piercing”.
@@ -462,6 +458,33 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
         // Containers would only be interrupting if we’ve continued.
         tokenizer.interrupt = false;
         State::Retry(StateName::DocumentContainerExistingBefore)
+    }
+}
+
+/// Aspen fork: whether the last events, but for a line ending, are of a paragraph or of a setext
+/// heading underline.
+///
+/// One line ending at most comes after either, since an empty line after them is a blank line
+/// ending. More than one are in fenced code or HTML, which may hold an empty line for each
+/// character of a message, so they are not skipped: that would read them all again at each line.
+fn ends_in_text(events: &[Event]) -> bool {
+    let last = |back: usize| events.iter().rev().nth(back).map(|event| &event.name);
+    let is_text = |back: usize| {
+        matches!(
+            last(back),
+            Some(Name::Content | Name::HeadingSetextUnderline)
+        )
+    };
+
+    if last(0) == Some(&Name::LineEnding) {
+        // This is asked at each line, so two are told of before there are more.
+        debug_assert!(
+            last(2) != Some(&Name::LineEnding) || !is_text(4),
+            "expected one line ending at most after text"
+        );
+        is_text(2)
+    } else {
+        is_text(0)
     }
 }
 

@@ -85,7 +85,7 @@ use crate::util::char::{
     after_index as char_after_index, before_index as char_before_index, classify_opt,
     Kind as CharacterKind,
 };
-use alloc::{vec, vec::Vec};
+use alloc::{collections::BTreeMap, vec, vec::Vec};
 
 /// Attentention sequence that we can take markers from.
 #[derive(Debug)]
@@ -95,7 +95,9 @@ struct Sequence {
     /// We track whether sequences are in balanced events, and where those
     /// events start, so that one attention doesn’t start in say, one link, and
     /// end in another.
-    stack: Vec<usize>,
+    ///
+    /// Aspen fork: where the innermost starts, which the others follow from.
+    group: Option<usize>,
     /// The index into events where this sequence’s `Enter` currently resides.
     index: usize,
     /// The (shifted) point where this sequence starts.
@@ -149,75 +151,119 @@ pub fn inside(tokenizer: &mut Tokenizer) -> State {
     }
 }
 
+/// Aspen fork: the sequences of one balanced group that may still open attention, in order, and for
+/// each kind of closer, how many of them from the first are known to open nothing for it.
+///
+/// A closer walks back over them from the last. What it walks over is either between it and its
+/// opener, and so never opens anything again, or is remembered as opening nothing for its kind, so
+/// no sequence is walked over more than once for each kind.
+#[derive(Default)]
+struct Openers {
+    sequences: Vec<usize>,
+    passed: [usize; CLOSER_KINDS],
+}
+
+/// How many kinds of closer [`closer_kind`] tells apart.
+const CLOSER_KINDS: usize = 18;
+
+/// Aspen fork: what of a closer decides which sequences it matches: its marker, whether it can open
+/// too, and its size, which for `~` is that of its opener, and for `*` and `_` matters by what is
+/// left of it divided by three. None where no sequence matches it.
+fn closer_kind(closer: &Sequence, single_tilde: bool) -> Option<usize> {
+    let (marker, size) = match closer.marker {
+        // For GFM strikethrough:
+        // * both sequences must have the same size
+        // * more than 2 markers don’t work
+        // * one marker is prohibited by the spec, but supported by GH
+        b'~' if closer.size > 2 || (closer.size == 1 && !single_tilde) => return None,
+        b'~' => (0, closer.size),
+        b'*' => (1, closer.size % 3),
+        _ => (2, closer.size % 3),
+    };
+    Some(marker * 6 + usize::from(closer.open) * 3 + size)
+}
+
+/// Aspen fork: whether the sequence `opener` opens what `closer` closes, both in one group.
+fn matches(opener: &Sequence, closer: &Sequence) -> bool {
+    if opener.marker != closer.marker {
+        return false;
+    }
+    if closer.marker == b'~' && opener.size != closer.size {
+        return false;
+    }
+    // If the opening can close or the closing can open, and the close size *is not* a multiple of
+    // three, but the sum of the opening and closing size *is* multiple of three, then **don’t**
+    // match.
+    !((opener.close || closer.open) && closer.size % 3 != 0 && (opener.size + closer.size) % 3 == 0)
+}
+
 /// Resolve sequences.
+///
+/// Aspen fork: in time that grows with the number of sequences, where upstream walks back over
+/// every sequence for each closer.
 pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
     // Find all sequences, gather info about them.
     let mut sequences = get_sequences(tokenizer);
+    let single_tilde = tokenizer.parse_state.options.gfm_strikethrough_single_tilde;
+    let mut groups: BTreeMap<Option<usize>, Openers> = BTreeMap::new();
 
     // Now walk through them and match them.
-    let mut close = 0;
+    for close in 0..sequences.len() {
+        let openers = groups.entry(sequences[close].group).or_default();
 
-    while close < sequences.len() {
-        let sequence_close = &sequences[close];
-        let mut next_index = close + 1;
-
-        // Find a sequence that can close.
-        if sequence_close.close {
-            let mut open = close;
+        // A sequence might close several.
+        while sequences[close].close && sequences[close].size > 0 {
+            let Some(kind) = closer_kind(&sequences[close], single_tilde) else {
+                break;
+            };
+            let passed = openers.passed[kind];
 
             // Now walk back to find an opener.
-            while open > 0 {
-                open -= 1;
+            let found = openers.sequences[passed..]
+                .iter()
+                .rposition(|open| matches(&sequences[*open], &sequences[close]))
+                .map(|at| at + passed);
 
-                let sequence_open = &sequences[open];
+            let Some(at) = found else {
+                openers.passed[kind] = openers.sequences.len();
+                break;
+            };
 
-                // An opener matching our closer:
-                if sequence_open.open
-                    && sequence_close.marker == sequence_open.marker
-                    && sequence_close.stack == sequence_open.stack
-                {
-                    // If the opening can close or the closing can open,
-                    // and the close size *is not* a multiple of three,
-                    // but the sum of the opening and closing size *is*
-                    // multiple of three, then **don’t** match.
-                    if (sequence_open.close || sequence_close.open)
-                        && sequence_close.size % 3 != 0
-                        && (sequence_open.size + sequence_close.size) % 3 == 0
-                    {
-                        continue;
-                    }
+            // We found a match!
+            let open = openers.sequences[at];
+            match_sequences(tokenizer, &mut sequences, open, close);
 
-                    // For GFM strikethrough:
-                    // * both sequences must have the same size
-                    // * more than 2 markers don’t work
-                    // * one marker is prohibited by the spec, but supported by GH
-                    if sequence_close.marker == b'~'
-                        && (sequence_close.size != sequence_open.size
-                            || sequence_close.size > 2
-                            || sequence_close.size == 1
-                                && !tokenizer.parse_state.options.gfm_strikethrough_single_tilde)
-                    {
-                        continue;
-                    }
+            // We’re *on* a closing sequence, with a matching opening
+            // sequence.
+            // Now we make sure that we can’t have misnested attention:
+            //
+            // ```html
+            // <em>a <strong>b</em> c</strong>
+            // ```
+            //
+            // Do that by forgetting everything between it, which can no longer
+            // open anything.
+            openers
+                .sequences
+                .truncate(at + usize::from(sequences[open].size > 0));
 
-                    // We found a match!
-                    next_index = match_sequences(tokenizer, &mut sequences, open, close);
-
-                    break;
-                }
+            // What is left of the opener is of another size, which may match what it did not.
+            for passed in &mut openers.passed {
+                *passed = (*passed).min(at);
             }
         }
 
-        close = next_index;
+        if sequences[close].open && sequences[close].size > 0 {
+            openers.sequences.push(close);
+        }
     }
 
     // Mark remaining sequences as data.
-    let mut index = 0;
-    while index < sequences.len() {
-        let sequence = &sequences[index];
-        tokenizer.events[sequence.index].name = Name::Data;
-        tokenizer.events[sequence.index + 1].name = Name::Data;
-        index += 1;
+    for sequence in &sequences {
+        if sequence.size > 0 {
+            tokenizer.events[sequence.index].name = Name::Data;
+            tokenizer.events[sequence.index + 1].name = Name::Data;
+        }
     }
 
     tokenizer.map.consume(&mut tokenizer.events);
@@ -260,7 +306,7 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
 
                 sequences.push(Sequence {
                     index,
-                    stack: stack.clone(),
+                    group: stack.last().copied(),
                     start_point: enter.point.clone(),
                     end_point: exit.point.clone(),
                     size: exit.point.index - enter.point.index,
@@ -293,41 +339,16 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
 #[allow(clippy::too_many_lines)]
 fn match_sequences(
     tokenizer: &mut Tokenizer,
-    sequences: &mut Vec<Sequence>,
+    sequences: &mut [Sequence],
     open: usize,
     close: usize,
-) -> usize {
-    // Where to move to next.
-    // Stay on this closing sequence for the next iteration: it
-    // might close more things.
-    // It’s changed if sequences are removed.
-    let mut next = close;
-
+) {
     // Number of markers to use from the sequence.
     let take = if sequences[open].size > 1 && sequences[close].size > 1 {
         2
     } else {
         1
     };
-
-    // We’re *on* a closing sequence, with a matching opening
-    // sequence.
-    // Now we make sure that we can’t have misnested attention:
-    //
-    // ```html
-    // <em>a <strong>b</em> c</strong>
-    // ```
-    //
-    // Do that by marking everything between it as no longer
-    // possible to open anything.
-    // Theoretically we should mark as `close: false` too, but
-    // we don’t look for closers backwards, so it’s not needed.
-    let mut between = open + 1;
-
-    while between < close {
-        sequences[between].open = false;
-        between += 1;
-    }
 
     let (group_name, seq_name, text_name) = if sequences[open].marker == b'~' {
         (
@@ -419,7 +440,6 @@ fn match_sequences(
 
     // Remove closing sequence if fully used.
     if sequences[close].size == 0 {
-        sequences.remove(close);
         tokenizer.map.add(close_index, 2, vec![]);
     } else {
         // Shift remaining closing sequence forward.
@@ -430,13 +450,8 @@ fn match_sequences(
     }
 
     if sequences[open].size == 0 {
-        sequences.remove(open);
         tokenizer.map.add(open_index, 2, vec![]);
-        // Everything shifts one to the left, account for it in next iteration.
-        next -= 1;
     } else {
         tokenizer.events[open_index + 1].point = sequences[open].end_point.clone();
     }
-
-    next
 }

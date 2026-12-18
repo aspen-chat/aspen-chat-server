@@ -121,13 +121,14 @@ fn wrap_all(node: &mut Node) {
 /// Replaces each marked run among `parent`'s children with a spoiler node, left to right.
 fn wrap_spoilers(parent: &mut Node) {
     let children = &mut parent.children;
+    let mut unclosed = [false; MARKERS.len()];
     let mut i = 0;
     while i < children.len() {
         if children[i].as_text().is_none() {
             i += 1;
             continue;
         }
-        let Some(found) = find_spoiler(children, i) else {
+        let Some(found) = find_spoiler(children, i, &mut unclosed) else {
             i += 1;
             continue;
         };
@@ -244,11 +245,18 @@ pub fn opening(markers: &str, value: &str, marker: Marker) -> Option<(usize, Opt
 /// The first spoiler whose opening marker is in the text node at `start`: each spelling's first
 /// opening ([`opening`]), closed in that node or else in the next text sibling holding its
 /// closer, whatever stands between. Of the two spellings the one that opens first wins.
-fn find_spoiler(children: &[Node], start: usize) -> Option<Found> {
+///
+/// `unclosed` keeps, between calls from left to right, which spellings have no closer in any
+/// later text, so that many openers with none cost one search of the siblings and not one each.
+fn find_spoiler(
+    children: &[Node],
+    start: usize,
+    unclosed: &mut [bool; MARKERS.len()],
+) -> Option<Found> {
     let text = children[start].as_text()?;
     let markers = markers_of(text);
     let mut best: Option<Found> = None;
-    for marker in MARKERS {
+    for (marker, unclosed) in MARKERS.into_iter().zip(unclosed) {
         let Some((open_at, close_at)) = opening(markers, &text.value, marker) else {
             continue;
         };
@@ -263,6 +271,9 @@ fn find_spoiler(children: &[Node], start: usize) -> Option<Found> {
                 close_at,
                 marker,
             });
+            continue;
+        }
+        if *unclosed {
             continue;
         }
         let closed = children
@@ -281,6 +292,8 @@ fn find_spoiler(children: &[Node], start: usize) -> Option<Found> {
                 close_at,
                 marker,
             });
+        } else {
+            *unclosed = true;
         }
     }
     best

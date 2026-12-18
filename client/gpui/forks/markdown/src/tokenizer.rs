@@ -19,7 +19,7 @@ use crate::subtokenize::Subresult;
 use crate::util::char::format_byte_opt;
 
 use crate::util::{constant::TAB_SIZE, edit_map::EditMap};
-use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
 /// Containers.
 ///
@@ -118,6 +118,51 @@ pub struct LabelStart {
     /// That link start is still looking for a balanced closing bracket though,
     /// so we can’t remove it just yet.
     pub inactive: bool,
+}
+
+/// Aspen fork: what constructs in text looked for to its end and did not find, each as the index
+/// from where none is. A construct whose end is missing is not looked for again after there, so many
+/// starts with no end cost one reading of the text rather than one each.
+#[derive(Debug)]
+pub struct Missing {
+    /// `-->`.
+    pub comment: usize,
+    /// `]]>`.
+    pub cdata: usize,
+    /// `?>`.
+    pub instruction: usize,
+    /// `>`, after `<!` and a letter.
+    pub declaration: usize,
+    /// `)`, ending a title.
+    pub title: usize,
+    /// Backticks: every run of them after here is in `code_runs`.
+    pub code: usize,
+    /// Where the last run of backticks of each length read so far starts.
+    pub code_runs: BTreeMap<usize, usize>,
+}
+
+impl Default for Missing {
+    fn default() -> Self {
+        Self {
+            comment: usize::MAX,
+            cdata: usize::MAX,
+            instruction: usize::MAX,
+            declaration: usize::MAX,
+            title: usize::MAX,
+            code: usize::MAX,
+            code_runs: BTreeMap::new(),
+        }
+    }
+}
+
+/// Aspen fork: a run of punctuation read for whether it ends an autolink literal. The answer is the
+/// same from each character in it.
+#[derive(Debug, Default)]
+pub struct Trail {
+    pub start: usize,
+    pub end: usize,
+    /// Whether what is before it ends there.
+    pub ends: bool,
 }
 
 /// Valid label.
@@ -235,6 +280,37 @@ pub struct TokenizeState<'a> {
     ///
     /// Used when tokenizing [text content][crate::construct::text].
     pub atext: (usize, bool),
+    /// Aspen fork: what was looked for to the end of the text and is not there.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub missing: Missing,
+    /// Aspen fork: where the HTML being read started.
+    ///
+    /// Used when tokenizing [html (text)][crate::construct::html_text].
+    pub html_start: usize,
+    /// Aspen fork: where the title being read started.
+    ///
+    /// Used when tokenizing a [title][crate::construct::partial_title].
+    pub title_start: usize,
+    /// Aspen fork: the title just read in a resource, from its opening marker to its closing one.
+    ///
+    /// Used when tokenizing a [label end][crate::construct::label_end].
+    pub title: (usize, usize),
+    /// Aspen fork: the last title in parentheses read that nothing ending a resource came after. A
+    /// title starts after white space, so its marker is not escaped, and one that starts in this
+    /// title ends where it does: many openings before one end would each read the text to it.
+    ///
+    /// Used when tokenizing a [label end][crate::construct::label_end].
+    pub refused_title: (usize, usize),
+    /// Aspen fork: the last punctuation looked at for whether it ends an autolink literal.
+    ///
+    /// Used when tokenizing [autolink literals][crate::construct::gfm_autolink_literal].
+    pub trail: Trail,
+    /// Aspen fork: where the last `_` in the domain of an autolink literal was, and that of the last
+    /// domain refused for its `_`.
+    ///
+    /// Used when tokenizing [autolink literals][crate::construct::gfm_autolink_literal].
+    pub underscore: (usize, usize),
 
     /// List of defined definition identifiers.
     pub definitions: Vec<String>,
@@ -366,6 +442,13 @@ impl<'a> Tokenizer<'a> {
                 label_starts_loose: vec![],
                 unbalanced: vec![],
                 atext: (0, false),
+                missing: Missing::default(),
+                html_start: 0,
+                title_start: 0,
+                title: (0, 0),
+                refused_title: (0, 0),
+                trail: Trail::default(),
+                underscore: (0, 0),
                 marker: 0,
                 marker_b: 0,
                 markers: &[],

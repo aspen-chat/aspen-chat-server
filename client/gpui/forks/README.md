@@ -796,6 +796,15 @@ cargo test
     in a link's title (`resolve_whitespace` leaves content still to be read alone).
   - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
     character of two UTF-16 units may begin an address's domain (`https://😀.example`).
+  - It reads a text in time that grows with its length, whatever it holds. The client reads messages
+    on the thread that draws, and upstream takes time in the square of the length over many shapes
+    (0.6 seconds over 10,000 characters of ` ``\ `). The trees are the same. What a construct looked
+    for to the end of the text and did not find (`tokenizer::Missing`), a title that nothing ending
+    a resource came after (`refused_title`), a run of punctuation after an address (`check_trail`),
+    and an address refused for its `_` are each read once and kept. `attention::resolve` walks over
+    no sequence twice for one kind of closer, `EditMap` finds an edit by its index, brackets around
+    more text than the longest identifier are not looked up, and `document::ends_in_text` does not
+    walk back over the empty lines of code with no closing fence.
   - Its manifest is the published one with a `[workspace]` table and a `[[test]]` for each of its
     tests added and the dev-dependencies removed (upstream's tests and benches, which used them, are
     not published), each marked.
@@ -808,7 +817,8 @@ cargo test
 `tests/attention_flanking.rs`, `tests/blocks.rs`, `tests/literal_addresses.rs`, and
 `tests/written_parts.rs` hold the changes, each answer as micromark with micromark-extension-gfm
 gives it; upstream 1.0.0 fails three of the first's five tests. The published unit tests in `src/`
-run too. Like `gpui_renderer_wgpu`, it is a workspace of its own:
+run too, and `../../markup/tests/growth.rs` holds the time reading takes to the text's length. Like
+`gpui_renderer_wgpu`, it is a workspace of its own:
 
 ```sh
 cd client/gpui/forks/markdown

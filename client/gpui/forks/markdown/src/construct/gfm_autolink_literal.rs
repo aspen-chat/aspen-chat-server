@@ -318,6 +318,8 @@ pub fn www_start(tokenizer: &mut Tokenizer) -> State {
             // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L156>.
             && matches!(tokenizer.previous, None | Some(b'\t' | b'\n' | b' ' | b'(' | b'*' | b'_' | b'[' | b']' | b'~'))
             && !after_unbalanced(tokenizer)
+            // Aspen fork: the last domain refused for a `_` holds this one, and that `_` is ahead.
+            && tokenizer.point.index >= tokenizer.tokenize_state.underscore.1
             && !begins_email(tokenizer)
     {
         tokenizer.enter(Name::GfmAutolinkLiteralWww);
@@ -399,13 +401,11 @@ pub fn domain_inside(tokenizer: &mut Tokenizer) -> State {
         // Check whether this marker, which is a trailing punctuation
         // marker, optionally followed by more trailing markers, and then
         // followed by an end.
-        Some(b'.' | b'_') => {
-            tokenizer.check(
-                State::Next(StateName::GfmAutolinkLiteralDomainAfter),
-                State::Next(StateName::GfmAutolinkLiteralDomainAtPunctuation),
-            );
-            State::Retry(StateName::GfmAutolinkLiteralTrail)
-        }
+        Some(b'.' | b'_') => check_trail(
+            tokenizer,
+            StateName::GfmAutolinkLiteralDomainAfter,
+            StateName::GfmAutolinkLiteralDomainAtPunctuation,
+        ),
         // Dashes and continuation bytes are fine.
         Some(b'-' | 0x80..=0xBF) => {
             tokenizer.consume();
@@ -413,8 +413,7 @@ pub fn domain_inside(tokenizer: &mut Tokenizer) -> State {
         }
         _ => {
             // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L12>.
-            if kind_here(tokenizer) == CharacterKind::Other
-            {
+            if kind_here(tokenizer) == CharacterKind::Other {
                 tokenizer.tokenize_state.seen = true;
                 tokenizer.consume();
                 State::Next(StateName::GfmAutolinkLiteralDomainInside)
@@ -435,6 +434,7 @@ pub fn domain_at_punctuation(tokenizer: &mut Tokenizer) -> State {
     // There is an underscore in the last segment of the domain
     if matches!(tokenizer.current, Some(b'_')) {
         tokenizer.tokenize_state.marker = b'_';
+        tokenizer.tokenize_state.underscore.0 = tokenizer.point.index;
     }
     // Otherwise, it’s a `.`: save the last segment underscore in the
     // penultimate segment slot.
@@ -462,6 +462,11 @@ pub fn domain_after(tokenizer: &mut Tokenizer) -> State {
     // Note: that’s GH says a dot is needed, but it’s not true:
     // <https://github.com/github/cmark-gfm/issues/279>
     {
+        // Aspen fork: a domain that starts before its last `_` and runs on as this one does is
+        // refused for it too.
+        if tokenizer.tokenize_state.marker == b'_' || tokenizer.tokenize_state.marker_b == b'_' {
+            tokenizer.tokenize_state.underscore.1 = tokenizer.tokenize_state.underscore.0;
+        }
         State::Nok
     } else {
         State::Retry(StateName::GfmAutolinkLiteralPathInside)
@@ -508,11 +513,11 @@ pub fn path_inside(tokenizer: &mut Tokenizer) -> State {
             } else {
                 StateName::GfmAutolinkLiteralPathAfter
             };
-            tokenizer.check(
-                State::Next(next),
-                State::Next(StateName::GfmAutolinkLiteralPathAtPunctuation),
-            );
-            State::Retry(StateName::GfmAutolinkLiteralTrail)
+            check_trail(
+                tokenizer,
+                next,
+                StateName::GfmAutolinkLiteralPathAtPunctuation,
+            )
         }
         _ => {
             // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L12>.
@@ -557,6 +562,37 @@ pub fn path_after(tokenizer: &mut Tokenizer) -> State {
     State::Ok
 }
 
+/// Aspen fork: checks whether the punctuation here ends the domain or path ([`trail`]), going on at
+/// `ends` if it does and at `goes_on` if not.
+///
+/// The answer is the same for each character of one run of punctuation, so it is kept for the rest
+/// of the run.
+fn check_trail(tokenizer: &mut Tokenizer, ends: StateName, goes_on: StateName) -> State {
+    let here = tokenizer.point.index;
+    let trail = &mut tokenizer.tokenize_state.trail;
+
+    if trail.start < here && here < trail.end {
+        return State::Retry(if trail.ends { ends } else { goes_on });
+    }
+
+    trail.start = here;
+    trail.end = here;
+    tokenizer.check(State::Next(ends), State::Next(goes_on));
+    State::Retry(StateName::GfmAutolinkLiteralTrail)
+}
+
+/// Aspen fork: the end of a run of punctuation, kept for [`check_trail`].
+fn ended(tokenizer: &mut Tokenizer, ends: bool) -> State {
+    let trail = &mut tokenizer.tokenize_state.trail;
+    trail.end = tokenizer.point.index;
+    trail.ends = ends;
+    if ends {
+        State::Ok
+    } else {
+        State::Nok
+    }
+}
+
 /// In trail of domain or path.
 ///
 /// ```markdown
@@ -580,7 +616,7 @@ pub fn trail(tokenizer: &mut Tokenizer) -> State {
             State::Next(StateName::GfmAutolinkLiteralTrailCharRefStart)
         }
         // `<` is an end.
-        Some(b'<') => State::Ok,
+        Some(b'<') => ended(tokenizer, true),
         // Needed because we allow literals after `[`, as we fix:
         // <https://github.com/github/cmark-gfm/issues/278>.
         // Check that it is not followed by `(` or `[`.
@@ -593,9 +629,9 @@ pub fn trail(tokenizer: &mut Tokenizer) -> State {
             if kind_after_index(tokenizer.parse_state.bytes, tokenizer.point.index)
                 == CharacterKind::Whitespace
             {
-                State::Ok
+                ended(tokenizer, true)
             } else {
-                State::Nok
+                ended(tokenizer, false)
             }
         }
     }
@@ -617,7 +653,7 @@ pub fn trail_bracket_after(tokenizer: &mut Tokenizer) -> State {
         tokenizer.current,
         None | Some(b'\t' | b'\n' | b' ' | b'(' | b'[')
     ) {
-        State::Ok
+        ended(tokenizer, true)
     } else {
         State::Retry(StateName::GfmAutolinkLiteralTrail)
     }
@@ -633,7 +669,7 @@ pub fn trail_char_ref_start(tokenizer: &mut Tokenizer) -> State {
     if matches!(tokenizer.current, Some(b'A'..=b'Z' | b'a'..=b'z')) {
         State::Retry(StateName::GfmAutolinkLiteralTrailCharRefInside)
     } else {
-        State::Nok
+        ended(tokenizer, false)
     }
 }
 
@@ -654,7 +690,7 @@ pub fn trail_char_ref_inside(tokenizer: &mut Tokenizer) -> State {
             tokenizer.consume();
             State::Next(StateName::GfmAutolinkLiteralTrail)
         }
-        _ => State::Nok,
+        _ => ended(tokenizer, false),
     }
 }
 
@@ -817,9 +853,7 @@ impl Host {
     fn read(bytes: &[u8], start: usize) -> Self {
         let length = bytes[start..]
             .iter()
-            .take_while(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_')
-            })
+            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
             .count();
         let mut labels = bytes[start..start + length].rsplit(|byte| *byte == b'.');
         // An empty label passes, as in a name that ends in a `.`.
@@ -881,9 +915,9 @@ fn address_end(bytes: &[u8], start: usize, host: &mut Host) -> Option<usize> {
 
     // A `www` that is itself the label before the last is a label a domain may have.
     let domain = host.last
-        && host
-            .last_start
-            .is_some_and(|last| last > host_start && (host.before_last || www && last == start + 4));
+        && host.last_start.is_some_and(|last| {
+            last > host_start && (host.before_last || www && last == start + 4)
+        });
 
     // An address of nothing but the punctuation that is trimmed from its end is none.
     if !domain
@@ -894,7 +928,19 @@ fn address_end(bytes: &[u8], start: usize, host: &mut Host) -> Option<usize> {
             .all(|byte| {
                 matches!(
                     byte,
-                    b'!' | b'"' | b'&' | b'\'' | b')' | b',' | b'.' | b':' | b';' | b'<' | b'>' | b'?' | b']' | b'}'
+                    b'!' | b'"'
+                        | b'&'
+                        | b'\''
+                        | b')'
+                        | b','
+                        | b'.'
+                        | b':'
+                        | b';'
+                        | b'<'
+                        | b'>'
+                        | b'?'
+                        | b']'
+                        | b'}'
                 )
             })
     {

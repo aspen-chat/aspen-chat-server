@@ -67,6 +67,7 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
     if Some(b'<') == tokenizer.current && tokenizer.parse_state.options.constructs.html_text {
         tokenizer.enter(Name::HtmlText);
         tokenizer.enter(Name::HtmlTextData);
+        tokenizer.tokenize_state.html_start = tokenizer.point.index;
         tokenizer.consume();
         State::Next(StateName::HtmlTextOpen)
     } else {
@@ -94,7 +95,7 @@ pub fn open(tokenizer: &mut Tokenizer) -> State {
             tokenizer.consume();
             State::Next(StateName::HtmlTextTagCloseStart)
         }
-        Some(b'?') => {
+        Some(b'?') if tokenizer.point.index < tokenizer.tokenize_state.missing.instruction => {
             tokenizer.consume();
             State::Next(StateName::HtmlTextInstruction)
         }
@@ -119,16 +120,18 @@ pub fn open(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn declaration_open(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
-        Some(b'-') => {
+        Some(b'-') if tokenizer.point.index < tokenizer.tokenize_state.missing.comment => {
             tokenizer.consume();
             State::Next(StateName::HtmlTextCommentOpenInside)
         }
         // ASCII alphabetical.
-        Some(b'A'..=b'Z' | b'a'..=b'z') => {
+        Some(b'A'..=b'Z' | b'a'..=b'z')
+            if tokenizer.point.index < tokenizer.tokenize_state.missing.declaration =>
+        {
             tokenizer.consume();
             State::Next(StateName::HtmlTextDeclaration)
         }
-        Some(b'[') => {
+        Some(b'[') if tokenizer.point.index < tokenizer.tokenize_state.missing.cdata => {
             tokenizer.consume();
             State::Next(StateName::HtmlTextCdataOpenInside)
         }
@@ -160,7 +163,12 @@ pub fn comment_open_inside(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn comment(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
-        None => State::Nok,
+        None => {
+            // Aspen fork: none ends after where this one starts.
+            let missing = &mut tokenizer.tokenize_state.missing;
+            missing.comment = missing.comment.min(tokenizer.tokenize_state.html_start);
+            State::Nok
+        }
         Some(b'\n') => {
             tokenizer.attempt(State::Next(StateName::HtmlTextComment), State::Nok);
             State::Retry(StateName::HtmlTextLineEndingBefore)
@@ -235,7 +243,12 @@ pub fn cdata_open_inside(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn cdata(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
-        None => State::Nok,
+        None => {
+            // Aspen fork: none ends after where this one starts.
+            let missing = &mut tokenizer.tokenize_state.missing;
+            missing.cdata = missing.cdata.min(tokenizer.tokenize_state.html_start);
+            State::Nok
+        }
         Some(b'\n') => {
             tokenizer.attempt(State::Next(StateName::HtmlTextCdata), State::Nok);
             State::Retry(StateName::HtmlTextLineEndingBefore)
@@ -289,7 +302,13 @@ pub fn cdata_end(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn declaration(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
-        None | Some(b'>') => State::Retry(StateName::HtmlTextEnd),
+        None => {
+            // Aspen fork: none ends after where this one starts.
+            let missing = &mut tokenizer.tokenize_state.missing;
+            missing.declaration = missing.declaration.min(tokenizer.tokenize_state.html_start);
+            State::Nok
+        }
+        Some(b'>') => State::Retry(StateName::HtmlTextEnd),
         Some(b'\n') => {
             tokenizer.attempt(State::Next(StateName::HtmlTextDeclaration), State::Nok);
             State::Retry(StateName::HtmlTextLineEndingBefore)
@@ -309,7 +328,12 @@ pub fn declaration(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn instruction(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
-        None => State::Nok,
+        None => {
+            // Aspen fork: none ends after where this one starts.
+            let missing = &mut tokenizer.tokenize_state.missing;
+            missing.instruction = missing.instruction.min(tokenizer.tokenize_state.html_start);
+            State::Nok
+        }
         Some(b'\n') => {
             tokenizer.attempt(State::Next(StateName::HtmlTextInstruction), State::Nok);
             State::Retry(StateName::HtmlTextLineEndingBefore)
