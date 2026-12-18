@@ -4,7 +4,9 @@
 //
 // `<origin>` is an Ultra Lite deployment of your own whose `--runtime` directory holds, as
 // `web-client`, a build made with `build.py --automation`; it must allow registration without an
-// invite. Screenshots are saved in `<directory>`, a folder for each scenario, emptied first. Look
+// invite. Where ASPEN_OPERATOR is its operator command (`aspen-ul --data <data> --runtime <runtime>`,
+// split at spaces), `auditing` opens the Administration Dashboard too, and says it left it out where
+// it is not. Screenshots are saved in `<directory>`, a folder for each scenario, emptied first. Look
 // at every one: what the canvas draws is checked here only where the accessibility tree says it.
 //
 // Each scenario is a file in `scenarios/`, and all of them run unless some are named. Cargo builds
@@ -48,6 +50,17 @@ function register() {
   return run.stdout.trim();
 }
 
+const command = process.env.ASPEN_OPERATOR?.split(" ");
+/** Runs an operator subcommand against the deployment, where its command was given. */
+const operator =
+  command &&
+  ((...args) => {
+    const run = spawnSync(command[0], [...command.slice(1), ...args], { stdio: "ignore" });
+    if (run.status !== 0) {
+      throw new Error(`${args.join(" ")} failed (${run.status ?? run.error})`);
+    }
+  });
+
 const browser = await launch();
 let failed = 0;
 // The deployment limits how often one address signs in, so the scenarios share an account, and
@@ -83,7 +96,7 @@ for (const scenario of asked.length > 0 ? asked : known) {
   };
   const start = Date.now();
   try {
-    await run({ browser, origin, name, open, signed_in });
+    await run({ browser, origin, name, operator, open, signed_in });
     console.log(`PASS ${scenario} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failed += 1;

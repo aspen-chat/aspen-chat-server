@@ -6,9 +6,28 @@
 import assert from "node:assert/strict";
 import { audited } from "../audit.mjs";
 
+/** The dashboard's tabs, as its addresses name them. */
+const DASHBOARD = [
+  "overview",
+  "fleet",
+  "invites",
+  "roles",
+  "reports",
+  "reportCategories",
+  "users",
+  "communities",
+  "settings",
+  "newsletter",
+  "federation",
+  "identityProviders",
+  "plugins",
+  "moderation",
+  "transfers",
+  "jobs",
+];
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
 
-export default async function auditing({ open, signed_in }) {
+export default async function auditing({ name, operator, open, signed_in }) {
   const found = [];
   const audit = async (app, what) => found.push(...(await audited(app, what)));
   const escape = async (app, gone, role) => {
@@ -160,6 +179,27 @@ export default async function auditing({ open, signed_in }) {
   await app.click("Discard changes", "Button");
   await app.gone(/./, "Dialog");
 
+  assert.deepEqual([...arriving.errors, ...app.errors], []);
+  if (operator) {
+    // An open page asks for the reports between the role being given and being allowed them.
+    await app.close();
+    operator("admin", "grant", name);
+    operator("admin", "allow", "reviewReports");
+    operator("admin", "allow", "manageReportCategories");
+    const dashboard = await signed_in(null);
+    for (const tab of DASHBOARD) {
+      await dashboard.goto(`/admin/${tab}`);
+      await dashboard.until(
+        async () => (await dashboard.tree()).all(/./, "Link").some(({ aria }) => aria.selected),
+        `${tab} to open`,
+      );
+      await audit(dashboard, `dashboard-${tab}`);
+    }
+    assert.deepEqual(dashboard.errors, []);
+  } else {
+    console.log("auditing: without ASPEN_OPERATOR, the dashboard is left out");
+  }
+
   const narrow = await signed_in("/", { viewport: { width: 600, height: 720 } });
   await narrow.find("general", "Link");
   await audit(narrow, "one-pane-index");
@@ -168,5 +208,5 @@ export default async function auditing({ open, signed_in }) {
   await audit(narrow, "one-pane-conversation");
 
   assert.deepEqual(found, [], "axe finds these wrong");
-  assert.deepEqual([...arriving.errors, ...app.errors, ...narrow.errors], []);
+  assert.deepEqual(narrow.errors, []);
 }
