@@ -2009,11 +2009,15 @@ window is not active until a driver activates it.
   resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
   entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
   it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
-  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
-  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
-  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
-  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
-  and needing no display, which the packages' checks run.
+  CEF's own name, so there the button finds nothing. Where the app links WebRTC, it and every
+  library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes beside
+  the library, which it holds to what the library was compiled from
+  (`docs/development/webrtc-build.md`); both build scripts find the library through
+  `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
+  (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop
+  app prints the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's
+  version, and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening
+  no window and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the

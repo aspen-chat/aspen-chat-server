@@ -100,7 +100,15 @@ def helper_crates(helper: dict) -> set[tuple[str, str]]:
     return crates
 
 
+# The libraries of WebRTC that decode, encode, and encrypt a call. `scripts/webrtc_build.py` holds
+# the whole list to what the library was compiled from; that these are here says the app carries it.
+WEBRTC_LIBRARIES = {
+    "webrtc", "abseil-cpp", "boringssl", "dav1d", "libaom", "libsrtp", "libvpx", "libyuv", "opus"
+}
+
+
 def check_attributions(findings: Findings, listed: dict) -> None:
+    check_webrtc(findings, listed)
     desktop = {
         (entry["name"], entry["version"] or "")
         for part in listed["parts"]
@@ -126,6 +134,19 @@ def check_attributions(findings: Findings, listed: dict) -> None:
         ),
         "the attributions do not name Chromium with its notices",
     )
+
+
+def check_webrtc(findings: Findings, listed: dict) -> None:
+    """WebRTC, which every package's app links, and what is built into it, each with its licence."""
+    app = {
+        entry["name"]
+        for part in listed["parts"]
+        if part["kind"] == "app"
+        for entry in part["packages"]
+        if entry["texts"]
+    }
+    missing = sorted(WEBRTC_LIBRARIES - app)
+    findings.expect(not missing, f"the attributions leave out what WebRTC is built from: {missing}")
 
 
 def check_notices(findings: Findings, answered: subprocess.CompletedProcess, exists) -> None:
