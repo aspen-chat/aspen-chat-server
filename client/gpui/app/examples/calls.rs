@@ -36,7 +36,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
 use aspen_client_webrtc::Device;
 use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice, VideoWatch};
-use aspen_gpui::calls::engine::{self, CallEngine};
+use aspen_gpui::calls::engine::CallEngine;
 use aspen_gpui::calls::live::{
     CallAudio, CallCamera, CallDevices, CallScreen, CallSources, Devices,
 };
@@ -805,7 +805,7 @@ mod h264 {
                 played: Arc::new(|_| {}),
                 cues: Arc::new(|_| {}),
             },
-            engine::speaker(),
+            aspen_gpui::calls::engine::speaker(),
             VideoCodecs::H264Alone(H264Library::new(library)),
         )
         .expect("the third account's WebRTC");
