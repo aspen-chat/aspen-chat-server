@@ -37,6 +37,7 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::ops::Range;
 
 /// What holds a [`Field`]: the message box, or the message editor.
@@ -191,6 +192,7 @@ impl Field {
 
     /// Where the text holds names rather than words, as byte ranges: what was picked, and a bot
     /// command's name, whose spelling is not checked.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn names(&self) -> Vec<Range<usize>> {
         let command = self.command_line().then(|| {
             let text = &self.written.text;
