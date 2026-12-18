@@ -200,11 +200,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
     `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. The bytes
-    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may answer
-    that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the application
-    calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid out again. A
-    platform text system that does not read faces so answers false, and the platform's own faces are
-    used as before. 0.3.0 loads every face it is given at once.
+    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may
+    answer that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the
+    application calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid
+    out again. A platform text system that does not read faces so answers false, and the platform's
+    own faces are used as before. 0.3.0 loads every face it is given at once.
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
