@@ -99,6 +99,9 @@ pub struct PeerOptions {
     pub detail: bool,
     /// Read str0m's statistics each second, for the round-trip time (`Counters::rtt_micros`).
     pub stats: bool,
+    /// Answer without H.264, as a WebRTC that has no H.264 decoder does. Such a peer sends no
+    /// video, which it would send as H.264.
+    pub refuse_h264: bool,
 }
 
 enum ToPeer {
@@ -253,6 +256,7 @@ async fn run(
     let tcp_local: SocketAddr = "127.0.0.1:9".parse().expect("an address");
     let mut stream: Option<Framed> = None;
     let mut rtc = Rtc::builder()
+        .enable_h264(!options.refuse_h264)
         .set_rtp_mode(true)
         .set_stats_interval(options.stats.then_some(Duration::from_secs(1)))
         .build(Instant::now());

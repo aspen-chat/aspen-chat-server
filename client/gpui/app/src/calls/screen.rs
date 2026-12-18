@@ -35,7 +35,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(calls)]
-use voice_protocol::signal::MediaSource;
+use voice_protocol::signal::{MediaSource, VideoCodec};
 
 /// A tile's size, where its person's picture shows.
 const TILE: Size<Pixels> = size(px(200.), px(150.));
@@ -202,6 +202,7 @@ pub fn screen(
                     .children(share_problem)
                     .children(actions(sync, calls, channel, &join, leave_in_bar, cx))
                     .children(screens(&video, calls, community, sync, window, cx))
+                    .children(unplayable(&video, community, sync, cx))
             }
             #[cfg(not(calls))]
             {
@@ -384,6 +385,17 @@ struct Video {
     screens: Vec<(Option<UserId>, Option<Arc<RenderImage>>)>,
     /// The screen shown large (`Calls::large_screen`).
     large: Option<Option<UserId>>,
+    /// The videos watched that the server sends none of, since this call's connection did not
+    /// accept their codec (`RemoteVideo::unplayable`): whose, whether a screen, and the codec.
+    unplayable: Vec<(UserId, Unplayable, VideoCodec)>,
+}
+
+/// Which of someone's videos the call cannot play.
+#[cfg(calls)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unplayable {
+    Camera,
+    Screen,
 }
 
 #[cfg(not(calls))]
@@ -406,6 +418,7 @@ impl Video {
             cameras: HashMap::new(),
             screens: Vec::new(),
             large: None,
+            unplayable: Vec::new(),
         };
         if !calls.video_shown() || calls.channel() != Some(channel) {
             return video;
@@ -427,6 +440,19 @@ impl Video {
         video.large = calls.large_screen();
         for shown in &calls.state().videos {
             let user = UserId(shown.user);
+            if let Some(codec) = shown.unplayable
+                && !store.silenced(user)
+            {
+                let which = match shown.source {
+                    MediaSource::Camera => Some(Unplayable::Camera),
+                    MediaSource::Screen => Some(Unplayable::Screen),
+                    // A video section carries a camera or a screen alone.
+                    MediaSource::Microphone | MediaSource::ScreenAudio => None,
+                };
+                video
+                    .unplayable
+                    .extend(which.map(|which| (user, which, codec)));
+            }
             if shown.source == MediaSource::Camera
                 && !store.silenced(user)
                 && let Some(picture) = calls.picture(shown.user, shown.source)
@@ -469,22 +495,46 @@ fn screens(
         None => tr::voice::your_screen(),
         Some(user) => tr::voice::users_screen(name_in(user, community, sync)),
     };
-    let picture = |picture: &Option<Arc<RenderImage>>, id: String, label: String| {
-        div()
-            .id(ElementId::Name(id.into()))
-            .test_support()
-            .role(Role::Image)
-            .aria_label(label)
-            .size_full()
-            .rounded_lg()
-            .overflow_hidden()
-            .bg(black())
-            .children(
-                picture
-                    .clone()
-                    .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
-            )
+    // A screen the call cannot play says so where its picture would be, rather than stay black;
+    // the notice under the screens (`unplayable`) says why and what to do.
+    let unplayable_codec = |user: Option<UserId>| {
+        video.unplayable.iter().find_map(|&(owner, which, codec)| {
+            (Some(owner) == user && which == Unplayable::Screen).then_some(codec)
+        })
     };
+    let picture =
+        |picture: &Option<Arc<RenderImage>>, user: Option<UserId>, id: String, label: String| {
+            let unplayable = unplayable_codec(user).zip(user).map(|(codec, user)| {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .text_center()
+                    .text_sm()
+                    .text_color(white())
+                    .child(tr::voice::unplayable_screen(
+                        name_in(user, community, sync),
+                        codec_name(codec),
+                    ))
+            });
+            div()
+                .id(ElementId::Name(id.into()))
+                .test_support()
+                .role(Role::Image)
+                .aria_label(label)
+                .size_full()
+                .rounded_lg()
+                .overflow_hidden()
+                .bg(black())
+                .children(
+                    picture
+                        .clone()
+                        .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
+                )
+                .children(unplayable)
+        };
     let key =
         |user: Option<UserId>| user.map_or_else(|| "own".to_owned(), |user| user.0.to_string());
     let thumbnails = (video.screens.len() > 1).then(|| {
@@ -520,6 +570,7 @@ fn screens(
                 })
                 .child(picture(
                     shown,
+                    user,
                     format!("voice-screen-thumbnail-{}", key(user)),
                     label(user),
                 ))
@@ -542,6 +593,7 @@ fn screens(
                     .child(
                         picture(
                             &focused.1,
+                            focused.0,
                             format!("voice-screen-{}", key(focused.0)),
                             label(focused.0),
                         )
@@ -570,6 +622,70 @@ fn screens(
             .children(thumbnails)
             .into_any_element(),
     )
+}
+
+/// What the call cannot play of the videos it watches, in place of the pictures that never come:
+/// whose each is and the codec it is sent as, and, where one is H.264 and the app can be given
+/// OpenH264, the offer of it (`h264::Entry::in_call`).
+#[cfg(calls)]
+fn unplayable(
+    video: &Video,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    cx: &App,
+) -> Option<AnyElement> {
+    if video.unplayable.is_empty() {
+        return None;
+    }
+    let tokens = cx.tokens();
+    let lines = video.unplayable.iter().map(|&(user, which, codec)| {
+        let name = name_in(user, community, sync);
+        let codec = codec_name(codec);
+        let (text, key) = match which {
+            Unplayable::Camera => (tr::voice::unplayable_camera(name, codec), "camera"),
+            Unplayable::Screen => (tr::voice::unplayable_screen(name, codec), "screen"),
+        };
+        div()
+            .id(ElementId::Name(
+                format!("voice-unplayable-{key}-{}", user.0).into(),
+            ))
+            .test_support()
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .text_sm()
+            .child(text)
+    });
+    let h264 = video
+        .unplayable
+        .iter()
+        .any(|&(_, _, codec)| codec == VideoCodec::H264);
+    Some(
+        v_flex()
+            .id("voice-unplayable")
+            .test_support()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.surface_sunken)
+            .children(lines)
+            .children(h264.then(|| crate::h264::Entry::in_call(cx)).flatten())
+            .into_any_element(),
+    )
+}
+
+/// A codec as people who know video name it, which no language translates.
+#[cfg(calls)]
+fn codec_name(codec: VideoCodec) -> String {
+    match codec {
+        VideoCodec::Vp8 => "VP8".to_owned(),
+        VideoCodec::Vp9 => "VP9".to_owned(),
+        VideoCodec::H264 => "H.264".to_owned(),
+        VideoCodec::H265 => "H.265".to_owned(),
+        VideoCodec::Av1 => "AV1".to_owned(),
+        VideoCodec::Other => tr::voice::unknown_codec(),
+    }
 }
 
 /// A person's tile: their avatar, ringed while they speak, and under it their name and marks;

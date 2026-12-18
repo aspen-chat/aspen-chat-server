@@ -714,6 +714,9 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &screens, "10-left");
 
+    #[cfg(target_os = "linux")]
+    h264::notice_without_library(&mut cx, window, &io, &origin, &first, channel, &screens);
+
     one_pane(&mut cx, &io, &origin, &first, &screens);
     println!("calls driver passed");
 }
@@ -721,18 +724,19 @@ fn main() {
 /// H.264 in a call on Linux, through the OpenH264 the app is given.
 #[cfg(target_os = "linux")]
 mod h264 {
-    use super::{Latest, engine, gone, settle, shows, sidebar_gone, sidebar_shows};
+    use super::{Latest, click_label, engine, gone, settle, shows, sidebar_gone, sidebar_shows};
     use crate::support::{self, drive::save};
     use aspen_client_api::operations;
     use aspen_client_core::i18n::tr;
     use aspen_client_core::net::MemoryStorage;
     use aspen_client_io::Io;
-    use aspen_client_media::openh264::CISCO_FILE;
+    use aspen_client_media::openh264::{CISCO_FILE, Found, RELEASE};
     use aspen_client_webrtc::{Audio, CameraChoice, H264Library, VideoCodecs, WebRtc};
     use aspen_gpui::calls::engine::CallEngine;
     use aspen_gpui::h264::{self as app_h264, Setup};
     use aspen_wire::ChannelId;
     use futures::executor::block_on;
+    use gpui_kit::test::TestQueryExt;
     use gpui_kit::*;
     use serde_json::json;
     use std::path::{Path, PathBuf};
@@ -749,10 +753,12 @@ mod h264 {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::copy(&copy, dir.join(CISCO_FILE)).expect("copying Cisco's build");
         }
+        // Cisco's release is offered, as on an install, so a call without a library offers it;
+        // the driver never presses the offer.
         let setup = Setup {
             system_root: PathBuf::from("/"),
             dir,
-            release: None,
+            release: RELEASE.map(|release| (release.url.to_owned(), release.compressed_bytes)),
         };
         let io = io.clone();
         cx.update(|cx| {
@@ -765,17 +771,17 @@ mod h264 {
         });
     }
 
-    /// A third account in `channel`'s community joins from an engine offering H.264 alone and
-    /// sends its camera, which the app must draw in their tile; then it leaves.
-    pub fn camera_drawn(
+    /// A new account in `channel`'s community, which `owner` owns, joins its call from an engine
+    /// offering H.264 alone, through `library`, and sends its camera once in the call.
+    fn h264_camera(
         cx: &mut HeadlessAppContext,
         window: AnyWindowHandle,
         io: &Io,
         origin: &str,
         owner: &str,
         channel: ChannelId,
-        screens: &Path,
-    ) {
+        library: Option<Found>,
+    ) -> (String, CallEngine) {
         let third = support::register(io, origin);
         let owner_client = support::signed_in(io, origin, owner);
         let community = block_on(owner_client.call(operations::get_channel(&channel)))
@@ -793,8 +799,6 @@ mod h264 {
             &support::request(json!({ "inviteCode": invite.code })),
         )))
         .expect("the third account joins");
-        // The app's own library: Cisco's build or the system's, whichever the app chose.
-        let library = cx.update(|cx| app_h264::library(cx).get());
         let webrtc = WebRtc::new(
             Audio::Tone {
                 hz: 880.,
@@ -818,6 +822,22 @@ mod h264 {
         sender
             .start_camera(&CameraChoice::Pattern, false)
             .expect("the pattern opens");
+        (third, sender)
+    }
+
+    /// The camera of someone sending H.264 alone shows in the app's call, which decodes it
+    /// through the app's own library (Cisco's build or the system's); then they leave.
+    pub fn camera_drawn(
+        cx: &mut HeadlessAppContext,
+        window: AnyWindowHandle,
+        io: &Io,
+        origin: &str,
+        owner: &str,
+        channel: ChannelId,
+        screens: &Path,
+    ) {
+        let library = cx.update(|cx| app_h264::library(cx).get());
+        let (third, sender) = h264_camera(cx, window, io, origin, owner, channel, library);
         // A picture shows in the tile only once a frame has been decoded and drawn.
         shows(cx, window, &tr::voice::users_camera(&third));
         save(cx, window, screens, "10-h264-camera");
@@ -826,5 +846,47 @@ mod h264 {
         sidebar_gone(cx, window, &tr::profile::show(&third));
         gone(cx, window, &tr::voice::users_camera(&third));
         drop(sender);
+    }
+
+    /// The app joins the call with no library, as a reader who has not downloaded one, and
+    /// someone sends H.264 alone: the voice server sends none of it, and the app says, where
+    /// their camera would be, what is missing and offers the download. Then both leave, and the
+    /// library comes back.
+    pub fn notice_without_library(
+        cx: &mut HeadlessAppContext,
+        window: AnyWindowHandle,
+        io: &Io,
+        origin: &str,
+        owner: &str,
+        channel: ChannelId,
+        screens: &Path,
+    ) {
+        let library = cx.update(|cx| {
+            let library = app_h264::library(cx);
+            let found = library.get();
+            library.set(None);
+            found
+        });
+        click_label(cx, window, "Lounge");
+        shows(cx, window, &tr::voice::connected());
+        let (third, sender) = h264_camera(cx, window, io, origin, owner, channel, library.clone());
+        shows(cx, window, &tr::voice::unplayable_camera(&third, "H.264"));
+        shows(cx, window, &tr::openh264::accept());
+        assert!(
+            cx.update_window(window, |_, window, _| window
+                .try_find_by_label(&tr::voice::users_camera(&third))
+                .is_none())
+                .unwrap(),
+            "no picture of a camera the call cannot play"
+        );
+        save(cx, window, screens, "10-h264-notice");
+        println!("the app said what it is missing to play a camera sent as H.264");
+        sender.leave();
+        sidebar_gone(cx, window, &tr::profile::show(&third));
+        gone(cx, window, &tr::voice::unplayable_camera(&third, "H.264"));
+        drop(sender);
+        click_label(cx, window, &tr::voice::leave());
+        gone(cx, window, &tr::voice::call_bar_label());
+        cx.update(|cx| app_h264::library(cx).set(library));
     }
 }

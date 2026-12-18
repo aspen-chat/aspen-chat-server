@@ -99,6 +99,9 @@ pub struct Connection {
     pub restarted: Vec<Mid>,
     /// Payload type to codec, as negotiated.
     codecs: Vec<(u8, Codec)>,
+    /// Payload type to codec for each section, those its latest answer accepted: what may be
+    /// sent on it. A client whose WebRTC has no H.264 decoder accepts VP8 alone.
+    accepted: HashMap<Mid, Vec<(u8, Codec)>>,
     /// The section each received SSRC arrives on.
     ssrc_mid: HashMap<u32, Mid>,
     pub connected: bool,
@@ -185,6 +188,7 @@ impl Connection {
             sections: Vec::new(),
             restarted: Vec::new(),
             codecs: Vec::new(),
+            accepted: HashMap::new(),
             ssrc_mid: HashMap::new(),
             connected: false,
             failed: None,
@@ -464,20 +468,36 @@ impl Connection {
             }
             None => return Err(Failure::Internal),
         }
-        self.codecs = self
+        let mids: Vec<Mid> = self.sections.iter().map(|s| s.mid).collect();
+        (self.codecs, self.accepted) = self
             .guarded(|rtc| {
-                rtc.codec_config()
+                let codecs: Vec<(u8, Codec)> = rtc
+                    .codec_config()
                     .params()
                     .iter()
                     .map(|p| (*p.pt(), p.spec().codec))
-                    .collect()
+                    .collect();
+                let accepted = mids
+                    .iter()
+                    .map(|mid| {
+                        let answered = rtc.media(*mid).map_or(&[][..], |m| m.remote_pts());
+                        let codecs = codecs
+                            .iter()
+                            .filter(|(pt, _)| answered.iter().any(|a| **a == *pt))
+                            .copied()
+                            .collect();
+                        (*mid, codecs)
+                    })
+                    .collect();
+                (codecs, accepted)
             })
             .unwrap_or_default();
         Ok(())
     }
 
     /// What every section that carries something carries; an idle one is left out, so a
-    /// client takes what it carried as gone.
+    /// client takes what it carried as gone. Each is `unplayable: None`: whether its video
+    /// plays is the thread's to say (`thread::told`).
     pub fn sections_for_client(&self) -> Vec<Section> {
         self.sections
             .iter()
@@ -486,6 +506,7 @@ impl Connection {
                 mid: s.mid.to_string(),
                 kind: s.kind,
                 content: s.content.clone(),
+                unplayable: None,
             })
             .collect()
     }
@@ -502,8 +523,11 @@ impl Connection {
             .map(|(_, codec)| *codec)
     }
 
-    pub fn payload_type(&self, codec: Codec) -> Option<u8> {
-        self.codecs
+    /// The payload type `codec` is sent as on section `mid`; `None` where its answer did not
+    /// accept the codec.
+    pub fn payload_type(&self, mid: Mid, codec: Codec) -> Option<u8> {
+        self.accepted
+            .get(&mid)?
             .iter()
             .find(|(_, known)| *known == codec)
             .map(|(pt, _)| *pt)

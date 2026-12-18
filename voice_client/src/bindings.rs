@@ -54,7 +54,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use voice_protocol::signal::Grants;
 use voice_protocol::signal::{
-    MediaSource, SourceInfo, TransferLink, TransferMode, TransferRole, WatchedVideo,
+    MediaSource, SourceInfo, TransferLink, TransferMode, TransferRole, VideoCodec, WatchedVideo,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -80,6 +80,17 @@ pub enum MediaSource {
     Screen,
     ScreenAudio,
     Camera,
+}
+
+/// A video codec, as a section the client cannot play names it.
+#[uniffi::remote(Enum)]
+pub enum VideoCodec {
+    Vp8,
+    Vp9,
+    H264,
+    H265,
+    Av1,
+    Other,
 }
 
 /// One source a participant sends, as told to the others.

@@ -320,6 +320,9 @@ enum Place {
     Question,
     /// Settings' Audio and video, which also says which library plays H.264.
     Settings,
+    /// A call showing a video sent in H.264 that its connection could not accept, for want of a
+    /// library when the call was joined (`calls::screen`'s notice).
+    Call,
 }
 
 /// What the reader is offered, as things stand: the offer and its button, the download's
@@ -339,6 +342,14 @@ impl Entry {
     pub fn in_settings(cx: &App) -> Option<Entry> {
         has_entry(cx).then(|| Entry::new(Place::Settings))
     }
+
+    /// A call's, beside a video sent in H.264 the call cannot play, where the app looks for
+    /// OpenH264 and has a library or Cisco's build to offer. A library that arrives serves calls
+    /// joined from then on, since a connection's codecs are fixed as it is made, so the entry
+    /// then says to join again.
+    pub fn in_call(cx: &App) -> Option<Entry> {
+        has_entry(cx).then(|| Entry::new(Place::Call))
+    }
 }
 
 impl RenderOnce for Entry {
@@ -355,6 +366,9 @@ impl RenderOnce for Entry {
         match (&found, &fetching) {
             (Some(_), Fetching::Done) if self.place == Place::Question => {
                 body.child(status("openh264-done", tr::openh264::done(), cx))
+            }
+            (Some(_), _) if self.place == Place::Call => {
+                body.child(status("openh264-rejoin", tr::openh264::rejoin(), cx))
             }
             (Some(found), _) => {
                 let version = found.version.to_string();
@@ -403,12 +417,14 @@ impl RenderOnce for Entry {
                     Fetching::Idle | Fetching::Done | Fetching::Running { .. } => None,
                 };
                 let again = failure.is_some();
-                body.child(
-                    div()
-                        .text_sm()
-                        .child(tr::openh264::offer(figures::size(size.unwrap_or_default()))),
-                )
-                .child(hint(tr::openh264::without_it(), cx))
+                let size = figures::size(size.unwrap_or_default());
+                body.child(div().text_sm().child(match self.place {
+                    Place::Call => tr::openh264::in_call(size),
+                    Place::Question | Place::Settings => tr::openh264::offer(size),
+                }))
+                .when(self.place != Place::Call, |body| {
+                    body.child(hint(tr::openh264::without_it(), cx))
+                })
                 .child(notice())
                 .children(failed("openh264-failed", failure, cx))
                 .child(

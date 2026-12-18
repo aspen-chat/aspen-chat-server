@@ -708,7 +708,18 @@ the entry is drawn, says plainly that it worked or why it did not (Cisco's serve
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
 again. A video handed to the browser for want of a library says, in a notice, where Settings
 downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
-it is there. Linux's attributions list Cisco's licence for its binary
+it is there. A call joined without one does not accept H.264, so the voice server sends none of a
+video sent in it and marks the video's section `unplayable` with the codec
+([Signalling and media](../../../docs/architecture/voice/signalling.md#forwarding)). The call screen
+then says, under the shared screens, whose camera or screen is sent in which codec and that Aspen
+cannot play it here (`calls::screen`'s `unplayable`); a shared screen says the same where its
+picture would be, so nothing stays black, and a camera's tile keeps the person's avatar. Where the
+codec is H.264 and Cisco's build is offered, the notice holds the same offer and download as
+Settings (`h264::Entry::in_call`), which once the library is there says to leave the call and join
+again, since a connection's codecs are fixed as it is made. A voice server that predates
+`unplayable` sends the video on, which WebRTC drops unseen, and the tile keeps the avatar with no
+notice. `--example calls` joins once with no library and requires the notice and the offer for a
+camera sent as H.264 alone. Linux's attributions list Cisco's licence for its binary
 (`media/openh264/BINARY_LICENSE.txt`), as its last condition asks.
 
 **VideoToolbox** on macOS (`media::videotoolbox`) is the system's decoder, in hardware where the Mac
