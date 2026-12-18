@@ -120,7 +120,10 @@ Every relayed transfer on the server shares `[transfer] relay_mbps` (50; 0 turns
 Two implementations run the client's side of a transfer on the same frames, so a phone and a browser
 transfer files between them: `FileTransfers` in TypeScript for browsers and the desktop app, and
 `voice_client::transfers` in Rust in the mobile apps' call engine (`voice_client/README.md`;
-`client/docs/architecture/voice/native-calls.md` is the page's side). Both decide alike:
+`client/docs/architecture/voice/native-calls.md` is the page's side). Both decide alike, and
+`spec/file_transfer_vectors.json`, which a test on each side runs, holds them to the offer's clamp,
+each side's ICE policy, the chunks, pausing on the channel's buffer, what arriving bytes lead to,
+the receiver's word, the verdict's grace, and the route:
 
 | Step             | Both                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
