@@ -602,6 +602,12 @@ const vectors = JSON.parse(
     done: boolean;
     ended: TransferEnd | null;
   }[];
+  progress: {
+    intervalMs: number;
+    offered: number;
+    openAfterMs: number;
+    arrivals: { afterMs: number; bytes: number; shows: number }[];
+  };
   senderHears: { text: string; completes: boolean }[];
   verdict: {
     graceMs: number;
@@ -611,6 +617,7 @@ const vectors = JSON.parse(
       ended: { afterMs: number; reason: TransferEnd } | null;
     }[];
   };
+  routeReading: { intervalMs: number; stats: ({ id: string } & object)[]; route: TransferRoute };
   routes: { name: string; stats: ({ id: string } & object)[]; route: TransferRoute | null }[];
 };
 
@@ -819,6 +826,50 @@ describe("file transfer vectors", () => {
         expect(transferOf(device.state)).toMatchObject({ status: ended.reason, endedBy: "peer" });
         expect(endedWith(sent)).toBeNull();
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows progress as often as the vectors say", async () => {
+    vi.useFakeTimers();
+    try {
+      const { offered, openAfterMs, arrivals } = vectors.progress;
+      const { device, starting } = alone();
+      const pc = starting("receiver", offered);
+      await vi.advanceTimersByTimeAsync(openAfterMs);
+      const channel = new FakeChannel();
+      pc.ondatachannel?.({ channel });
+      channel.open();
+      for (const [index, { afterMs, bytes, shows }] of arrivals.entries()) {
+        await vi.advanceTimersByTimeAsync(afterMs);
+        channel.onmessage?.({ data: new ArrayBuffer(bytes) } as MessageEvent);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transferOf(device.state)?.bytes, `arrival ${index}`).toBe(shows);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the route again as often as the vectors say", async () => {
+    vi.useFakeTimers();
+    try {
+      const { intervalMs, stats, route } = vectors.routeReading;
+      const { device, starting } = alone();
+      const pc = starting("receiver", 10);
+      let reported: ({ id: string } & object)[] = [];
+      pc.getStats = () =>
+        Promise.resolve(new Map<string, object>(reported.map((report) => [report.id, report])));
+      pc.connectionState = "connected";
+      pc.onconnectionstatechange?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transferOf(device.state)?.route).toBeNull();
+      reported = stats;
+      await vi.advanceTimersByTimeAsync(intervalMs - 1);
+      expect(transferOf(device.state)?.route).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(transferOf(device.state)?.route).toBe(route);
     } finally {
       vi.useRealTimers();
     }

@@ -14,7 +14,9 @@ use uuid::Uuid;
 use voice_client::call::Command;
 use voice_client::peer_connection::ConnectionState;
 use voice_client::state::{EndedBy, TransferRoute, TransferState, TransferStatus};
-use voice_client::transfers::{BUFFER_LOW_BYTES, VERDICT_GRACE, route_of};
+use voice_client::transfers::{
+    BUFFER_LOW_BYTES, PROGRESS_INTERVAL, ROUTE_INTERVAL, VERDICT_GRACE, route_of,
+};
 use voice_protocol::signal::{
     ClientMessage, ServerMessage, TransferEnd, TransferMode, TransferRole,
 };
@@ -31,8 +33,10 @@ struct Vectors {
     sending: Vec<Sending>,
     pacing: Pacing,
     receiving: Vec<Receiving>,
+    progress: Progress,
     sender_hears: Vec<SenderHears>,
     verdict: Verdict,
+    route_reading: RouteReading,
     routes: Vec<Route>,
 }
 
@@ -104,6 +108,23 @@ struct Receiving {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    interval_ms: u64,
+    offered: u64,
+    open_after_ms: u64,
+    arrivals: Vec<Arrival>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrival {
+    after_ms: u64,
+    bytes: usize,
+    shows: u64,
+}
+
+#[derive(Deserialize)]
 struct SenderHears {
     text: String,
     completes: bool,
@@ -128,6 +149,14 @@ struct VerdictCase {
 struct Ended {
     after_ms: u64,
     reason: TransferEnd,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RouteReading {
+    interval_ms: u64,
+    stats: serde_json::Value,
+    route: TransferRoute,
 }
 
 #[derive(Deserialize)]
@@ -471,6 +500,45 @@ async fn a_closed_channel_waits_for_its_verdict_as_the_vectors_say() {
             }
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn progress_shows_as_often_as_the_vectors_say() {
+    let progress = vectors().progress;
+    assert_eq!(
+        PROGRESS_INTERVAL,
+        Duration::from_millis(progress.interval_ms)
+    );
+    let (w, server) = in_call(0).await;
+    let (_, _, pc) = receiving(&w, &server, progress.offered, TransferMode::DirectPreferred).await;
+    advance(Duration::from_millis(progress.open_after_ms)).await;
+    let channel = channel_arrives(&pc);
+    settle().await;
+    for (index, arrival) in progress.arrivals.iter().enumerate() {
+        advance(Duration::from_millis(arrival.after_ms)).await;
+        channel.deliver(vec![7; arrival.bytes]);
+        settle().await;
+        assert_eq!(transfer_of(&w).bytes, arrival.shows, "arrival {index}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_route_is_read_again_as_often_as_the_vectors_say() {
+    let reading = vectors().route_reading;
+    assert_eq!(ROUTE_INTERVAL, Duration::from_millis(reading.interval_ms));
+    let (w, server) = in_call(0).await;
+    let (_, _, pc) = receiving(&w, &server, 10, TransferMode::DirectPreferred).await;
+    settle().await;
+    assert_eq!(transfer_of(&w).route, None, "on connecting");
+    pc.set_stats(&reading.stats.to_string());
+    advance(Duration::from_millis(reading.interval_ms - 1)).await;
+    assert_eq!(transfer_of(&w).route, None, "1 ms short of the interval");
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(
+        transfer_of(&w).route,
+        Some(reading.route),
+        "at the interval"
+    );
 }
 
 #[test]

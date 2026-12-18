@@ -232,6 +232,7 @@ struct Live {
     state: TransferState,
     /// Bytes moved, which `state.bytes` follows at most every `PROGRESS_INTERVAL`.
     bytes: u64,
+    /// When `state.bytes` last followed `bytes` (`Live::show_bytes`).
     last_report: Instant,
     pc: Arc<dyn PeerConnection>,
     channel: Option<Arc<dyn DataChannel>>,
@@ -254,6 +255,14 @@ struct Live {
 }
 
 impl Live {
+    /// Shows the bytes moved so far, as the transfer's progress or with another change to it,
+    /// and counts `PROGRESS_INTERVAL` from now, as the web client counts from any change it
+    /// shows.
+    fn show_bytes(&mut self) {
+        self.state.bytes = self.bytes;
+        self.last_report = Instant::now();
+    }
+
     fn key(&self) -> (Uuid, Uuid) {
         (self.state.offer, self.state.peer)
     }
@@ -1089,10 +1098,8 @@ impl Transfers {
             }
             TransferEvent::Sent(bytes) | TransferEvent::Received(bytes) => {
                 live.bytes = bytes;
-                let now = Instant::now();
-                if now.duration_since(live.last_report) >= PROGRESS_INTERVAL {
-                    live.last_report = now;
-                    live.state.bytes = bytes;
+                if live.last_report.elapsed() >= PROGRESS_INTERVAL {
+                    live.show_bytes();
                 }
             }
             TransferEvent::AllSent => {
@@ -1133,7 +1140,7 @@ impl Transfers {
             TransferEvent::RouteRead(route) => {
                 if route.is_some() && route != live.state.route {
                     live.state.route = route;
-                    live.state.bytes = live.bytes;
+                    live.show_bytes();
                 }
                 let internal = self.internal.clone();
                 tokio::spawn(async move {
@@ -1160,7 +1167,7 @@ impl Transfers {
             return;
         };
         live.state.status = TransferStatus::Moving;
-        live.state.bytes = live.bytes;
+        live.show_bytes();
         match live.state.role {
             TransferRole::Sender => {
                 let (Some(channel), Some(reference)) =
