@@ -1448,6 +1448,26 @@ class ScreenPatternSource : public PatternSource {
  private:
   void* const events_;
 };
+
+// No codecs, in place of the library's where a factory offers H.264 alone
+// (`AWR_VIDEO_H264_ALONE`).
+class NoEncoders : public webrtc::VideoEncoderFactory {
+ public:
+  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override { return {}; }
+  std::unique_ptr<webrtc::VideoEncoder> Create(const webrtc::Environment& /*env*/,
+                                               const webrtc::SdpVideoFormat& /*format*/) override {
+    return nullptr;
+  }
+};
+
+class NoDecoders : public webrtc::VideoDecoderFactory {
+ public:
+  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override { return {}; }
+  std::unique_ptr<webrtc::VideoDecoder> Create(const webrtc::Environment& /*env*/,
+                                               const webrtc::SdpVideoFormat& /*format*/) override {
+    return nullptr;
+  }
+};
 }  // namespace
 
 struct AwrSink {
@@ -1461,7 +1481,9 @@ AwrFactory* awr_factory_create(int32_t audio,
                                double tone_hz,
                                void* played,
                                void* cues_played,
-                               AwrSpeaker speaker) {
+                               AwrSpeaker speaker,
+                               void* h264,
+                               int32_t video) {
   static std::once_flag initialized;
   std::call_once(initialized, [] {
     webrtc::LoggingConfig logging;
@@ -1519,16 +1541,20 @@ AwrFactory* awr_factory_create(int32_t audio,
     return nullptr;
   }
   deps.audio_processing_builder = webrtc::CustomAudioProcessing(made->apm);
-  deps.video_encoder_factory =
-      aspen_platform::VideoEncoders(std::make_unique<webrtc::VideoEncoderFactoryTemplate<
-                                        webrtc::LibvpxVp8EncoderTemplateAdapter,
-                                        webrtc::LibvpxVp9EncoderTemplateAdapter,
-                                        webrtc::LibaomAv1EncoderTemplateAdapter>>());
-  deps.video_decoder_factory =
-      aspen_platform::VideoDecoders(std::make_unique<webrtc::VideoDecoderFactoryTemplate<
-                                        webrtc::LibvpxVp8DecoderTemplateAdapter,
-                                        webrtc::LibvpxVp9DecoderTemplateAdapter,
-                                        webrtc::Dav1dDecoderTemplateAdapter>>());
+  std::unique_ptr<webrtc::VideoEncoderFactory> library_encoders =
+      video == AWR_VIDEO_H264_ALONE
+          ? std::unique_ptr<webrtc::VideoEncoderFactory>(std::make_unique<NoEncoders>())
+          : std::make_unique<webrtc::VideoEncoderFactoryTemplate<
+                webrtc::LibvpxVp8EncoderTemplateAdapter, webrtc::LibvpxVp9EncoderTemplateAdapter,
+                webrtc::LibaomAv1EncoderTemplateAdapter>>();
+  std::unique_ptr<webrtc::VideoDecoderFactory> library_decoders =
+      video == AWR_VIDEO_H264_ALONE
+          ? std::unique_ptr<webrtc::VideoDecoderFactory>(std::make_unique<NoDecoders>())
+          : std::make_unique<webrtc::VideoDecoderFactoryTemplate<
+                webrtc::LibvpxVp8DecoderTemplateAdapter, webrtc::LibvpxVp9DecoderTemplateAdapter,
+                webrtc::Dav1dDecoderTemplateAdapter>>();
+  deps.video_encoder_factory = aspen_platform::VideoEncoders(std::move(library_encoders), h264);
+  deps.video_decoder_factory = aspen_platform::VideoDecoders(std::move(library_decoders), h264);
   webrtc::EnableMedia(deps);
   made->factory = webrtc::CreateModularPeerConnectionFactory(std::move(deps));
   if (made->factory == nullptr) {

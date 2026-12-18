@@ -1,7 +1,7 @@
 // What the shim does differently on each desktop: its cameras, the screen capturer behind the
-// system's picker, and the video codecs beside the library's own. `shim.cc` is the same everywhere
-// and calls these; `linux.cc` and `mac.mm` each define them, and `build.rs` compiles the one of the
-// platform it builds for.
+// system's picker, and the video codecs beside the library's own (`beside.h`). `shim.cc` is the
+// same everywhere and calls these; `linux.cc` and `mac.mm` each define them, and `build.rs`
+// compiles the one of the platform it builds for.
 
 #ifndef ASPEN_WEBRTC_PLATFORM_H_
 #define ASPEN_WEBRTC_PLATFORM_H_
@@ -71,11 +71,14 @@ bool ListSources(void* out);
 std::unique_ptr<Screen> OpenSource(bool window, int64_t source, int fps);
 
 // The encoders and decoders calls use: `library`'s (WebRTC's own VP8, VP9, and AV1), with the
-// platform's own of other codecs beside them, offered after the library's.
+// platform's own of other codecs beside them, offered after the library's: H.264, through
+// VideoToolbox on macOS and on Linux through the OpenH264 `h264` names (`awr_factory_create`).
 std::unique_ptr<webrtc::VideoEncoderFactory> VideoEncoders(
-    std::unique_ptr<webrtc::VideoEncoderFactory> library);
+    std::unique_ptr<webrtc::VideoEncoderFactory> library,
+    void* h264);
 std::unique_ptr<webrtc::VideoDecoderFactory> VideoDecoders(
-    std::unique_ptr<webrtc::VideoDecoderFactory> library);
+    std::unique_ptr<webrtc::VideoDecoderFactory> library,
+    void* h264);
 
 }  // namespace aspen_platform
 

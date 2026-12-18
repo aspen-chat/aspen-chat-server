@@ -864,7 +864,11 @@ impl Calls {
         let audio = cx
             .try_global::<CallAudio>()
             .map_or(Audio::System, |audio| audio.0.clone());
-        let webrtc = WebRtc::new(audio, super::engine::speaker())?;
+        let webrtc = WebRtc::new(
+            audio,
+            super::engine::speaker(),
+            super::engine::video_codecs(cx),
+        )?;
         self.webrtc = Some(webrtc.clone());
         self.apply_devices();
         Ok(webrtc)

@@ -10,7 +10,9 @@
 #[path = "support/private_bus.rs"]
 mod private_bus;
 
-use aspen_client_webrtc::{Audio, ScreenChoice, ScreenContent, ShareState, Speaker, WebRtc};
+use aspen_client_webrtc::{
+    Audio, H264Library, ScreenChoice, ScreenContent, ShareState, Speaker, VideoCodecs, WebRtc,
+};
 use private_bus::Bus;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +33,7 @@ fn a_share_with_no_portal_to_answer_it_ends() {
             start_limit: Duration::from_secs(2),
             end_grace: Duration::from_secs(1),
         },
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     let told = Arc::new(Mutex::new(Vec::new()));

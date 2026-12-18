@@ -17,6 +17,11 @@
 //! with B-frames is not the order its packets come in; it gives no stamp back. Each picture is
 //! stamped with the earliest stamp of a packet still waiting for its picture, which is the
 //! presentation order the decoder keeps.
+//!
+//! Calls decode and encode H.264 through the same library ([`call`]), which [`Current`] holds for
+//! everything that uses it, so a download or a removal reaches the players and the calls alike.
+
+pub mod call;
 
 use crate::video::{
     Color, Image, Planes, VideoCodecParameters, VideoDecoder, VideoDecoders, annex_b, codecs,
@@ -29,6 +34,7 @@ use openh264_sys2::{API as _, OpenH264Version};
 use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 use symphonia::core::codecs::video::well_known::extra_data::VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG;
 
 /// Where the popular distributions' packages of OpenH264 2.6 and 2.7 (soname 8) put its
@@ -175,6 +181,29 @@ impl std::fmt::Display for Refusal {
                 write!(f, "its SHA-256 {sha256} is none of Cisco's releases")
             }
         }
+    }
+}
+
+/// The library H.264 is decoded and encoded with now, or none: one handle the app sets as a
+/// library is found, downloaded, or removed, and every clone reads, so the players and the calls'
+/// WebRTC factories follow it without being made again.
+#[derive(Clone, Debug, Default)]
+pub struct Current(Arc<RwLock<Option<Found>>>);
+
+impl Current {
+    pub fn new(found: Option<Found>) -> Current {
+        Current(Arc::new(RwLock::new(found)))
+    }
+
+    pub fn get(&self) -> Option<Found> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set(&self, found: Option<Found>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = found;
     }
 }
 

@@ -14,12 +14,16 @@
 //! it full screen by a double click and by F and back the same ways, and stops it from the call
 //! bar; then shares again through the app's own picker, which it first declines by Escape. The
 //! microphone's arrow and Settings offer the devices and volumes. The other leaves, which the app
-//! must play the call's leaving sound for (`voice_client::sounds`), and then the first leaves. The
-//! app's calls speak a tone (`CallAudio`), send a pattern as their camera (`CallCamera`) and screen
-//! (`CallScreen`), list screens and windows of the driver's own in their picker (`CallSources`),
-//! and list cameras of the driver's own (`CallDevices`), so the machine's microphone, cameras, and
-//! screen are never opened. The deployment must allow registration without an invite. A development
-//! build only, since the address is plain HTTP at this machine, and one with WebRTC.
+//! must play the call's leaving sound for (`voice_client::sounds`). On Linux a third account then
+//! joins from an engine offering H.264 alone, so its camera reaches the app as H.264, which the
+//! app must decode through OpenH264 and draw in its tile: the system's package where this machine
+//! has one at a path the app looks in, else Cisco's build where `ASPEN_OPENH264` names a copy.
+//! Then the first leaves. The app's calls speak a tone (`CallAudio`), send a pattern as their
+//! camera (`CallCamera`) and screen (`CallScreen`), list screens and windows of the driver's own in
+//! their picker (`CallSources`), and list cameras of the driver's own (`CallDevices`), so the
+//! machine's microphone, cameras, and screen are never opened. The deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine, and one with WebRTC.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -32,7 +36,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
 use aspen_client_webrtc::Device;
 use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice, VideoWatch};
-use aspen_gpui::calls::engine::CallEngine;
+use aspen_gpui::calls::engine::{self, CallEngine};
 use aspen_gpui::calls::live::{
     CallAudio, CallCamera, CallDevices, CallScreen, CallSources, Devices,
 };
@@ -392,6 +396,8 @@ fn main() {
     let channel = support::voice_community(&io, &origin, &first, &second);
 
     let mut cx = support::drive::app();
+    #[cfg(target_os = "linux")]
+    h264::install(&mut cx, &io, &screens);
     let listed = Arc::new(Mutex::new(Devices {
         cameras: vec![camera(0, "Pattern one"), camera(1, "Pattern two")],
         ..Devices::default()
@@ -694,6 +700,9 @@ fn main() {
     println!("the app played the other leaving at {:.3}", app_cues.get());
     drop(other_engine);
 
+    #[cfg(target_os = "linux")]
+    h264::camera_drawn(&mut cx, window, &io, &origin, &first, channel, &screens);
+
     // Leaving takes the call bar away and the user out of the list, and its sound is played
     // after the call's own playout has stopped.
     app_cues.reset();
@@ -707,4 +716,115 @@ fn main() {
 
     one_pane(&mut cx, &io, &origin, &first, &screens);
     println!("calls driver passed");
+}
+
+/// H.264 in a call on Linux, through the OpenH264 the app is given.
+#[cfg(target_os = "linux")]
+mod h264 {
+    use super::{Latest, engine, gone, settle, shows, sidebar_gone, sidebar_shows};
+    use crate::support::{self, drive::save};
+    use aspen_client_api::operations;
+    use aspen_client_core::i18n::tr;
+    use aspen_client_core::net::MemoryStorage;
+    use aspen_client_io::Io;
+    use aspen_client_media::openh264::CISCO_FILE;
+    use aspen_client_webrtc::{Audio, CameraChoice, H264Library, VideoCodecs, WebRtc};
+    use aspen_gpui::calls::engine::CallEngine;
+    use aspen_gpui::h264::{self as app_h264, Setup};
+    use aspen_wire::ChannelId;
+    use futures::executor::block_on;
+    use gpui_kit::*;
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use voice_client::state::CallStatus;
+
+    /// Looks for OpenH264 as the app does on this machine, with Cisco's build kept in the drive's
+    /// directory where `ASPEN_OPENH264` names a copy, and fails where neither is there.
+    pub fn install(cx: &mut HeadlessAppContext, io: &Io, screens: &Path) {
+        let dir = screens.join("openh264");
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Some(copy) = std::env::var_os("ASPEN_OPENH264").map(PathBuf::from) {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(&copy, dir.join(CISCO_FILE)).expect("copying Cisco's build");
+        }
+        let setup = Setup {
+            system_root: PathBuf::from("/"),
+            dir,
+            release: None,
+        };
+        let io = io.clone();
+        cx.update(|cx| {
+            app_h264::install(setup, io, Rc::new(MemoryStorage::default()), cx);
+            assert!(
+                app_h264::library(cx).get().is_some(),
+                "no OpenH264 here: install the system's package, or name a copy of Cisco's \
+                 build with ASPEN_OPENH264"
+            );
+        });
+    }
+
+    /// A third account in `channel`'s community joins from an engine offering H.264 alone and
+    /// sends its camera, which the app must draw in their tile; then it leaves.
+    pub fn camera_drawn(
+        cx: &mut HeadlessAppContext,
+        window: AnyWindowHandle,
+        io: &Io,
+        origin: &str,
+        owner: &str,
+        channel: ChannelId,
+        screens: &Path,
+    ) {
+        let third = support::register(io, origin);
+        let owner_client = support::signed_in(io, origin, owner);
+        let community = block_on(owner_client.call(operations::get_channel(&channel)))
+            .expect("reading the voice channel")
+            .community
+            .expect("the voice channel's community");
+        let invite = block_on(owner_client.call(operations::create_invite(
+            &community,
+            &support::request(json!({})),
+        )))
+        .expect("inviting the third account");
+        let client = support::signed_in(io, origin, &third);
+        block_on(client.call(operations::join_community(
+            &community,
+            &support::request(json!({ "inviteCode": invite.code })),
+        )))
+        .expect("the third account joins");
+        // The app's own library: Cisco's build or the system's, whichever the app chose.
+        let library = cx.update(|cx| app_h264::library(cx).get());
+        let webrtc = WebRtc::new(
+            Audio::Tone {
+                hz: 880.,
+                played: Arc::new(|_| {}),
+                cues: Arc::new(|_| {}),
+            },
+            engine::speaker(),
+            VideoCodecs::H264Alone(H264Library::new(library)),
+        )
+        .expect("the third account's WebRTC");
+        let state = Arc::new(Latest::default());
+        let (sender, answering) = CallEngine::start_with(io, &client, webrtc, state.clone())
+            .expect("the third account's call engine starts");
+        cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
+        sender.join(channel);
+        sidebar_shows(cx, window, &tr::profile::show(&third));
+        // A source is asked for only once the engine is in the call.
+        settle(cx, window, |_| {
+            state.0.lock().unwrap().status == CallStatus::Connected
+        });
+        sender
+            .start_camera(&CameraChoice::Pattern, false)
+            .expect("the pattern opens");
+        // A picture shows in the tile only once a frame has been decoded and drawn.
+        shows(cx, window, &tr::voice::users_camera(&third));
+        save(cx, window, screens, "10-h264-camera");
+        println!("the app drew a camera sent to it as H.264");
+        sender.leave();
+        sidebar_gone(cx, window, &tr::profile::show(&third));
+        gone(cx, window, &tr::voice::users_camera(&third));
+        drop(sender);
+    }
 }

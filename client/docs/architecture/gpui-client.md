@@ -707,7 +707,8 @@ since Cisco's licence asks that the reader can turn it off. The download shows i
 the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
 again. A video handed to the browser for want of a library says, in a notice, where Settings
-downloads one. Linux's attributions list Cisco's licence for its binary
+downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
+it is there. Linux's attributions list Cisco's licence for its binary
 (`media/openh264/BINARY_LICENSE.txt`), as its last condition asks.
 
 **VideoToolbox** on macOS (`media::videotoolbox`) is the system's decoder, in hardware where the Mac
@@ -2201,16 +2202,30 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
   checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
   as upright BGRA, mirrored for a preview of oneself. Video is encoded and decoded by WebRTC's own
-  VP8, VP9, and AV1, and on macOS H.264 too, by VideoToolbox through the SDK's encoder and decoder
-  factories, offered after WebRTC's own (`shim/mac.mm`'s `Beside`); the voice server prefers VP8 for
-  a call and H.264 for a capture connection. H.264 is offered and encoded at level 5.2
-  (`kH264Level`, `AtLevel` in `shim/mac.mm`), whatever was negotiated: the SDK names 3.1 on macOS,
-  at which a 1080p camera or screen would be held to 13 frames a second, and VideoToolbox refuses
-  such a session. The loopback test `h264_is_encoded_and_decoded_by_video_toolbox` offers H.264
-  alone and requires VideoToolbox named as both sides' implementation. Lip sync is WebRTC's: a
-  receiver plays the audio and video of one stream (`{user}-camera`, as the voice server names them)
-  in step, as a browser does. The loopback test sends the pattern and requires it drawn the right
-  way round on the other side and counted in the receiver's `framesDecoded`.
+  VP8, VP9, and AV1, and H.264 too, offered after WebRTC's own (`shim/beside.h`'s `Beside`): on
+  macOS by VideoToolbox through the SDK's encoder and decoder factories, and on Linux by OpenH264
+  (`shim/linux.cc`'s `OpenH264Encoders` and `OpenH264Decoders`, which call Rust's
+  `media::openh264::call` through `webrtc/src/h264.rs`), the library `app::h264` loaded at run time,
+  never one linked in (see H.264 under Media). Linux offers H.264 only while that library is there:
+  the factory holds `app::h264::library`, the shared handle the download and the removal change
+  (`openh264::Current`), and WebRTC reads a connection's codecs when the connection is made, so a
+  call joined after the library arrives offers H.264 and one joined before goes on without it (the
+  loopback test `h264_is_offered_while_a_library_is_there_and_not_otherwise`). A decoder or encoder
+  already open keeps the library it opened, so removing Cisco's build mid-call stops nothing already
+  playing. The voice server offers VP8 before H.264 on a call connection, and the desktop answers as
+  Chromium does, in the offer's order, so the desktop and the TypeScript client both send VP8 on a
+  call; H.264 reaches a viewer from the game capture helper and the phones, whose capture
+  connections prefer it. The encoder is there for a peer that accepts H.264 alone (the loopback test
+  `h264_is_encoded_and_decoded_by_openh264`, and `--example calls`, whose third account joins
+  offering H.264 alone and whose camera the app must draw, on Linux with OpenH264 there). H.264 is
+  offered and encoded at level 5.2 (`kH264Level`, and `AtLevel` in `shim/mac.mm`), whatever was
+  negotiated: the SDK names 3.1 on macOS, at which a 1080p camera or screen would be held to 13
+  frames a second, and VideoToolbox refuses such a session. The loopback tests
+  `h264_is_encoded_and_decoded_by_video_toolbox` and `h264_is_encoded_and_decoded_by_openh264` offer
+  H.264 alone on the sender and require that implementation named on both sides. Lip sync is
+  WebRTC's: a receiver plays the audio and video of one stream (`{user}-camera`, as the voice server
+  names them) in step, as a browser does. The loopback test sends the pattern and requires it drawn
+  the right way round on the other side and counted in the receiver's `framesDecoded`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
   ScreenCast on Linux, ScreenCaptureKit's `SCContentSharingPicker` on macOS 14 and later), and what
   the user picks arrives over PipeWire or ScreenCaptureKit through WebRTC's capturer, up to 60
