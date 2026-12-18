@@ -63,8 +63,7 @@
     frame.referrerPolicy = config.referrerPolicy;
     if (config.kind === "pluginView") {
       bridge = globalThis.aspenBridge(frame, {
-        context: () =>
-          context?.theme ? { ...context, theme: dressed(context.theme) } : context,
+        context: () => (context?.theme ? { ...context, theme: dressed(context.theme) } : context),
         // A message that is not JSON (`undefined`, a function) is posted as nothing, which the
         // app does not read as a message.
         send(message) {
