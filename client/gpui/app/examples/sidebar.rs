@@ -127,6 +127,7 @@ fn main() {
     carrying_a_channel_by_its_handle(&mut cx, window, &owner, &seeds);
     arranging_the_rail(&mut cx, window, &owner, &seeds, &directory);
     resizing_the_pane(&mut cx, window, &directory);
+    one_pane_channel_menu(&mut cx, window, &directory);
 }
 
 /// What `seed_sidebar` adds to the seeded community and around it.
@@ -818,4 +819,65 @@ fn resizing_the_pane(cx: &mut HeadlessAppContext, window: AnyWindowHandle, direc
     assert_eq!(width(cx), Some(296.));
     save(cx, window, directory, "rtl");
     cx.update(|cx| LayoutDirection::Ltr.set_global(cx));
+}
+
+/// Where a channel's options button opens its menu: below the button at its start beside the
+/// conversation, and below it at its end on one pane, where the row spans the window, as the
+/// TypeScript client's `ChannelMenu` places it there ("bottom end").
+fn one_pane_channel_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let options = tr::mute::options("general");
+    let opened = |cx: &mut HeadlessAppContext| -> (Bounds<Pixels>, Bounds<Pixels>) {
+        settle(cx, window, |window| {
+            window
+                .find_all_by_label(&options)
+                .iter()
+                .any(|element| element.role() == Some(Role::Button))
+        });
+        cx.update_window(window, |_, window, cx| {
+            let button = find_with_role(window, &options, Role::Button);
+            click(window, &button, cx);
+        })
+        .unwrap();
+        settle(cx, window, |window| {
+            !window.find_all_by_role(Role::Menu).is_empty()
+        });
+        cx.update_window(window, |_, window, _| {
+            let button = find_with_role(window, &options, Role::Button).bounds();
+            let menu = window.find_all_by_role(Role::Menu)[0].bounds();
+            (button, menu)
+        })
+        .unwrap()
+    };
+    let close = |cx: &mut HeadlessAppContext| {
+        press(cx, window, "escape");
+        settle(cx, window, |window| {
+            window.find_all_by_role(Role::Menu).is_empty()
+        });
+    };
+    let (button, menu) = opened(cx);
+    assert!(
+        menu.top() >= button.bottom(),
+        "{menu:?} not below {button:?}"
+    );
+    assert!(
+        (menu.left() - button.left()).abs() < px(1.),
+        "beside the conversation, {menu:?} does not start where {button:?} does"
+    );
+    close(cx);
+
+    cx.simulate_window_resize(window, size(px(600.), px(720.)));
+    click_label(cx, window, &tr::back_to_channels());
+    let (button, menu) = opened(cx);
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "one-pane-channel-menu");
+    assert!(
+        menu.top() >= button.bottom(),
+        "{menu:?} not below {button:?}"
+    );
+    assert!(
+        (menu.right() - button.right()).abs() < px(1.),
+        "on one pane, {menu:?} does not end where {button:?} does"
+    );
+    close(cx);
+    cx.simulate_window_resize(window, support::drive::WINDOW);
 }

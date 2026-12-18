@@ -38,6 +38,7 @@ pub trait NamedDropdownMenu: DropdownMenu {
         NamedDropdown {
             trigger: self,
             anchor: Anchor::TopLeft,
+            one_pane_anchor: None,
             build: Rc::new(named(name.into(), build)),
             on_open_change: None,
         }
@@ -72,6 +73,8 @@ impl<T: ContextMenuExt> NamedContextMenu for T {}
 pub struct NamedDropdown<T: DropdownMenu> {
     trigger: T,
     anchor: Anchor,
+    /// Where one pane shows, the corner the menu opens at instead of `anchor`.
+    one_pane_anchor: Option<Anchor>,
     build: Build,
     on_open_change: Option<OnOpenChange>,
 }
@@ -80,6 +83,13 @@ impl<T: DropdownMenu> NamedDropdown<T> {
     /// Which of the control's corners the menu opens at; its top left unless set.
     pub fn anchor(mut self, anchor: Anchor) -> Self {
         self.anchor = anchor;
+        self
+    }
+
+    /// Which of the control's corners the menu opens at where one pane shows
+    /// (`layout::medium_window` false), where a row spans the screen and leaves no room beside it.
+    pub fn one_pane_anchor(mut self, anchor: Anchor) -> Self {
+        self.one_pane_anchor = Some(anchor);
         self
     }
 
@@ -94,17 +104,19 @@ impl<T: DropdownMenu> NamedDropdown<T> {
 }
 
 impl<T: DropdownMenu> RenderOnce for NamedDropdown<T> {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let build = self.build;
+        let anchor = match self.one_pane_anchor {
+            Some(anchor) if !crate::layout::medium_window(window) => anchor,
+            Some(_) | None => self.anchor,
+        };
         #[expect(
             clippy::disallowed_methods,
             reason = "the one place a dropdown menu is made, named"
         )]
         let popover = self
             .trigger
-            .dropdown_menu_with_anchor(self.anchor, move |menu, window, cx| {
-                build(menu, window, cx)
-            });
+            .dropdown_menu_with_anchor(anchor, move |menu, window, cx| build(menu, window, cx));
         match self.on_open_change {
             Some(changed) => popover
                 .on_open_change(move |open, window, cx| changed(open, window, cx))

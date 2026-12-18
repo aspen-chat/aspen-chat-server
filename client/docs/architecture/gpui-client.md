@@ -913,10 +913,12 @@ checks every request itself.
   through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
   `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
   beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
-  allowed. Channel mana, on a text channel for a holder of Manage channels, sets how much mana the
-  channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty to
-  follow the deployment's, which each field's placeholder names and is also the most it may be
-  (`core::mana::channel_setting`).
+  allowed. Opened from a row's options button, it hangs below the button at its start, and on one
+  pane, where the row spans the window, below it at its end, as `ChannelMenu` places it there
+  (`--example sidebar` checks both). Channel mana, on a text channel for a holder of Manage
+  channels, sets how much mana the channel earns back a second and holds (`manage::mana`,
+  `ChannelManaDialog`), each left empty to follow the deployment's, which each field's placeholder
+  names and is also the most it may be (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
   and picture, the reader's notification level for the community, their own nickname there, leaving,
@@ -1281,14 +1283,16 @@ state.
 The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,
 `Destination::Activity` and `Destination::Saved`): the activity feed and their saved messages, shown
 in place of the channels and the conversation until something else opens. The sidebar becomes the
-page's rail, its heading, the links between the two pages, the feed's filters on the activity page,
-and the user bar at its foot; the page scrolls only downwards, in a column of at most 48rem. Both
-list messages out of their channels through `app/src/listed.rs`, whose row shows the author, the
-time, where it was said (`aspen_client_core::place`), a way to it, the row's own actions, and the
-message drawn as its channel draws it, its text, poll, files, and link cards (`Bodies`, which keeps
-what the reader revealed and the gallery they opened). Right-clicking a row offers the same by name,
-with copying its text and its link. A message by someone the reader blocked is not quoted, and one
-the deployment says is gone or not theirs leaves its list.
+page's rail, its heading, the links between the two pages, the feed's filters on the activity page
+(open as the page opens beside the feed, folded away on one pane, where the rail runs above it, as
+`ActivityFilters.tsx` opens them), and the user bar at its foot; the page scrolls only downwards, in
+a column of at most 48rem. Both list messages out of their channels through `app/src/listed.rs`,
+whose row shows the author, the time, where it was said (`aspen_client_core::place`), a way to it,
+the row's own actions, and the message drawn as its channel draws it, its text, poll, files, and
+link cards (`Bodies`, which keeps what the reader revealed and the gallery they opened).
+Right-clicking a row offers the same by name, with copying its text and its link. A message by
+someone the reader blocked is not quoted, and one the deployment says is gone or not theirs leaves
+its list.
 
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
@@ -1327,11 +1331,11 @@ channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins
 through the same rows, with Unpin for those who may pin there; going to one closes the list. The
 list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
 store lacks drops every held list, and the list shown reads its own again as it is drawn.
-`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
-mark and where it stands after a message's words and picture, the mark on a saved message in the
-feed, the saved page, and the pins, and none on an unsaved pin, the pins list with Unpin and going
-to a pin, and a thread's starter heading its replies, checking what the deployment holds after each;
-`--example a11y` audits the pins, the feed, and the saved page.
+`--example personal` drives the feed's tabs, its filters (folded on one pane), Mark all read, the
+saved page, the saved mark and where it stands after a message's words and picture, the mark on a
+saved message in the feed, the saved page, and the pins, and none on an unsaved pin, the pins list
+with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
+deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
 
 ## Message search
 

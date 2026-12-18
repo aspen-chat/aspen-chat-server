@@ -105,7 +105,8 @@ pub struct Personal {
     bodies: Entity<Bodies>,
     saved: saved::SavedState,
     feed: feed::FeedState,
-    /// Whether the rail's filters are unfolded.
+    /// Whether the rail's filters are unfolded: at first where the window shows two panes, and
+    /// folded away on one, where the rail runs above the feed (`ActivityFilters.tsx`).
     filters_open: bool,
     /// Each thread entry's message box, kept by its deployment's domain and its thread so what
     /// is written stays while the entry moves up the feed.
@@ -127,6 +128,7 @@ impl Personal {
         deployments: Deployments<Sync>,
         navigate: Navigate,
         page: Page,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Personal {
         let bodies = cx.new(|cx| Bodies::new(sync.clone(), io.clone(), navigate.clone(), cx));
@@ -145,7 +147,7 @@ impl Personal {
             bodies,
             saved: saved::SavedState::default(),
             feed: feed::FeedState::default(),
-            filters_open: true,
+            filters_open: crate::layout::medium_window(window),
             composers: HashMap::new(),
             latest: RefCell::default(),
             on_demand,
