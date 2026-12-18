@@ -45,6 +45,11 @@ aspen_app = { version = "0.1.0", path = "app" }
 aspen_wire = { version = "0.1.0", path = "wire", features = ["clap"] }
 aspen_api = { version = "0.1.0", path = "api" }
 
+[dev-dependencies]
+# A server's configuration for the listener's tests, and a client of its WebSockets.
+config = { version = "0.15.14", features = ["toml"] }
+tokio-tungstenite = "0.28"
+
 [features]
 # tokio-console (https://github.com/tokio-rs/console) for development: build with
 # RUSTFLAGS="--cfg tokio_unstable" cargo build --features console, then run `tokio-console`.

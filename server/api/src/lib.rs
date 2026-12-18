@@ -40,7 +40,7 @@ pub mod disconnect;
 pub mod dm;
 pub mod email;
 pub mod error;
-mod event_stream;
+pub mod event_stream;
 pub mod extract;
 pub mod federation;
 pub mod hand_written;
@@ -715,6 +715,8 @@ pub struct Serving {
     /// The rate limit suspension in force, which also lifts the listener's address limits for
     /// the networks it covers.
     pub suspension: aspen_limits::suspension::SuspensionState,
+    /// Tells the event streams the server is stopping, for the listener to close them first.
+    pub stopping: event_stream::Stopping,
 }
 
 /// Starts the server's work: connects to the services, starts the metrics listener and the
@@ -769,6 +771,7 @@ async fn serve_context(
         health::serve_for_private_worker(context).await?;
         return Ok(None);
     }
+    let stopping = event_stream::Stopping::default();
     // A route layer runs only for matched routes, after routing, so it knows the route's
     // template.
     // Layers run outermost last-added first: metrics see every request, refused ones too.
@@ -783,6 +786,7 @@ async fn serve_context(
         ))
         .route_layer(axum::middleware::from_fn(metrics::observe))
         .layer(axum::Extension(Arc::new(meta::Meta::new(build)?)))
+        .layer(axum::Extension(stopping.clone()))
         .layer(axum::middleware::map_response(api_response_headers));
     // A page, not an API: the desktop and mobile apps open it in the system browser to run a
     // passkey ceremony (`api::passkey_page`). It is limited like the API.
@@ -890,6 +894,7 @@ async fn serve_context(
         router,
         config,
         suspension,
+        stopping,
     }))
 }
 

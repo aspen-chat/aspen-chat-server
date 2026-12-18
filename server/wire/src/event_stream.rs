@@ -136,9 +136,18 @@ pub enum EventStreamErrorCode {
 
 crate::wire_name_traits!(EventStreamErrorCode);
 
+/// The WebSocket close code (1001, Going Away) every open stream is closed with when its server
+/// stops, whether it has identified or not. No `error` frame comes before it. The client
+/// reconnects as it does after a dropped connection, its return spread, and resumes, on this
+/// server once it is back or on another.
+///
+/// 1012 (Service Restart) would promise a return the server cannot know of: one stopped for
+/// good, or to have fewer servers, is not coming back.
+pub const GOING_AWAY_CLOSE_CODE: u16 = 1001;
+
 impl EventStreamErrorCode {
     /// The WebSocket close code the server closes with after an `error` frame of this code.
-    pub fn close_code(self) -> u16 {
+    pub const fn close_code(self) -> u16 {
         match self {
             EventStreamErrorCode::BadRequest => 4400,
             EventStreamErrorCode::Unauthorized => 4401,

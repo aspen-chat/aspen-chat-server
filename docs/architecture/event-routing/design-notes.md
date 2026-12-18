@@ -112,6 +112,14 @@ away, each of them reads its whole state again, ten reads at once. See
   crowd as synchronized as it arrived, and keeps offering the same load however overloaded the
   server is. A random wait in a doubling window ("full jitter") spreads a crowd out, and spreads it
   further the longer the server cannot take it.
+- **A server that stops says so, as Going Away.** Dropped without a close frame, a stream looks to
+  its client like a network failing, and its log and its person cannot tell a restart from an
+  outage. Closed with 1001 it is a server going away, which the client returns from as it does from
+  a drop, spread the same way and on the same session. 1012 (Service Restart) would promise a return
+  the server cannot know of: one stopped for good, or to have fewer servers, is not coming back, and
+  the client's answer to either is the same. A stopping server waits only a moment for each client's
+  answering close, since among a busy server's streams there is always one whose client has gone
+  without a word, and waiting `shutdown_seconds` for it would hold every stop that long.
 - **A failed reload is tried again by itself.** Left to the person, everyone who saw it fail presses
   Retry, or reloads the page, at about the same moment. Tried again by the client, it is spread out
   like a reconnect and follows `Retry-After`.

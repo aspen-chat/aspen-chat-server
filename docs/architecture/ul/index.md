@@ -125,7 +125,8 @@ the first time), runs every migration not yet applied, starts the API server, re
 the voice server, and listens. PostgreSQL is asked to stop at once should UL die without stopping it
 (`PR_SET_PDEATHSIG`), and UL stops should PostgreSQL stop. Asked to stop, UL ends the servers and
 the runtime's tasks first, then stops PostgreSQL, so nothing is left reaching a database that has
-gone.
+gone. The API server stops as `aspen-chat-server` does, closing its event streams as going away
+before it returns ([When the server stops](../event-stream.md#when-the-server-stops)).
 
 A restart empties the bus and the short-lived store. What correctness or security needs kept is in
 PostgreSQL (`used_once`, `attempt_count`), and the bus's sequences start above any an earlier run

@@ -31,7 +31,7 @@ What the server's listener admits, and how long it waits for clients.
 | `header_read_seconds` | `30`     | How long an HTTP/1.1 client has to send a request's headers. This is also how long a kept-alive connection may sit idle.                                                            |
 | `idle_seconds`        | `120`    | How long a connection may stay open with no request in it before the server closes it. See [Idle connections](#idle-connections).                                                   |
 | `request_seconds`     | `60`     | How long a request may take, its body included, before it is answered `requestTimedOut`. It must be at least `[search] round_seconds` plus 10. See [Slow requests](#slow-requests). |
-| `shutdown_seconds`    | `30`     | How long a connection the server asked to close has to finish what is in flight before it is dropped.                                                                               |
+| `shutdown_seconds`    | `30`     | How long a connection the server asked to close has to finish what is in flight before it is dropped. See [Stopping](#stopping).                                                    |
 | `max_streams`         | `64`     | The most requests one HTTP/2 connection may have open at once.                                                                                                                      |
 
 ### Open file limit
@@ -67,6 +67,16 @@ Valkey, and storage:
   flight has not finished within `shutdown_seconds`. Clients open a new one when they next need it.
 - An event stream's WebSocket is not an HTTP connection once it opens, and `idle_seconds` does not
   close it.
+
+### Stopping
+
+- Asked to stop (SIGTERM or SIGINT), the server stops listening and closes every live connection
+  (`/api/v1/events`) with close code 1001, then waits up to two seconds for each client to answer,
+  and at most `shutdown_seconds` in all, before it exits. Give it that long before a supervisor
+  kills it (`TimeoutStopSec` under systemd, `--stop-timeout` in Docker); most stops take a couple of
+  seconds.
+- Other connections, and requests still in flight on them, end when it exits.
+- Apps reconnect by themselves, spread over a second or so, and pick up where they left off.
 
 ### Slow requests
 

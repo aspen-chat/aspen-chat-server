@@ -195,6 +195,9 @@ pub async fn run_command_with(config: &aspen_config::AspenConfig, command: Comma
 
 /// Serves `serving` on `listeners`, over `tls` when given, until `exit` is told: each connection
 /// within the limits of `[connections]`, closed when idle, and asked to finish when it lasts.
+/// Told to exit, it stops listening and closes every event stream as going away, waiting for
+/// them for at most `[connections] shutdown_seconds`, and returns; what else is open ends with
+/// the process.
 pub async fn serve(
     serving: api::Serving,
     listeners: Vec<tokio::net::TcpListener>,
@@ -205,6 +208,7 @@ pub async fn serve(
         router: app,
         config,
         suspension,
+        stopping,
     } = serving;
     let limits = &config.connections;
     let addresses = aspen_limits::ClientAddresses::new(
@@ -252,9 +256,7 @@ pub async fn serve(
                     }
                 }
             },
-            _ = &mut exit_rx => {
-                break Ok(());
-            }
+            _ = &mut exit_rx => break,
         };
         // Closed at once, by dropping it, when over a limit.
         let Some(admitted) = gate.admit(remote_addr.ip()) else {
@@ -353,6 +355,13 @@ pub async fn serve(
             }
         });
     }
+    // A client reconnecting meanwhile is refused at once, rather than left waiting in the
+    // backlog of a listener nothing accepts from.
+    drop(listeners);
+    if !stopping.stop(shutdown_timeout).await {
+        info!("some event streams had not closed within the shutdown time");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -412,6 +421,132 @@ mod tests {
         );
         let pem = "-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n".repeat(2);
         assert_eq!(certificate_chain(pem.into_bytes()).unwrap().len(), 2);
+    }
+
+    /// A deployment's settings with every default, for the listener.
+    fn configuration() -> aspen_config::AspenConfig {
+        config::Config::builder()
+            .add_source(config::File::from_str(
+                "public_url = \"http://localhost\"\ndatabase_url = \"postgres://x\"\n\
+                 nats_url = \"nats://x\"\nnats_auth_token = \"t\"\nvalkey_url = \"redis://x\"",
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap()
+    }
+
+    /// Reads `stream` until its close frame, and once more, which answers the close, and
+    /// answers its code; a stream that ends without one fails the test.
+    async fn close_code<S>(stream: &mut S) -> u16
+    where
+        S: futures_util::Stream<
+                Item = Result<
+                    tokio_tungstenite::tungstenite::Message,
+                    tokio_tungstenite::tungstenite::Error,
+                >,
+            > + Unpin,
+    {
+        use tokio_tungstenite::tungstenite::Message;
+        let code = loop {
+            match stream.next().await {
+                Some(Ok(Message::Close(frame))) => {
+                    break frame.map(|frame| u16::from(frame.code));
+                }
+                Some(Ok(_)) => {}
+                ended => panic!("the stream ended without a close frame: {ended:?}"),
+            }
+        };
+        // Sends the answering close; nothing follows the close.
+        let after = stream.next().await;
+        assert!(
+            !matches!(after, Some(Ok(_))),
+            "{after:?} followed the close"
+        );
+        code.expect("the close frame has a code")
+    }
+
+    /// Told to exit, the listener closes each open event stream as going away before it
+    /// returns, and so before the process ends, wherever the stream is. A client that answers
+    /// the close lets its stream go at once; one that never does holds the stop only for as long
+    /// as the server waits for an answer, well within `shutdown_seconds`, and still finds the
+    /// code when it reads.
+    #[tokio::test]
+    async fn exiting_closes_event_streams_as_going_away() {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let config = Arc::new(configuration());
+        let shutdown = Duration::from_secs(config.connections.shutdown_seconds);
+        let stopping = api::event_stream::Stopping::default();
+        let streams = stopping.clone();
+        let router = axum::Router::new().route(
+            "/events",
+            axum::routing::get(move |ws: axum::extract::WebSocketUpgrade| async move {
+                api::event_stream::upgrade(ws, &streams, |socket| {
+                    // As a stream does, identified or not: it reads what its client sends.
+                    Box::pin(async move { while let Some(Ok(_)) = socket.recv().await {} })
+                })
+            }),
+        );
+        let serving = api::Serving {
+            router,
+            suspension: aspen_limits::suspension::SuspensionState::new(Duration::from_secs(60)),
+            config,
+            stopping,
+        };
+        let (exit, exit_rx) = oneshot::channel();
+        // A process of its own: what is still open when `serve` returns ends with its runtime.
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let served = runtime.block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                serve(serving, vec![listener], None, exit_rx).await
+            });
+            drop(runtime);
+            served
+        });
+
+        let url = format!("ws://{address}/events");
+        let (mut answering, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let (mut silent, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        // Each stream's session runs: it reads the ping, which is answered.
+        for stream in [&mut answering, &mut silent] {
+            stream.send(Message::Ping("open".into())).await.unwrap();
+            assert_eq!(
+                stream.next().await.unwrap().unwrap(),
+                Message::Pong("open".into())
+            );
+        }
+
+        let told = std::time::Instant::now();
+        exit.send(()).unwrap();
+        assert_eq!(
+            close_code(&mut answering).await,
+            api::event_stream::GOING_AWAY_CLOSE_CODE
+        );
+        tokio::task::spawn_blocking(move || server.join())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(
+            told.elapsed() < shutdown,
+            "the stop waited {:?} for a client that never answered",
+            told.elapsed()
+        );
+        // Read only now, after the server has let go of it.
+        assert_eq!(
+            close_code(&mut silent).await,
+            api::event_stream::GOING_AWAY_CLOSE_CODE
+        );
     }
 
     /// Every operator command is in the operator guide (`docs/operators/`), written as its group
