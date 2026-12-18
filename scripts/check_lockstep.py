@@ -45,6 +45,9 @@ name it does not know is refused.
 - `usage-descriptions`: the reasons the GPUI client's macOS bundle gives for the microphone, the
   camera, and the screen (`USAGE_DESCRIPTIONS` in `client/gpui/desktop/macos/bundle.py`), against
   the Electron app's (`mac.extendInfo` in `client/packages/desktop/electron-builder.yml`).
+- `gpui-linux-packages`: the ids, name, and Flatpak base the GPUI client's Linux packages use
+  (`client/gpui/desktop/linux/`), against the app's own (`APP_ID`, `APP_NAME`, its identity), the
+  Electron app's Flatpak, and the zypak the Electron app's attributions list.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1142,6 +1145,72 @@ def usage_descriptions() -> None:
     finish(findings)
 
 
+# --- gpui-linux-packages ----------------------------------------------------------------------
+
+LINUX_PACKAGE = REPO / "client" / "gpui" / "desktop" / "linux" / "package.py"
+GPUI_FLATPAK = REPO / "client" / "gpui" / "desktop" / "linux" / "com.aspen_chat.client.gpui.yml"
+ELECTRON_FLATPAK = REPO / "client" / "packages" / "desktop" / "flatpak" / "com.aspen_chat.client.yml"
+GPUI_DESKTOP_MAIN = REPO / "client" / "gpui" / "desktop" / "src" / "main.rs"
+GPUI_PROFILE = REPO / "client" / "gpui" / "io" / "src" / "native_profile.rs"
+GPUI_BACKGROUND = REPO / "client" / "gpui" / "app" / "src" / "background.rs"
+GPUI_COLLECT = REPO / "client" / "gpui" / "attributions" / "src" / "collect.rs"
+NATIVE_ATTRIBUTIONS = REPO / "client" / "packages" / "app" / "attributions" / "native.ts"
+FLATPAK_FILES = REPO / "client" / "packages" / "desktop" / "src" / "release" / "flatpakFiles.ts"
+
+
+def one_match(path: Path, pattern: str, what: str) -> re.Match:
+    """The one match of `pattern`, anchored to whole lines, in `path`."""
+    found = list(re.finditer(pattern, read(path), re.M))
+    if len(found) != 1:
+        raise Unreadable(f"{named(path)} has {len(found)} lines declaring {what}, not one")
+    return found[0]
+
+
+def gpui_linux_packages() -> None:
+    """The GPUI client's Linux packages name the app as the app names itself, install the desktop
+    entry and icons its window and tray name, list the zypak the Electron app's attributions list
+    at the base app both Flatpaks are built on, and find their runtime where the Electron app's
+    bundle says."""
+    name = python_constant(LINUX_PACKAGE, "NAME")
+    title = python_constant(LINUX_PACKAGE, "TITLE")
+    flatpak_id = python_constant(LINUX_PACKAGE, "FLATPAK_ID")
+    runtime_repo = python_constant(LINUX_PACKAGE, "RUNTIME_REPO")
+    findings = []
+
+    def compare(ours: str, where: Path, theirs: str, what: str) -> None:
+        if ours != theirs:
+            findings.append(f"{named(LINUX_PACKAGE)} gives {what} as {ours!r}, but {named(where)} as "
+                            f"{theirs!r}: make them the same")
+
+    compare(name, GPUI_DESKTOP_MAIN,
+            one_match(GPUI_DESKTOP_MAIN, r'^const APP_ID: &str = "([^"]+)";$', "`APP_ID`")[1], "the app's id")
+    compare(title, GPUI_PROFILE,
+            one_match(GPUI_PROFILE, r'^pub const APP_NAME: &str = "([^"]+)";$', "`APP_NAME`")[1], "the app's name")
+    identity = one_match(GPUI_BACKGROUND, r'^\s*cx\.set_app_identity\("([^"]+)", "([^"]+)"\);$', "the app's identity")
+    compare(flatpak_id, GPUI_BACKGROUND, identity[1], "the Flatpak's id")
+    compare(title, GPUI_BACKGROUND, identity[2], "the app's name")
+    compare(runtime_repo, FLATPAK_FILES,
+            one_match(FLATPAK_FILES, r'^export const RUNTIME_REPO = "([^"]+)";$', "`RUNTIME_REPO`")[1],
+            "where the runtime is found")
+    ours, theirs = load_yaml(GPUI_FLATPAK), load_yaml(ELECTRON_FLATPAK)
+    if ours.get("app-id") != flatpak_id:
+        findings.append(f"{named(GPUI_FLATPAK)} is the Flatpak {ours.get('app-id')!r}, not {flatpak_id!r}")
+    for key in ("runtime", "runtime-version", "sdk", "base", "base-version"):
+        if ours.get(key) != theirs.get(key):
+            findings.append(f"{named(GPUI_FLATPAK)} gives `{key}` as {ours.get(key)!r}, but {named(ELECTRON_FLATPAK)} "
+                            f"as {theirs.get(key)!r}: both are built on the one base app sources.json pins")
+    zypak = one_match(GPUI_COLLECT, r'^const ZYPAK_VERSION: &str = "([^"]+)";$', "`ZYPAK_VERSION`")[1]
+    electron_zypak = one_match(
+        NATIVE_ATTRIBUTIONS,
+        r'^    name: "zypak",\n(?:    (?!version:).*\n)*?    version: \{ flatpak: BASE_APP_COMMIT, own: "([^"]+)" \},$',
+        "zypak's version",
+    )[1]
+    if zypak != electron_zypak:
+        findings.append(f"{named(GPUI_COLLECT)} lists zypak {zypak}, but {named(NATIVE_ATTRIBUTIONS)} {electron_zypak}: "
+                        "both Flatpaks carry the base app's")
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -1160,6 +1229,7 @@ RULES: dict[str, Callable[[], None]] = {
     "sent": sent,
     "settings-search-ids": settings_search_ids,
     "usage-descriptions": usage_descriptions,
+    "gpui-linux-packages": gpui_linux_packages,
 }
 
 

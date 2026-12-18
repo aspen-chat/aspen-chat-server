@@ -4,10 +4,11 @@
 # voice server (`scripts/check_calls.py`); the servers write the schemas the client is generated from;
 # the client is formatted, typechecks, lints, and passes its tests, its browser tests split
 # across six runners; the GPUI client is formatted, lint-free natively and for the web, and
-# tested, and the forks it builds pass their tests; the desktop app is packaged for Windows,
-# macOS, and as a Flatpak; Google's
-# WebRTC is built from source for each phone platform (or taken from the cache of the last build at
-# the pinned milestone), the call engine is built on it for every target and its bindings checked,
+# tested, and the forks it builds pass their tests, and its Linux packages (a `.deb`, an `.rpm`, and
+# a Flatpak) are built with calls and checked; the desktop app is packaged for Windows, macOS, and
+# as a Flatpak; Google's WebRTC is built from source for each phone platform and for the GPUI
+# client's Linux and macOS desktops (or taken from the cache of the last build at the pinned
+# milestone), the call engine is built on it for every target and its bindings checked,
 # and the Android and iOS apps are built with the engine in, the Android APK kept, the engine
 # proved in a call on the Android emulator, `main`'s builds for Windows, macOS,
 # and the App Store signed, the dmgs sent for notarization; two deployments federate and wake
@@ -586,6 +587,9 @@ jobs:
       - name: User namespaces for Chromium's sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo fmt --all --check
+      # The desktop app's build script lists the crates of the helpers it ships, the capture
+      # helper's from that workspace's own lockfile (`desktop/helpers.json`), read offline.
+      - run: cargo fetch --locked --manifest-path ../packages/desktop/native/capture/Cargo.toml
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # The web build: every crate but the desktop app's and the browser helper's. Their tests'
       # dependencies do not build for wasm32-unknown-unknown, so the tests are linted natively
@@ -739,6 +743,96 @@ jobs:
         with:
           name: gpui-android-apk-debug
           path: client/gpui/android/project/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+  # The GPUI desktop app's Linux packages, built as `client/gpui/desktop/linux/package.py` builds
+  # them anywhere: the release build, with calls (the WebRTC library `webrtc-linux` made), in the
+  # Debian 12 image of `desktop/linux/Dockerfile`, so the binaries run on Debian 12, Ubuntu 24.04,
+  # Fedora 37, and newer; a `.deb` and an `.rpm` made there; and a Flatpak made here from the same
+  # build, on the base app the Electron app's Flatpak is built on, at the commit `sources.json`
+  # pins. `check.py` then checks each holds what it should, installs the `.deb` and `.rpm` in
+  # containers of the oldest and newest releases they are for, where each must start with every
+  # library resolved, and runs the Flatpak with no display, sound, or network. Nothing is signed or
+  # published: the packages are kept as an artifact.
+  gpui-linux-packages:
+    name: GPUI client (Linux) — the .deb, the .rpm, and the Flatpak
+    needs: [servers, webrtc-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CEF_PATH: ${{ github.workspace }}/../cef
+      ASPEN_WEBRTC_DIR: ${{ github.workspace }}/../webrtc/linux-x64
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../cef
+          key: cef-${{ runner.os }}-${{ hashFiles('client/gpui/browser/Cargo.toml') }}
+      - name: Rust (the toolchain client/gpui/rust-toolchain.toml pins, with its targets)
+        working-directory: client/gpui
+        run: rustup toolchain install
+      # The release build's own target directory, beside the `gpui-client` job's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpui-linux-packages
+          workspaces: client/gpui -> targets/packaging/debian12
+          cmd-format: bash -c "cd ${{ github.workspace }}/client/gpui && {0}"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: schemas
+          path: .
+      - uses: actions/download-artifact@v8
+        with:
+          name: webrtc-linux
+          path: ${{ github.workspace }}/..
+      - name: Unpack the WebRTC library
+        working-directory: ${{ github.workspace }}/..
+        run: mkdir -p webrtc && tar -C webrtc -xzf webrtc-linux.tar.gz
+      # The fonts the packages ship and the emoji picker's data are the TypeScript client's.
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: client
+      # The check reads the capture helper's crates with `cargo tree`, offline, as its build
+      # script does.
+      - run: cargo fetch --locked --manifest-path ../packages/desktop/native/capture/Cargo.toml
+        working-directory: client/gpui
+      # librsvg2-common is the SVG loader appstreamcli compose reads the app's icon with.
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder librsvg2-common
+      # Flatpak builds and runs in sandboxes made with user namespaces, which the runner's
+      # AppArmor keeps from programs it has no profile for.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Flatpak runtime, SDK, and base app, at the commit sources.json pins
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.electronjs.Electron2.BaseApp//25.08
+          commit="$(python3 -c 'import json; print(json.load(open("client/packages/desktop/sources.json"))["flatpak"]["version"])')"
+          flatpak update --user --noninteractive --commit="$commit" org.electronjs.Electron2.BaseApp//25.08
+      # The release build, the image, the runtimes, and the packages share the root disk's ~20 GB.
+      - run: df -h /
+      - run: python3 client/gpui/desktop/linux/package.py
+      - run: df -h /
+      - run: python3 client/gpui/desktop/linux/check.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpui-linux-packages
+          path: |
+            client/gpui/targets/packaging/linux/*.deb
+            client/gpui/targets/packaging/linux/*.rpm
+            client/gpui/targets/packaging/linux/flatpak/*.flatpak
           retention-days: 14
 
   # The installer is signed for pushes to `main` alone, whatever is signed carrying the
@@ -1164,6 +1258,40 @@ jobs:
           name: webrtc-macos
           path: webrtc-macos.tar.gz
 
+  # The GPUI client's Linux library, from the Android checkout, whose dependency tree holds the
+  # Linux host's as well, on the temp disk as Android's is. Its directory travels as a tar, as the
+  # macOS library does.
+  webrtc-linux:
+    name: WebRTC (Linux) — the GPUI client's library at the pinned milestone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      key: ${{ steps.store.outputs.key }}
+      found: ${{ steps.store.outputs.found }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/webrtc-cache
+        id: store
+        with:
+          platform: linux
+          file: webrtc-linux.tar.gz
+          path: webrtc-linux.tar.gz
+      - name: Build it, with the checkout on the temp disk
+        if: steps.store.outputs.found == 'false'
+        run: |
+          df -h / /mnt
+          free_gib="$(df --output=avail -BG /mnt | tail -n 1 | tr -dc 0-9)"
+          [ "$free_gib" -ge 50 ] || { echo "/mnt has ${free_gib} GiB free; the WebRTC checkout needs about 45 GiB"; exit 1; }
+          sudo mkdir -p /mnt/webrtc-build
+          sudo chown "$(id -u):$(id -g)" /mnt/webrtc-build
+          python3 scripts/webrtc_build.py --root /mnt/webrtc-build build --platform linux
+          df -h /mnt
+          tar -C target/webrtc -czf webrtc-linux.tar.gz linux-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webrtc-linux
+          path: webrtc-linux.tar.gz
+
   # What `main` built of WebRTC, stored for every later run, of any branch or pull request, to
   # fetch (`.github/actions/webrtc-cache`). Only this job holds the store's write credentials,
   # through the `r2-webrtc-cache` environment, which only `main` may use: the builds run Google's
@@ -1172,12 +1300,13 @@ jobs:
   # matters.
   webrtc-publish:
     name: WebRTC — stored for later runs
-    needs: [webrtc-android, webrtc-ios, webrtc-macos]
+    needs: [webrtc-android, webrtc-ios, webrtc-macos, webrtc-linux]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       ((needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false') ||
       (needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false') ||
-      (needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false'))
+      (needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false') ||
+      (needs.webrtc-linux.result == 'success' && needs.webrtc-linux.outputs.found == 'false'))
     environment: r2-webrtc-cache
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1214,6 +1343,14 @@ jobs:
       - name: Store the macOS build
         if: needs.webrtc-macos.result == 'success' && needs.webrtc-macos.outputs.found == 'false'
         run: aws s3 cp macos/webrtc-macos.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-macos.outputs.key }}/webrtc-macos.tar.gz"
+      - uses: actions/download-artifact@v8
+        if: needs.webrtc-linux.result == 'success' && needs.webrtc-linux.outputs.found == 'false'
+        with:
+          name: webrtc-linux
+          path: linux
+      - name: Store the Linux build
+        if: needs.webrtc-linux.result == 'success' && needs.webrtc-linux.outputs.found == 'false'
+        run: aws s3 cp linux/webrtc-linux.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-linux.outputs.key }}/webrtc-linux.tar.gz"
 
   # The call engine built for the simulator and for devices on the WebRTC framework, its Swift
   # bindings checked against the engine built for the Mac, and the app and its UI tests built for

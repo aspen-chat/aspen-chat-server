@@ -6,6 +6,7 @@
 //! It fails, and so fails the build, when it cannot list everything: no `cargo`, a package with
 //! neither a licence file nor a standard text for its licence, or a file it names that is gone.
 
+use crate::helpers::Helper;
 use crate::license_files::license_files;
 use crate::{Attributions, LicenseFile, Package, Part, PartKind};
 use serde::Deserialize;
@@ -15,6 +16,12 @@ use std::path::{Path, PathBuf};
 /// How deep into a crate's directory licence files are looked for, which reaches the licences
 /// of the C sources crates vendor (`libwebp-sys/vendor/COPYING`).
 const CRATE_DEPTH: usize = 3;
+
+/// zypak's own version in the Flatpak's base app, at the commit
+/// `client/packages/desktop/sources.json` pins, as the Electron app's attributions name it
+/// (`client/packages/app/attributions/native.ts`, which `scripts/check_lockstep.py zypak` holds
+/// this to).
+const ZYPAK_VERSION: &str = "693a71c5ffa8";
 
 /// Where the paths below are, from the GPUI workspace.
 struct Places {
@@ -51,9 +58,12 @@ pub struct Shipped<'a> {
     /// Whether the app offers to download Cisco's build of OpenH264 (Linux's, `aspen_gpui::h264`),
     /// whose licence asks its text be shown where licensing information is.
     pub openh264: bool,
-    /// Packages of the workspace shipped beside the app (the browser helper), listed as
+    /// The programs shipped beside the app ([`crate::helpers`]), whose crates are listed as
     /// [`PartKind::Desktop`].
-    pub beside: &'a [&'a str],
+    pub beside: &'a [Helper],
+    /// Whether a package of the build (the Linux Flatpak) carries zypak, from the Electron app's
+    /// Flatpak base app, which its browser helper runs through.
+    pub zypak: bool,
 }
 
 /// What the build script tells Cargo, to run it again when what it read changes.
@@ -100,9 +110,26 @@ pub fn list(
         });
     }
     let mut parts = vec![(PartKind::App, app)];
-    if !shipped.beside.is_empty() {
-        let (beside, _) = crates(&metadata, &places, shipped.beside)?;
-        parts.push((PartKind::Desktop, beside));
+    let mut desktop = Vec::new();
+    for helper in shipped.beside {
+        let workspace = places.repository.join(&helper.workspace);
+        let found = if canonical(&workspace)? == canonical(&places.workspace)? {
+            crates(&metadata, &places, &[helper.package.as_str()])?.0
+        } else {
+            read.push(workspace.join("Cargo.lock"));
+            let theirs = metadata_of_helper(cargo, &workspace, target)?;
+            crates(&theirs, &places, &[helper.package.as_str()])?.0
+        };
+        desktop.extend(found);
+    }
+    if shipped.zypak {
+        desktop.push(zypak(&places, &mut read));
+    }
+    // A crate two helpers are built from is listed once.
+    desktop.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+    desktop.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
+    if !desktop.is_empty() {
+        parts.push((PartKind::Desktop, desktop));
     }
     let parts = parts
         .into_iter()
@@ -179,6 +206,17 @@ struct NodeDep {
 struct DepKind {
     /// `None` for a normal dependency, else `dev` or `build`.
     kind: Option<String>,
+}
+
+/// The metadata of a helper's own workspace. Building the app fetches none of its crates, so a
+/// checkout that has not built the helper is told how to fetch them.
+fn metadata_of_helper(cargo: &Path, workspace: &Path, target: &str) -> Result<Metadata, String> {
+    metadata(cargo, workspace, target).map_err(|error| {
+        format!(
+            "{error}\nIf its crates are not downloaded yet: cargo fetch --locked --manifest-path {}",
+            workspace.join("Cargo.toml").display()
+        )
+    })
 }
 
 fn metadata(cargo: &Path, workspace: &Path, target: &str) -> Result<Metadata, String> {
@@ -358,6 +396,25 @@ fn assets(places: &Places, sounds: bool, read: &mut Vec<PathBuf>) -> Result<Vec<
     }
     read.extend(found.iter().map(|found| found.dir.clone()));
     Ok(found)
+}
+
+/// zypak, with its licence as the Electron app's attributions keep it.
+fn zypak(places: &Places, read: &mut Vec<PathBuf>) -> Found {
+    let dir = places
+        .repository
+        .join("client/packages/app/attributions/texts");
+    read.push(dir.join("zypak-LICENSE"));
+    Found {
+        name: "zypak".to_owned(),
+        version: Some(ZYPAK_VERSION.to_owned()),
+        license: "BSD-3-Clause".to_owned(),
+        url: Some("https://github.com/refi64/zypak".to_owned()),
+        dir,
+        // Each file there is named for its library first, so no other is taken for a licence
+        // file of zypak's; only the one declared is read.
+        depth: 0,
+        declared: Some("zypak-LICENSE".to_owned()),
+    }
 }
 
 /// The faces `aspen_gpui::fonts` falls back to, read where it reads them: Noto Sans and each

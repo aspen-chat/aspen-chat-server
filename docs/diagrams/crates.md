@@ -249,7 +249,7 @@ flowchart TB
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
     gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client & gpui_media
     gpui_app --> gpui_attributions
-    gpui_desktop -- "build script" --> gpui_attributions
+    gpui_desktop -- "build script and run time" --> gpui_attributions
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell
     gpui_io --> gpui_core & gpui_media & gpui_voice_client

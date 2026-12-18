@@ -1,0 +1,77 @@
+# The GPUI desktop app as a Flatpak, made by `package.py flatpak` from the release build it lays out
+# in `<out>/aspen-gpui/`, the same build the `.deb` and `.rpm` carry; nothing is compiled here. The
+# script copies this manifest beside what it names, with the desktop entry and AppStream metadata
+# it makes from the Electron app's and the icons, so the paths below are theirs there.
+app-id: com.aspen_chat.client.gpui
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+# The browser helper runs Chromium, whose sandbox needs a setuid helper or user namespaces, and a
+# Flatpak has neither. The Electron app's base app brings zypak, which gives Chromium's processes
+# Flatpak's own sandboxes instead; it is taken at the commit `client/packages/desktop/sources.json`
+# pins for the Electron app's Flatpak, which `package.py` refuses a build made on another of.
+base: org.electronjs.Electron2.BaseApp
+base-version: "25.08"
+command: aspen-gpui
+# The app's translations are in its binary; there are no locale files to split out.
+separate-locales: false
+# Of the base app only zypak is kept, which the attributions name: the libraries it carries for
+# Electron's Chromium (the keyring's, the tray's, the launcher's, speech's) are nothing this app
+# loads, and its tools are for other apps' builds.
+cleanup-commands:
+  - find /app/lib -mindepth 1 -maxdepth 1 ! -name 'libzypak-*' -exec rm -r {} +
+  - >-
+    find /app/bin -mindepth 1 -maxdepth 1 ! -name 'zypak-*' ! -name aspen-gpui ! -name aspen-browser
+    -exec rm -r {} +
+  - >-
+    find /app/share/licenses/org.electronjs.Electron2.BaseApp -mindepth 1 -maxdepth 1 ! -name zypak
+    -exec rm -r {} +
+  - rm -r /app/share/locale
+finish-args:
+  - --share=network
+  # Shared memory with the X server, where there is one.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Calls: the microphone and the speakers.
+  - --socket=pulseaudio
+  # Calls: the camera, for which Flatpak has no narrower grant, and the GPU.
+  - --device=all
+  # The capture helper finds the applications playing sound, and takes one's, through PipeWire.
+  - --filesystem=xdg-run/pipewire-0
+  - --talk-name=org.freedesktop.Notifications
+  # Saved sign-ins are encrypted with a key kept in the desktop's keyring.
+  - --talk-name=org.freedesktop.secrets
+  # The tray's icon, a StatusNotifierItem, which registers with the desktop's watcher.
+  - --talk-name=org.kde.StatusNotifierWatcher
+modules:
+  - name: aspen-gpui
+    buildsystem: simple
+    # The binaries ship as the release build made them, as in the `.deb` and `.rpm`.
+    build-options:
+      strip: false
+      no-debuginfo: true
+    build-commands:
+      - cp -a aspen-gpui /app/aspen-gpui
+      # zypak stands in for it, and a setuid file is not allowed in a Flatpak.
+      - rm /app/aspen-gpui/chrome-sandbox
+      - install -Dm755 aspen-gpui.sh /app/bin/aspen-gpui
+      - install -Dm755 aspen-browser.sh /app/bin/aspen-browser
+      - install -Dm644 com.aspen_chat.client.gpui.desktop -t /app/share/applications
+      - install -Dm644 com.aspen_chat.client.gpui.metainfo.xml -t /app/share/metainfo
+      - cp -a share/icons /app/share/icons
+    sources:
+      - type: dir
+        path: aspen-gpui
+        dest: aspen-gpui
+      - type: dir
+        path: share
+        dest: share
+      - type: file
+        path: aspen-gpui.sh
+      - type: file
+        path: aspen-browser.sh
+      - type: file
+        path: com.aspen_chat.client.gpui.desktop
+      - type: file
+        path: com.aspen_chat.client.gpui.metainfo.xml

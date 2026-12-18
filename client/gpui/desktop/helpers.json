@@ -1,0 +1,17 @@
+{
+  "description": "The programs the GPUI desktop app ships beside its executable, each the binary of a package in a Cargo workspace (named by the directory of its Cargo.toml, from the repository's root), on the systems (Rust's target_os) whose builds ship it. The desktop app's build script lists each one's crates on the Open Source Attributions page (aspen_attributions::helpers), and client/gpui/desktop/linux/package.py builds and lays out the Linux packages from the same list.",
+  "helpers": [
+    {
+      "executable": "aspen-browser",
+      "package": "aspen-browser",
+      "workspace": "client/gpui",
+      "systems": ["linux", "freebsd", "macos", "windows"]
+    },
+    {
+      "executable": "aspen-capture",
+      "package": "aspen_capture",
+      "workspace": "client/packages/desktop/native/capture",
+      "systems": ["linux"]
+    }
+  ]
+}

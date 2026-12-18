@@ -1422,8 +1422,10 @@ a way home, as `NotFound` does.
 
 Registering the scheme with the system is packaging's. The macOS bundle claims it in its
 `Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
-starting it first when it is not running and never starting a second; the other desktops have no
-package yet, so there a link reaches the app only on its command line.
+starting it first when it is not running and never starting a second. On Linux the packages' desktop
+entry claims it (`MimeType=x-scheme-handler/aspen;`, see Linux), and the desktop starts the app with
+the link on its command line (`Exec=aspen-gpui %U`), which a running app takes from a second launch.
+Windows has no package yet, so there a link reaches the app only on its command line.
 
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
 message linked to, and saves a screen of where each leads and of what each link finds; then hands
@@ -1924,20 +1926,29 @@ other's.
   open beneath it, and the page leads back to it (to the sign-in screen signed out, to the
   communities signed in). The window is titled by the page.
 - **The attributions** (`app::attributions`) list every package each part of this build ships, the
-  app's and the desktop's browser helper's, filtered by name or licence, a row at a time as the list
-  scrolls; a package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build
-  script (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every
-  crate the binary and the helper link, read from Cargo's registry, with the licence files each
+  app's and its helpers', filtered by name or licence, a row at a time as the list scrolls; a
+  package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build script
+  (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every crate the
+  binary and the helpers it ships link, read from Cargo's registry, with the licence files each
   publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
   `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop;
   and on Linux, FreeBSD, and macOS the faces the app falls back to, where one decision,
   `aspen_attributions::draws_fallback_fonts`, says both that the app draws them and that the list
-  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download. A
-  package it cannot attribute fails the build. The list is packed with deflate and included in the
-  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
-  own Chromium notices are not crates and are not listed yet.
+  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download
+  and zypak, which the Flatpak starts the browser helper through. The helpers are those
+  `desktop/helpers.json` names for the target's system, which the Linux packaging reads too: the
+  browser helper everywhere, and on Linux the capture helper, whose crates come from its own
+  workspace's lockfile, so the build reads that workspace's metadata as well (offline;
+  `cargo fetch --locked` there first). A test of `aspen-desktop`
+  (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
+  is missing from the list. A package it cannot attribute fails the build. The list is packed with
+  deflate and included in the binary, unpacked only when the page opens. The libraries the call
+  engine links (WebRTC) and CEF's own Chromium notices are not crates and are not listed yet; CEF's
+  `CREDITS.html` ships beside `libcef.so`. Started with `--attributions` alone, the desktop app
+  prints the list as JSON and exits, and with `--version` alone its id, version, commit, and GPUI's
+  version, opening no window and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -1989,20 +2000,20 @@ other's.
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
   deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
-  app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), as its Wayland app id and X11 class,
-  which names its desktop entries and the tray item too: the desktop matches the window to its entry
-  by it, and on Wayland the window asks for the XDG activation token that lets the tray and a second
-  launch raise it only under one. On X11 it also carries the 128 px PNG of
-  `packages/desktop/build/icons/` as its icon (`window_icon`); on Wayland its icon is its desktop
-  entry's. Opening at sign-in is the XDG autostart entry `aspen-gpui.desktop`
-  (`desktop/src/autostart.rs`, the same text as the Electron app's,
-  `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
-  starting the app with `--background`, which opens its window hidden. Settings shows both choices,
-  the second read back from the entry and offered only in a release build outside Flatpak. On macOS
-  the Dock keeps the app instead (`background::Keeper::Dock`): closing the window always hides it,
-  as a Mac app's window closes without quitting, with nothing told and no choice offered, and the
-  Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no window is visible).
-  Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
+  app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
+  its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
+  desktop matches the window to its entry by it, and on Wayland the window asks for the XDG
+  activation token that lets the tray and a second launch raise it only under one. On X11 it also
+  carries the 128 px PNG of `packages/desktop/build/icons/` as its icon (`window_icon`); on Wayland
+  its icon is its desktop entry's. Opening at sign-in is the XDG autostart entry
+  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's with its own
+  icon, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron
+  app's, and starting the app with `--background`, which opens its window hidden. Settings shows
+  both choices, the second read back from the entry and offered only in a release build outside
+  Flatpak. On macOS the Dock keeps the app instead (`background::Keeper::Dock`): closing the window
+  always hides it, as a Mac app's window closes without quitting, with nothing told and no choice
+  offered, and the Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no
+  window is visible). Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
   `SMAppService.mainAppService`, macOS 13 and later), which System Settings' Login Items lists by
   the bundle's name, offered in any app bundle and read back from the system, so one the reader
   turned off there reads as off; turning it on where the reader had turned it off there opens Login
@@ -2515,6 +2526,32 @@ one that starts late, plays each picture at its time (see Media). The fourteenth
 Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
 its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
 its tests, and when it can be dropped.
+
+## Linux
+
+`desktop/linux/package.py` builds `aspen-desktop` and its helpers in release in a Debian 12
+container (`desktop/linux/Dockerfile`, which CI uses too) and makes a `.deb`, an `.rpm`, and a
+Flatpak bundle of them, which [Distribution](../../../docs/development/distribution.md) describes:
+`/opt/aspen-gpui` holds the executable as `aspen-gpui`, the browser helper with CEF's files, the
+capture helper, and `fonts/`, the faces the build's own `--attributions` lists, so what ships is
+what the attributions page names. The desktop entry and the AppStream metadata are made from the
+Electron app's (`packages/desktop/flatpak/`), and the icons are its exported PNGs and SVG
+(`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER` names a script that starts the browser
+helper through zypak, as the Electron app's Flatpak starts Electron.
+`scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's (`APP_ID`,
+the profile's directory, the background portal's id), its Flatpak runtime and base app to the
+Electron app's manifest, and the zypak version the attributions name to the one the Electron app
+lists.
+
+`desktop/linux/check.py` checks what was built: each package's desktop entry (`MimeType` claims
+`aspen://`, `Exec` runs the installed executable with `%U`), validated with `desktop-file-validate`
+and `appstreamcli`; the helpers, CEF's files, and the fonts beside the executable; the attributions
+the installed binary prints, which must hold every crate of each helper (`cargo tree`) and zypak;
+then installs the `.deb` and `.rpm` in throwaway containers, where the app's `--version` must run
+and `ldd` must find every library; and installs the Flatpak bundle in the user's installation and
+runs it with no display, sound, session bus, or network (`flatpak run --command=`), where the app's
+`--version` and `--attributions` run, `ldd` finds every library, zypak is on the path, and the
+capture helper answers. Nothing there opens a window: what a desktop must show is checked by hand.
 
 ## macOS
 

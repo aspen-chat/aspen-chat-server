@@ -129,7 +129,7 @@ impl Item {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        crate::APP_ID.into()
+        crate::app_id()
     }
 
     fn title(&self) -> String {
