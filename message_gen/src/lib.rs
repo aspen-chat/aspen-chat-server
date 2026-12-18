@@ -925,7 +925,30 @@ fn record_attributes(meta: &ParseNestedMeta) -> Vec<Attribute> {
     }
 }
 
-/// A string enum a newer deployment may add values to. A client built with `aspen_wire`'s
+/// Whether an enum's serde attributes tag it by a field of its own (`tag` with no `content`).
+fn is_internally_tagged(attributes: &[Attribute]) -> bool {
+    let (mut tag, mut content) = (false, false);
+    for attribute in attributes {
+        if !attribute.path().is_ident("serde") {
+            continue;
+        }
+        let parsed = attribute.parse_nested_meta(|meta| {
+            tag |= meta.path.is_ident("tag");
+            content |= meta.path.is_ident("content");
+            if meta.input.peek(Token![=]) {
+                meta.value()?.parse::<syn::Expr>()?;
+            }
+            Ok(())
+        });
+        if let Err(error) = parsed {
+            abort!(attribute.span(), "{}", error);
+        }
+    }
+    tag && !content
+}
+
+/// An enum a newer deployment may add values to: a string enum, or one whose variants a `type` or
+/// the like tells apart (`#[serde(tag = "…")]`). A client built with `aspen_wire`'s
 /// `unknown_values` feature reads a value it does not know as `Unrecognized` rather than refusing
 /// the record or event that holds it; without the feature, as the server builds, the enum is as
 /// written. The variant is not `Unknown` because some enums have a value of that name (a gate the
@@ -949,14 +972,23 @@ pub fn open(
         _ => abort!(attr.span(), "open takes nothing, or `keep_names`"),
     };
     let mut item: ItemEnum = parse_macro_input!(input);
+    let tagged = is_internally_tagged(&item.attrs);
     if let Some(variant) = item
         .variants
         .iter()
         .find(|variant| !matches!(variant.fields, Fields::Unit))
+        && !tagged
     {
         abort!(
             variant.span(),
-            "open is for enums of unit variants, which serde writes as strings"
+            "open is for enums of unit variants, which serde writes as strings, and for enums \
+            `#[serde(tag = \"…\")]` tags, which serde tells apart by that field"
+        );
+    }
+    if tagged && keep_names {
+        abort!(
+            attr.span(),
+            "keep_names is for a string enum: a tagged value is more than its name"
         );
     }
     if let Some(variant) = item.variants.iter().find(|v| v.ident == "Unrecognized") {

@@ -9,9 +9,12 @@
 //!   and returning a [`Call`] typed by what it answers, so a server change to an endpoint fails
 //!   to compile here;
 //! - every enum typify writes for a string schema reads a value it does not know as
-//!   `Unrecognized`, as `aspen_wire`'s `#[open]` enums do in this client (`unknown_values`), and a
-//!   test made here from both schema documents holds every string enum they name to it; only the
-//!   one-valued fields telling an untagged enum's variants apart stay closed;
+//!   `Unrecognized`, as `aspen_wire`'s `#[open]` enums do in this client (`unknown_values`);
+//! - every union whose options a field of their own tells apart (`LoginResult`'s `status`) becomes
+//!   an enum tagged by that field, a variant to each option and `Unrecognized` for one it does not
+//!   know, where typify would write variants it numbers and tries in turn;
+//! - a test made here from both schema documents holds every string enum and every such union
+//!   they name to reading what it does not know;
 //! - every field of a `PATCH` body that `null` clears is an `Option<Option<T>>`, as
 //!   `message_gen`'s update requests are, so a patch can say "unchanged", "set", and "cleared";
 //! - every property a schema requires that the oldest deployment the client reads does not send
@@ -66,8 +69,10 @@ fn main() {
     .expect("baseline.json maps each schema to the properties it requires");
     let late = late_fields(schemas, &replaced, &baseline);
 
+    let mut typed = schemas.clone();
+    let unions = open_unions(&mut typed, &mut replaced);
     let types = generate_types(
-        schemas,
+        &typed,
         &replaced,
         cleared_fields(&document, &replaced),
         late,
@@ -79,8 +84,12 @@ fn main() {
     )
     .expect("event_schema.json is JSON");
     let open_enums = open_enum_test(schemas, &events, &replaced, &wire);
-    let replaced_names: Vec<&String> = replaced.keys().collect();
-    let replaced_paths: Vec<syn::Path> = replaced
+    let from_wire: BTreeMap<&String, &String> = replaced
+        .iter()
+        .filter(|(_, path)| path.starts_with("aspen_wire::"))
+        .collect();
+    let replaced_names: Vec<&&String> = from_wire.keys().collect();
+    let replaced_paths: Vec<syn::Path> = from_wire
         .values()
         .map(|p| syn::parse_str(p).expect("a wire path parses"))
         .collect();
@@ -89,6 +98,7 @@ fn main() {
         /// The component schemas `aspen_wire` defines, used as its own types.
         pub const FROM_WIRE: &[&str] = &[#(#replaced_names),*];
         #types
+        #unions
         /// One function per operation of the API, by its `operationId`.
         pub mod operations {
             #[allow(unused_imports)]
@@ -241,27 +251,23 @@ fn generate_types(
 /// variant `aspen_wire`'s `#[open]` gives its own, and takes its `Display` away, as
 /// `wire_name_traits!` has none in this client: an unrecognized value has no name, so the client
 /// shows each value in words of its own and cannot show one by its wire name by mistake.
-///
-/// A one-valued enum that tells apart the variants of an untagged enum (a `oneOf` whose options
-/// each hold a `const`, such as `DeviceLinkClaim`'s `status`) stays closed: serde tries an
-/// untagged enum's variants in order and takes the first that reads, so an open discriminator
-/// would let the first variant read every answer.
 fn open_string_enums(file: &mut syn::File) {
-    let discriminators = untagged_field_types(file);
     let mut opened = BTreeSet::new();
     for item in &mut file.items {
         let syn::Item::Enum(item) = item else {
             continue;
         };
-        if item.variants.is_empty()
-            || !item
-                .variants
-                .iter()
-                .all(|variant| matches!(variant.fields, syn::Fields::Unit))
-            || (item.variants.len() == 1 && discriminators.contains(&item.ident))
-        {
+        if item.variants.is_empty() {
             continue;
         }
+        assert!(
+            item.variants
+                .iter()
+                .all(|variant| matches!(variant.fields, syn::Fields::Unit)),
+            "typify wrote {} as a union of its own, which reads no option a newer deployment adds; \
+             name the schema as a component whose options one field tells apart (`open_unions`)",
+            item.ident
+        );
         assert!(
             item.variants
                 .iter()
@@ -292,35 +298,164 @@ fn open_string_enums(file: &mut syn::File) {
     });
 }
 
-/// The types of the fields of every `#[serde(untagged)]` enum's variants.
-fn untagged_field_types(file: &syn::File) -> BTreeSet<syn::Ident> {
-    let mut types = BTreeSet::new();
-    for item in &file.items {
-        let syn::Item::Enum(item) = item else {
+/// A union whose options each name themselves in one field, as utoipa writes an enum serde tags.
+struct TaggedUnion {
+    /// The field's name.
+    tag: String,
+    /// The name each option gives itself in it.
+    names: Vec<String>,
+}
+
+/// The one string `schema` takes, as utoipa (a one-valued `enum`) and schemars (a `const`) write
+/// a tag.
+fn only_value(schema: &Value) -> Option<&str> {
+    match schema.get("enum").and_then(Value::as_array) {
+        Some(values) => match values.as_slice() {
+            [value] => value.as_str(),
+            _ => None,
+        },
+        None => schema.get("const").and_then(Value::as_str),
+    }
+}
+
+/// The options of a union, without the `null` of an optional one.
+fn union_options(schema: &Value) -> Vec<&Value> {
+    ["oneOf", "anyOf"]
+        .iter()
+        .filter_map(|key| schema.get(*key)?.as_array())
+        .flatten()
+        .filter(|option| option.get("type").and_then(Value::as_str) != Some("null"))
+        .collect()
+}
+
+/// `option`'s own objects: itself, or each part of its `allOf`.
+fn option_parts(option: &Value) -> Vec<&Value> {
+    match option.get("allOf").and_then(Value::as_array) {
+        Some(parts) => parts.iter().collect(),
+        None => vec![option],
+    }
+}
+
+/// How `schema`'s options are told apart, when it is a union of objects with one field that names
+/// each.
+fn tagged_union(schema: &Value) -> Option<TaggedUnion> {
+    let options = union_options(schema);
+    if options.len() < 2 {
+        return None;
+    }
+    let tags_of = |option: &Value| -> BTreeMap<String, String> {
+        option_parts(option)
+            .into_iter()
+            .filter_map(|part| part.get("properties")?.as_object())
+            .flatten()
+            .filter_map(|(name, value)| Some((name.clone(), only_value(value)?.to_owned())))
+            .collect()
+    };
+    let tags: Vec<BTreeMap<String, String>> = options.into_iter().map(tags_of).collect();
+    tags[0].keys().find_map(|tag| {
+        let names: Vec<String> = tags
+            .iter()
+            .map(|of_option| of_option.get(tag).cloned())
+            .collect::<Option<_>>()?;
+        let distinct = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+        distinct.then(|| TaggedUnion {
+            tag: tag.clone(),
+            names,
+        })
+    })
+}
+
+/// `part` of an option, without the field that names it; `None` when that leaves nothing.
+fn without_tag(part: &Value, tag: &str) -> Option<Value> {
+    let mut part = part.clone();
+    let object = part.as_object_mut().expect("an option is an object schema");
+    if let Some(Value::Array(required)) = object.get_mut("required") {
+        required.retain(|name| name != tag);
+    }
+    let Some(Value::Object(properties)) = object.get_mut("properties") else {
+        return Some(part);
+    };
+    properties.remove(tag);
+    (!properties.is_empty()).then_some(part)
+}
+
+/// Writes each component that is a union told apart by a field, but for those `aspen_wire`
+/// defines, as an enum of this crate's: tagged by that field, each option a variant holding the
+/// record it carries beside the field, and an option this build does not know `Unrecognized`. An
+/// option that is a component with the field added (`signedIn`, a `LoginResponse`) holds that
+/// component's type; one with fields of its own becomes a schema named for the union and the
+/// option (`DeviceLinkClaimScanned`), put among `schemas` for typify to write. Each union is
+/// added to `replaced`, so typify names this crate's enum where a schema refers to it.
+fn open_unions(
+    schemas: &mut serde_json::Map<String, Value>,
+    replaced: &mut BTreeMap<String, String>,
+) -> TokenStream {
+    let doc = |schema: &Value| -> Option<String> {
+        Some(format!(" {}", schema.get("description")?.as_str()?))
+    };
+    let mut written = TokenStream::new();
+    for (name, schema) in schemas.clone() {
+        if replaced.contains_key(&name) {
+            continue;
+        }
+        let Some(TaggedUnion { tag, names }) = tagged_union(&schema) else {
             continue;
         };
-        let untagged = item.attrs.iter().any(|attribute| {
-            let mut untagged = false;
-            if attribute.path().is_ident("serde") {
-                let _ = attribute.parse_nested_meta(|meta| {
-                    untagged |= meta.path.is_ident("untagged");
-                    Ok(())
-                });
+        let ident = format_ident!("{}", type_name(&name));
+        let mut variants = TokenStream::new();
+        for (option, value) in union_options(&schema).into_iter().zip(&names) {
+            let variant = format_ident!("{}", value.to_upper_camel_case());
+            assert!(
+                variant != "Unrecognized",
+                "{name} has an option named {value}, the name an unknown one takes"
+            );
+            let parts: Vec<Value> = option_parts(option)
+                .into_iter()
+                .filter_map(|part| without_tag(part, &tag))
+                .collect();
+            let holds = match parts.as_slice() {
+                [] => None,
+                [part] => Some(match part.get("$ref").and_then(Value::as_str) {
+                    Some(reference) => {
+                        let of = reference.trim_start_matches("#/components/schemas/");
+                        format_ident!("{}", type_name(of))
+                    }
+                    None => {
+                        let of = format!("{ident}{variant}");
+                        let held = schemas.insert(of.clone(), part.clone());
+                        assert!(
+                            held.is_none(),
+                            "{name}'s {value} would be written as {of}, which is a schema already"
+                        );
+                        format_ident!("{of}")
+                    }
+                }),
+                _ => panic!("{name}'s {value} joins several records, which no variant here holds"),
+            };
+            let holds = holds.map(|of| quote!((#of)));
+            let doc = doc(option).into_iter();
+            variants.extend(quote! {
+                #(#[doc = #doc])*
+                #[serde(rename = #value)]
+                #variant #holds,
+            });
+        }
+        let doc = doc(&schema).into_iter();
+        written.extend(quote! {
+            #(#[doc = #doc])*
+            #[derive(Debug, Clone, ::serde::Serialize, ::serde::Deserialize)]
+            #[serde(tag = #tag)]
+            pub enum #ident {
+                #variants
+                /// An option this build does not know, from a newer deployment. It is never
+                /// written.
+                #[serde(other, skip_serializing)]
+                Unrecognized,
             }
-            untagged
         });
-        if !untagged {
-            continue;
-        }
-        for field in item.variants.iter().flat_map(|variant| &variant.fields) {
-            if let syn::Type::Path(path) = &field.ty
-                && let Some(ident) = path.path.get_ident()
-            {
-                types.insert(ident.clone());
-            }
-        }
+        replaced.insert(name, format!("crate::{ident}"));
     }
-    types
+    written
 }
 
 /// Whether a schema is a string enum: `enum` of strings, or a `oneOf` of such and of `const`
@@ -340,10 +475,31 @@ fn is_string_enum(schema: &Value) -> bool {
             .is_some_and(|options| !options.is_empty() && options.iter().all(strings))
 }
 
-/// A test holding every string enum the two schema documents name, in `openapi.yaml`'s
-/// components and `event_schema.json`'s definitions, to read a value no deployment sends as its
-/// type's unrecognized value: refused by none, and never written back as something else. The
-/// enums are found in the documents, so one the server adds is held without a list to extend.
+/// The unions of `event_schema.json` whose types stay closed, and why. The events about a record
+/// (`MessageEvent`), each an option of `ServerEvent`, are closed as `ServerEvent` is.
+const CLOSED: &[(&str, Closed)] = &[
+    ("ServerMessage", Closed::ReadByItsKind),
+    ("ServerEvent", Closed::ReadByItsKind),
+    ("EphemeralEvent", Closed::ReadByItsKind),
+    ("ClientMessage", Closed::OnlyWritten),
+];
+
+/// Why a union of the event stream needs no `Unrecognized`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closed {
+    /// The stream reads the kind before the rest and passes over one this build lacks, so no
+    /// value of one reaches the type: `aspen_client_core`'s
+    /// `every_kind_the_stream_tells_apart_is_passed_over_when_unknown` holds each to it.
+    ReadByItsKind,
+    /// The client writes it and the deployment reads it.
+    OnlyWritten,
+}
+
+/// A test holding every string enum and every union told apart by a field the two schema
+/// documents name, in `openapi.yaml`'s components and `event_schema.json`'s definitions, to read a
+/// value no deployment sends as its type's unrecognized value: refused by none, and never written
+/// back as something else. They are found in the documents, so one the server adds is held without
+/// a list to extend; only the event stream's own ([`CLOSED`]) are left out.
 fn open_enum_test(
     schemas: &serde_json::Map<String, Value>,
     events: &Value,
@@ -355,9 +511,34 @@ fn open_enum_test(
         .or_else(|| events.get("definitions"))
         .and_then(Value::as_object)
         .expect("event_schema.json has definitions");
+    for (name, _) in CLOSED {
+        assert!(
+            definitions
+                .get(*name)
+                .is_some_and(|schema| tagged_union(schema).is_some()),
+            "event_schema.json has no union {name}, which CLOSED names"
+        );
+    }
+    let record_events: BTreeSet<&str> = union_options(&definitions["ServerEvent"])
+        .into_iter()
+        .filter_map(|event| event.get("$ref")?.as_str())
+        .filter_map(|reference| reference.rsplit('/').next())
+        .collect();
     let mut found: BTreeMap<String, String> = BTreeMap::new();
+    let mut unions: BTreeMap<String, String> = BTreeMap::new();
+    let mut tags: BTreeMap<String, String> = BTreeMap::new();
     for (name, schema) in schemas.iter().chain(definitions) {
-        if !is_string_enum(schema) {
+        let union = tagged_union(schema);
+        if !is_string_enum(schema) && union.is_none() {
+            continue;
+        }
+        let closed = CLOSED.iter().any(|(closed, _)| closed == name)
+            || record_events.contains(name.as_str());
+        if closed {
+            assert!(
+                !schemas.contains_key(name),
+                "{name} is left closed for the event stream, and openapi.yaml names it too"
+            );
             continue;
         }
         let path = if schemas.contains_key(name) {
@@ -370,12 +551,30 @@ fn open_enum_test(
                 panic!("event_schema.json's {name} is no type aspen_wire defines")
             })
         };
-        found.insert(name.clone(), path);
+        match union {
+            Some(TaggedUnion { tag, .. }) => {
+                tags.insert(name.clone(), tag);
+                unions.insert(name.clone(), path);
+            }
+            None => {
+                found.insert(name.clone(), path);
+            }
+        }
     }
     assert!(
         found.contains_key("ChannelType") && found.contains_key("ProblemCode"),
         "the walk found none of the string enums it is known to have: {found:?}"
     );
+    assert!(
+        unions.contains_key("CardValue") && unions.contains_key("LoginResult"),
+        "the walk found none of the unions it is known to have: {unions:?}"
+    );
+    let union_names: Vec<&String> = unions.keys().collect();
+    let union_tags: Vec<&String> = tags.values().collect();
+    let union_paths: Vec<syn::Path> = unions
+        .values()
+        .map(|path| syn::parse_str(path).expect("a type path parses"))
+        .collect();
     let names: Vec<&String> = found.keys().collect();
     let paths: Vec<syn::Path> = found
         .values()
@@ -401,6 +600,34 @@ fn open_enum_test(
                 assert!(
                     refused.is_empty(),
                     "refused or rewrote a value it does not know: {refused:?}"
+                );
+            }
+
+            /// Whether a union reads an option it does not know, whatever that option carries, and
+            /// never writes it.
+            fn reads_option<T: ::serde::de::DeserializeOwned + ::serde::Serialize>(
+                tag: &str,
+            ) -> bool {
+                [::serde_json::json!({}), ::serde_json::json!({ "more": [1, { "text": null }] })]
+                    .into_iter()
+                    .all(|mut value| {
+                        value[tag] = ::serde_json::json!("anOptionNoDeploymentSends");
+                        ::serde_json::from_value::<T>(value)
+                            .is_ok_and(|read| ::serde_json::to_value(&read).is_err())
+                    })
+            }
+
+            #[test]
+            fn every_union_the_schemas_name_reads_an_option_it_does_not_know() {
+                let closed: ::std::vec::Vec<&str> =
+                    [#((#union_names, reads_option::<#union_paths>(#union_tags))),*]
+                        .into_iter()
+                        .filter(|(_, read)| !read)
+                        .map(|(name, _)| name)
+                        .collect();
+                assert!(
+                    closed.is_empty(),
+                    "refused or wrote an option it does not know: {closed:?}"
                 );
             }
         }

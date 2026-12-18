@@ -182,26 +182,45 @@ mod tests {
         assert!(matches!(away.nats_memory, Some(None)));
     }
 
-    /// An untagged enum's variants are told apart by their one-valued fields, so each answer
-    /// reads as its own variant rather than the first, and a status no variant names is refused.
+    /// A union's options are told apart by the field that names them, also where one is a union of
+    /// its own, and an option this build does not know is told from them all.
     #[test]
-    fn an_untagged_answer_reads_as_its_own_variant() {
+    fn an_answer_of_several_kinds_reads_as_its_own() {
         let read = |text: &str| serde_json::from_str::<crate::DeviceLinkClaim>(text);
         assert!(matches!(
             read(r#"{"status":"waiting"}"#),
-            Ok(crate::DeviceLinkClaim::Variant0 { .. })
+            Ok(crate::DeviceLinkClaim::Waiting)
         ));
         assert!(matches!(
             read(r#"{"status":"scanned","deviceName":"Phone"}"#),
-            Ok(crate::DeviceLinkClaim::Variant1 { .. })
+            Ok(crate::DeviceLinkClaim::Scanned(scanned)) if scanned.device_name == "Phone"
         ));
         assert!(matches!(
             read(
                 r#"{"status":"confirmAccount","userId":"0193b3a0-0000-7000-8000-000000000001",
                     "userName":"kate","displayName":null,"icon":null}"#
             ),
-            Ok(crate::DeviceLinkClaim::Variant2 { .. })
+            Ok(crate::DeviceLinkClaim::ConfirmAccount(_))
         ));
-        assert!(read(r#"{"status":"aStatusNoDeploymentSends"}"#).is_err());
+        assert!(matches!(
+            read(r#"{"status":"aStatusNoDeploymentSends","deviceName":"Phone"}"#),
+            Ok(crate::DeviceLinkClaim::Unrecognized)
+        ));
+        let read = |text: &str| serde_json::from_str::<crate::IdentityProviderClaim>(text);
+        assert!(matches!(
+            read(
+                r#"{"outcome":"signedIn","status":"secondFactorRequired","ticket":"t",
+                    "methods":["totp"]}"#
+            ),
+            Ok(crate::IdentityProviderClaim::SignedIn(
+                crate::LoginResult::SecondFactorRequired(_)
+            ))
+        ));
+        assert!(matches!(
+            read(r#"{"outcome":"signedIn","status":"aStatusNoDeploymentSends"}"#),
+            Ok(crate::IdentityProviderClaim::SignedIn(
+                crate::LoginResult::Unrecognized
+            ))
+        ));
     }
 }

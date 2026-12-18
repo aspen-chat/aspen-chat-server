@@ -15,7 +15,7 @@
 )]
 mod support;
 
-use aspen_client_api::{BotAddRequest, BotCreated, CommandList, operations};
+use aspen_client_api::{BotAddRequest, BotCreated, CommandList, LoginResponse, operations};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Session};
 use aspen_client_io::Io;
@@ -242,13 +242,13 @@ fn publish(io: &Io, origin: &str, bot: &BotCreated, commands: serde_json::Value)
     let far = chrono::DateTime::parse_from_rfc3339("2100-01-01T00:00:00Z")
         .unwrap()
         .to_utc();
-    client.adopt(Session::issued(
-        bot.bot.id,
-        String::new(),
-        bot.token.clone(),
-        far,
-        false,
-    ));
+    client.adopt(Session::issued(LoginResponse {
+        user_id: bot.bot.id,
+        refresh_token: String::new(),
+        session_token: bot.token.clone(),
+        session_token_expires: far,
+        two_factor_enrollment_required: false,
+    }));
     let list: CommandList = serde_json::from_value(commands).unwrap();
     block_on(client.call(operations::publish_bot_commands(&bot.bot.id, &list)))
         .expect("publishing the bot's commands");

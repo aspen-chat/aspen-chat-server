@@ -2,8 +2,9 @@
 //! code of the plugin's: each labelled from its catalogue, of the kind its type says. A role or
 //! channel field offers the community's own, and shows only in a community's settings. A secret
 //! is never shown: typing a new one replaces it, a field left empty leaves it as it is, and one
-//! that may be left unset has a control to clear it. Saving sends only what changed
-//! (`aspen_client_core::plugins::settings::Form`).
+//! that may be left unset has a control to clear it. A field of a kind this build does not know is
+//! named, with that this version cannot change it. Saving sends only what changed
+//! (`aspen_client_core::plugins::settings::Form`), so that field's value stays as it is.
 
 use crate::announce::announce;
 use crate::composer::describe::keep_within;
@@ -14,7 +15,7 @@ use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
-use aspen_client_api::{PluginInfo, SettingField};
+use aspen_client_api::PluginInfo;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Error;
 use aspen_client_core::plugins::plugin_key;
@@ -24,6 +25,7 @@ use aspen_client_core::plugins::settings::{
 use aspen_client_core::sync::Sync;
 use aspen_wire::CommunityId;
 use aspen_wire::channel::ChannelType;
+use aspen_wire::plugin::settings::SettingField;
 use futures::future::LocalBoxFuture;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -196,7 +198,8 @@ impl SettingsForm {
                 | Kind::Role
                 | Kind::RoleList { .. }
                 | Kind::Channel
-                | Kind::ChannelList { .. } => {}
+                | Kind::ChannelList { .. }
+                | Kind::Unrecognized => {}
             }
         }
         self.typed = typed;
@@ -241,7 +244,7 @@ impl SettingsForm {
         cx.notify();
     }
 
-    fn set(&mut self, name: &str, draft: Draft, cx: &mut Context<Self>) {
+    pub(super) fn set(&mut self, name: &str, draft: Draft, cx: &mut Context<Self>) {
         self.saved = false;
         self.form.set(name, draft);
         cx.notify();
@@ -274,9 +277,7 @@ impl SettingsForm {
                 }
             }
             Kind::Text { max_length } => {
-                let max = max_length
-                    .and_then(|max| u32::try_from(max).ok())
-                    .unwrap_or(TEXT_CHARS);
+                let max = max_length.unwrap_or(TEXT_CHARS);
                 let text = match within(&text, Some(max)) {
                     Some(cut) => {
                         input.update(cx, |input, cx| input.set_value(cut.clone(), window, cx));
@@ -500,6 +501,28 @@ impl SettingsForm {
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
                         .children(help(cx))
                         .child(h_flex().flex_wrap().gap_x_4().gap_y_2().children(boxes))
+                        .test_support()
+                        .into_any_element(),
+                );
+            }
+            Kind::Unrecognized => {
+                return Some(
+                    v_flex()
+                        .id(self.field_id(field.name, "unknown"))
+                        .role(Role::Group)
+                        .aria_label(label.clone())
+                        .gap_1()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                        .children(help(cx))
+                        .child(
+                            spoken::said(
+                                self.field_id(field.name, "unknown-why"),
+                                tr::plugins::unknown_setting(),
+                            )
+                            .text_xs()
+                            .text_color(cx.tokens().ink_muted)
+                            .test_support(),
+                        )
                         .test_support()
                         .into_any_element(),
                 );

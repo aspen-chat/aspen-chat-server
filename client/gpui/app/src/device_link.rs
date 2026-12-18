@@ -403,19 +403,23 @@ impl CodeShown {
                 true
             }
             Answer::Claimed(Ok(DeviceLinkClaimed::Waiting)) => true,
-            Answer::Progress(Ok(DeviceLinkProgress::Scanned(device_name))) => {
+            Answer::Progress(Ok(DeviceLinkProgress::Scanned(scanned))) => {
                 if let Shown::Showing { link, .. } = &self.shown {
                     self.shown = Shown::Scanned {
                         link: link.clone(),
                         verifier: None,
-                        device_name,
+                        device_name: scanned.device_name,
                     };
                 }
                 true
             }
-            Answer::Progress(Ok(DeviceLinkProgress::Waiting | DeviceLinkProgress::Approved)) => {
-                true
-            }
+            // A step this build has no screen for leaves the code shown as it is, asked after
+            // until it is scanned or expires.
+            Answer::Progress(Ok(
+                DeviceLinkProgress::Waiting
+                | DeviceLinkProgress::Approved
+                | DeviceLinkProgress::Unrecognized,
+            )) => true,
             Answer::Claimed(Err(error)) | Answer::Progress(Err(error)) => {
                 self.shown = if error.is(ProblemCode::DeviceLinkExpired) {
                     Shown::Expired(self.drawing())

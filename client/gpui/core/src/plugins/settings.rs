@@ -6,7 +6,7 @@
 //! left as it is unless the form is asked to clear it, and a line of text emptied is nothing
 //! again ([`text_draft`]), as a field never touched is.
 
-use aspen_client_api::{ChoiceOption, SettingField};
+use aspen_wire::plugin::settings::{ChoiceOption, FieldKind, SettingField};
 use serde_json::{Map, Number, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,14 +20,14 @@ pub enum Kind<'a> {
     },
     /// One line, at most `max_length` characters (1,000 when `None`).
     Text {
-        max_length: Option<i32>,
+        max_length: Option<u32>,
     },
     LongText {
-        max_length: Option<i32>,
+        max_length: Option<u32>,
     },
     /// Lines of text, one entry each.
     TextList {
-        max_items: Option<i32>,
+        max_items: Option<u32>,
     },
     Choice {
         options: &'a [ChoiceOption],
@@ -35,13 +35,16 @@ pub enum Kind<'a> {
     /// One of the community's roles; community settings only, as the next three are.
     Role,
     RoleList {
-        max_items: Option<i32>,
+        max_items: Option<u32>,
     },
     /// One of the community's channels.
     Channel,
     ChannelList {
-        max_items: Option<i32>,
+        max_items: Option<u32>,
     },
+    /// A kind only a newer build knows: shown, never edited, so no save names it and the server
+    /// keeps the value it has.
+    Unrecognized,
 }
 
 /// One setting a plugin declares, as the form reads it.
@@ -61,212 +64,39 @@ pub struct Field<'a> {
 
 impl<'a> Field<'a> {
     pub fn of(field: &'a SettingField) -> Field<'a> {
-        // Every variant carries the same common fields, and its own bounds.
-        macro_rules! common {
-            ($kind:expr, $default:expr, $description:expr, $label:expr, $name:expr, $required:expr, $secret:expr) => {
-                Field {
-                    name: $name,
-                    label: $label,
-                    description: $description.as_deref(),
-                    default: $default.as_ref(),
-                    required: $required.unwrap_or(false),
-                    secret: $secret.unwrap_or(false),
-                    kind: $kind,
-                }
-            };
-        }
-        match field {
-            SettingField::Variant0 {
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Boolean,
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant1 {
-                default,
-                description,
-                label,
-                max,
-                min,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Integer {
+        Field {
+            name: &field.name,
+            label: &field.label,
+            description: field.description.as_deref(),
+            default: field.default.as_ref(),
+            required: field.required,
+            secret: field.secret,
+            kind: match &field.kind {
+                FieldKind::Boolean => Kind::Boolean,
+                FieldKind::Integer { min, max } => Kind::Integer {
                     min: *min,
-                    max: *max
+                    max: *max,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant2 {
-                default,
-                description,
-                label,
-                max_length,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Text {
-                    max_length: *max_length
+                FieldKind::Text { max_length } => Kind::Text {
+                    max_length: *max_length,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant3 {
-                default,
-                description,
-                label,
-                max_length,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::LongText {
-                    max_length: *max_length
+                FieldKind::LongText { max_length } => Kind::LongText {
+                    max_length: *max_length,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant4 {
-                default,
-                description,
-                label,
-                max_items,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::TextList {
-                    max_items: *max_items
+                FieldKind::TextList { max_items } => Kind::TextList {
+                    max_items: *max_items,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant5 {
-                default,
-                description,
-                label,
-                name,
-                options,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Choice { options },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant6 {
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Role,
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant7 {
-                default,
-                description,
-                label,
-                max_items,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::RoleList {
-                    max_items: *max_items
+                FieldKind::Choice { options } => Kind::Choice { options },
+                FieldKind::Role => Kind::Role,
+                FieldKind::RoleList { max_items } => Kind::RoleList {
+                    max_items: *max_items,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant8 {
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::Channel,
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
-            SettingField::Variant9 {
-                default,
-                description,
-                label,
-                max_items,
-                name,
-                required,
-                secret,
-                type_: _,
-            } => common!(
-                Kind::ChannelList {
-                    max_items: *max_items
+                FieldKind::Channel => Kind::Channel,
+                FieldKind::ChannelList { max_items } => Kind::ChannelList {
+                    max_items: *max_items,
                 },
-                default,
-                description,
-                label,
-                name,
-                required,
-                secret
-            ),
+                FieldKind::Unrecognized => Kind::Unrecognized,
+            },
         }
     }
 
@@ -280,7 +110,8 @@ impl<'a> Field<'a> {
             | Kind::Text { .. }
             | Kind::LongText { .. }
             | Kind::TextList { .. }
-            | Kind::Choice { .. } => false,
+            | Kind::Choice { .. }
+            | Kind::Unrecognized => false,
         }
     }
 }
@@ -327,6 +158,7 @@ pub fn initial(field: &Field, values: &Map<String, Value>) -> Draft {
             Some(Value::String(text)) => Draft::Text(text.clone()),
             _ => Draft::Nothing,
         },
+        Kind::Unrecognized => Draft::Nothing,
     }
 }
 
@@ -352,7 +184,8 @@ pub fn lines_draft(field: &Field, text: &str) -> Draft {
         | Kind::Role
         | Kind::RoleList { .. }
         | Kind::Channel
-        | Kind::ChannelList { .. } => Draft::Text(text.to_owned()),
+        | Kind::ChannelList { .. }
+        | Kind::Unrecognized => Draft::Text(text.to_owned()),
     }
 }
 
@@ -377,7 +210,8 @@ fn wire(field: &Field, draft: &Draft) -> Value {
             | Kind::Role
             | Kind::RoleList { .. }
             | Kind::Channel
-            | Kind::ChannelList { .. } => {
+            | Kind::ChannelList { .. }
+            | Kind::Unrecognized => {
                 Value::Array(lines.iter().cloned().map(Value::String).collect())
             }
         },

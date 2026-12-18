@@ -262,25 +262,16 @@ impl Client {
             ))
             .await?;
         Ok(match result {
-            LoginResult::Variant0 {
-                refresh_token,
-                session_token,
-                session_token_expires,
-                status: _,
-                two_factor_enrollment_required,
-                user_id,
-            } => LoginOutcome::SignedIn(self.adopt(Session::issued(
-                user_id,
-                refresh_token,
-                session_token,
-                session_token_expires,
-                two_factor_enrollment_required,
-            ))),
-            LoginResult::Variant1 {
-                methods,
-                status: _,
-                ticket,
-            } => LoginOutcome::SecondFactorRequired { ticket, methods },
+            LoginResult::SignedIn(response) => {
+                LoginOutcome::SignedIn(self.adopt(Session::issued(response)))
+            }
+            LoginResult::SecondFactorRequired(challenge) => LoginOutcome::SecondFactorRequired {
+                ticket: challenge.ticket,
+                methods: challenge.methods,
+            },
+            LoginResult::Unrecognized => {
+                return Err(Error::Unrecognized { operation: "login" });
+            }
         })
     }
 
@@ -301,13 +292,7 @@ impl Client {
                 },
             ))
             .await?;
-        Ok(self.adopt(Session::issued(
-            signed_in.user_id,
-            signed_in.refresh_token,
-            signed_in.session_token,
-            signed_in.session_token_expires,
-            signed_in.two_factor_enrollment_required,
-        )))
+        Ok(self.adopt(Session::issued(signed_in)))
     }
 
     /// Stores the credentials of a completed sign-in, however it was made, and answers them as

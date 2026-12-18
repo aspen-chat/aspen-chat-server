@@ -43,6 +43,7 @@ pub struct CardField {
 }
 
 /// What a card's field shows.
+#[crate::open]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CardValue {

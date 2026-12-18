@@ -54,20 +54,30 @@ the other's files or both run the same vectors.
   does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
   workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
   such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
-  gives every enum typify writes for a string schema the same variant, except the one-valued field
-  that tells an untagged answer's variants apart (`DeviceLinkClaim`'s `status`), which stays closed
-  so serde, trying the variants in order, does not read every answer as the first; an answer whose
-  status no variant names fails as a request does. Every match on one names `Unrecognized` with the
-  answer the TypeScript client gives a value it lacks (a message kind allows nothing, a channel type
-  takes the other mark, a notification level tells of nothing). `Unrecognized` is never written
-  back, never offered (it is in no `VariantArray`), and has no `Display`, so it cannot be shown by a
-  wire name it lacks. The permission enums keep the value's name instead
+  gives every enum typify writes for a string schema the same variant. A union told apart by a
+  property (`LoginResult`'s `status`, a card's `CardValue` by its `type`) is read the same way:
+  `#[open]` marks `aspen_wire`'s, and `api`'s build script writes each of the OpenAPI document's as
+  an enum tagged by that property, with a variant named for each value and `Unrecognized`, which
+  keeps nothing of what it stood for. Every match on one names `Unrecognized` with the answer the
+  TypeScript client gives a value it lacks (a message kind allows nothing, a channel type takes the
+  other mark, a notification level tells of nothing). A value that stands in something shown is said
+  to be one this version does not know where it stands, and the rest is shown: a card's value, a
+  plugin's setting, which cannot be edited and is left out of every save. A step of signing in this
+  build has no screen for stops it, saying that the deployment answered with something newer
+  (`Error::Unrecognized`), while a step of a device link leaves the code as it was. `Unrecognized`
+  is never written back, never offered (it is in no `VariantArray`), and has no `Display`, so it
+  cannot be shown by a wire name it lacks. The permission enums keep the value's name instead
   (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a role's
   permissions and an override's allow and deny are replaced whole on save:
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
   it does. `FederationList` keeps its name too, so a list only a newer deployment knows is shown and
   sent by it. `api`'s `open_enums` test walks every string enum `openapi.yaml` and
-  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know.
+  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know,
+  and its `every_union_the_schemas_name_reads_an_option_it_does_not_know` does so for every union,
+  with the few that stay closed listed beside their reasons in the build script (`CLOSED`): what the
+  event stream carries, which `core`'s `net::stream` reads by its kind and passes over when unknown
+  (`every_kind_the_stream_tells_apart_is_passed_over_when_unknown`), and what this client only
+  writes.
 - **Properties an older deployment leaves out.** A client may be newer than its deployment, so a
   property a schema requires now may be one an older deployment never sends, which the TypeScript
   client reads as `undefined`. `api/baseline.json` holds the properties each schema requires as the

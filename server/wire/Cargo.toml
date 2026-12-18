@@ -31,10 +31,10 @@ clap = ["dep:clap"]
 # Diesel's traits for storing the types in PostgreSQL, which the server needs and a client of
 # the API does not.
 database = ["dep:diesel", "dep:aspen_schema"]
-# For clients only: each string enum marked `#[open]` reads a value it does not know as
-# `Unrecognized` rather than failing the record or event holding it, so a client keeps working
-# against a newer deployment, which may add values to any of them (the API changes only by
-# addition). The server never enables it: it must refuse a value it does not know in a request
-# rather than store it, so its enums stay closed. A client decides `Unrecognized` by name wherever
-# it matches one of them, with the answer that is safe for a value it cannot read.
+# For clients only: each enum marked `#[open]` (a string enum, or one told apart by a `type`) reads
+# a value it does not know as `Unrecognized` rather than failing the record or event holding it, so
+# a client keeps working against a newer deployment, which may add values to any of them (the API
+# changes only by addition). The server never enables it: it must refuse a value it does not know in
+# a request rather than store it, so its enums stay closed. A client decides `Unrecognized` by name
+# wherever it matches one of them, with the answer that is safe for a value it cannot read.
 unknown_values = ["dep:arrayvec"]
