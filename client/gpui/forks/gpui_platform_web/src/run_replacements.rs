@@ -1,4 +1,4 @@
-use crate::canvas_fallback::classify_canvas_fallback;
+use crate::canvas_fallback::{CanvasFallback, classify_canvas_fallback};
 use gpui::{FontId, FontRun, LineLayout, Pixels, Point, ShapedGlyph, ShapedGlyphs, ShapedRun};
 use smallvec::SmallVec;
 use std::ops::Range;
@@ -10,6 +10,9 @@ pub(crate) struct Candidate {
     pub(crate) font_id: FontId,
     pub(crate) is_emoji: bool,
     pub(crate) color: bool,
+    /// Aspen fork: whether it is neither emoji nor CJK, and so a candidate only under
+    /// `CanvasFontFallback::EveryGrapheme`.
+    pub(crate) other: bool,
     pub(crate) glyphs: Option<GlyphSpan>,
 }
 
@@ -27,6 +30,7 @@ pub(crate) fn collect_candidates(
     text: &str,
     font_runs: &[FontRun],
     layout: &LineLayout,
+    every_grapheme: bool,
 ) -> Vec<Candidate> {
     let mut font_runs = font_runs.iter().peekable();
     let mut font_run = font_runs.next();
@@ -47,14 +51,24 @@ pub(crate) fn collect_candidates(
         if end > run_end {
             continue;
         }
-        let Some(fallback) = classify_canvas_fallback(grapheme) else {
-            continue;
+        let (fallback, other) = match classify_canvas_fallback(grapheme) {
+            Some(fallback) => (fallback, false),
+            // Aspen fork.
+            None if every_grapheme && !grapheme.is_ascii() => (
+                CanvasFallback {
+                    is_emoji: false,
+                    emoji_presentation: false,
+                },
+                true,
+            ),
+            None => continue,
         };
         candidates.push(Candidate {
             source: start..end,
             font_id: run.font_id,
             is_emoji: fallback.is_emoji,
             color: fallback.emoji_presentation,
+            other,
             glyphs: None,
         });
     }
@@ -257,6 +271,7 @@ mod tests {
                 font_id: FontId(7),
             }],
             &layout,
+            false,
         );
         assert_eq!(candidates.len(), 2);
         let first = candidates.first().context("missing first candidate")?;
@@ -298,7 +313,7 @@ mod tests {
                 font_id: FontId(7),
             },
         ];
-        let candidates = collect_candidates(text, &font_runs, &layout);
+        let candidates = collect_candidates(text, &font_runs, &layout, false);
         assert_eq!(candidates.len(), 1);
         let span = candidates
             .first()
@@ -310,7 +325,7 @@ mod tests {
         assert!(span.contiguous);
 
         font_runs[1].font_id = FontId(8);
-        assert!(collect_candidates(text, &font_runs, &layout).is_empty());
+        assert!(collect_candidates(text, &font_runs, &layout, false).is_empty());
         Ok(())
     }
 
@@ -330,6 +345,7 @@ mod tests {
                 font_id: FontId(7),
             }],
             &layout,
+            false,
         );
         let first = candidates
             .first()
@@ -350,6 +366,32 @@ mod tests {
         Ok(())
     }
 
+    // Aspen fork.
+    #[test]
+    fn every_grapheme_takes_what_is_neither_emoji_nor_cjk() -> Result<()> {
+        let text = "ae\u{338}";
+        let mut layout = layout(&[3]);
+        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![
+            source_glyph(0, 0.0, 1, false),
+            source_glyph(1, 10.0, 1, false),
+            source_glyph(2, 20.0, 0, false),
+        ]);
+        let font_runs = [FontRun {
+            len: text.len(),
+            font_id: FontId(7),
+        }];
+        assert!(collect_candidates(text, &font_runs, &layout, false).is_empty());
+        let candidates = collect_candidates(text, &font_runs, &layout, true);
+        assert_eq!(candidates.len(), 1);
+        let candidate = candidates.first().context("missing candidate")?;
+        assert!(candidate.other);
+        assert_eq!(candidate.source, 1..4);
+        let span = candidate.glyphs.as_ref().context("missing span")?;
+        assert_eq!(span.range, 1..3);
+        assert!(span.contiguous && span.missing);
+        Ok(())
+    }
+
     #[test]
     fn candidates_preserve_native_coverage_and_color() -> Result<()> {
         let mut layout = layout(&[1]);
@@ -359,7 +401,7 @@ mod tests {
         }];
         for (id, color) in [(0, false), (1, false), (0, true), (1, true)] {
             layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![source_glyph(0, 0.0, id, color)]);
-            let candidates = collect_candidates("😀", &font_runs, &layout);
+            let candidates = collect_candidates("😀", &font_runs, &layout, false);
             let candidate = candidates.first().context("missing candidate")?;
             assert!(candidate.color);
             let span = candidate.glyphs.as_ref().context("missing span")?;
@@ -367,7 +409,7 @@ mod tests {
             assert_eq!(span.native_color, color);
         }
         layout.runs[0].glyphs = ShapedGlyphs::default();
-        let candidates = collect_candidates("😀", &font_runs, &layout);
+        let candidates = collect_candidates("😀", &font_runs, &layout, false);
         assert!(
             candidates
                 .first()

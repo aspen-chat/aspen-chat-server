@@ -173,9 +173,13 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
-    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
-    system that does not read faces so answers false, and the platform's own faces are used as
-    before. 0.3.0 loads every face it is given at once.
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A load may answer
+    that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the application
+    calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid out again. A
+    platform text system that does not read faces so answers false, and the platform's own faces are
+    used as before. 0.3.0 loads every face it is given at once.
+  - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
+    glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
     asking for it, and `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical
     pixels), so the web build's driver finds a control drawn on the canvas. 0.3.0 builds the tree
@@ -269,15 +273,18 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
   face does not draw reads, family by family down its fallback chain, the members whose ranges hold
   its characters, the last given first as CSS tries a family's rules, until one has the character
   (`read_lazy_faces`), and the chains are resolved again with the members read (`rebuild_chains`). A
-  face that cannot be read is logged with its family and never asked again. Each member read is
-  named by a name of its own before its family's, so a chain names the very slice that draws a
-  grapheme and shaping takes no other; a member draws only the characters its ranges hold
-  (`LoadedFont::ranges`), whatever else its file has; `face_source` and the font list name it by its
-  family, and leave the members out of the fonts a reader may choose. A member drawn larger than the
-  text around it (`LazyFont::size_adjust`, the emoji face's 1.2) is shaped and rasterized at that
-  size, and leaves the line's ascent and descent as they are. Runs of one font that GPUI splits
-  where only the colour changes, as a selection does, are shaped as one, since the face a grapheme
-  falls back to depends on the grapheme before it in its run.
+  face that cannot be read is logged with its family and never asked again; one whose bytes are on
+  their way is asked for again by each line that needs it, no family after its own being read
+  meanwhile, and `CosmicTextSystem::is_waiting_for` says whether a character waits for one. Each
+  member read is named by a name of its own before its family's, so a chain names the very slice
+  that draws a grapheme and shaping takes no other; a member draws only the characters its ranges
+  hold (`LoadedFont::ranges`), and the space a mark stands on, whatever else its file has;
+  `face_source` and the font list name it by its family, and leave the members out of the fonts a
+  reader may choose. A member drawn larger than the text around it (`LazyFont::size_adjust`, the
+  emoji face's 1.2) is shaped and rasterized at that size, and leaves the line's ascent and descent
+  as they are. Runs of one font that GPUI splits where only the colour changes, as a selection does,
+  are shaped as one, since the face a grapheme falls back to depends on the grapheme before it in
+  its run.
 
   Upstream's unit test `index_for_position_past_line_width` is ignored, with the reason: it looks
   for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
@@ -1044,6 +1051,14 @@ it was.
   - `WebPlatform::on_graphics_unavailable` tells the application that the browser gives it neither
     WebGPU nor WebGL2 to draw with, so the client says so on its own failure page, in the reader's
     language. 0.3.0 writes an English sentence on the page.
+  - Its text system passes faces under a family of the caller's and lazy faces (`add_fonts_as`,
+    `add_lazy_fonts`) to the one it draws with, which 0.3.0 drops. What waits for a lazy face on its
+    way is drawn as a space (`blank_waiting`), as a browser draws text whose `@font-face` it is
+    still fetching, rather than as the box of a missing glyph.
+  - `CanvasFontFallback::EveryGrapheme` has the browser's own fonts draw any grapheme no loaded font
+    has, as they do for a page of HTML: letters under marks no one font has together, emoji asked
+    for as text, a script whose font could not be fetched. 0.3.0 offers it for emoji and Han, kana,
+    and hangul alone. Each such grapheme is drawn by itself, so letters that join stand apart.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

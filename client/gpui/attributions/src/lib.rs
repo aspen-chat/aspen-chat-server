@@ -17,10 +17,11 @@ use std::io::{Read as _, Write as _};
 /// `std::env::consts::OS` in the build itself) draws what Aspen's faces lack from the faces the
 /// TypeScript client ships, its Fontsource packages and Noto Color Emoji (`aspen_gpui::fonts`).
 /// The app gives them to its text system, and the attributions list them ([`collect`]), where this
-/// says so: Linux's, FreeBSD's, and macOS's text systems read them as lazy faces; Windows' does
-/// not, and Android, iOS, and the web build ship no copy of them.
+/// says so: Linux's, FreeBSD's, macOS's, and the browser's (`unknown`, as Cargo names the system of
+/// `wasm32-unknown-unknown`) text systems read them as lazy faces; Windows' does not, and Android
+/// and iOS ship no copy of them.
 pub fn draws_fallback_fonts(target_os: &str) -> bool {
-    matches!(target_os, "linux" | "freebsd" | "macos")
+    matches!(target_os, "linux" | "freebsd" | "macos" | "unknown")
 }
 
 /// The file Chromium's notices ship as beside the desktop app, which the attributions page opens

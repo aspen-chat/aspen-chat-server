@@ -135,8 +135,8 @@ the other's files or both run the same vectors.
   start: the client never draws in the system's Noto faces in their place. A file that cannot be
   read later is logged with its family and not asked again. Windows draws with DirectWrite, which
   reads no lazy faces, so there the stack is the system's Noto Sans and Noto Color Emoji
-  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build keeps the
-  browser's Canvas fallback.
+  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android. A browser draws in the
+  same faces as Linux, each fetched when text first needs it (see The web build).
 
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
@@ -154,28 +154,31 @@ the other's files or both run the same vectors.
   draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
-  where GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the
-  font for text and for code on this install, from Aspen's own and the families of the reader's font
-  library, each listed in itself, and adds and removes the files. The library (`fonts::library`)
-  keeps each file whole in the install's data directory, `fonts/files/<id>`, beside
-  `fonts/faces.json`, what each face says of itself (`aspen_client_core::font_file`, which
-  `spec/font_file_vectors.json` holds to the TypeScript client's `fontFile.ts`), so listing the
-  library reads no font data. TrueType, OpenType, and WOFF files are kept; WOFF2, collections, and
-  what cannot be read are refused, each by its file's name and the reason. A face of a family,
-  weight, and style already kept replaces it (`aspen_client_core::font_library::add`). The choice is
-  kept in the install's storage under the TypeScript client's keys and applied as the app opens
-  (`library::apply_stored`), before anyone signs in. A family is registered with the text system
-  when first drawn, under an alias of its own (`AspenFont<n>`, the gpui fork's `add_fonts_as`), kept
-  out of the system's fallback, and the chosen alias leads `fonts::font_for`'s stack, Aspen's own
-  face behind it, so the bundled faces draw what it lacks exactly as they would without it
-  (`a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest`, and the text checks'
-  selection checks and the pixel comparison's `.chosen` cases over Intel One Mono registered as a
-  chosen family). A family removed, or none of whose files the text system can draw, falls back to
-  Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next launch.
-  `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker answered
-  through the headless platform (`simulate_path_prompt_response`). Windows has no library yet: its
-  text system is DirectWrite's, which would need faces registered from memory under an alias, until
-  it shapes as macOS does (see Text).
+  and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts
+  (`fonts::section`) chooses the font for text and for code on this install, from Aspen's own and
+  the families of the reader's font library, each listed in itself, and adds and removes the files.
+  The library (`fonts::library`) keeps each file whole in the install's data directory
+  (`library::directory`), `fonts/files/<id>`, beside `fonts/faces.json`, or in a browser in the
+  IndexedDB database the TypeScript client keeps them in (`library::browser`,
+  `aspen_client_io::font_files`), so fonts added in either web client are in both, with what each
+  face says of itself (`aspen_client_core::font_file`, which `spec/font_file_vectors.json` holds to
+  the TypeScript client's `fontFile.ts`), so listing the library reads no font data. TrueType,
+  OpenType, and WOFF files are kept; WOFF2, collections, and what cannot be read are refused, each
+  by its file's name and the reason. A face of a family, weight, and style already kept replaces it
+  (`aspen_client_core::font_library::add`). The choice is kept in the install's storage under the
+  TypeScript client's keys and applied as the app opens (`library::apply_stored`; in a browser, once
+  its database answers, `install_in_browser`), before anyone signs in. A family is registered with
+  the text system when first drawn, under an alias of its own (`AspenFont<n>`, the gpui fork's
+  `add_fonts_as`), kept out of the system's fallback, and the chosen alias leads `fonts::font_for`'s
+  stack, Aspen's own face behind it, so the bundled faces draw what it lacks exactly as they would
+  without it (`a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest`, and the text
+  checks' selection checks and the pixel comparison's `.chosen` cases over Intel One Mono registered
+  as a chosen family). A family removed, or none of whose files the text system can draw, falls back
+  to Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next
+  launch. `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker
+  answered through the headless platform (`simulate_path_prompt_response`). Windows has no library
+  yet: its text system is DirectWrite's, which would need faces registered from memory under an
+  alias, until it shapes as macOS does (see Text).
 
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
@@ -2706,5 +2709,16 @@ out what a deployment serves in place of the TypeScript client (see
   the catalogue's in the browser's language, which `build.py` writes to `failure_words.js`, and the
   system's colours. A dead app drops nothing, so the page also closes its event streams
   (`aspen_client_io::hang_up`) and cancels its timers, or its reader would stay online.
+- **Fonts.** The module holds Aspen's own two families, which draw every page until text of another
+  script, or an emoji, is on it. The faces Linux falls back to (The fonts) are files beside it,
+  `assets/fonts/<name>-<digest>.woff2`, which `aspen_gpui`'s build script lists for the web
+  (`build/web_fonts.rs`) with the characters each draws and `build.py` copies by that list. A line
+  that holds a character no face before has fetches the one slice that has it, `fonts::web`
+  decompresses it, and every line is laid out again; until then the text is blank, as a browser
+  leaves text whose `@font-face` it is fetching, and lines keep their places. What no face of the
+  stack has, and what a slice that cannot be fetched would have drawn, the browser's own fonts draw
+  (the `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
+- **Icons** are all in the module, gpui-kit's own among them (`icons::KitIcons`): gpui-kit would ask
+  the server for each.
 - **The driver.** A build made with `--automation` exports the app's accessibility tree, which
   `web/drive` finds controls by; `client/AGENTS.md` says how to run it.

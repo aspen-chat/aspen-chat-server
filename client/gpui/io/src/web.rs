@@ -1,3 +1,5 @@
+pub mod font_files;
+
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{
@@ -457,6 +459,19 @@ async fn fetch(request: Request) -> Result<Response, String> {
         headers,
         body: read_body(&answer).await?,
     })
+}
+
+/// The file this page's own origin serves at `path`.
+pub async fn own_file(path: &str) -> Result<Vec<u8>, String> {
+    let answer: web_sys::Response = JsFuture::from(window()?.fetch_with_str(path))
+        .await
+        .map_err(said)?
+        .dyn_into()
+        .map_err(said)?;
+    if !answer.ok() {
+        return Err(format!("the server answered {}", answer.status()));
+    }
+    read_body(&answer).await
 }
 
 /// Reads the body a chunk at a time, so an answer past `MAX_ANSWER_BYTES` is refused before the

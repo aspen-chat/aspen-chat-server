@@ -11,7 +11,8 @@ mod failure;
 mod start {
     use crate::failure::{self, Reason};
     use aspen_client_io::Io;
-    use gpui_kit::web::WebPlatform;
+    use gpui_kit::platform::WebBackendPreference;
+    use gpui_kit::web::{CanvasFontFallback, WebPlatform};
     use gpui_kit::*;
     use std::rc::Rc;
     use wasm_bindgen::prelude::*;
@@ -28,11 +29,17 @@ mod start {
     fn run() -> Result<(), String> {
         let io = Io::new()?;
         let profile = io.profile()?;
-        // As `gpui_kit::platform::single_threaded_web` makes it.
-        let platform =
-            WebPlatform::new(false).on_graphics_unavailable(|| failure::show(Reason::NoGraphics));
+        // As `gpui_kit::platform::single_threaded_web` makes it, but for what the browser's own
+        // fonts draw: whatever none of Aspen's does, not emoji alone, as they do for the
+        // TypeScript client.
+        let platform = WebPlatform::new_with_backend_and_font_fallback(
+            false,
+            WebBackendPreference::Auto,
+            CanvasFontFallback::EveryGrapheme,
+        )
+        .on_graphics_unavailable(|| failure::show(Reason::NoGraphics));
         Application::with_platform(Rc::new(platform))
-            .with_assets(aspen_gpui::icons::Assets::default())
+            .with_assets(aspen_gpui::icons::Assets)
             .run(move |cx| {
                 gpui_kit::init(cx);
                 failure::follow(cx);

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds the GPUI client's web page into a directory: the app compiled to WebAssembly, bound to
 the page by wasm-bindgen; `index.html`; `start.js`, which loads it; `failure.js`, which says so when
-it cannot, with its words in every language of the catalogue; and the link-preview picture a
-deployment serving the page requires.
+it cannot, with its words in every language of the catalogue; what the app fetches when it needs it,
+under `assets/` (the fonts); and the link-preview picture a deployment serving the
+page requires.
 
     python3 client/gpui/web/build.py [--release] [--automation] [--out DIR]
 
@@ -25,6 +26,8 @@ WEB = Path(__file__).resolve().parent
 WORKSPACE = WEB.parent
 LOCALES = WORKSPACE.parent / "packages" / "app" / "src" / "i18n" / "locales"
 TARGET = "wasm32-unknown-unknown"
+# The crates whose build scripts list files to serve: the app, its fonts.
+SERVING = {"app"}
 
 
 def locked_version(name: str) -> str:
@@ -67,6 +70,43 @@ def failure_words() -> str:
     return f"export const WORDS = {json.dumps(words, ensure_ascii=False, indent=2)};\n"
 
 
+def listed_assets(build: list[str]) -> dict[str, str]:
+    """Runs the build, and answers the files served beside the app: what each is a copy of, by its
+    path under `assets/`, as the build scripts of the workspace's crates listed them
+    (`app/build/served.rs`)."""
+    messages = subprocess.run(
+        [*build, "--message-format", "json-render-diagnostics"],
+        cwd=WORKSPACE,
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout
+    assets: dict[str, str] = {}
+    listing = set()
+    for line in messages.splitlines():
+        message = json.loads(line)
+        if message["reason"] != "build-script-executed":
+            continue
+        for crate in SERVING:
+            if message["package_id"].startswith(f"path+{(WORKSPACE / crate).as_uri()}#"):
+                assets |= json.loads((Path(message["out_dir"]) / "served.json").read_text())
+                listing.add(crate)
+    if listing != SERVING:
+        sys.exit(f"cargo said nothing of the build scripts of {sorted(SERVING - listing)}")
+    return assets
+
+
+def lay_out_assets(assets: dict[str, str], directory: Path) -> None:
+    """Copies each file to its path in `directory`, and removes what an earlier build left there."""
+    for left in directory.rglob("*"):
+        if left.is_file() and left.relative_to(directory).as_posix() not in assets:
+            left.unlink()
+    for path, source in assets.items():
+        if not (directory / path).exists():
+            (directory / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, directory / path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="store_true")
@@ -86,15 +126,17 @@ def main() -> None:
             f"cargo install wasm-bindgen-cli --version {wanted} --locked"
         )
 
-    profile = "release" if args.release else "debug"
+    # Cargo's development profile builds into `debug`.
+    profile = "web-release" if args.release else "debug"
     build = ["cargo", "build", "-p", "aspen-web", "--target", TARGET]
     if args.release:
-        build.append("--release")
+        build += ["--profile", profile]
     if args.automation:
         build += ["--features", "automation"]
-    subprocess.run(build, cwd=WORKSPACE, check=True)
+    assets = listed_assets(build)
 
     out.mkdir(parents=True, exist_ok=True)
+    lay_out_assets(assets, out / "assets")
     module = target / TARGET / profile / "aspen_web.wasm"
     subprocess.run(
         [
@@ -102,6 +144,8 @@ def main() -> None:
             "--target",
             "web",
             "--no-typescript",
+            # The functions' names, a fifth of the module, which only a debugger shows.
+            *(["--remove-name-section"] if args.release else []),
             "--out-dir",
             str(out),
             str(module),

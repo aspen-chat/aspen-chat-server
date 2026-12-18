@@ -169,6 +169,8 @@ impl Root {
         crate::settings::install(profile.storage.clone(), cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         crate::fonts::library::apply_stored(&*profile.storage, cx);
+        #[cfg(target_family = "wasm")]
+        crate::fonts::library::install_in_browser(profile.storage.clone(), cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);
         crate::system_text_size::install(cx);

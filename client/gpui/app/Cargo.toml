@@ -57,7 +57,12 @@ web-time = "1.1"
 
 # The browser's sounds and notifications (`sounds`, `notify`); in the tree through `aspen_client_io`.
 [target.'cfg(target_family = "wasm")'.dependencies]
+# The faces text falls back to (`fonts::web`), listed by the build script and decompressed once
+# fetched (MIT).
+anyhow = "1"
 js-sys = "0.3"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
@@ -74,6 +79,7 @@ web-sys = { version = "0.3", features = [
     "NotificationPermission",
     "Window",
 ] }
+wuff = "0.2.10"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.
@@ -103,7 +109,12 @@ wuff = "0.2.10"
 
 [build-dependencies]
 cssparser = "0.36"
+# The web build's listing of the fonts it fetches (`build/web_fonts.rs`).
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ttf-parser = "0.25"
+wuff = "0.2.10"
 
 [dev-dependencies]
 aspen_client_api = { path = "../api" }

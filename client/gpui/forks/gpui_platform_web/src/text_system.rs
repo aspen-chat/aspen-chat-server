@@ -4,9 +4,10 @@ use crate::glyph_cache::{CanvasGlyph, GlyphCache};
 use crate::run_replacements::{Replacement, apply_replacements, collect_candidates};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, GlyphId, Hsla, LineLayout,
-    MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
-    SUBPIXEL_VARIANTS_Y, ShapedGlyph, Size, TextRenderingMode, point, px, size,
+    Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, GlyphId, Hsla, LazyFont,
+    LineLayout, MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph, Size, TextRenderingMode, point, px,
+    size,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
 use gpui_util::collections::FxHashMap;
@@ -195,7 +196,8 @@ impl WebTextSystem {
             return;
         }
         let mut replacements = Vec::new();
-        for candidate in collect_candidates(text, font_runs, layout) {
+        let every_grapheme = self.canvas_font_fallback == CanvasFontFallback::EveryGrapheme;
+        for candidate in collect_candidates(text, font_runs, layout, every_grapheme) {
             if !self.canvas_font_fallback.allows(candidate.is_emoji) {
                 continue;
             }
@@ -203,6 +205,15 @@ impl WebTextSystem {
                 continue;
             };
             if !glyphs.contiguous || !(glyphs.missing || (candidate.color && !glyphs.native_color))
+            {
+                continue;
+            }
+            // Aspen fork: text whose own font is on its way waits for it (`blank_waiting`) rather
+            // than be drawn letter by letter and then again.
+            if candidate.other
+                && text
+                    .get(candidate.source.clone())
+                    .is_some_and(|text| text.chars().any(|ch| self.native.is_waiting_for(ch)))
             {
                 continue;
             }
@@ -247,6 +258,31 @@ impl WebTextSystem {
     }
 }
 
+impl WebTextSystem {
+    /// Aspen fork: draws as a space what no face has drawn while a lazy face that may is on its
+    /// way, rather than the box of a missing glyph, as a browser draws no box for text whose
+    /// `@font-face` source it is still fetching. What Canvas could draw it has by now.
+    fn blank_waiting(&self, text: &str, layout: &mut LineLayout) {
+        for run in &mut layout.runs {
+            if run.font_id.0 & CANVAS_FONT_BIT != 0 || run.glyphs.iter().all(|g| g.id.0 != 0) {
+                continue;
+            }
+            let Some(space) = self.native.glyph_for_char(run.font_id, ' ') else {
+                continue;
+            };
+            for (index, glyph) in run.glyphs.ids_mut().filter(|(_, glyph)| glyph.0 == 0) {
+                let waiting = text
+                    .get(index..)
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|character| self.native.is_waiting_for(character));
+                if waiting {
+                    *glyph = space;
+                }
+            }
+        }
+    }
+}
+
 impl PlatformTextSystem for WebTextSystem {
     fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
         // Cosmic must not report missing glyphs before Canvas has a chance to replace them.
@@ -257,6 +293,16 @@ impl PlatformTextSystem for WebTextSystem {
         self.native.add_fonts(fonts)?;
         self.state.write().measurements.clear();
         Ok(())
+    }
+
+    // Aspen fork: 0.3.0 hands neither to the text system that has them.
+    fn add_fonts_as(&self, family: &str, fonts: Vec<Vec<u8>>) -> usize {
+        self.native.add_fonts_as(family, fonts)
+    }
+
+    // Aspen fork.
+    fn add_lazy_fonts(&self, fonts: Vec<LazyFont>) -> bool {
+        self.native.add_lazy_fonts(fonts)
     }
 
     fn all_font_names(&self) -> Vec<String> {
@@ -414,6 +460,7 @@ impl PlatformTextSystem for WebTextSystem {
             };
         let mut layout = self.native.layout_line(text, font_size, &native_runs);
         self.apply_fallback(text, &native_runs, &mut layout);
+        self.blank_waiting(text, &mut layout);
         let sink = self.state.read().missing_glyph_sink.clone();
         if let Some(sink) = sink {
             let missing_indices = layout

@@ -24,6 +24,10 @@ pub enum CanvasFontFallback {
     Emoji,
     /// Also allow approximate independent rendering of eligible horizontal CJK text.
     EmojiAndCjk,
+    /// Aspen fork: also draw by itself any other grapheme no loaded font has, as a browser draws
+    /// it from the system's fonts: a letter under marks no one font has together, a symbol, a
+    /// script no font was given for. Letters that join or kern with their neighbours stand apart.
+    EveryGrapheme,
 }
 
 impl CanvasFontFallback {
@@ -32,7 +36,7 @@ impl CanvasFontFallback {
         match self {
             Self::Disabled => false,
             Self::Emoji => is_emoji,
-            Self::EmojiAndCjk => true,
+            Self::EmojiAndCjk | Self::EveryGrapheme => true,
         }
     }
 }

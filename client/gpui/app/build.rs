@@ -1,15 +1,25 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
-//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), sets `calls` on the
+//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), lists the fonts the web
+//! build fetches (see `build/web_fonts.rs`), sets `calls` on the
 //! builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and WebRTC (a
 //! build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
 //! version, which every package of `client/` carries in its `package.json` and
 //! `client/packages/desktop/src/release/version.ts` sets in one commit. The GPUI crates' own
 //! versions in their manifests are not it.
 
+#[path = "src/fonts/fontsource.rs"]
+mod fontsource;
 #[path = "build/icons.rs"]
 mod icons;
 #[path = "build/palettes.rs"]
 mod palettes;
+#[path = "build/served.rs"]
+mod served;
+#[path = "src/fonts/shipped.rs"]
+#[allow(dead_code, reason = "the order of the families is the app's alone")]
+mod shipped;
+#[path = "build/web_fonts.rs"]
+mod web_fonts;
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +27,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(calls)");
     let family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if !family.split(',').any(|family| family == "wasm") && os != "android" && os != "ios" {
+    let web = family.split(',').any(|family| family == "wasm");
+    if !web && os != "android" && os != "ios" {
         println!("cargo::rustc-cfg=calls");
     }
 
@@ -49,4 +60,9 @@ fn main() {
     println!("cargo::rerun-if-changed=build/icons.rs");
     let rust = icons::rust(&icons).unwrap_or_else(|error| panic!("{error}"));
     std::fs::write(out.join("icons.rs"), rust).expect("writing the icons");
+
+    if web {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app");
+        web_fonts::write(&app, &out).unwrap_or_else(|error| panic!("{error}"));
+    }
 }

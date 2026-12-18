@@ -659,6 +659,7 @@ dependencies = [
  "gpui-kit",
  "log",
  "serde_json",
+ "unicode-segmentation",
  "wasm-bindgen",
 ]
 
@@ -878,6 +879,7 @@ dependencies = [
  "js-sys",
  "log",
  "mime_guess",
+ "postcard",
  "proc-macro2",
  "quote",
  "resvg",

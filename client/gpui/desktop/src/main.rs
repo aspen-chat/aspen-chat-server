@@ -111,7 +111,7 @@ fn main() {
     let shell = background::DesktopShell::new(data_dir.as_deref().ok(), tray_actions);
     #[cfg(target_os = "ios")]
     drop(tray_actions);
-    let app = application().with_assets(aspen_gpui::icons::Assets::default());
+    let app = application().with_assets(aspen_gpui::icons::Assets);
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({
         let handed = handed.clone();
