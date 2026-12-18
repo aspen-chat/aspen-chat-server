@@ -62,6 +62,11 @@ pub fn find(tree: &mut Node) {
     split_texts(tree, true, &mut |value| split_at(value, tags(value)));
 }
 
+/// Where `text`, which holds no code, writes tags.
+pub fn written_in(text: &str) -> Vec<std::ops::Range<usize>> {
+    tags(text).into_iter().map(|(range, _)| range).collect()
+}
+
 fn tags(value: &str) -> Vec<(std::ops::Range<usize>, Node)> {
     let mut found = Vec::new();
     let mut from = 0;
