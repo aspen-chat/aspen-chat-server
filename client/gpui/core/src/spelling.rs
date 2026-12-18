@@ -557,9 +557,15 @@ mod tests {
     #[test]
     fn what_was_picked_is_not_checked() {
         let text = "ask @Kaet Smiht now";
-        assert_eq!(checked(text, &[4..15]), ["ask", "now"]);
+        assert_eq!(
+            checked(text, std::slice::from_ref(&(4..15))),
+            ["ask", "now"]
+        );
         // A word beside what was picked is still a word.
-        assert_eq!(checked("wrod @Kaet", &[5..10]), ["wrod"]);
+        assert_eq!(
+            checked("wrod @Kaet", std::slice::from_ref(&(5..10))),
+            ["wrod"]
+        );
     }
 
     #[test]

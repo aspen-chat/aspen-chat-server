@@ -900,9 +900,10 @@ alone calls it, since a checker may be slow and its libraries keep state for the
   on this device (`SPELL_CHECKER`), never synced. What is no spell checker is refused, saying why,
   and the one in use stays. A choice that no longer works in a later run says so while the system's
   is used. Nothing else is ever loaded.
-- **In the Flatpak** the checker is its runtime's, Hunspell with the dictionaries the freedesktop
-  runtime carries: the host's libraries cannot be loaded there, so the entry says so and offers only
-  a folder, which the file dialog's portal makes readable.
+- **In the Flatpak** the checker is its runtime's: Hunspell, with the dictionaries in the runtime's
+  language packs, of which Flatpak installs those of the system's languages (`flatpak config`'s
+  `languages`). The host's libraries cannot be loaded there, so the entry says so and offers only a
+  folder, which the file dialog's portal makes readable.
 
 The web build has none, since a browser tells a page nothing of its spell checker, and neither has
 Windows, whose `ISpellChecker` is not used yet.
