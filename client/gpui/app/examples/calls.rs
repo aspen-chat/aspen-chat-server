@@ -724,7 +724,7 @@ fn main() {
 /// H.264 in a call on Linux, through the OpenH264 the app is given.
 #[cfg(target_os = "linux")]
 mod h264 {
-    use super::{Latest, click_label, engine, gone, settle, shows, sidebar_gone, sidebar_shows};
+    use super::{Latest, click_label, gone, settle, shows, sidebar_gone, sidebar_shows};
     use crate::support::{self, drive::save};
     use aspen_client_api::operations;
     use aspen_client_core::i18n::tr;
@@ -732,7 +732,7 @@ mod h264 {
     use aspen_client_io::Io;
     use aspen_client_media::openh264::{CISCO_FILE, Found, RELEASE};
     use aspen_client_webrtc::{Audio, CameraChoice, H264Library, VideoCodecs, WebRtc};
-    use aspen_gpui::calls::engine::CallEngine;
+    use aspen_gpui::calls::engine::{self, CallEngine};
     use aspen_gpui::h264::{self as app_h264, Setup};
     use aspen_wire::ChannelId;
     use futures::executor::block_on;
@@ -805,7 +805,7 @@ mod h264 {
                 played: Arc::new(|_| {}),
                 cues: Arc::new(|_| {}),
             },
-            aspen_gpui::calls::engine::speaker(),
+            engine::speaker(),
             VideoCodecs::H264Alone(H264Library::new(library)),
         )
         .expect("the third account's WebRTC");
