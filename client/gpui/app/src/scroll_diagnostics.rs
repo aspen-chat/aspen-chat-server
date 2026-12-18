@@ -3,10 +3,16 @@
 //! conversation tells of every move it makes on purpose (the wheel, the scrollbar, Page Up and
 //! Down, a row brought into view by the keyboard), and a watcher samples the first row in view
 //! each frame, once the list is laid out and before it is painted, and counts as a jump any
-//! frame in which that row moved by other than what was meant. Moves the list makes at layout
-//! on purpose are excused rather than measured: following its end (`hold_end`, `scroll_to_end`,
-//! an arrival at the latest), holding a linked message centred, and keeping its bottom edge as
-//! the view's height changes. Each is noted as it starts and ends.
+//! frame in which that row moved by other than what was meant. The moves the list makes at
+//! layout on purpose are measured against what each is for, as the TypeScript client's list
+//! tells the record of the moves it makes itself: pinned to its end, the newest row in view
+//! keeps its place over the view's bottom; holding a linked message centred, that row keeps its
+//! place in the view (its middle at the view's, or its top at the top where it is taller than
+//! the view or the list cannot scroll so far); and keeping its bottom edge as the view loses
+//! height, the list tells how far it moved, which is taken as meant, as is a move the
+//! conversation asks of the next layout (to the latest, wherever the end then is). Only the frame
+//! in which a row is first centred is not measured, as nothing tells where that row was meant to
+//! land before the list lays it out. Each is noted as it starts and ends.
 //!
 //! Kept only in a debug build, and there only when `ASPEN_SCROLL_DEBUG=1` is set or a driver
 //! turns it on ([`enable`]); the conversation then draws the count over its list, with the
@@ -60,6 +66,17 @@ impl Watch {
             return;
         }
         let _ = (why, list);
+        act();
+    }
+
+    /// Does `act`, which asks `list` to move at its next layout to wherever that is (its end),
+    /// and takes how far that layout moves the view as meant, noting it as `why`'s.
+    pub(crate) fn moving_at_layout(&self, why: &'static str, act: impl FnOnce()) {
+        #[cfg(debug_assertions)]
+        if let Some(kept) = &self.kept {
+            kept.borrow_mut().moving_at_layout(why);
+        }
+        let _ = why;
         act();
     }
 
@@ -149,24 +166,64 @@ mod kept {
         value.round() + 0.
     }
 
-    /// What the watcher reads of the first row in view after a layout.
+    /// Where a row was drawn after a layout, in the window.
     #[derive(Clone, Debug, PartialEq)]
-    pub(super) struct Sample {
+    pub(super) struct Row {
         pub id: String,
         pub top: f32,
         pub height: f32,
+    }
+
+    impl Row {
+        fn bottom(&self) -> f32 {
+            self.top + self.height
+        }
+    }
+
+    /// What the watcher reads of the view after a layout.
+    #[derive(Clone, Debug, PartialEq)]
+    pub(super) struct Sample {
+        /// The first row in view and the last.
+        pub first: Row,
+        pub last: Row,
+        /// The row held centred, where one is and it is drawn.
+        pub centred: Option<Row>,
+        /// The view's top and bottom, in the window.
+        pub top: f32,
+        pub bottom: f32,
         pub offset: f32,
     }
 
-    /// What decides whether the list moved the view on purpose at layout.
+    /// What decides how the list was meant to place the view at layout.
     #[derive(Clone, Debug, PartialEq)]
     pub(super) struct Frame {
         pub rows: usize,
         pub first: Option<String>,
         pub height: f32,
-        /// `Some(false)` while the list scrolls and is not at its end.
-        pub at_end: Option<bool>,
+        /// Whether the list is pinned to its end, each layout putting its last row at the bottom.
+        pub pinned: bool,
         pub centred: Option<usize>,
+    }
+
+    /// How the list holds the view, which says what a layout is meant to keep still.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Hold {
+        /// By its end: the newest row keeps its place over the view's bottom.
+        Pinned,
+        /// By a row it centres.
+        Centred(usize),
+        /// By the row at the top of the view, which moves only as the view is moved.
+        Anchored,
+    }
+
+    impl Frame {
+        fn hold(&self) -> Hold {
+            match (self.centred, self.pinned) {
+                (Some(at), _) => Hold::Centred(at),
+                (None, true) => Hold::Pinned,
+                (None, false) => Hold::Anchored,
+            }
+        }
     }
 
     pub(super) struct Record {
@@ -181,6 +238,8 @@ mod kept {
         frame: Option<Frame>,
         /// Where the list stood as a wheel event began on its way to it.
         wheel_from: Option<f32>,
+        /// Why the list was asked to move at its next layout, which then moves it as asked.
+        at_layout: Option<&'static str>,
     }
 
     impl Default for Record {
@@ -194,6 +253,7 @@ mod kept {
                 last: None,
                 frame: None,
                 wheel_from: None,
+                at_layout: None,
             }
         }
     }
@@ -224,77 +284,127 @@ mod kept {
             }
         }
 
+        /// The list was asked, for `why`, to move at its next layout, where it goes wherever
+        /// that is (`ListState::scroll_to_end`), and its move then is taken as meant.
+        pub(super) fn moving_at_layout(&mut self, why: &'static str) {
+            self.at_layout = Some(why);
+        }
+
         /// Takes a layout's sample; whether the count or the first jump changed.
         pub(super) fn sample(&mut self, frame: Frame, seen: Option<Sample>) -> bool {
-            let mut excused = None;
-            match &self.frame.take() {
-                None => excused = Some("first layout"),
-                Some(was) => {
-                    if was.rows != frame.rows || was.first != frame.first {
-                        self.note(format!(
-                            "rows {}->{} first {}->{}",
-                            was.rows,
-                            frame.rows,
-                            was.first.as_deref().unwrap_or("-"),
-                            frame.first.as_deref().unwrap_or("-")
-                        ));
-                    }
-                    if was.height != frame.height {
-                        self.note(change("viewport", was.height, frame.height));
-                        excused = Some("viewport");
-                    }
-                    if was.at_end != frame.at_end {
-                        self.note(match frame.at_end {
-                            Some(true) => "at the end".to_string(),
-                            Some(false) => "left the end".to_string(),
-                            None => "not scrolling".to_string(),
-                        });
-                    }
-                    if was.at_end != Some(false) || frame.at_end != Some(false) {
-                        excused = excused.or(Some("following the end"));
-                    }
-                    if was.centred != frame.centred {
-                        self.note(match frame.centred {
-                            Some(at) => format!("holding row {at} centred"),
-                            None => "centred row let go".to_string(),
-                        });
-                    }
-                    if was.centred.is_some() || frame.centred.is_some() {
-                        excused = excused.or(Some("centred"));
-                    }
-                }
+            let was = self.frame.take();
+            if let Some(was) = &was {
+                self.note_changes(was, &frame);
             }
+            let hold = (was.as_ref().map(Frame::hold), frame.hold());
             self.frame = Some(frame);
-            let meant = std::mem::take(&mut self.meant);
-            let mut changed = false;
-            if excused.is_none()
-                && let (Some(seen), Some(last)) = (&seen, &self.last)
-                && seen.id == last.id
-            {
-                let actual = seen.top - last.top;
-                let expected = -meant;
-                if (actual - expected).abs() > TOLERANCE {
-                    self.jumps += 1;
-                    self.note(format!(
-                        "JUMP row {} moved {}, meant {}: {} {}",
-                        seen.id,
-                        whole(actual),
-                        whole(expected),
-                        change("height", last.height, seen.height),
-                        change("offset", last.offset, seen.offset),
-                    ));
-                    if self.first_jump.is_none() {
-                        let before = self.entries.len().saturating_sub(BEFORE_JUMP);
-                        self.first_jump = Some((
-                            self.entries.iter().skip(before).cloned().collect(),
-                            Vec::new(),
-                        ));
-                    }
-                    changed = true;
-                }
+            let last = std::mem::replace(&mut self.last, seen.clone());
+            let at_layout = self.at_layout.take();
+            let (Some(seen), Some(last)) = (seen, last) else {
+                self.meant = 0.;
+                return false;
+            };
+            if let Some(why) = at_layout {
+                self.moved(why, seen.offset - last.offset);
             }
-            self.last = seen;
-            changed
+            let meant = std::mem::take(&mut self.meant);
+            // The row the hold keeps still, how far it moved in the window, and how far that is
+            // off what was meant; `None` where no row is to be compared.
+            let measured = match hold {
+                // The first layout, and a row first centred: nothing says where it was meant to
+                // land.
+                (None, _) => None,
+                (Some(was), Hold::Centred(now)) if was != Hold::Centred(now) => None,
+                (Some(_), Hold::Centred(_)) => match (&last.centred, &seen.centred) {
+                    (Some(before), Some(after)) if before.id == after.id => {
+                        // Kept in the view's middle, at its top, or (the list ending) at its
+                        // bottom: whichever the row keeps is the one it is held by.
+                        let middle = |sample: &Sample, row: &Row| {
+                            row.top + row.height / 2. - (sample.top + sample.bottom) / 2.
+                        };
+                        let off = [
+                            middle(&seen, after) - middle(&last, before),
+                            (after.top - seen.top) - (before.top - last.top),
+                            (after.bottom() - seen.bottom) - (before.bottom() - last.bottom),
+                        ]
+                        .into_iter()
+                        .map(|moved| moved + meant)
+                        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                        .unwrap_or_default();
+                        Some((after.id.clone(), after.top - before.top, off))
+                    }
+                    _ => None,
+                },
+                (Some(Hold::Pinned), Hold::Pinned) => (seen.last.id == last.last.id).then(|| {
+                    let below = |sample: &Sample| sample.bottom - sample.last.bottom();
+                    (
+                        seen.last.id.clone(),
+                        seen.last.top - last.last.top,
+                        below(&last) - below(&seen) + meant,
+                    )
+                }),
+                (Some(_), Hold::Pinned | Hold::Anchored) => {
+                    (seen.first.id == last.first.id).then(|| {
+                        let moved = (seen.first.top - seen.top) - (last.first.top - last.top);
+                        (seen.first.id.clone(), moved, moved + meant)
+                    })
+                }
+            };
+            let Some((id, moved, off)) = measured else {
+                return false;
+            };
+            if off.abs() <= TOLERANCE {
+                return false;
+            }
+            self.jumps += 1;
+            self.note(format!(
+                "JUMP row {id} moved {}, meant {}, held {:?}: {} {}",
+                whole(moved),
+                whole(moved - off),
+                hold.1,
+                change("height", last.first.height, seen.first.height),
+                change("offset", last.offset, seen.offset),
+            ));
+            if self.first_jump.is_none() {
+                let before = self.entries.len().saturating_sub(BEFORE_JUMP);
+                self.first_jump = Some((
+                    self.entries.iter().skip(before).cloned().collect(),
+                    Vec::new(),
+                ));
+            }
+            true
+        }
+
+        /// Notes what changed between two layouts' frames.
+        fn note_changes(&mut self, was: &Frame, frame: &Frame) {
+            if was.rows != frame.rows || was.first != frame.first {
+                self.note(format!(
+                    "rows {}->{} first {}->{}",
+                    was.rows,
+                    frame.rows,
+                    was.first.as_deref().unwrap_or("-"),
+                    frame.first.as_deref().unwrap_or("-")
+                ));
+            }
+            if was.height != frame.height {
+                self.note(change("viewport", was.height, frame.height));
+            }
+            if was.pinned != frame.pinned {
+                self.note(
+                    if frame.pinned {
+                        "pinned to the end"
+                    } else {
+                        "let go of the end"
+                    }
+                    .to_string(),
+                );
+            }
+            if was.centred != frame.centred {
+                self.note(match frame.centred {
+                    Some(at) => format!("holding row {at} centred"),
+                    None => "centred row let go".to_string(),
+                });
+            }
         }
 
         pub(super) fn jumps(&self) -> usize {
@@ -344,27 +454,45 @@ mod kept {
             move |_, _, cx| {
                 let bounds = list.viewport_bounds();
                 let rows = ids.len().min(list.item_count());
+                let row = |at: usize| {
+                    let drawn = list.bounds_for_item(at)?;
+                    Some(Row {
+                        id: ids.get(at)?.clone(),
+                        top: f32::from(drawn.top()),
+                        height: f32::from(drawn.size.height),
+                    })
+                };
+                let in_view = |row: &Row| {
+                    row.bottom() > f32::from(bounds.top()) && row.top < f32::from(bounds.bottom())
+                };
                 let top = list.laid_out_scroll_top().item_ix;
-                let seen = (top..rows)
-                    .map_while(|at| Some((at, list.bounds_for_item(at)?)))
-                    .find(|(_, row)| row.bottom() > bounds.top() && row.top() < bounds.bottom())
-                    .map(|(at, row)| Sample {
-                        id: ids[at].clone(),
-                        top: f32::from(row.top()),
-                        height: f32::from(row.size.height),
+                let mut shown = (top..rows).map_while(row).skip_while(|row| !in_view(row));
+                let seen = shown.next().map(|first| {
+                    let last = shown
+                        .take_while(in_view)
+                        .last()
+                        .unwrap_or_else(|| first.clone());
+                    Sample {
+                        first,
+                        last,
+                        centred: list.centred_item().and_then(row),
+                        top: f32::from(bounds.top()),
+                        bottom: f32::from(bounds.bottom()),
                         offset: offset(&list),
-                    });
+                    }
+                });
                 let frame = Frame {
                     rows,
                     first: ids.first().cloned(),
                     height: f32::from(bounds.size.height),
-                    at_end: list.is_scrolled_to_end(),
+                    pinned: list.is_pinned_to_end(),
                     centred: list.centred_item(),
                 };
                 // A wheel event whose bubbling a child stopped (the scrollbar's) never reached
                 // the list; the scrollbar told its own move.
                 let mut kept = kept.borrow_mut();
                 kept.wheel_from = None;
+                kept.moved("bottom edge kept", f32::from(list.take_bottom_edge_kept()));
                 if kept.sample(frame, seen) {
                     cx.notify(view);
                 }
@@ -428,32 +556,66 @@ mod kept {
     #[cfg(test)]
     mod tests {
         // Named one by one: the module's glob of `gpui_kit` brings GPUI's own `test` attribute.
-        use super::{AFTER_JUMP, BEFORE_JUMP, Frame, KEPT, Record, Sample, short};
+        use super::{AFTER_JUMP, BEFORE_JUMP, Frame, KEPT, Record, Row, Sample, short};
 
-        fn frame(at_end: Option<bool>) -> Frame {
+        const ROW: f32 = 40.;
+
+        fn frame(pinned: bool) -> Frame {
             Frame {
                 rows: 10,
                 first: Some("0001".to_string()),
                 height: 600.,
-                at_end,
+                pinned,
                 centred: None,
             }
         }
 
-        fn row(id: &str, top: f32) -> Option<Sample> {
-            Some(Sample {
+        fn centring(at: usize) -> Frame {
+            Frame {
+                centred: Some(at),
+                ..frame(false)
+            }
+        }
+
+        fn row(id: &str, top: f32) -> Row {
+            Row {
                 id: id.to_string(),
                 top,
-                height: 40.,
+                height: ROW,
+            }
+        }
+
+        /// A view from 0 to `bottom` showing `first` at `top` and, `ROW` apart, the rows after it
+        /// down to `last`.
+        fn view(first: &str, top: f32, last: &str, bottom: f32) -> Option<Sample> {
+            let rows = ((bottom - top) / ROW).ceil().max(1.) - 1.;
+            Some(Sample {
+                first: row(first, top),
+                last: row(last, top + rows * ROW),
+                centred: None,
+                top: 0.,
+                bottom,
                 offset: 0.,
+            })
+        }
+
+        fn at(id: &str, top: f32) -> Option<Sample> {
+            view(id, top, "zzzz", 600.)
+        }
+
+        /// `sample` with `centred` held at `top`.
+        fn holding(sample: Option<Sample>, centred: Row) -> Option<Sample> {
+            sample.map(|sample| Sample {
+                centred: Some(centred),
+                ..sample
             })
         }
 
         /// A record past its first layout, scrolled back from the end, with `id` at `top`.
         fn scrolled(id: &str, top: f32) -> Record {
             let mut record = Record::default();
-            record.sample(frame(Some(false)), row(id, top));
-            record.sample(frame(Some(false)), row(id, top));
+            record.sample(frame(false), at(id, top));
+            record.sample(frame(false), at(id, top));
             assert_eq!(record.jumps(), 0);
             record
         }
@@ -462,9 +624,9 @@ mod kept {
         fn a_row_moving_by_what_was_meant_is_no_jump() {
             let mut record = scrolled("aaaa", 100.);
             record.moved("wheel", 30.);
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 70.)));
+            assert!(!record.sample(frame(false), at("aaaa", 70.)));
             record.moved("wheel", -31.);
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 101.)));
+            assert!(!record.sample(frame(false), at("aaaa", 101.)));
             assert_eq!(record.jumps(), 0);
             assert!(record.text().contains("wheel moved 30"));
         }
@@ -472,66 +634,139 @@ mod kept {
         #[test]
         fn a_row_moving_by_more_than_the_tolerance_unmeant_is_a_jump() {
             let mut record = scrolled("aaaa", 100.);
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 102.)));
-            assert!(record.sample(frame(Some(false)), row("aaaa", 140.)));
+            assert!(!record.sample(frame(false), at("aaaa", 102.)));
+            assert!(record.sample(frame(false), at("aaaa", 140.)));
             assert_eq!(record.jumps(), 1);
             let log = record.first_jump().expect("the first jump is kept");
             assert!(log.contains("JUMP row aaaa moved 38, meant 0"), "{log}");
             // A wheel's move unmatched by the row is one too.
             record.moved("wheel", 50.);
-            assert!(record.sample(frame(Some(false)), row("aaaa", 140.)));
+            assert!(record.sample(frame(false), at("aaaa", 140.)));
             assert_eq!(record.jumps(), 2);
         }
 
         #[test]
         fn another_row_at_the_top_is_not_compared() {
             let mut record = scrolled("aaaa", 100.);
-            assert!(!record.sample(frame(Some(false)), row("bbbb", 400.)));
-            assert!(!record.sample(frame(Some(false)), None));
+            assert!(!record.sample(frame(false), at("bbbb", 400.)));
+            assert!(!record.sample(frame(false), None));
+            assert!(!record.sample(frame(false), at("bbbb", 0.)));
             assert_eq!(record.jumps(), 0);
         }
 
         #[test]
-        fn the_lists_own_moves_at_layout_are_excused_and_noted() {
+        fn pinned_to_the_end_the_newest_row_keeps_its_place_over_the_bottom() {
+            let mut record = Record::default();
+            record.sample(frame(true), view("aaaa", -20., "zzzz", 600.));
+            // The view losing height from below: every row rises with its bottom.
+            assert!(!record.sample(frame(true), view("aaaa", -120., "zzzz", 500.)));
+            // A newer row arriving is not compared.
+            assert!(!record.sample(frame(true), view("aaaa", -160., "yyyy", 500.)));
+            assert_eq!(record.jumps(), 0);
+            // The newest row moving off the bottom while pinned is a jump, whatever the first
+            // row does.
+            assert!(record.sample(frame(true), view("aaaa", -100., "yyyy", 500.)));
+            assert_eq!(record.jumps(), 1);
+            // Let go by the wheel, the first row is compared again.
+            record.moved("wheel", -40.);
+            assert!(!record.sample(frame(false), view("aaaa", -60., "yyyy", 500.)));
+            assert_eq!(record.jumps(), 1);
+        }
+
+        #[test]
+        fn a_move_asked_of_the_next_layout_is_meant_wherever_it_lands() {
             let mut record = scrolled("aaaa", 100.);
-            // Following the end: arriving there, and while there.
-            assert!(!record.sample(frame(Some(true)), row("aaaa", 20.)));
-            assert!(!record.sample(frame(Some(true)), row("aaaa", -40.)));
-            // Leaving it, the frame after is still excused.
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            // A list too short to scroll.
-            assert!(!record.sample(frame(None), row("aaaa", 300.)));
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            // A centred row, held and let go.
-            let centred = Frame {
-                centred: Some(4),
-                ..frame(Some(false))
-            };
-            assert!(!record.sample(centred.clone(), row("aaaa", 250.)));
-            assert!(!record.sample(centred, row("aaaa", 200.)));
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            assert!(!record.sample(frame(Some(false)), row("aaaa", 0.)));
-            // The viewport's height changing.
+            record.moving_at_layout("latest");
+            let end = view("aaaa", -900., "zzzz", 600.).map(|sample| Sample {
+                offset: 1000.,
+                ..sample
+            });
+            assert!(!record.sample(frame(true), end));
+            assert_eq!(record.jumps(), 0);
+            assert!(record.text().contains("latest moved 1000"));
+        }
+
+        #[test]
+        fn a_centred_row_keeps_its_place_in_the_view() {
+            let mut record = scrolled("aaaa", 100.);
+            // Its first frame centred is not measured.
+            assert!(!record.sample(centring(4), holding(at("aaaa", -500.), row("cccc", 280.))));
+            // Kept in the middle as the view loses height.
             let shorter = Frame {
                 height: 500.,
-                ..frame(Some(false))
+                ..centring(4)
             };
-            assert!(!record.sample(shorter.clone(), row("aaaa", -100.)));
-            assert!(!record.sample(shorter, row("aaaa", -100.)));
+            let in_shorter = view("aaaa", -550., "zzzz", 500.);
+            assert!(!record.sample(shorter.clone(), holding(in_shorter, row("cccc", 230.))));
             assert_eq!(record.jumps(), 0);
+            // Kept at the top, taller than the view.
+            let tall = |top| {
+                holding(
+                    view("aaaa", -550., "zzzz", 500.),
+                    Row {
+                        height: 900.,
+                        ..row("dddd", top)
+                    },
+                )
+            };
+            let taller = Frame {
+                height: 500.,
+                ..centring(5)
+            };
+            assert!(!record.sample(taller.clone(), tall(0.)));
+            assert!(!record.sample(taller.clone(), tall(0.)));
+            assert_eq!(record.jumps(), 0);
+            // Moving from every place it can be held at is a jump.
+            assert!(record.sample(taller, tall(-60.)));
+            assert_eq!(record.jumps(), 1);
+            // Let go by the wheel, the first row is compared again.
+            record.moved("wheel", 30.);
+            assert!(!record.sample(frame(false), view("aaaa", -580., "zzzz", 500.)));
+            assert_eq!(record.jumps(), 1);
+        }
+
+        #[test]
+        fn keeping_the_bottom_edge_is_meant() {
+            let mut record = scrolled("aaaa", 100.);
+            record.moved("bottom edge kept", 100.);
+            let shorter = Frame {
+                height: 500.,
+                ..frame(false)
+            };
+            assert!(!record.sample(shorter.clone(), view("aaaa", 0., "zzzz", 500.)));
+            assert_eq!(record.jumps(), 0);
+            // The view losing height again without the list's word is a jump.
+            let shortest = Frame {
+                height: 400.,
+                ..frame(false)
+            };
+            assert!(record.sample(shortest, view("aaaa", -100., "zzzz", 400.)));
+            assert_eq!(record.jumps(), 1);
+        }
+
+        #[test]
+        fn the_holds_and_the_view_changing_are_noted() {
+            let mut record = scrolled("aaaa", 100.);
+            record.sample(frame(true), at("aaaa", 100.));
+            record.sample(frame(false), at("aaaa", 100.));
+            record.sample(centring(4), at("aaaa", 100.));
+            record.sample(frame(false), at("aaaa", 100.));
+            let shorter = Frame {
+                height: 500.,
+                ..frame(false)
+            };
+            record.sample(shorter, at("aaaa", 100.));
             let text = record.text();
             for noted in [
-                "at the end",
-                "left the end",
-                "not scrolling",
+                "pinned to the end",
+                "let go of the end",
                 "holding row 4 centred",
                 "centred row let go",
                 "viewport 600->500",
             ] {
                 assert!(text.contains(noted), "{noted} in {text}");
             }
+            assert_eq!(record.jumps(), 0);
         }
 
         #[test]
@@ -540,9 +775,9 @@ mod kept {
             let more = Frame {
                 rows: 60,
                 first: Some("0099".to_string()),
-                ..frame(Some(false))
+                ..frame(false)
             };
-            assert!(!record.sample(more, row("aaaa", 100.)));
+            assert!(!record.sample(more, at("aaaa", 100.)));
             assert!(record.text().contains("rows 10->60 first 0001->0099"));
         }
 
@@ -552,11 +787,11 @@ mod kept {
             for at in 0..100 {
                 record.note(format!("before {at}"));
             }
-            assert!(record.sample(frame(Some(false)), row("aaaa", 200.)));
+            assert!(record.sample(frame(false), at("aaaa", 200.)));
             for at in 0..20 {
                 record.note(format!("after {at}"));
             }
-            assert!(record.sample(frame(Some(false)), row("aaaa", 300.)));
+            assert!(record.sample(frame(false), at("aaaa", 300.)));
             let first = record.first_jump().unwrap();
             let lines: Vec<&str> = first.lines().collect();
             assert_eq!(lines.len(), BEFORE_JUMP + AFTER_JUMP);

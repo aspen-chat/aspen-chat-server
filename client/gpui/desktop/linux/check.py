@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Checks the packages `package.py` made hold what they should: the desktop entry's claim on
 `aspen://` and its `Exec`, the helpers and CEF beside the executable, the fonts, AppStream
-metadata that validates, an executable that starts (`--version`), whose attributions list every
-crate each helper beside it is built from and Chromium (`--attributions`), and which finds
-Chromium's notices where it looks for them (`--chromium-notices`), and, for the `.deb` and `.rpm`,
+metadata that validates and names the developer `package.py` does, an executable that starts
+(`--version`), whose attributions list every crate each helper beside it is built from and
+Chromium (`--attributions`), and which finds Chromium's notices where it looks for them
+(`--chromium-notices`), and, for the `.deb` and `.rpm`, the maintainer `package.py` names and
 dependencies that name nothing the package carries itself.
 
     python3 client/gpui/desktop/linux/check.py [--out DIR] [STEP ...]
@@ -33,6 +34,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -210,6 +212,16 @@ def check_entry(findings: Findings, path: Path, exec_args: list[str], icon: str)
     findings.expect(entry.get("StartupWMClass") == icon, f"{path}'s StartupWMClass is not {icon}")
 
 
+def check_developer(findings: Findings, metainfo: Path) -> None:
+    """The AppStream metadata at `metainfo` names `package.py`'s developer."""
+    developer = ElementTree.parse(metainfo).getroot().find("developer")
+    named = None if developer is None else (developer.get("id"), developer.findtext("name"))
+    findings.expect(
+        named == (package.DEVELOPER_ID, package.VENDOR),
+        f"{metainfo.name} names its developer {named}, not {(package.DEVELOPER_ID, package.VENDOR)}",
+    )
+
+
 def check_installed_tree(findings: Findings, root: Path) -> None:
     """What the `.deb` and `.rpm` install, unpacked under `root`, checked in the build image."""
     app = root / package.PREFIX.lstrip("/")
@@ -227,6 +239,7 @@ def check_installed_tree(findings: Findings, root: Path) -> None:
     metainfo = root / "usr/share/metainfo" / f"{package.FLATPAK_ID}.metainfo.xml"
     validated = run(["appstreamcli", "validate", "--no-net", metainfo], capture_output=True, text=True)
     findings.expect(validated.returncode == 0, f"appstreamcli validate: {validated.stdout}{validated.stderr}")
+    check_developer(findings, metainfo)
     for size in package.ICON_SIZES:
         icon = root / f"usr/share/icons/hicolor/{size}x{size}/apps/{package.NAME}.png"
         findings.expect(icon.is_file(), f"{icon} is missing")
@@ -250,6 +263,8 @@ def check_deb(out: Path) -> None:
     findings = Findings(deb.name)
     depends = run(["dpkg-deb", "--field", deb, "Depends"], capture_output=True, text=True, check=True).stdout
     findings.expect("libc6" in depends, f"Depends names no C library: {depends!r}")
+    maintainer = run(["dpkg-deb", "--field", deb, "Maintainer"], capture_output=True, text=True, check=True).stdout
+    findings.expect(maintainer.strip() == package.MAINTAINER, f"its Maintainer is {maintainer.strip()!r}")
     scripts = run(["dpkg-deb", "--ctrl-tarfile", deb], capture_output=True, check=True).stdout
     listing = run(["tar", "-t"], input=scripts, capture_output=True, check=True).stdout.decode()
     for script in ("./postinst", "./postrm"):
@@ -270,6 +285,10 @@ def check_rpm(out: Path) -> None:
         findings.expect(not shipped_library(line), f"it requires {line}, which it carries itself")
     for line in query("--provides").split("\n"):
         findings.expect(not shipped_library(line), f"it provides {line}, which is its own alone")
+    made_by = query("--queryformat", "%{PACKAGER}\n%{VENDOR}")
+    findings.expect(
+        made_by == f"{package.MAINTAINER}\n{package.VENDOR}", f"its Packager and Vendor are {made_by!r}"
+    )
     scripts = query("--scripts")
     findings.expect("postinstall scriptlet" in scripts, "the .rpm has no script run after installing")
     with tempfile.TemporaryDirectory(dir=out) as scratch:
@@ -403,6 +422,7 @@ def check_flatpak(out: Path) -> None:
     entry = f"share/applications/{package.FLATPAK_ID}.desktop"
     check_entry(findings, files / entry, [package.NAME, "%U"], package.FLATPAK_ID)
     check_entry(findings, Path(location) / "export" / entry, flatpak_exec(package.NAME, branch), package.FLATPAK_ID)
+    check_developer(findings, files / f"share/metainfo/{package.FLATPAK_ID}.metainfo.xml")
     if listed.returncode == 0:
         check_beside(findings, files / "aspen-gpui", json.loads(listed.stdout), with_sandbox=False)
     kept = sorted(path.name for path in (files / "lib").iterdir())

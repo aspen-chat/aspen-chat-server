@@ -20,10 +20,14 @@ const EXTENSION_LIKE_TLDS: ReadonlySet<string> = new Set(["rs", "py", "sh", "md"
  * Candidate links, leftmost first. The first branch is an explicit `http` or `https` URL. The
  * second is a bare domain: dot-separated labels ending in a TLD, then an optional port and path.
  * It must not follow a word character, `@`, `.`, `/`, or `-`, which rules out email addresses,
- * the tails of URLs already matched, and version numbers.
+ * the tails of URLs already matched, and version numbers. Nor may a letter, digit, or hyphen
+ * follow its TLD, nor a dot and another label, so a file name (`first.mp4`, `holiday.photo.mp4`)
+ * is no domain whose TLD begins its extension or stands among its labels, as the server's
+ * extractor (`server/app/src/link_preview/urls.rs`) reads the whole name. Its letters are ASCII's
+ * alone (no `u` flag), so text in another script may follow a TLD directly (`example.jpを`).
  */
 const CANDIDATE =
-  /(https?:\/\/[^\s<>]+)|(?<![\w@./-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,63}))(:\d{1,5})?((?:\/[^\s<>]*)?)/gi;
+  /(https?:\/\/[^\s<>]+)|(?<![\w@./-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,63}))(?![a-z0-9-]|\.[a-z0-9])(:\d{1,5})?((?:\/[^\s<>]*)?)/gi;
 /**
  * Punctuation that usually belongs to the sentence rather than the link when it ends one, and
  * `|`, which no address ends with unencoded (a spoiler's closing `||`).

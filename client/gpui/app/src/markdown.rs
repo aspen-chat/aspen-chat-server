@@ -196,7 +196,7 @@ pub fn body_after(
                 tables: 0,
                 codes: 0,
                 room: None,
-                bold: false,
+                weight: FontWeight::NORMAL,
                 aligned: false,
                 after,
             };
@@ -288,9 +288,11 @@ struct Drawer<'a, 'b> {
     codes: usize,
     /// How many spaces a custom emoji's room is, worked out at its first.
     room: Option<usize>,
-    /// Whether the line drawn is a heading's or a table's head, semibold throughout: each run
-    /// names its own face, which a weight set on what holds the line does not reach.
-    bold: bool,
+    /// The weight the line drawn is set in, as the TypeScript client's stylesheets set it on what
+    /// holds the line: 600 in a heading (`.message-body h1`…), 700 in a table's head (a
+    /// browser's `th`), normal elsewhere. Each run names its own face, which a weight set on what
+    /// holds the line does not reach.
+    weight: FontWeight,
     /// Whether the line drawn is aligned by what holds it (a table's cell), rather than set right
     /// where it reads right to left as a paragraph is.
     aligned: bool,
@@ -353,9 +355,9 @@ impl Drawer<'_, '_> {
                     2 => rems(1.125),
                     _ => message_text::BODY,
                 };
-                self.bold = true;
+                self.weight = FontWeight::SEMIBOLD;
                 let line = self.text(text);
-                self.bold = false;
+                self.weight = FontWeight::NORMAL;
                 div().text_size(size).child(line).into_any_element()
             }
             Block::Quote(blocks) => {
@@ -437,12 +439,22 @@ impl Drawer<'_, '_> {
     /// never wrap: one longer than the block scrolls it sideways (`pre`'s `overflow-x: auto`),
     /// and while one does the block is a tab stop the arrow keys scroll, as a browser makes a
     /// scroller with nothing focusable in it one ([`Sideways::reached_while_scrolling`]).
-    /// Unnamed, as the `pre` is; its code is read as text.
+    /// Unnamed, as the `pre` is; its code is read as text. Its lines are part of the window's
+    /// selection as a paragraph's are ([`SelectableLine`]), those scrolled out of sight too: a
+    /// selection's ends are kept where they lie in the code, not in the window.
     fn code(&mut self, language: Option<&str>, text: &str) -> Sideways {
         let index = self.codes;
         self.codes += 1;
         let theme = self.cx.theme();
         let code = SharedString::from(text.trim_end_matches('\n').to_owned());
+        let styled = code_text(code.clone(), language, self.cx);
+        let layout = styled.layout().clone();
+        let selectable = SelectableLine::new(
+            ElementId::NamedInteger("selectable-code".into(), index as u64),
+            code.clone(),
+            layout,
+            styled,
+        );
         Sideways::new(("code", index))
             .reached_while_scrolling()
             .role(Role::ScrollView)
@@ -467,8 +479,8 @@ impl Drawer<'_, '_> {
                     // way its own text reads.
                     .text_left()
                     .role(Role::Label)
-                    .aria_label(code.clone())
-                    .child(code_text(code, language, self.cx)),
+                    .aria_label(code)
+                    .child(selectable),
             )
     }
 
@@ -520,10 +532,14 @@ impl Drawer<'_, '_> {
             for (column, text) in cells.iter().enumerate() {
                 let align = table.align.get(column).copied().unwrap_or(Align::None);
                 let headed = row == 0;
-                self.bold = headed;
+                self.weight = if headed {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                };
                 self.aligned = headed || align != Align::None;
                 let (written, measure) = self.text_measured(text);
-                self.bold = false;
+                self.weight = FontWeight::NORMAL;
                 self.aligned = false;
                 measured.push(CellText {
                     column,
@@ -1280,9 +1296,11 @@ impl Drawer<'_, '_> {
         } else {
             fonts::text(self.cx)
         };
-        if strong || self.bold {
-            font.weight = FontWeight::SEMIBOLD;
-        }
+        font.weight = if strong {
+            bolder(self.weight)
+        } else {
+            self.weight
+        };
         if emphasis {
             font.style = FontStyle::Italic;
         }
@@ -1458,4 +1476,41 @@ fn superscript(number: usize) -> String {
         .filter_map(|digit| digit.to_digit(10))
         .map(|digit| DIGITS[digit as usize])
         .collect()
+}
+
+/// The weight of `strong` text in what is set at `weight`: CSS's `bolder`, which a browser's
+/// `strong` and `b` are drawn at. A face whose weights end below the answer draws its heaviest, as
+/// the font's `wght` axis is clamped (900 in a heading is Inclusive Sans's 700).
+fn bolder(weight: FontWeight) -> FontWeight {
+    match weight.0 {
+        w if w < 350. => FontWeight::NORMAL,
+        w if w < 550. => FontWeight::BOLD,
+        w if w < 900. => FontWeight::BLACK,
+        _ => weight,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FontWeight, bolder};
+
+    /// CSS Fonts 4's table for `bolder`, at each of its edges.
+    #[::core::prelude::v1::test]
+    fn strong_is_bolder_than_what_holds_it() {
+        for (held, strong) in [
+            (100., 400.),
+            (349., 400.),
+            (350., 700.),
+            (400., 700.),
+            (549., 700.),
+            (550., 900.),
+            (600., 900.),
+            (700., 900.),
+            (899., 900.),
+            (900., 900.),
+            (950., 950.),
+        ] {
+            assert_eq!(bolder(FontWeight(held)), FontWeight(strong), "{held}");
+        }
+    }
 }

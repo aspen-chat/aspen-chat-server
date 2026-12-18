@@ -38,22 +38,24 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
     bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
     when the move waits until the top item is measured, and judges changes of height within 250 ms
-    of one another as one, by what they lost or gained in all. `ListState::laid_out_scroll_top` says
-    where the last layout put the top of the view, which `logical_scroll_top` does not say of a list
-    aligned to its bottom and pinned to its end (it answers the item count), and `bounds_for_item`,
-    `item_is_above_viewport`, and `item_is_below_viewport` answer from it, `bounds_for_item` for
-    items above the view too once measured. `ListState::hold_end` turns a list pinned to its end
-    into one held at the item at the top of the view, so items spliced in after the end come below
-    the view (a page read below a window short of the latest). `ListState::scroll_to_reveal_item`
-    reveals from where the view was laid out, so a list pinned to its end does not jump, and
-    revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
-    does (the End key); an item already wholly in view is left where it is, the view unchanged, so a
-    list pinned to its end stays pinned when the keyboard focuses an item in view.
-    `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`, as upstream's
-    list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling past an end
-    stretches it like a rubber band, drawing the items displaced while their places stay as laid out
-    (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or pauses, as
-    `NSScrollView` does. Upstream has none of these.
+    of one another as one, by what they lost or gained in all; `ListState::take_bottom_edge_kept`
+    tells how far those moves took the view, and `ListState::is_pinned_to_end` whether the list is
+    pinned to its end, for the message list's scroll diagnostics. `ListState::laid_out_scroll_top`
+    says where the last layout put the top of the view, which `logical_scroll_top` does not say of a
+    list aligned to its bottom and pinned to its end (it answers the item count), and
+    `bounds_for_item`, `item_is_above_viewport`, and `item_is_below_viewport` answer from it,
+    `bounds_for_item` for items above the view too once measured. `ListState::hold_end` turns a list
+    pinned to its end into one held at the item at the top of the view, so items spliced in after
+    the end come below the view (a page read below a window short of the latest).
+    `ListState::scroll_to_reveal_item` reveals from where the view was laid out, so a list pinned to
+    its end does not jump, and revealing the last item of a list aligned to its bottom pins it to
+    its end, as scrolling there does (the End key); an item already wholly in view is left where it
+    is, the view unchanged, so a list pinned to its end stays pinned when the keyboard focuses an
+    item in view. `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`,
+    as upstream's list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling
+    past an end stretches it like a rubber band, drawing the items displaced while their places stay
+    as laid out (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or
+    pauses, as `NSScrollView` does. Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does
@@ -174,6 +176,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
     system that does not read faces so answers false, and the platform's own faces are used as
     before. 0.3.0 loads every face it is given at once.
+  - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
+    `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
+    its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
+    the border in, so a bordered box stops the border's width short of the content's end.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.

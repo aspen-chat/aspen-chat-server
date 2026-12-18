@@ -37,8 +37,10 @@ const EXTENSION_LIKE_TLDS: [&str; 6] = ["rs", "py", "sh", "md", "pl", "ps"];
 /// `https` URL. The second is a bare domain: dot-separated labels ending in a TLD, then an
 /// optional port and path; it must not follow a word character, `@`, `.`, `/`, or `-`
 /// ([`follows_word`]), which rules out email addresses, the tails of URLs already matched, and
-/// version numbers. The TypeScript pattern is case-insensitive without Unicode, so its letters
-/// are ASCII's alone, and its `\s` is JavaScript's ([`js::WHITESPACE_CLASS`]).
+/// version numbers, nor may its TLD be followed by a letter, digit, or hyphen, or by a dot and
+/// another label ([`runs_on`]), so a file name (`first.mp4`, `holiday.photo.mp4`) is no domain.
+/// The TypeScript pattern is case-insensitive without Unicode, so its letters are ASCII's alone,
+/// and its `\s` is JavaScript's ([`js::WHITESPACE_CLASS`]).
 static CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
     let space = js::WHITESPACE_CLASS;
     let label = "[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?";
@@ -69,7 +71,10 @@ pub fn linkify(content: &str) -> Vec<TextRun> {
     while let Some(captures) = CANDIDATE.captures_at(content, from) {
         let whole = captures.get(0).expect("the whole match");
         let explicit = captures.get(1);
-        if explicit.is_none() && follows_word(content, whole.start()) {
+        if explicit.is_none()
+            && (follows_word(content, whole.start())
+                || runs_on(content, captures.get(3).expect("a bare domain's TLD").end()))
+        {
             // The bare domain's branch may match from the next character on.
             from = whole.start() + 1;
             continue;
@@ -122,6 +127,22 @@ fn follows_word(content: &str, at: usize) -> bool {
         .bytes()
         .next_back()
         .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'.' | b'/' | b'-'))
+}
+
+/// Whether the name a bare domain's TLD ends at `at` goes on past it: a letter, digit, or hyphen
+/// follows, or a dot and another label (`(?![a-z0-9-]|\.[a-z0-9])`, ASCII's). The TypeScript
+/// pattern's lookahead fails there whatever labels it backtracks to, since a shorter TLD is
+/// followed by a letter and a TLD among the labels by a dot and the next, so no bare domain is
+/// found from where this one starts. A name is read whole as the server's extractor reads it:
+/// `first.mp4` is not `first.mp`, nor `holiday.photo.mp4` `holiday.photo`.
+fn runs_on(content: &str, at: usize) -> bool {
+    let label = |b: &u8| b.is_ascii_alphanumeric();
+    match content.as_bytes()[at..] {
+        [b'-', ..] => true,
+        [b'.', ref next, ..] => label(next),
+        [ref next, ..] => label(next),
+        [] => false,
+    }
 }
 
 fn is_linkable_domain(domain: &str, tld: &str, port: Option<&str>, path: &str) -> bool {
@@ -229,6 +250,20 @@ mod tests {
         ] {
             assert_eq!(linkify(plain), vec![text(plain)]);
         }
+    }
+
+    /// A name read whole is no domain, and the search goes on past it (`spec/markup/trees.json`
+    /// holds the rest of the boundary's cases).
+    #[test]
+    fn a_file_name_is_passed_over() {
+        assert_eq!(
+            linkify("first.mp4, holiday.photo.mp4 then example.com-x or example.com."),
+            vec![
+                text("first.mp4, holiday.photo.mp4 then example.com-x or "),
+                link("https://example.com", "example.com"),
+                text("."),
+            ]
+        );
     }
 
     #[test]

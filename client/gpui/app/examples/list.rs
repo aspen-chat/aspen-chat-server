@@ -1411,7 +1411,13 @@ fn no_jumps_recorded(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         .update(|cx| cx.read_from_clipboard())
         .and_then(|copied| copied.text())
         .expect("the record was copied");
-    for told in ["wheel moved", "rows ", "holding row", "viewport "] {
+    for told in [
+        "wheel moved",
+        "rows ",
+        "holding row",
+        "viewport ",
+        "bottom edge kept moved",
+    ] {
         assert!(
             record.contains(told),
             "the record tells of {told:?}:\n{record}"

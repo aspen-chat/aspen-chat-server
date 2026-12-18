@@ -2617,13 +2617,20 @@ impl Interactivity {
                 .to_pixels(bounds.size.into(), rem_size)
                 .map(|edge| window.pixel_snap(*edge));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
+            // Aspen fork: the content scrolls within the border, so the border is no room the
+            // content may take: counted in, a bordered box would scroll the border's width past
+            // its content's end. Snapped as Taffy lays it out, as the padding is.
+            let border = style
+                .border_widths
+                .map(|edge| window.pixel_snap(edge.to_pixels(rem_size)));
+            let border_size = size(border.left + border.right, border.top + border.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
             // subtracting these, the container becomes scrollable for less than
             // 0.00000x pixels. As we generally don't benefit from a precision that
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
-            let padded_content_size = self.content_size + padding_size;
+            let padded_content_size = self.content_size + padding_size + border_size;
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
@@ -6304,6 +6311,51 @@ mod tests {
             .unwrap();
 
         assert_eq!(scroll_handle.max_offset().y, px(0.));
+    }
+
+    /// A bordered box scrolls its content's far end to its padding's, inside the border: as far
+    /// as the content, its padding, and its border are wider than the box, no further.
+    #[gpui::test]
+    fn test_aspen_a_bordered_container_scrolls_no_further_than_its_content(
+        cx: &mut TestAppContext,
+    ) {
+        struct Bordered {
+            scroll_handle: ScrollHandle,
+        }
+
+        impl Render for Bordered {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("container")
+                        .h(px(50.))
+                        .w(px(100.))
+                        .px(px(12.))
+                        .border(px(2.))
+                        .overflow_x_scroll()
+                        .track_scroll(&self.scroll_handle)
+                        .flex()
+                        .child(div().flex_none().w(px(300.)).h(px(20.))),
+                )
+            }
+        }
+
+        let scroll_handle = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let scroll_handle = scroll_handle.clone();
+                move |_, _| Bordered { scroll_handle }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+
+        // 300 of content, 24 of padding, and 4 of border, in a box 100 wide.
+        assert_eq!(scroll_handle.max_offset().x, px(228.));
     }
 
     #[gpui::test]

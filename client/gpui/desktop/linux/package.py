@@ -117,7 +117,12 @@ FLATPAK_MANIFEST = HERE / f"{FLATPAK_ID}.yml"
 BRANCHES = ("stable", "beta")
 
 DESCRIPTION = "Text, voice, and video chat for communities"
-MAINTAINER = "The Aspen contributors <https://github.com/aspen-chat/aspen-chat-server/issues>"
+# Who makes the packages: the `.deb`'s Maintainer, the `.rpm`'s Packager and Vendor, and the
+# AppStream metadata's developer, whose id is its domain reversed, as AppStream asks of one.
+# `check.py` reads each back from what was made.
+VENDOR = "Bitcrafters LLC"
+MAINTAINER = f"{VENDOR} <support@bitcrafters.co>"
+DEVELOPER_ID = "co.bitcrafters"
 HOMEPAGE = "https://github.com/aspen-chat/aspen-chat-server"
 
 
@@ -330,7 +335,8 @@ def desktop_entry(exec_path: str, icon: str) -> str:
 
 
 def metainfo(launchable: str) -> bytes:
-    """The Electron app's AppStream metadata as this app's, with the release being built."""
+    """The Electron app's AppStream metadata as this app's, with the release being built and its
+    own developer."""
     text = (
         ELECTRON_METAINFO.read_text()
         .replace("@VERSION@", version())
@@ -342,6 +348,12 @@ def metainfo(launchable: str) -> bytes:
         if element is None:
             sys.exit(f"{ELECTRON_METAINFO} has no <{tag}>")
         element.text = value
+    developer = root.find("developer")
+    developer_name = None if developer is None else developer.find("name")
+    if developer is None or developer_name is None:
+        sys.exit(f"{ELECTRON_METAINFO} has no <developer> with a <name>")
+    developer.set("id", DEVELOPER_ID)
+    developer_name.text = VENDOR
     ElementTree.indent(root)
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ElementTree.tostring(root, encoding="utf-8") + b"\n"
 
@@ -525,6 +537,8 @@ Release: 1
 Summary: {DESCRIPTION}
 License: MPL-2.0
 URL: {HOMEPAGE}
+Packager: {MAINTAINER}
+Vendor: {VENDOR}
 # Each file is installed as the release build made it, and the libraries the package carries
 # provide nothing to other packages and are required from none.
 %global __os_install_post %{{nil}}

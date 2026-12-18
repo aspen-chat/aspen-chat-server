@@ -7,9 +7,10 @@
 //! smaller window, and the one-pane layout of a narrow one; then how a message's text and files
 //! are drawn: code highlighted in a fence and in a text file, a table's short rows, a link drawn
 //! as a chip offering its address by right click and long press, and a covered file's ID copied
-//! over its cover; and a grouped message's time under the pointer, after its words, beside a
+//! over its cover; a grouped message's time under the pointer, after its words, beside a
 //! poll level with the card or dropped below the message's actions, beside a code block or under
-//! one too wide for it, and under a table. Saves a screen of each state:
+//! one too wide for it, and under a table; and a strong run and a table's head drawn at 700.
+//! Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example rows -- http://127.0.0.1:20420 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -1284,6 +1285,7 @@ fn tables_and_code(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle
         me, third, channel, ..
     } = cast;
     post(third, *channel, "Tables and code next.");
+    check_weights(cx, window, me, *channel);
     let aligned = post(
         me,
         *channel,
@@ -1326,6 +1328,7 @@ fn tables_and_code(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle
     check_tables(cx, window, aligned, wide_table, false);
     shot(cx, window, "tables");
     check_code(cx, window, long_code, short_code, false);
+    select_code(cx, window, long_code, &long_line);
     text_file_scrolls(cx, io, window, cast);
 
     // Right to left: the tables start at the line's right, their columns from the right, and
@@ -1354,6 +1357,88 @@ fn tables_and_code(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle
     check_tables(cx, window, aligned, wide_table, true);
     shot(cx, window, "tables-rtl");
     check_code(cx, window, long_code, short_code, true);
+}
+
+/// The words [`check_weights`] weighs: long enough that a weight's difference in width is several
+/// pixels, short enough that three columns of them fit the line unwrapped.
+const WEIGHED: &str = "Weighed by width";
+
+/// Checks that a strong run and a table's head are drawn at 700, as a browser draws `strong` in a
+/// paragraph and a `th` (the TypeScript client's stylesheet sets neither), not at a heading's 600.
+/// `message` is a table whose columns hold [`WEIGHED`] strong, plain, and as the head, each
+/// beside a shorter cell; a column is as wide as what it holds, so the plain one shows what a
+/// cell adds to its text, and the others how wide their text is set, which its weight decides.
+/// The table is deleted once weighed, leaving the list as the steps after this expect it.
+fn check_weights(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    channel: ChannelId,
+) {
+    let message = post(
+        me,
+        channel,
+        &format!("| x | y | {WEIGHED} |\n| --- | --- | --- |\n| **{WEIGHED}** | {WEIGHED} | z |"),
+    );
+    settle(cx, window, "the weighed table", |window| {
+        cell_of(window, message, 1, 1).is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let (table, line) = (
+            table_of(window, message).expect("the weighed table"),
+            line_of(window, message).expect("the text the table is in"),
+        );
+        assert!(
+            table.size.width < line.size.width - px(1.),
+            "the weighed table fits its line, so no column is narrowed: {table:?} in {line:?}"
+        );
+        let width = |row, column| {
+            cell_of(window, message, row, column)
+                .expect("the weighed table's cell")
+                .bounds()
+                .size
+                .width
+        };
+        let (strong, plain, head) = (width(1, 0), width(1, 1), width(0, 2));
+        let set = |weight: FontWeight| {
+            let mut font = aspen_gpui::fonts::text(cx);
+            font.weight = weight;
+            let run = TextRun {
+                len: WEIGHED.len(),
+                font,
+                color: black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window
+                .text_system()
+                .shape_line(WEIGHED.into(), window.rem_size(), &[run], None)
+                .width
+        };
+        let (semibold, bold) = (set(FontWeight::SEMIBOLD), set(FontWeight::BOLD));
+        assert!(
+            bold - semibold > px(2.),
+            "700 sets the words wider than 600 does: {bold:?}, {semibold:?}"
+        );
+        let frame = plain - set(FontWeight::NORMAL);
+        for (what, drawn) in [("a strong run", strong), ("a table's head", head)] {
+            let text = drawn - frame;
+            assert!(
+                (text - bold).abs() <= px(1.),
+                "{what} is drawn at 700: {text:?} across, where 700 is {bold:?} and 600 \
+                 {semibold:?}"
+            );
+        }
+    })
+    .unwrap();
+    shot(cx, window, "weights");
+    block_on(me.client.call(operations::delete_message(&message))).expect("deleting the table");
+    settle(cx, window, "the weighed table gone", |window| {
+        row_of(window, message).is_none()
+    });
 }
 
 /// Checks the tables `tables_and_code` posts: `aligned`, narrower than the line, and `wide`,
@@ -1610,12 +1695,11 @@ fn check_code(
             "code-end"
         },
     );
-    // The far end sits inside the block's padding (12 pixels, inside a rule of 1). GPUI's limit
-    // to scrolling counts the block's rules as room the content may take, so the end comes the
-    // two rules' width further than a browser's would.
+    // The far end sits flush inside the block's padding (12 pixels, inside a rule of 1), as a
+    // browser scrolls a `pre` to its end.
     let inner = block.right() - px(13.);
     assert!(
-        text.right() >= inner - px(0.5) && text.right() <= inner + px(2.5),
+        (text.right() - inner).abs() <= px(0.5),
         "End shows the lines' far end inside the block's padding: {text:?} in {block:?}"
     );
     press(cx, window, "home");
@@ -1662,6 +1746,49 @@ fn check_code(
     // Back to the newest, as the next step expects.
     swipe(cx, window, long, point(px(0.), px(-4000.)));
     press(cx, window, "home");
+}
+
+/// A drag across the long code block's second line, from its start to the start of the line under
+/// it, selects the line whole, past the block's edge, where the rest of it is out of sight, and
+/// copying gives it: `line`, the indentation before it trimmed as the copy trims what it copies.
+fn select_code(cx: &mut HeadlessAppContext, window: AnyWindowHandle, long: MessageId, line: &str) {
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
+    let (block, text) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                code_of(window, long).expect("the long code block").bounds(),
+                code_text_of(window, long).expect("its code").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        text.right() > block.right() + px(100.),
+        "the line runs out of sight past the block's edge: {text:?} in {block:?}"
+    );
+    // Three lines, the second the long one.
+    let row = text.size.height / 3.;
+    let from = point(text.left() + px(1.), text.top() + row * 1.5);
+    let to = point(text.left() + px(1.), text.top() + row * 2.5);
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the code selected", |_| true);
+    shot(cx, window, "code-selected");
+    press(cx, window, "ctrl-c");
+    let copied = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|copied| copied.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some(line),
+        "copying the selection gives the code's line whole"
+    );
+    // Let go of the selection, as the next step expects none.
+    click_box(cx, window, "general");
 }
 
 /// A text file whose line is wider than its card scrolls the card sideways: End, once the card
