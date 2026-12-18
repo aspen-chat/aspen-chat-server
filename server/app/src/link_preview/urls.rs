@@ -4,6 +4,7 @@
 
 use super::MAX_LINK_PREVIEWS_PER_MESSAGE;
 use pulldown_cmark::{Event, Tag, TagEnd, TextMergeStream};
+use regex::Regex;
 use std::collections::HashSet;
 use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
@@ -274,17 +275,24 @@ fn email_addresses(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// The bare domain starting at `at`, as both clients' `linkify` finds one (its pattern's
-/// `(?<![\w@./-])((?:label\.)+([a-z]{2,63}))(?![a-z0-9-]|\.[a-z0-9])(:\d{1,5})?((?:/[^\s<>]*)?)`,
-/// case-insensitive and ASCII's): dot-separated labels of ASCII letters, digits, and inner
-/// hyphens, the last all letters, then an optional port and path. Its letters are ASCII's
-/// alone, so text in another script may stand directly before or after it, as Chinese and
-/// Japanese have no spaces between words (`見てexample.comです`).
+/// A letter of the Latin script, which the bare domains [`bare_domain_at`] finds are written in.
+static LATIN_LETTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\p{Script=Latin}&&\p{L}]$").expect("a valid pattern"));
+
+/// A combining mark, which belongs to the letter before it.
+static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").expect("a valid pattern"));
+
+/// The bare domain starting at `at`, as both clients' `linkify` finds one (`DOMAIN` in
+/// `linkify.ts`): dot-separated labels of ASCII letters, digits, and inner hyphens, the last all
+/// letters, then an optional port and path.
 ///
 /// It may not follow an ASCII letter, digit, `_`, `@`, `.`, `/`, or `-`, which rules out email
 /// addresses' domains, the tails of URLs, and version numbers. Its name is read whole: an ASCII
 /// letter, digit, or hyphen after it, or a dot and another label, continue the name, so a file
-/// name (`first.mp4`, `holiday.photo.mp4`) is no domain.
+/// name (`first.mp4`, `holiday.photo.mp4`) is no domain. A letter of the Latin script outside
+/// ASCII is of the name too ([`follows_latin_letter`], [`goes_on_in_latin`]), and no domain with
+/// one is found (`bücher.de`, `example.comé`). Text in another script may stand directly before or
+/// after a domain, as Chinese and Japanese have no spaces between words (`見てexample.comです`).
 ///
 /// `None` also when what starts at `at` is no domain at all; whether a domain found is a link is
 /// [`BareDomain::is_linkable`]'s question.
@@ -314,6 +322,8 @@ fn bare_domain_at(text: &str, at: usize) -> Option<BareDomain<'_>> {
     if labels.split('.').any(|label| label.ends_with('-'))
         || !(2..=63).contains(&tld.len())
         || !tld.bytes().all(|b| b.is_ascii_alphabetic())
+        || follows_latin_letter(text, at)
+        || goes_on_in_latin(text, end)
     {
         return None;
     }
@@ -340,6 +350,36 @@ fn bare_domain_at(text: &str, at: usize) -> Option<BareDomain<'_>> {
         has_path,
         end,
     })
+}
+
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic() || (!c.is_ascii() && LATIN_LETTER.is_match(c.encode_utf8(&mut [0; 4])))
+}
+
+fn is_mark(c: char) -> bool {
+    !c.is_ascii() && MARK.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// Whether a letter of the Latin script ends where `at` is, written as one character (`ü`) or
+/// with combining marks after it (`u` and U+0308). Marks on a letter of another script are that
+/// letter's.
+fn follows_latin_letter(text: &str, at: usize) -> bool {
+    text[..at]
+        .chars()
+        .rev()
+        .find(|c| !is_mark(*c))
+        .is_some_and(is_latin_letter)
+}
+
+/// Whether the name that ends at `end` goes on in letters of the Latin script outside ASCII: one
+/// follows, a combining mark does, which makes one of its last letter, or a dot and one do.
+fn goes_on_in_latin(text: &str, end: usize) -> bool {
+    let mut after = text[end..].chars();
+    match after.next() {
+        Some('.') => after.next().is_some_and(is_latin_letter),
+        Some(c) => is_mark(c) || is_latin_letter(c),
+        None => false,
+    }
 }
 
 /// Whether `c` is white space as the clients' pattern reads it, JavaScript's `\s`: Unicode's
@@ -410,13 +450,15 @@ mod tests {
     /// clients draw.
     #[derive(Debug)]
     enum Difference {
-        /// The clients draw a named link (`[text](url)`) as the text it was written as, its
-        /// address linked as a bare one is; the server reads the destination Markdown gives it.
-        /// They differ where those are not the same text: a destination in angle brackets
-        /// holding a space, or a link whose text holds another's source.
+        /// The clients draw a named link (`[text](url)`) as the characters written, linking the
+        /// addresses in its text, its destination, and its title in that order, each as it was
+        /// written; the server reads the destination Markdown gives it, which must name its
+        /// scheme, then its text, and no title. So their order differs, and so does a
+        /// destination with an escape, a character reference, white space at its end, or a tag
+        /// or a spoiler within.
         NamedLinkSource,
         /// The clients draw a reference and its `[ref]: url` definition as text, linking the
-        /// address on the definition's line; the server reads a reference's destination from its
+        /// addresses in them where they were written; the server reads a reference's destination from its
         /// definition, once for each reference, and a definition no reference uses not at all.
         References,
         /// The clients link a picture's address (`![alt](url)`) as they link any in text; the
@@ -430,6 +472,9 @@ mod tests {
         /// before Markdown takes its escapes, character references, and emphasis out; the server
         /// reads the text Markdown leaves.
         LiteralLinkMarkup,
+        /// The clients' Markdown takes an email address after brackets out of the explicit URL
+        /// that runs on from inside them; the server reads the URL whole.
+        EmailInExplicitUrl,
         /// The server reads `http://` and `https://` in lower case alone; the clients in any.
         ExplicitUrlCase,
         /// The server takes no explicit URL directly after a letter or digit of any script, `+`,
@@ -450,11 +495,6 @@ mod tests {
     /// The cases of `trees.json` whose links the server finds otherwise than both clients draw
     /// them: each case's name, the server's candidates for it, and why they differ.
     const DIFFERENCES: &[(&str, &[&str], &[Difference])] = &[
-        (
-            "a link with angle brackets and spaces",
-            &["https://x.example/a%20b"],
-            &[Difference::NamedLinkSource],
-        ),
         (
             "collapsed and shortcut references",
             &["https://x.example/", "https://x.example/"],
@@ -492,7 +532,136 @@ mod tests {
         (
             "a literal link in a link's text",
             &["https://b.example/", "https://a.example/"],
-            &[Difference::NamedLinkSource, Difference::LinkText],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a link whose title holds an address",
+            &["https://x.example/a", "https://y.example/c%20d"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a link's address with white space at its end",
+            &[
+                "https://x.example/a",
+                "https://x.example/b",
+                "https://x.example/c",
+            ],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a link's address with an escape and a reference",
+            &["https://x.example/a_b", "https://x.example/a&b%20c%3Ed"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a bare domain as a link's address",
+            &[],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a bare domain in a link's text",
+            &[
+                "https://b.example/",
+                "https://example.com/",
+                "https://b.example/c%20d",
+                "https://docs.rs/serde",
+            ],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "an address in a link's text ending in punctuation",
+            &[
+                "https://b.example/",
+                "https://a.example/a",
+                "https://b.example/",
+                "https://a.example/b",
+            ],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a link's text holding code",
+            &[
+                "https://b.example/",
+                "https://c.example/",
+                "https://a.example/",
+                "https://d.example/",
+            ],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a picture whose description holds an address",
+            &["https://a.example/"],
+            &[Difference::Pictures],
+        ),
+        ("a picture inside a picture", &[], &[Difference::Pictures]),
+        (
+            "pictures inside a link",
+            &["https://x.example/c%20d", "https://y.example/"],
+            &[
+                Difference::Pictures,
+                Difference::NamedLinkSource,
+                Difference::References,
+            ],
+        ),
+        (
+            "a link in a picture inside a link",
+            &["https://x.example/a", "https://x.example/c"],
+            &[Difference::Pictures],
+        ),
+        (
+            "a definition with angle brackets and spaces",
+            &["https://x.example/a%20b", "https://x.example/a%20b"],
+            &[Difference::References],
+        ),
+        (
+            "a reference whose label is an address",
+            &[
+                "https://b.example/",
+                "https://a.example/",
+                "https://b.example/",
+                "https://a.example/",
+            ],
+            &[Difference::References],
+        ),
+        (
+            "a reference whose text and label are addresses",
+            &["https://c.example/", "https://a.example/a"],
+            &[Difference::References],
+        ),
+        (
+            "a footnote around a link",
+            &["https://b.example/c%20d", "https://a.example/"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a spoiler in a link's address",
+            &["https://x.example/||b%20c||", "https://x.example/b%20||c||"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a spoiler around a link whose address holds a space",
+            &["https://x.example/a%20b", "https://a.example/"],
+            &[Difference::Pictures],
+        ),
+        (
+            "a tag in a link's address",
+            &["https://x.example/%20@everyone"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "a line of spoiler that begins with a picture",
+            &[],
+            &[Difference::Pictures],
+        ),
+        (
+            "an email address after brackets that held an address",
+            &["https://a.example%5D%5Ba%5D%C3%A9kate@example.com/"],
+            &[Difference::EmailInExplicitUrl],
+        ),
+        (
+            "a link's address beside a letter with a diacritic",
+            &[],
+            &[Difference::NamedLinkSource],
         ),
         (
             "an autolink",

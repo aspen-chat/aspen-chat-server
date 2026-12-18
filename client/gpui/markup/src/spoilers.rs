@@ -6,8 +6,8 @@
 //! texts all three read alike.
 
 use crate::js;
-use crate::markers::{markers_of, slice_text};
-use crate::syntax::{Extent, Kind, Node};
+use crate::markers::{append_text, markers_of, slice_text};
+use crate::syntax::{Extent, Kind, Node, Text};
 
 /// A spelling of spoiler: what opens one and what closes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +78,9 @@ fn unwrap_reddit_quotes(parent: &mut Node) {
             end: first.extent.end,
         };
         if let Some(text) = first.as_text_mut() {
-            if let Some(markers) = &mut text.markers {
-                markers.insert(0, '>');
-            }
-            text.value.insert(0, '>');
+            let mut whole = Text::of(">");
+            append_text(&mut whole, text);
+            *text = whole;
         }
         // What the quote held is read again where it now stands.
         parent.children.splice(index..=index, children);

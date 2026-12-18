@@ -427,6 +427,10 @@ message may hold, in real words, each case naming the checks it takes beyond tho
 `app::markdown` draws the tree `markup` reads as `Markdown.tsx` and the `.message-body` styles draw
 it (see `message-rendering/markdown.md`):
 
+- **Links** are found as `markdown.md` says (`markup::linkify`). The `markdown` fork says where each
+  part of a link named by its author's words was written (`to_mdast_with_parts`), as the TypeScript
+  client has it from micromark's tokens, and a text made of such a link keeps them
+  (`syntax::Text::parts`), so each is searched for addresses alone (`bare_links`).
 - **Code** in a fence labelled with a language, and a text or code file's first lines
   (`core::media::text_language` names its language by type, name, and extension), are highlighted by
   `core::code_highlight`: syntect (MIT) over the grammars two-face carries (MIT OR Apache-2.0), for

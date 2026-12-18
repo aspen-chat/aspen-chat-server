@@ -51,8 +51,22 @@ So one message cannot blank the app.
   - a reference `[text][ref]` and its `[ref]: url` line;
   - a picture written into the text (`![alt](url)`), which is never loaded.
 
-  The address inside is then linked as any bare address is. So `[my bank](https://evil.example)`
+  The addresses inside are then linked as any bare address is. So `[my bank](https://evil.example)`
   cannot pass for a link to the bank.
+
+  Where Markdown says each part of such a link ends is where an address in it ends
+  (`literalParts.ts`), so one never runs on into the next: `[https://a.example](https://b.example)`
+  is two links, and so is `[![a](https://x.example/b.png)](https://x.example/c)`. A part is the
+  link's words, its destination, its title, or its reference:
+  - A destination that is an address is linked whole, with any punctuation at its end and any white
+    space the angle brackets around it allow: `[a](<https://x.example/a b>)` links
+    `https://x.example/a b`, which opens `https://x.example/a%20b`. It is the address as typed, its
+    backslashes and character references with it.
+  - A destination that begins with anything else, a bare domain a space follows among them, is read
+    as any text is, and so are the words, the title, and the reference.
+  - A spoiler or a tag in a destination takes its characters from it, and what is left is read as
+    text.
+  - Code in the words holds no link, as code anywhere holds none.
 
 - Autolinks (`<https://…>`) and email addresses stay links, since their text is their address.
 - GFM's literal `https://…` and `www.…` links become text, linked again by the tokenizer below with
@@ -74,6 +88,13 @@ On top of GFM's own autolinks, bare domains are linked by the tokenizer in
 
 Rules:
 
+- A bare domain's name is ASCII's letters, digits, and hyphens, and is read whole. A letter of the
+  Latin script outside ASCII, as one character (`ü`) or with combining marks, is of the name too
+  when it is directly before the domain, directly after it, or after a dot that follows it. Such a
+  name is not linked at all, since what could be linked is another site: `bücher.de` would open
+  `cher.de`. An explicit address may have any letter (`https://bücher.de/`).
+- Text in another script ends a name, as Chinese and Japanese have no spaces between words:
+  `見てexample.comです` links `example.com`.
 - A candidate longer than `MAX_LINK_LENGTH` (2048) stays text.
 - Trailing punctuation and unmatched brackets are trimmed in one pass.
 - The runs of recent texts are kept, so a message drawn again is not scanned again. `Markdown`
@@ -82,11 +103,12 @@ Rules:
 **Keep in step with the server.** The server's preview extractor
 (`server/app/src/link_preview/urls.rs`, list in `tlds.txt` beside it) applies the same rules, so
 what renders as a link is what gets a preview. It finds a bare domain inside a run of text as this
-tokenizer does, its letters ASCII's alone, so one against text in another script links and is
-previewed (`見てexample.comです`). Its test reads `spec/markup/trees.json` and finds, in each case,
-the `http(s)` links the tree draws, in order; the cases where it does not are listed with their
-reasons in its `DIFFERENCES`. Change both together. `linkify.test.ts` reads `tlds.txt` and fails
-when the `tlds` package's list differs from it, as it may after the lockfile moves.
+tokenizer does, beside another script's letters as beside the Latin script's. Its test reads
+`spec/markup/trees.json` and finds, in each case, the `http(s)` links the tree draws, in order; the
+cases where it does not are listed with their reasons in its `DIFFERENCES`. The GPUI client's
+tokenizer (`client/gpui/markup/src/linkify.rs`) and this one link alike, held to it by the same
+file. Change the three together. `linkify.test.ts` reads `tlds.txt` and fails when the `tlds`
+package's list differs from it, as it may after the lockfile moves.
 
 ## Code highlighting
 

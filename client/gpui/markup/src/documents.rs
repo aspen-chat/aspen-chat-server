@@ -24,7 +24,7 @@ pub fn document_tree(source: &str) -> Node {
         let paragraph = Node::new(Kind::Paragraph, Extent::default(), vec![Node::text(source)]);
         return Node::new(Kind::Root, Extent::default(), vec![paragraph]);
     }
-    let mut tree = syntax::parsed_with(source, |tree| {
+    let (mut tree, _) = syntax::parsed_with(source, |tree| {
         let mut definitions = HashMap::new();
         definitions_of(tree, &mut definitions);
         resolved(tree, &definitions);

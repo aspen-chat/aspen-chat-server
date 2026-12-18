@@ -3,7 +3,7 @@
 //! change it in place; [`crate::draw`] makes what the app draws of it.
 
 use crate::limits::{self, MAX_NESTING};
-use markdown::mdast;
+use markdown::{WrittenPart, mdast};
 use std::ops::Range;
 
 /// Where a node was written, as byte offsets into the message's text (`sourceExtent.ts`'s
@@ -145,6 +145,39 @@ pub struct Text {
     /// `value` as spoiler markers are looked for in it, when that is not `value` itself
     /// ([`crate::markers::markers_of`]): byte for byte the same length.
     pub markers: Option<String>,
+    /// The stretches of `value` in which addresses are looked for apart from the text around
+    /// them ([`Part`]), in order; none overlaps another.
+    pub parts: Vec<Part>,
+}
+
+/// A stretch of a text's value that was one part of a named link, a picture, a reference, or a
+/// definition written out ([`crate::literal_links`]), as Markdown says where each begins and ends
+/// (`literalParts.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub range: Range<usize>,
+    pub holds: Holds,
+}
+
+/// What a [`Part`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// Words, a title, or the syntax between them.
+    Text,
+    /// A destination, whole.
+    Destination,
+    /// A code span, in which nothing is a link.
+    Code,
+}
+
+impl Text {
+    /// A text of `value` alone, read for spoiler markers as it is.
+    pub fn of(value: impl Into<String>) -> Self {
+        Text {
+            value: value.into(),
+            ..Text::default()
+        }
+    }
 }
 
 impl Node {
@@ -158,14 +191,7 @@ impl Node {
 
     /// A text node of `value`, written nowhere known.
     pub fn text(value: impl Into<String>) -> Self {
-        Node::new(
-            Kind::Text(Text {
-                value: value.into(),
-                markers: None,
-            }),
-            Extent::default(),
-            Vec::new(),
-        )
+        Node::new(Kind::Text(Text::of(value)), Extent::default(), Vec::new())
     }
 
     pub fn as_text(&self) -> Option<&Text> {
@@ -187,27 +213,36 @@ impl Node {
 /// tree nesting deeper than [`MAX_NESTING`] is one paragraph of the source as text, and a table
 /// too large to draw is a code block of its source.
 pub fn parsed(source: &str) -> Node {
+    parsed_with_parts(source).0
+}
+
+/// [`parsed`], with where the parts of its links, pictures, references, and definitions, and its
+/// code spans, were written, as `remarkLiteralLinks` notes them from micromark's tokens.
+pub(crate) fn parsed_with_parts(source: &str) -> (Node, Vec<WrittenPart>) {
     parsed_with(source, |_| {})
 }
 
 /// [`parsed`], with `prepare` given remark's tree before it is converted: what a reader of the
 /// tree other than a message's ([`crate::documents`]) does with syntax messages write out.
-pub(crate) fn parsed_with(source: &str, prepare: impl FnOnce(&mut mdast::Node)) -> Node {
+pub(crate) fn parsed_with(
+    source: &str,
+    prepare: impl FnOnce(&mut mdast::Node),
+) -> (Node, Vec<WrittenPart>) {
     // The GFM constructs `remark-gfm` turns on, with its defaults (a single `~` strikes through).
     let options = markdown::ParseOptions::gfm();
-    let mut tree = match markdown::to_mdast(source, &options) {
-        Ok(tree) => tree,
+    let (mut tree, parts) = match markdown::to_mdast_with_parts(source, &options) {
+        Ok(read) => read,
         // Only MDX's constructs refuse a text, and those are off.
-        Err(_) => return as_plain_text(source),
+        Err(_) => return (as_plain_text(source), Vec::new()),
     };
     if nests_too_deeply(&tree) {
         dispose(tree);
-        return as_plain_text(source);
+        return (as_plain_text(source), Vec::new());
     }
     prepare(&mut tree);
     let mut tree = converted(tree, source);
     split_protocol_emails(&mut tree, source);
-    tree
+    (tree, parts)
 }
 
 /// What `remarkLimits` makes of a tree too deep to draw: one paragraph of the source as text.
@@ -382,14 +417,7 @@ fn converted(node: mdast::Node, source: &str) -> Node {
                     .map(|start| escape_start(source, start, &value)),
                 end: extent.end,
             };
-            Node::new(
-                Kind::Text(Text {
-                    value,
-                    markers: None,
-                }),
-                extent,
-                Vec::new(),
-            )
+            Node::new(Kind::Text(Text::of(value)), extent, Vec::new())
         }
         mdast::Node::Emphasis(emphasis) => parent(Kind::Emphasis, emphasis.children),
         mdast::Node::Strong(strong) => parent(Kind::Strong, strong.children),
@@ -613,19 +641,74 @@ pub fn visit_mut(node: &mut Node, visit: &mut impl FnMut(&mut Node)) {
 }
 
 /// Replaces each text node under `node` that `split` cuts into pieces with those pieces,
-/// leaving the pieces as they are: what `remarkMentions`, `remarkCustomEmoji`, and
-/// `remarkBareLinks` each do with a `split` of their own, which answers `None` for a text it
-/// leaves whole. With `in_links` false, a text a link holds is left whole.
+/// leaving the pieces as they are: what `remarkMentions` and `remarkCustomEmoji` each do with a
+/// `split` of their own, which answers `None` for a text it leaves whole. The pieces together are
+/// the text, so a text among them keeps its stretch of the text's [`Text::parts`]. With `in_links`
+/// false, a text a link holds is left whole.
 pub fn split_texts(
     node: &mut Node,
     in_links: bool,
     split: &mut impl FnMut(&str) -> Option<Vec<Node>>,
 ) {
-    let splits_here = in_links || !matches!(node.kind, Kind::Link { .. });
+    replace_texts(node, in_links, &mut |text| {
+        let mut pieces = split(&text.value)?;
+        if !text.parts.is_empty() {
+            let mut at = 0;
+            for piece in &mut pieces {
+                let from = at;
+                at += written_length(piece);
+                if let Some(piece) = piece.as_text_mut() {
+                    piece.parts = parts_within(&text.parts, from..at);
+                }
+            }
+        }
+        Some(pieces)
+    });
+}
+
+/// The length of the text `node` was written as: its own, or what it holds.
+fn written_length(node: &Node) -> usize {
+    match node.as_text() {
+        Some(text) => text.value.len(),
+        None => node.children.iter().map(written_length).sum(),
+    }
+}
+
+/// The stretches of `parts` within `range`, as offsets into it (`partsWithin`). A destination cut
+/// short is no longer one whole, and is read as text.
+pub fn parts_within(parts: &[Part], range: Range<usize>) -> Vec<Part> {
+    let first = parts.partition_point(|part| part.range.end <= range.start);
+    parts[first..]
+        .iter()
+        .take_while(|part| part.range.start < range.end)
+        .map(|part| {
+            let start = part.range.start.max(range.start);
+            let end = part.range.end.min(range.end);
+            let cut = (start..end) != part.range;
+            Part {
+                range: start - range.start..end - range.start,
+                holds: match part.holds {
+                    Holds::Destination if cut => Holds::Text,
+                    holds => holds,
+                },
+            }
+        })
+        .collect()
+}
+
+/// Replaces each text node under `node` that `replace` makes other nodes of with those, leaving
+/// them as they are; `replace` answers `None` for one it leaves whole. With `in_links` false, a
+/// text a link holds is left whole.
+pub fn replace_texts(
+    node: &mut Node,
+    in_links: bool,
+    replace: &mut impl FnMut(&Text) -> Option<Vec<Node>>,
+) {
+    let replaces_here = in_links || !matches!(node.kind, Kind::Link { .. });
     let mut index = 0;
     while index < node.children.len() {
         let pieces = match node.children[index].as_text() {
-            Some(text) if splits_here => split(&text.value),
+            Some(text) if replaces_here => replace(text),
             _ => None,
         };
         match pieces {
@@ -635,7 +718,7 @@ pub fn split_texts(
                 index += count;
             }
             None => {
-                split_texts(&mut node.children[index], in_links, split);
+                replace_texts(&mut node.children[index], in_links, replace);
                 index += 1;
             }
         }

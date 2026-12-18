@@ -1,6 +1,7 @@
 import type { Nodes, Root, Text } from "mdast";
 import type { Data, Processor } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { partsWithin } from "@/features/messages/literalParts";
 import { extentOf } from "@/features/messages/sourceExtent";
 
 declare module "mdast" {
@@ -31,17 +32,29 @@ export function markersOf(node: Text): string {
   return node.data?.markers ?? node.value;
 }
 
-/** The text from `from` to `to` of `node`'s value, with the same stretch of its markers. */
-export function sliceText(node: Text, from: number, to?: number): Text {
+/** The text from `from` to `to` of `node`'s value, with the same stretch of its markers and parts. */
+export function sliceText(node: Text, from: number, to = node.value.length): Text {
   const text: Text = { type: "text", value: node.value.slice(from, to) };
   if (node.data?.markers !== undefined) {
     text.data = { markers: node.data.markers.slice(from, to) };
   }
+  const parts = partsWithin(node, from, to);
+  if (parts !== undefined) {
+    text.data = { ...text.data, parts };
+  }
   return text;
 }
 
-/** Adds `added`'s text to the end of `node`'s, markers included. */
+/** Adds `added`'s text to the end of `node`'s, markers and parts included. */
 export function appendText(node: Text, added: Text): void {
+  if (added.data?.parts !== undefined) {
+    const moved = added.data.parts.map((part) => ({
+      ...part,
+      start: part.start + node.value.length,
+      end: part.end + node.value.length,
+    }));
+    node.data = { ...node.data, parts: [...(node.data?.parts ?? []), ...moved] };
+  }
   if (node.data?.markers !== undefined || added.data?.markers !== undefined) {
     node.data = { ...node.data, markers: markersOf(node) + markersOf(added) };
   }
