@@ -19,7 +19,11 @@ The steps, all of them when none is named:
     flatpak  the bundle, installed for this user (`FLATPAK_USER_DIR` chooses the installation),
              and run with no display, no session bus, no sound, no PipeWire, and no network:
              `--version`, `--attributions`, `--chromium-notices`, each binary's libraries
-             resolving in the runtime, and the capture helper answering
+             resolving in the runtime, and the capture helper answering; then the browser helper's
+             own frame tests (`client/gpui/browser/tests/frames.rs`), built in the build image and
+             run against the helper inside the Flatpak, on a session bus and in a runtime
+             directory of their own (`dbus-run-session`), since zypak asks Flatpak's portal for
+             Chromium's sandboxes
 
 Nothing it runs opens a window or reaches the desktop session it is run from.
 """
@@ -31,6 +35,7 @@ import configparser
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -358,8 +363,8 @@ def check_install(out: Path) -> None:
         sys.exit(1)
 
 
-# What the app is run with in the Flatpak: none of the session's display, sound, PipeWire, or
-# network, so nothing it runs can reach the desktop it is checked from.
+# What everything is run with in the Flatpak: none of the session's display, sound, or PipeWire, so
+# nothing it runs can reach the desktop it is checked from.
 FLATPAK_RUN = [
     "flatpak",
     "run",
@@ -370,8 +375,54 @@ FLATPAK_RUN = [
     "--nosocket=pulseaudio",
     "--nosocket=session-bus",
     "--nofilesystem=xdg-run/pipewire-0",
-    "--unshare=network",
 ]
+# The browser helper's frame tests, as the image builds them into `<out>`.
+FRAMES = "browser-frames"
+
+
+def build_frames(out: Path) -> None:
+    """In the image: the browser helper's frame tests, to run against an installed helper."""
+    built = run(
+        ["cargo", "test", "--release", "--locked", "--no-run", "--message-format", "json-render-diagnostics"]
+        + ["--manifest-path", package.WORKSPACE / "Cargo.toml", "--package", package.BROWSER]
+        + ["--test", "frames"],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    executables = [
+        message["executable"]
+        for message in map(json.loads, built.stdout.splitlines())
+        if message.get("reason") == "compiler-artifact"
+        and message["target"]["name"] == "frames"
+        and message.get("executable")
+    ]
+    if len(executables) != 1:
+        sys.exit(f"cargo built {len(executables)} frame tests, not one")
+    shutil.copy2(executables[0], out / FRAMES)
+
+
+def check_pages(findings: Findings, out: Path, environment: dict[str, str]) -> None:
+    """The browser helper draws pages inside the Flatpak, as the app starts it there: Chromium's
+    processes in the sandboxes zypak asks the portal for. The pages are the tests' own, served on
+    this machine's loopback, so the helper keeps the network."""
+    package.in_image(Path(__file__).resolve(), ["frames"], out)
+    helper = out / "flatpak-browser.sh"
+    command = [*FLATPAK_RUN, "--command=/app/bin/aspen-browser", package.FLATPAK_ID]
+    helper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
+    helper.chmod(0o755)
+    # The bus starts a document portal, which mounts its files in the runtime directory: one of its
+    # own, so it does not cover the desktop session's.
+    with tempfile.TemporaryDirectory(prefix="aspen-check-", ignore_cleanup_errors=True) as runtime:
+        drawn = run(
+            ["dbus-run-session", "--", out / FRAMES],
+            env={**environment, "ASPEN_BROWSER": str(helper), "XDG_RUNTIME_DIR": runtime},
+            capture_output=True,
+            text=True,
+        )
+    findings.expect(
+        drawn.returncode == 0, f"the browser helper draws no page:\n{drawn.stdout}{drawn.stderr}"
+    )
 
 
 def check_flatpak(out: Path) -> None:
@@ -390,7 +441,7 @@ def check_flatpak(out: Path) -> None:
 
     def inside(command: str, *arguments: str, stdin: str | None = None) -> subprocess.CompletedProcess:
         return run(
-            [*FLATPAK_RUN, f"--command={command}", package.FLATPAK_ID, *arguments],
+            [*FLATPAK_RUN, "--unshare=network", f"--command={command}", package.FLATPAK_ID, *arguments],
             env=environment,
             input=stdin,
             capture_output=True,
@@ -427,6 +478,8 @@ def check_flatpak(out: Path) -> None:
         any(isinstance(reply, dict) and reply.get("type") == "kinds" and reply.get("id") == 1 for reply in replies),
         f"the capture helper answered {kinds.stdout!r} {kinds.stderr!r}",
     )
+    check_pages(findings, out, environment)
+
     def info(option: str) -> str:
         return run(
             ["flatpak", "info", "--user", option, package.FLATPAK_ID],
@@ -454,6 +507,8 @@ def check_flatpak(out: Path) -> None:
 
 
 STEPS = ("deb", "rpm", "install", "flatpak")
+# What runs in the build image: the packages' own checks, and the browser's tests being built.
+INSIDE = ("deb", "rpm", "frames")
 
 
 def main() -> None:
@@ -462,14 +517,14 @@ def main() -> None:
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("steps", nargs="*", metavar="STEP", help=", ".join(STEPS))
     args = parser.parse_args()
-    unknown = [step for step in args.steps if step not in STEPS]
+    unknown = [step for step in args.steps if step not in (INSIDE if args.inside else STEPS)]
     if unknown:
         parser.error(f"no step named {', '.join(unknown)}; the steps are {', '.join(STEPS)}")
     out = args.out.resolve()
     steps = args.steps or list(STEPS)
     if args.inside:
         for step in steps:
-            {"deb": check_deb, "rpm": check_rpm}[step](out)
+            {"deb": check_deb, "rpm": check_rpm, "frames": build_frames}[step](out)
         return
     for step in STEPS:
         if step not in steps:

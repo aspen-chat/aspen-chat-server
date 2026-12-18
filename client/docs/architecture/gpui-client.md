@@ -1125,10 +1125,12 @@ system web view.
   the page's own button, the page ending, and the view being dropped leave it too.
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
-  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
-  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
-  deployment's view loads; a framed page may not reach them itself. The app's language is
-  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  permission prompts are refused. The profile is kept in memory; what CEF writes of its own goes in
+  a directory made for the run in the system's temporary directory, locked while the helper runs and
+  swept by the next helper once it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin
+  may let its frame reach loopback and private addresses (Chromium's Local Network Access), so a
+  development deployment's view loads; a framed page may not reach them itself. The app's language
+  is Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
   On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
   macOS the helper is an app bundle of its own inside the app's
@@ -2621,7 +2623,8 @@ build's own `--attributions` lists, so what ships is what the attributions page 
 entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
 the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
 names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
-Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+Electron, and tells zypak that Chromium is in `libcef.so`, which it must know to start Chromium's
+processes. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
 (`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
 the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
@@ -2635,7 +2638,10 @@ packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in 
 containers, where the app's `--version` must run and `ldd` must find every library; and installs the
 Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
 network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
-finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+finds every library, zypak is on the path, and the capture helper answers. It then builds the
+browser helper's frame tests in the build image and runs them against the helper inside the Flatpak,
+with a session bus of their own (Chromium's sandboxes are asked of Flatpak's portal on it) and the
+network (the pages are served on loopback), so pages are known to draw there. Nothing there opens a
 window: what a desktop must show is checked by hand.
 
 ## macOS
