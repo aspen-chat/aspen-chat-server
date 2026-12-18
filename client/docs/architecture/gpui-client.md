@@ -2008,10 +2008,10 @@ window is not active until a driver activates it.
   `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
   resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
   entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
-  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
-  CEF's own name, so there the button finds nothing. Where the app links WebRTC, it and every
-  library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes beside
-  the library, which it holds to what the library was compiled from
+  it a dialog says so in the TypeScript client's words. A development build finds CEF's file beside
+  its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it and
+  every library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes
+  beside the library, which it holds to what the library was compiled from
   (`docs/development/webrtc-build.md`); both build scripts find the library through
   `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
   (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop
