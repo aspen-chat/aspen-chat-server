@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    Departure, LayoutDirection, Positioner, ResolvedPosition, StyledExt as _,
+    Align, Departure, LayoutDirection, Placement, Positioner, ResolvedPosition, StyledExt as _,
     beyond_window::ExtendBeyondWindow as _,
 };
 
@@ -35,6 +35,8 @@ pub struct Popup {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Pixels,
+    /// Aspen fork: see [`Popup::beside`].
+    beside: bool,
     boundary: Option<Bounds<Pixels>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     trigger: AnyElement,
@@ -52,6 +54,7 @@ impl Popup {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: px(0.),
+            beside: false,
             boundary: None,
             on_position: None,
             trigger: trigger.into_any_element(),
@@ -62,6 +65,13 @@ impl Popup {
 
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
+        self
+    }
+
+    /// Aspen fork: stands the popup beside the trigger, at its end with their tops level, or at
+    /// its start where there is no room at its end, in place of hanging it by its anchor.
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -223,8 +233,20 @@ impl RenderOnce for Popup {
             return root;
         }
 
-        let positioner =
-            Positioner::corner(anchor, position.get()).tracked_corner_position(position);
+        let positioner = if self.beside {
+            let end = if LayoutDirection::global(cx).is_rtl() {
+                Placement::Left
+            } else {
+                Placement::Right
+            };
+            Positioner::side(trigger_bounds.get())
+                .placement(end)
+                .align(Align::Start)
+                .offset(offset)
+                .tracked_trigger(trigger_bounds.clone())
+        } else {
+            Positioner::corner(anchor, position.get()).tracked_corner_position(position)
+        };
         let positioner = match self.boundary {
             Some(boundary) => positioner.boundary(boundary),
             None => positioner,

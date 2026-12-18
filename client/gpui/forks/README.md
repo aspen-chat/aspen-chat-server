@@ -659,7 +659,10 @@ rm Cargo.lock
   it rested at the reader's animation speed, with a shield over it inserted after its content so
   nothing inside takes a press, until it has gone; at once where `reduce_motion` holds. A closed
   `Popover` draws its content so, and the tooltip overlay the tooltip it hid, until another shows.
-  Upstream's popups appear in place and go the moment they close.
+  Upstream's popups appear in place and go the moment they close. `Popup::beside` (and
+  `Popover::beside`) stands a popup beside its trigger, at its end with their tops level, turning to
+  its start where there is no room; upstream hangs one only from its trigger's edge, by an anchor
+  that never turns.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -871,8 +874,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - The Close buttons it draws on dialogs, sheets, alerts, and notifications are named by
     `set_close_label`, which the client calls with its own word in the language it shows
     (`language.rs`); 1.0.0 names them "Close" in every language.
-  - `Popover::menu` and `Popover::accessibility_label` pass through to gpui-base's (above), and a
-    dropdown menu's popover is a menu's.
+  - `Popover::menu`, `Popover::accessibility_label`, and `Popover::beside` pass through to
+    gpui-base's (above), and a dropdown menu's popover is a menu's, which may open beside its
+    trigger too (`DropdownMenuPopover::beside`).
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that

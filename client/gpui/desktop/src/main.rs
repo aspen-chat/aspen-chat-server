@@ -11,6 +11,8 @@ mod file_log;
 mod instance;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "linux")]
+mod shutting_down;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod terminated;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -46,8 +48,8 @@ fn app_id() -> String {
 /// What reaches the window from outside it: a link to open, or `None` to come to the front.
 type Handed = Option<String>;
 
-/// What the window is asked from outside it: by another launch, by the tray, or by the system's
-/// SIGTERM.
+/// What the window is asked from outside it: by another launch, by the tray, or by the system
+/// ending the app, with SIGTERM or as the machine shuts down.
 enum Arrival {
     Handed(Handed),
     Tray(TrayAction),
@@ -120,6 +122,8 @@ fn main() {
     let terminations = terminated::listen();
     #[cfg(not(all(unix, not(target_os = "ios"))))]
     let terminations = futures::stream::empty::<()>();
+    #[cfg(target_os = "linux")]
+    let terminations = futures::stream::select(terminations, shutting_down::listen());
     let app = application().with_assets(aspen_gpui::icons::Assets::default());
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({

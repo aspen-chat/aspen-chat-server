@@ -120,6 +120,8 @@ pub struct Popover {
     id: ElementId,
     style: StyleRefinement,
     anchor: Anchor,
+    /// Aspen fork: see [`Popover::beside`].
+    beside: bool,
     offset: Option<Pixels>,
     boundary: Option<Bounds<Pixels>>,
     arrow: bool,
@@ -154,6 +156,7 @@ impl Popover {
             id: id.into(),
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
+            beside: false,
             offset: None,
             boundary: None,
             arrow: false,
@@ -185,6 +188,13 @@ impl Popover {
     /// on opening it (`gpui_base::Popover::accessibility_label`).
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: stands the popover beside its trigger, at its end with their tops level, or at
+    /// its start where there is no room at its end ([`gpui_base::Popup::beside`]).
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -391,6 +401,7 @@ impl RenderOnce for Popover {
             })
             .anchor(self.anchor)
             .offset(offset)
+            .when(self.beside, |this| this.beside())
             .when_some(self.boundary, |this, boundary| this.boundary(boundary))
             .on_position(move |position, trigger| resolved.set(Some((position, trigger))))
             .mouse_button(self.mouse_button)

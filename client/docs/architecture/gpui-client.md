@@ -970,12 +970,12 @@ checks every request itself.
   through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
   `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
   beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
-  allowed. Opened from a row's options button, it hangs below the button at its start, and on one
-  pane, where the row spans the window, below it at its end, as `ChannelMenu` places it there
-  (`--example sidebar` checks both). Channel mana, on a text channel for a holder of Manage
-  channels, sets how much mana the channel earns back a second and holds (`manage::mana`,
-  `ChannelManaDialog`), each left empty to follow the deployment's, which each field's placeholder
-  names and is also the most it may be (`core::mana::channel_setting`).
+  allowed. Opened from a row's options button, it stands beside the button, and on one pane, where
+  the row spans the window, below it at its end, as `ChannelMenu` places it (`--example sidebar`
+  checks both). Channel mana, on a text channel for a holder of Manage channels, sets how much mana
+  the channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty
+  to follow the deployment's, which each field's placeholder names and is also the most it may be
+  (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
   and picture, the reader's notification level for the community, their own nickname there, leaving,
@@ -2016,11 +2016,12 @@ a new message started on the home chosen over the one shown, app links under `/a
 the other's channel and DM, a save made on each joining the open saved page and going to the
 other's, a search of all servers finding both and going to the other's, and the feed's All tab
 listing both newest first, taking in a message said there while it is open, and going to the
-other's. `app/examples/unread_abroad.rs` drives, against the same pair, a message arriving in the
-other deployment's open channel: it leaves the community unread on the rail while the window is not
-looked at (the conversation marks read only in an active window, as `useReadMarking` only in a
-focused page), and is read, on the rail and there, once it is and as it arrives after. A headless
-window is not active until a driver activates it.
+other's, and a command's deployment argument offering a deployment signed in to from another device
+while its list is open, and no longer offering it once left. `app/examples/unread_abroad.rs` drives,
+against the same pair, a message arriving in the other deployment's open channel: it leaves the
+community unread on the rail while the window is not looked at (the conversation marks read only in
+an active window, as `useReadMarking` only in a focused page), and is read, on the rail and there,
+once it is and as it arrives after. A headless window is not active until a driver activates it.
 
 ## The shell around the app
 
@@ -2127,7 +2128,9 @@ window is not active until a driver activates it.
   deployment, waits for files still uploading, and choosing to keep uploading ends the quit.
   SIGTERM, which the session's end and a shutdown send on Linux and macOS, quits the app at once
   without asking (`desktop/src/terminated.rs`, `background::terminated`), as Chromium quits on it,
-  and a close after it closes rather than hides; logind's `PrepareForShutdown` is not followed. A
+  and a close after it closes rather than hides. It quits the same way when logind says the machine
+  is shutting down (`PrepareForShutdown`, `desktop/src/shutting_down.rs`), which comes before the
+  desktop closes its windows; the Flatpak reaches no system bus, so there SIGTERM alone ends it. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the

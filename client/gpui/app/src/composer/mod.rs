@@ -897,9 +897,20 @@ impl Drop for Composer {
 mod tests {
     use crate::fonts::TEXT_FAMILY;
     use crate::selectable::tests::headless;
+    use aspen_client_core::composer::drafts::Drafts;
+    use aspen_client_core::deployments::{Deployments, DeploymentsOptions};
+    use aspen_client_core::net::{
+        Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage,
+        Spawn, ThreadSolver, UnrecordedSession,
+    };
+    use aspen_client_core::sync::Sync;
+    use aspen_client_io::Io;
+    use aspen_wire::ChannelId;
     use gpui_kit::component::input::{Textarea, TextareaState};
     use gpui_kit::test::TestEventExt as _;
     use gpui_kit::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     struct MessageBox {
         input: Entity<TextareaState>,
@@ -1014,5 +1025,83 @@ mod tests {
         );
         let gap = part[1].left() - part[0].right();
         assert!(gap > px(4.), "bet and gimel lie between them: {part:?}");
+    }
+
+    /// A deployment that answers nothing.
+    const NOWHERE: &str = "http://127.0.0.1:1";
+
+    fn client(io: &Io) -> Client {
+        Client::new(ClientOptions {
+            base_url: NOWHERE.into(),
+            loopback_plain_text: true,
+            transport: Rc::new(io.clone()),
+            runtime: Rc::new(io.clone()),
+            sessions: Box::new(MemorySessionStore::default()),
+            unrecorded_session: UnrecordedSession::Adopt,
+            devices: Box::new(MemoryDeviceCredentialStore::default()),
+            clock: None,
+            solver: Rc::new(ThreadSolver),
+        })
+        .unwrap()
+    }
+
+    /// The box itself redraws when the account gains another deployment while it holds a command
+    /// line, whose arguments may be offered from them, and is left alone while it holds a
+    /// message. What else redraws the window then is not the box's to count on.
+    #[::core::prelude::v1::test]
+    fn a_command_line_is_redrawn_as_the_deployments_change() {
+        let mut cx = headless();
+        cx.allow_parking();
+        let io = Io::new().unwrap();
+        let mut made = None;
+        cx.open_window(size(px(600.), px(200.)), |window, cx| {
+            let executor = cx.foreground_executor().clone();
+            let spawn: Spawn = Rc::new(move |future| executor.spawn(future).detach());
+            let sync = Sync::new(
+                client(&io),
+                Rc::new(io.clone()),
+                Rc::new(io.clone()),
+                spawn.clone(),
+                Rc::new(MemoryStorage::default()),
+            )
+            .unwrap();
+            let (abroad, home) = (io.clone(), sync.clone());
+            let deployments = Deployments::new(DeploymentsOptions {
+                home: sync.client().clone(),
+                client: Box::new(move |_| client(&abroad)),
+                sync: Box::new(move |_| home.clone()),
+                sync_stopped: Box::new(|_| {}),
+                runtime: Rc::new(io.clone()),
+                spawn,
+            });
+            let composer = cx.new(|cx| {
+                super::Composer::new(
+                    sync,
+                    io.clone(),
+                    Drafts::new(Rc::new(MemoryStorage::default())),
+                    deployments.clone(),
+                    ChannelId(uuid::Uuid::nil()),
+                    window,
+                    cx,
+                )
+            });
+            made = Some((composer, deployments));
+            let input = cx.new(|cx| TextareaState::new(window, cx));
+            cx.new(|_| MessageBox { input })
+        })
+        .unwrap();
+        let (composer, deployments) = made.unwrap();
+        cx.run_until_parked();
+        for (text, redrawn) in [("hello", false), ("/visit ", true)] {
+            let told = Rc::new(Cell::new(false));
+            let _told = cx.update(|cx| {
+                composer.update(cx, |composer, _| composer.field.written.text = text.into());
+                let told = told.clone();
+                cx.observe(&composer, move |_, _| told.set(true))
+            });
+            deployments.follow(&format!("{}.example", text.len()), true);
+            cx.run_until_parked();
+            assert_eq!(told.get(), redrawn, "while the box holds {text:?}");
+        }
     }
 }

@@ -15,22 +15,22 @@
 )]
 mod support;
 
-use aspen_client_api::{BotAddRequest, BotCreated, CommandList, LoginResponse, operations};
+use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, Session};
 use aspen_client_io::Io;
+use aspen_wire::UserId;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
-use aspen_wire::{CommunityId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
+use support::bots::{make_bot, offered, publish};
 use support::drive::{
     BoxOf, Screen, box_value, clear_box, input, linger, press, save, settle, shows_box, sign_in,
-    type_into_box, within,
+    type_into_box,
 };
 
 fn main() {
@@ -105,14 +105,14 @@ fn main() {
 
     // "/" offers every bot's commands, the shared name once per bot.
     type_into_box(&mut cx, window, "general", "/");
-    settle(&mut cx, window, |window| options(window).len() == 3);
+    settle(&mut cx, window, |window| offered(window).len() == 3);
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "commands-picker");
 
     // Typing narrows them; Enter takes the one chosen, and the form of its arguments shows.
     input(&mut cx, window, "ro");
     settle(&mut cx, window, |window| {
-        let offered = options(window);
+        let offered = offered(window);
         offered.len() == 1 && offered[0].starts_with("/roll,")
     });
     press(&mut cx, window, "enter");
@@ -157,7 +157,7 @@ fn main() {
     // A name two bots answer is offered once for each, with its bot's tag; a person is picked by
     // name and sent as their id.
     input(&mut cx, window, "/ki");
-    settle(&mut cx, window, |window| options(window).len() == 2);
+    settle(&mut cx, window, |window| offered(window).len() == 2);
     save(&mut cx, window, &directory, "commands-shared-name");
     press(&mut cx, window, "down");
     press(&mut cx, window, "enter");
@@ -215,54 +215,6 @@ fn main() {
     assert_eq!(plain.kind, MessageKind::Standard);
     assert_eq!(plain.content, "/shrug");
     println!("commands: every check passed");
-}
-
-/// Makes a bot owned by `owner`, named after `role`, and adds it to `community` with no
-/// permissions of its own.
-fn make_bot(owner: &Client, community: CommunityId, role: &str) -> BotCreated {
-    let name = format!("{role}bot{}", fastrand::u32(..));
-    let created = block_on(owner.call(operations::create_bot(
-        &serde_json::from_value(json!({ "name": name })).unwrap(),
-    )))
-    .expect("making a bot");
-    block_on(owner.call(operations::add_bot(
-        &community,
-        &created.bot.id,
-        &BotAddRequest {
-            permissions: Some(Vec::new()),
-        },
-    )))
-    .expect("adding the bot to the community");
-    created
-}
-
-/// Publishes `commands` as `bot`, signed in with its own token.
-fn publish(io: &Io, origin: &str, bot: &BotCreated, commands: serde_json::Value) {
-    let client = support::client(io, origin);
-    let far = chrono::DateTime::parse_from_rfc3339("2100-01-01T00:00:00Z")
-        .unwrap()
-        .to_utc();
-    client.adopt(Session::issued(LoginResponse {
-        user_id: bot.bot.id,
-        refresh_token: String::new(),
-        session_token: bot.token.clone(),
-        session_token_expires: far,
-        two_factor_enrollment_required: false,
-    }));
-    let list: CommandList = serde_json::from_value(commands).unwrap();
-    block_on(client.call(operations::publish_bot_commands(&bot.bot.id, &list)))
-        .expect("publishing the bot's commands");
-}
-
-/// What the options the box's list offers are read as: each one's label, detail, and
-/// description.
-fn options(window: &mut Window) -> Vec<String> {
-    window
-        .find_all_by_role(Role::ListBoxOption)
-        .iter()
-        .filter(|option| within(option, "command-suggestions"))
-        .filter_map(|option| option.label().map(str::to_owned))
-        .collect()
 }
 
 /// The command's form above the box, as it is read, while it shows.

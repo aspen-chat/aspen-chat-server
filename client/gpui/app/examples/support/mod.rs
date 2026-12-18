@@ -2,6 +2,7 @@
 //! with some history to show.
 
 pub mod admin;
+pub mod bots;
 pub mod drive;
 pub mod mail;
 

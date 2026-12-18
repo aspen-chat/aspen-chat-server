@@ -42,6 +42,10 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 
+# logind's word that the machine shuts down (`shutting_down`), on the runtime ksni's is.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+
 # Checking that the socket's directory is the user's own, and `mallopt`, which `allocator` sets
 # glibc's allocator up with. SIGTERM, heard as a stream (`terminated`).
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
