@@ -234,8 +234,23 @@ fn main() {
             window.find_all_by_label(&tr::about::show_license())
         })
         .unwrap();
-    // The app's and the browser helper's, each part listing what it ships.
-    assert_eq!(texts.len(), 2, "each part ships serde_json");
+    // One entry for each serde_json a part ships: the app's and each helper's that uses it.
+    let shipped_serde_json = aspen_attributions::Attributions::unpack(shipped.attributions)
+        .expect("the driver's own list unpacks")
+        .parts
+        .iter()
+        .flat_map(|part| &part.packages)
+        .filter(|package| package.name == "serde_json")
+        .count();
+    assert!(
+        shipped_serde_json >= 2,
+        "the app and a helper ship serde_json"
+    );
+    assert_eq!(
+        texts.len(),
+        shipped_serde_json,
+        "each serde_json shipped is listed"
+    );
     cx.update_window(window, |_, window, cx| click(window, &texts[0], cx))
         .unwrap();
     linger(&mut cx, window, Duration::from_millis(500));
