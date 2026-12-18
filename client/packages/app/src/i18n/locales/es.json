@@ -1835,7 +1835,7 @@
     "heading": "Videos H.264",
     "searchHint": "Reproducir aquí mismo en Aspen los videos H.264 que la gente envía",
     "offerTitle": "Reproduce videos aquí mismo en Aspen",
-    "offer": "La mayoría de los videos que la gente envía son H.264. Para reproducirlos aquí mismo en Aspen, hace falta el códec gratuito de Cisco: una sola descarga de {size}.",
+    "offer": "La mayoría de los videos que la gente envía son H.264. Para reproducirlos aquí mismo, Aspen necesita el códec gratuito de Cisco: una sola descarga de {size}.",
     "withoutIt": "Sin él, esos videos se abren en tu navegador.",
     "inCall": "Para verlo, Aspen necesita el códec H.264 gratuito de Cisco: una sola descarga de {size}.",
     "rejoin": "El códec está listo. Sal de la llamada y vuelve a entrar para verlo.",

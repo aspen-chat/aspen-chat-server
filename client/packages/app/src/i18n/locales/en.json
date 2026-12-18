@@ -1837,7 +1837,7 @@
     "heading": "H.264 videos",
     "searchHint": "Play the H.264 videos people send right here in Aspen",
     "offerTitle": "Play videos right here in Aspen",
-    "offer": "Most videos people send are H.264. To play them right here in Aspen, it needs Cisco's free codec: a one-time download of {size}.",
+    "offer": "Most videos people send are H.264. To play them right here, Aspen needs Cisco's free codec: a one-time download of {size}.",
     "withoutIt": "Without it, those videos open in your web browser instead.",
     "inCall": "To watch it, Aspen needs Cisco's free H.264 codec: a one-time download of {size}.",
     "rejoin": "The codec is ready. Leave the call and join it again to watch.",
