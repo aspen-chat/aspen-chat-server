@@ -12,6 +12,7 @@ use super::Composer;
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::manage::bans::open_ban;
+use crate::waiting;
 use aspen_client_api::ManaSender;
 use aspen_client_core::community_settings::{BanChoice, DeleteWindow, member_moderation};
 use aspen_client_core::i18n::tr;
@@ -232,14 +233,13 @@ impl Render for TopSenders {
         let theme = cx.theme();
         let store = self.sync.store();
         let list = match &self.senders {
-            None => div()
-                .id("top-senders-loading")
-                .role(Role::Status)
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(tr::mana::top_senders_loading())
-                .test_support()
-                .into_any_element(),
+            None => waiting::rows(
+                "top-senders-loading",
+                tr::mana::top_senders_loading(),
+                4,
+                waiting::SMALL_PICTURE,
+            )
+            .into_any_element(),
             Some(senders) if senders.is_empty() => div()
                 .text_sm()
                 .text_color(theme.muted_foreground)

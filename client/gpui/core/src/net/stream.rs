@@ -498,6 +498,15 @@ impl EventStream {
         }
         match serde_json::from_value(value.clone()) {
             Ok(event) => Some(event),
+            // An event about a record also names what became of it.
+            Err(_)
+                if value["type"]
+                    .as_str()
+                    .is_some_and(|change| !RECORD_CHANGES.contains(&change)) =>
+            {
+                log::debug!("passing over a change to a record of a kind this build lacks");
+                None
+            }
             Err(error) => {
                 self.handler.invalid(&value.to_string(), &error.to_string());
                 None
@@ -505,6 +514,10 @@ impl EventStream {
         }
     }
 }
+
+/// What an event about a record says became of it, in its `type` (`message_gen`'s `Create`,
+/// `Update`, and `Delete` events).
+const RECORD_CHANGES: &[&str] = &["create", "update", "delete"];
 
 /// What a `ready` frame says, from whichever deployment wrote it. Read from the frame itself only
 /// when it is not `aspen_wire`'s whole, as a deployment from before its later fields writes it:

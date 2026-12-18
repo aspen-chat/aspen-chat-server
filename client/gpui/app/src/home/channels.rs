@@ -17,12 +17,14 @@ use super::{DragGhost, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::joining::bootstrapped;
 use crate::manage::menus::{self, LevelOf};
 use crate::motion::{self, Appear, Glides, Unfolding};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
 use crate::unread::mark_unread;
+use crate::waiting;
 use aspen_client_core::channel_list::{
     Arranged, ChannelRow, GlyphKind, channel_row, glyph_kind, group_channels, mute_text,
     step_channel, visible_channels,
@@ -490,9 +492,10 @@ impl Home {
             .when(!(shown || open), |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
             .named_menu(label, menu)
-            // Below the button, at its end, on one pane, as the TypeScript client's
-            // `ChannelMenu` places it there ("bottom end"); its top end is the corner it hangs by.
-            .one_pane_anchor(Anchor::TopRight)
+            // As the TypeScript client's `ChannelMenu` places it: beside the button, or on one
+            // pane below it at its end ("bottom end"), its top end the corner it hangs by.
+            .anchor(Anchor::TopRight)
+            .beside_panes()
             .on_open_change(move |open, _, cx| {
                 let (open, id) = (*open, id.clone());
                 let _ = home.update(cx, |home, cx| {
@@ -508,6 +511,9 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.community.is_none() && !bootstrapped(&self.sync) {
+            return waiting::channels("channels-loading").into_any_element();
+        }
         let groups = match self.community {
             Some(community) => groups(
                 &self.sync.store(),

@@ -12,11 +12,11 @@ use aspen_client_api::{
     AccountOffer, DeviceLink, DeviceLinkAccount, DeviceLinkClaim, DeviceLinkClaimRequest,
     DeviceLinkEntryRequest, DeviceLinkKind, DeviceLinkProgress, DeviceLinkRequest, DeviceLinkScan,
     IdentityProviderAccountRequest, IdentityProviderClaim, IdentityProviderClaimRequest,
-    IdentityProviderClaimVariant0, IdentityProviderFlowRequest, IdentityProviderPurpose,
-    LinkedIdentity, LoginResponse, Passkey, PasskeyCeremonyOutcome, PasskeyCeremonyRequest,
-    PasskeyClaimRequest, PasskeyHandoff, PasskeyPurpose, PasswordResetCodeRequest,
-    PasswordResetCompletionRequest, PasswordResetRequest, ReauthenticateRequest,
-    ReauthenticationMethod, SecondFactorMethod, UserCreateRequest, operations,
+    IdentityProviderFlowRequest, IdentityProviderPurpose, LinkedIdentity, LoginResult, Passkey,
+    PasskeyCeremonyOutcome, PasskeyCeremonyRequest, PasskeyClaimRequest, PasskeyHandoff,
+    PasskeyPurpose, PasswordResetCodeRequest, PasswordResetCompletionRequest, PasswordResetRequest,
+    ReauthenticateRequest, ReauthenticationMethod, SecondFactorMethod, UserCreateRequest,
+    operations,
 };
 use aspen_wire::{IdentityProviderId, UserId};
 use icu_normalizer::ComposingNormalizerBorrowed;
@@ -351,40 +351,18 @@ impl Client {
             ))
             .await?;
         Ok(match claimed {
-            DeviceLinkClaim::Variant0 { status: _ } => DeviceLinkClaimed::Waiting,
-            DeviceLinkClaim::Variant1 {
-                device_name,
-                status: _,
-            } => DeviceLinkClaimed::Scanned { device_name },
-            DeviceLinkClaim::Variant2 {
-                display_name,
-                icon,
-                status: _,
-                user_id,
-                user_name,
-            } => DeviceLinkClaimed::ConfirmAccount(DeviceLinkAccount {
-                display_name,
-                icon,
-                user_id,
-                user_name,
-            }),
-            DeviceLinkClaim::Variant3 {
-                refresh_token,
-                session_token,
-                session_token_expires,
-                status: _,
-                two_factor_enrollment_required,
-                user_id,
-            } => {
-                self.adopt(Session::issued(
-                    user_id,
-                    refresh_token,
-                    session_token,
-                    session_token_expires,
-                    two_factor_enrollment_required,
-                ));
+            DeviceLinkClaim::Waiting => DeviceLinkClaimed::Waiting,
+            DeviceLinkClaim::Scanned(scanned) => DeviceLinkClaimed::Scanned {
+                device_name: scanned.device_name,
+            },
+            DeviceLinkClaim::ConfirmAccount(account) => DeviceLinkClaimed::ConfirmAccount(account),
+            DeviceLinkClaim::SignedIn(response) => {
+                self.adopt(Session::issued(response));
                 DeviceLinkClaimed::SignedIn
             }
+            // A step this build has no screen for: the code stands as it did, asked after until
+            // it signs this device in or expires, as it would if the step were never told.
+            DeviceLinkClaim::Unrecognized => DeviceLinkClaimed::Waiting,
         })
     }
 
@@ -530,40 +508,25 @@ impl Client {
 
     fn passkey_outcome(&self, outcome: PasskeyCeremonyOutcome) -> Result<PasskeyOutcome, Error> {
         Ok(match outcome {
-            PasskeyCeremonyOutcome::Variant1 {
-                outcome: _,
-                refresh_token,
-                session_token,
-                session_token_expires,
-                two_factor_enrollment_required,
-                user_id,
-            } => {
-                self.adopt(Session::issued(
-                    user_id,
-                    refresh_token,
-                    session_token,
-                    session_token_expires,
-                    two_factor_enrollment_required,
-                ));
+            PasskeyCeremonyOutcome::SignedIn(response) => {
+                self.adopt(Session::issued(response));
                 PasskeyOutcome::SignedIn
             }
-            PasskeyCeremonyOutcome::Variant2 {
-                outcome: _,
-                passkey,
-                recovery_codes,
-            } => PasskeyOutcome::PasskeyAdded {
-                passkey,
-                recovery_codes,
+            PasskeyCeremonyOutcome::PasskeyAdded(added) => PasskeyOutcome::PasskeyAdded {
+                passkey: added.passkey,
+                recovery_codes: added.recovery_codes,
             },
-            PasskeyCeremonyOutcome::Variant3 {
-                outcome: _,
-                verified_until: _,
-            } => PasskeyOutcome::Reauthenticated,
+            PasskeyCeremonyOutcome::Reauthenticated(_) => PasskeyOutcome::Reauthenticated,
             // Only a page that completed a handed-off ceremony is answered this, never the app.
-            PasskeyCeremonyOutcome::Variant0 { .. } => {
+            PasskeyCeremonyOutcome::HandedOff(_) => {
                 return Err(Error::Malformed {
                     operation: "claimPasskeyCeremony",
                     cause: "a handed-off outcome reached the app".into(),
+                });
+            }
+            PasskeyCeremonyOutcome::Unrecognized => {
+                return Err(Error::Unrecognized {
+                    operation: "claimPasskeyCeremony",
                 });
             }
         })
@@ -636,60 +599,31 @@ impl Client {
             ))
             .await?;
         Ok(match claimed {
-            IdentityProviderClaim::Variant0(IdentityProviderClaimVariant0::Variant0 {
-                outcome: _,
-                refresh_token,
-                session_token,
-                session_token_expires,
-                status: _,
-                two_factor_enrollment_required,
-                user_id,
-            }) => {
-                self.adopt(Session::issued(
-                    user_id,
-                    refresh_token,
-                    session_token,
-                    session_token_expires,
-                    two_factor_enrollment_required,
-                ));
+            IdentityProviderClaim::SignedIn(LoginResult::SignedIn(response)) => {
+                self.adopt(Session::issued(response));
                 ProviderOutcome::SignedIn
             }
-            IdentityProviderClaim::Variant0(IdentityProviderClaimVariant0::Variant1 {
-                methods,
-                outcome: _,
-                status: _,
-                ticket,
-            }) => ProviderOutcome::SecondFactorRequired { ticket, methods },
-            IdentityProviderClaim::Variant1 {
-                display_name,
-                email,
-                email_required,
-                invite_required,
-                outcome: _,
-                provider_name,
-                suggested_name,
-            } => ProviderOutcome::AccountRequired {
-                offer: AccountOffer {
-                    display_name,
-                    email,
-                    email_required,
-                    invite_required,
-                    provider_name,
-                    suggested_name,
-                },
+            IdentityProviderClaim::SignedIn(LoginResult::SecondFactorRequired(challenge)) => {
+                ProviderOutcome::SecondFactorRequired {
+                    ticket: challenge.ticket,
+                    methods: challenge.methods,
+                }
+            }
+            IdentityProviderClaim::AccountRequired(offer) => ProviderOutcome::AccountRequired {
+                offer,
                 account: PendingAccount {
                     flow: flow.to_owned(),
                     verifier: verifier.to_owned(),
                 },
             },
-            IdentityProviderClaim::Variant2 {
-                identity,
-                outcome: _,
-            } => ProviderOutcome::Linked(identity),
-            IdentityProviderClaim::Variant3 {
-                outcome: _,
-                verified_until: _,
-            } => ProviderOutcome::Reauthenticated,
+            IdentityProviderClaim::Linked(linked) => ProviderOutcome::Linked(linked.identity),
+            IdentityProviderClaim::Reauthenticated(_) => ProviderOutcome::Reauthenticated,
+            IdentityProviderClaim::SignedIn(LoginResult::Unrecognized)
+            | IdentityProviderClaim::Unrecognized => {
+                return Err(Error::Unrecognized {
+                    operation: "claimFlow",
+                });
+            }
         })
     }
 
@@ -722,20 +656,7 @@ impl Client {
                 },
             ))
             .await?;
-        let LoginResponse {
-            refresh_token,
-            session_token,
-            session_token_expires,
-            two_factor_enrollment_required,
-            user_id,
-        } = made;
-        self.adopt(Session::issued(
-            user_id,
-            refresh_token,
-            session_token,
-            session_token_expires,
-            two_factor_enrollment_required,
-        ));
+        self.adopt(Session::issued(made));
         Ok(())
     }
 

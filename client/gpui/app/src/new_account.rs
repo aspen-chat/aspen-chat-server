@@ -10,6 +10,7 @@ use crate::manage::{failed, hint};
 use crate::security::{field, short_password};
 use crate::sign_in::title;
 use crate::signed_out::Go;
+use crate::waiting;
 use aspen_client_api::operations::{GetRegistrationInviteHeaders, GetRegistrationInviteQuery};
 use aspen_client_api::{
     AccountOffer, EmailPolicy, ProblemCode, RegistrationInviteInclude, operations,
@@ -171,6 +172,14 @@ fn place(error: &Error, email_asked: bool, base_url: &str) -> (Field, String) {
     (field, said)
 }
 
+/// The community a dual invite's account joins as it is made.
+enum Joins {
+    /// The form came with no invite, or one that joins none.
+    None,
+    Reading,
+    Community(String),
+}
+
 /// Creating an account, then signing in with the same credentials so the person lands in the
 /// app without typing them twice. A registration invite is asked for where the deployment
 /// requires one, or where a link brought one, filled in; a dual invite's community is named.
@@ -184,8 +193,7 @@ pub struct Register {
     invite_required: bool,
     /// Whether a link brought an invite.
     invited: bool,
-    /// The community a dual invite's account joins as it is made.
-    joins: Option<String>,
+    joins: Joins,
     refusals: Refusals,
     pending: bool,
     task: Option<Task<()>>,
@@ -240,7 +248,7 @@ impl Register {
                 this.email.policy = profile.ok().and_then(|profile| profile.email);
                 this.invite_required =
                     methods.is_ok_and(|methods| methods.registration_invite_required);
-                this.joins = joins;
+                this.joins = joins.map_or(Joins::None, Joins::Community);
                 cx.notify();
             });
         });
@@ -253,7 +261,7 @@ impl Register {
             email,
             invite_required: false,
             invited,
-            joins: None,
+            joins: if invited { Joins::Reading } else { Joins::None },
             refusals: Refusals::default(),
             pending: false,
             task: None,
@@ -352,11 +360,18 @@ impl Render for Register {
             .max_w(rems(24.))
             .gap_4()
             .child(title("register-heading", tr::register_heading()))
-            .children(
-                self.joins
-                    .clone()
-                    .map(|community| hint(tr::qr::register_joins(community), cx)),
-            )
+            .children(match &self.joins {
+                Joins::None => None,
+                Joins::Reading => Some(
+                    waiting::loading("register-joins-loading")
+                        .child(waiting::skeleton().h(px(20.)).w(relative(0.75)))
+                        .into_any_element(),
+                ),
+                Joins::Community(community) => {
+                    let said = tr::qr::register_joins(community.clone());
+                    Some(hint(said, cx).into_any_element())
+                }
+            })
             .when(self.asks_invite(), |form| {
                 form.child(field(
                     "register-invite-error",

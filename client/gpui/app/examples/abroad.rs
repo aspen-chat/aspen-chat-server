@@ -26,6 +26,10 @@
 //!   other deployment's result goes there.
 //! - **Activity**: the feed's All tab lists what was said on both, the newest first, a message
 //!   said on the other while it is open joins the top, and going to it shows it there.
+//! - **A command's deployments**: an account that uses no other deployment, in a window of its
+//!   own, has a command that takes one open in its message box; signing in at the other
+//!   deployment from another device offers it there, and leaving it from another device takes it
+//!   away, the box untouched between.
 //! - **Routes**: an app link to the other deployment's channel, or to its DM, under
 //!   `/at/{domain}`, opens it there.
 //!
@@ -58,8 +62,10 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use support::bots::{make_bot, offered, publish};
 use support::drive::{
-    BoxOf, click, linger, open_app_link, press, save, shows_box, sign_in, type_into, within,
+    BoxOf, click, linger, open_app_link, press, save, shows_box, sign_in, type_into, type_into_box,
+    within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
@@ -414,6 +420,86 @@ fn main() {
 
     status(&mut cx, window, &directory, &me_home, &me_far);
     println!("status: every step held");
+
+    command_deployments(
+        &mut cx,
+        &directory,
+        &io,
+        &home_origin,
+        &other_origin,
+        &other_domain,
+    );
+    println!("a command's deployments: every step held");
+}
+
+/// A command's list of the account's other deployments follows them while it is open: the account
+/// begins with none, and gains and loses one from another device.
+fn command_deployments(
+    cx: &mut HeadlessAppContext,
+    directory: &Path,
+    io: &Io,
+    home_origin: &str,
+    other_origin: &str,
+    other_domain: &str,
+) {
+    let name = support::register(io, home_origin);
+    let elsewhere = support::signed_in(io, home_origin, &name);
+    let (community, _) = community_with_invite(&elsewhere, "One deployment so far");
+    let bot = make_bot(&elsewhere, community.id, "far");
+    publish(
+        io,
+        home_origin,
+        &bot,
+        json!({ "commands": [{
+            "name": "visit",
+            "description": "Says how a deployment does",
+            "parameters": [
+                { "name": "where", "description": "Which one", "type": "deploymentHost" },
+            ],
+        }]}),
+    );
+    let window = sign_in(cx, io, home_origin, &name);
+    settle(cx, window, "the account's own community", |window| {
+        shows_box(window, "general")
+    });
+    // Picked from the list, which shows the box holds the channel's commands.
+    type_into_box(cx, window, "general", "/vis");
+    settle(cx, window, "the command offered", |window| {
+        offered(window).len() == 1
+    });
+    press(cx, window, "enter");
+    let form = |window: &Window| {
+        window
+            .find_all_by_role(Role::Group)
+            .iter()
+            .filter_map(|group| group.label())
+            .any(|label| label.starts_with("/visit"))
+    };
+    settle(cx, window, "the command's form", |window| form(window));
+    linger(cx, window, Duration::from_millis(500));
+    let offers = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| offered(window))
+            .unwrap()
+    };
+    assert_eq!(offers(cx), Vec::<String>::new(), "no deployment to offer");
+
+    signed_in_abroad(io, &elsewhere, other_origin);
+    settle(
+        cx,
+        window,
+        "the deployment gained, offered",
+        |window| matches!(offered(window).as_slice(), [only] if only.starts_with(other_domain)),
+    );
+    save(cx, window, directory, "command-deployment-gained");
+
+    block_on(elsewhere.forget_foreign_deployment(other_domain)).expect("leaving the deployment");
+    settle(
+        cx,
+        window,
+        "the deployment left, no longer offered",
+        |window| offered(window).is_empty() && form(window),
+    );
+    save(cx, window, directory, "command-deployment-lost");
 }
 
 /// What the user chooses to show is set on both deployments.

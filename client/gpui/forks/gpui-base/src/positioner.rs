@@ -79,6 +79,8 @@ pub struct ResolvedPosition {
 pub struct Positioner {
     strategy: Strategy,
     corner_position: Option<Rc<Cell<Point<Pixels>>>>,
+    /// Aspen fork: see [`Positioner::tracked_trigger`].
+    trigger: Option<Rc<Cell<Bounds<Pixels>>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
     margin: Pixels,
     boundary: Option<Bounds<Pixels>>,
@@ -106,6 +108,7 @@ impl Positioner {
                 offset: px(0.),
             },
             corner_position: None,
+            trigger: None,
             on_position: None,
             margin: px(4.),
             boundary: None,
@@ -125,6 +128,7 @@ impl Positioner {
         Self {
             strategy: Strategy::Corner { anchor, position },
             corner_position: None,
+            trigger: None,
             on_position: None,
             margin: px(4.),
             boundary: None,
@@ -181,6 +185,13 @@ impl Positioner {
     // Read after trigger prepaint so an open popup follows a moving trigger.
     pub(crate) fn tracked_corner_position(mut self, position: Rc<Cell<Point<Pixels>>>) -> Self {
         self.corner_position = Some(position);
+        self
+    }
+
+    /// Aspen fork: the trigger a side-positioned popup stands beside, read as
+    /// [`Positioner::tracked_corner_position`] reads its position.
+    pub(crate) fn tracked_trigger(mut self, trigger: Rc<Cell<Bounds<Pixels>>>) -> Self {
+        self.trigger = Some(trigger);
         self
     }
 
@@ -510,6 +521,11 @@ impl Element for Positioner {
             (&mut strategy, &self.corner_position)
         {
             *position = tracked.get();
+        }
+        if let (Strategy::Side { trigger_bounds, .. }, Some(tracked)) =
+            (&mut strategy, &self.trigger)
+        {
+            *trigger_bounds = tracked.get();
         }
         // A layer shown beyond the window fits the area around it instead,
         // where the window's frame takes no room.

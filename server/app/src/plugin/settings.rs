@@ -1,16 +1,15 @@
 //! A plugin's settings: the fields its manifest declares for the operator (`settings`) and for
 //! each community (`communitySettings`), and checking values against them. Clients draw a form
-//! from the fields, so they are a small vocabulary of types rather than any JSON Schema.
+//! from the fields, so they are a small vocabulary of types (`aspen_wire::plugin::settings`)
+//! rather than any JSON Schema.
 
 use crate::{ChannelId, CommunityId, RoleId};
 use aspen_schema::{channel, community_role};
+pub use aspen_wire::plugin::settings::{ChoiceOption, FieldKind, SettingField};
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// The longest a `text` or `longText` value may be when its field sets no limit, in characters.
@@ -21,128 +20,6 @@ pub const DEFAULT_MAX_ITEMS: u32 = 100;
 pub const MAX_LENGTH: u32 = 20_000;
 /// The most entries any list may have, whatever its field says.
 pub const MAX_ITEMS: u32 = 5_000;
-
-/// One setting.
-#[aspen_wire::sent]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingField {
-    /// What the plugin calls it: letters and digits, starting with a letter.
-    pub name: String,
-    /// A key of the plugin's messages naming it.
-    pub label: String,
-    /// A key of the plugin's messages saying more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(flatten)]
-    pub kind: FieldKind,
-    /// Whether it must be given; a field with a default never needs to be.
-    #[serde(default)]
-    pub required: bool,
-    /// Its value until one is given.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<Value>,
-    /// For a `text` field, kept out of every read and log: only the plugin receives it.
-    #[serde(default)]
-    pub secret: bool,
-}
-
-/// What a setting holds.
-#[aspen_wire::sent]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum FieldKind {
-    Boolean,
-    #[serde(rename_all = "camelCase")]
-    Integer {
-        /// The least the value may be; absent for no bound.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        min: Option<i64>,
-        /// The most the value may be; absent for no bound.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max: Option<i64>,
-    },
-    /// One line of text.
-    #[serde(rename_all = "camelCase")]
-    Text {
-        /// The longest the value may be, in characters; absent for 1,000. Never more than
-        /// 20,000.
-        // `DEFAULT_MAX_LENGTH` and `MAX_LENGTH`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_length: Option<u32>,
-    },
-    /// Text of several lines.
-    #[serde(rename_all = "camelCase")]
-    LongText {
-        /// The longest the value may be, in characters; absent for 1,000. Never more than
-        /// 20,000.
-        // `DEFAULT_MAX_LENGTH` and `MAX_LENGTH`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_length: Option<u32>,
-    },
-    /// Lines of text, one entry each.
-    #[serde(rename_all = "camelCase")]
-    TextList {
-        /// The most entries the value may have; absent for 100. Never more than 5,000.
-        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_items: Option<u32>,
-    },
-    /// One of `options`.
-    #[serde(rename_all = "camelCase")]
-    Choice {
-        /// The options, in the order offered.
-        options: Vec<ChoiceOption>,
-    },
-    /// One of the community's roles (community settings only).
-    Role,
-    /// Some of the community's roles (community settings only).
-    #[serde(rename_all = "camelCase")]
-    RoleList {
-        /// The most entries the value may have; absent for 100. Never more than 5,000.
-        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_items: Option<u32>,
-    },
-    /// One of the community's channels (community settings only).
-    Channel,
-    /// Some of the community's channels (community settings only).
-    #[serde(rename_all = "camelCase")]
-    ChannelList {
-        /// The most entries the value may have; absent for 100. Never more than 5,000.
-        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_items: Option<u32>,
-    },
-}
-
-/// One option of a `choice`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChoiceOption {
-    /// What the setting holds when it is chosen.
-    pub value: String,
-    /// A key of the plugin's messages naming it.
-    pub label: String,
-}
-
-impl FieldKind {
-    /// Whether the field names something of a community, and so belongs only in community
-    /// settings.
-    pub fn of_community(&self) -> bool {
-        matches!(
-            self,
-            FieldKind::Role
-                | FieldKind::RoleList { .. }
-                | FieldKind::Channel
-                | FieldKind::ChannelList { .. }
-        )
-    }
-}
 
 /// Why a value is not what its field takes.
 #[derive(Debug, Clone, PartialEq, Eq)]

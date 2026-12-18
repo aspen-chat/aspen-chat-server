@@ -1,3 +1,4 @@
+use aspen_client_api::LoginResponse;
 use aspen_wire::UserId;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -54,13 +55,14 @@ impl Session {
     /// The session a sign-in issued. Whether the account's address still needs verifying is not
     /// in what a sign-in answers: the first request it refuses says so
     /// ([`super::Client::notice_verification_required`]).
-    pub fn issued(
-        user_id: UserId,
-        refresh_token: String,
-        session_token: String,
-        session_token_expires: chrono::DateTime<chrono::Utc>,
-        two_factor_enrollment_required: bool,
-    ) -> Session {
+    pub fn issued(response: LoginResponse) -> Session {
+        let LoginResponse {
+            user_id,
+            refresh_token,
+            session_token,
+            session_token_expires,
+            two_factor_enrollment_required,
+        } = response;
         Session {
             user_id,
             refresh_token,

@@ -42,6 +42,10 @@ mod support;
 
 #[cfg(target_os = "linux")]
 #[path = "support/atspi.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
 mod atspi;
 
 use aspen_client_core::i18n::tr;

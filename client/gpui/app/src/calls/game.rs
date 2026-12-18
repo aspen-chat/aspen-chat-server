@@ -17,6 +17,7 @@ use super::live::{Calls, GameSound};
 use crate::dialogs::{self, Enter};
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::waiting;
 use aspen_client_core::game_capture::{
     AUDIO_REFRESH, ApplicationLabel, AudioChoice, AudioTarget, Catalogue, NO_AUDIO,
     audio_target_key,
@@ -184,15 +185,12 @@ impl Render for GameDialog {
         let danger = cx.theme().danger;
         let body = v_flex().gap_3().text_sm();
         let Some(catalogue) = &self.catalogue else {
-            return body.child(
-                div()
-                    .id("game-loading")
-                    .role(Role::Status)
-                    .aria_label(tr::voice::share_game_loading())
-                    .text_color(muted)
-                    .child(tr::voice::share_game_loading())
-                    .test_support(),
-            );
+            return body.child(waiting::rows(
+                "game-loading",
+                tr::voice::share_game_loading(),
+                4,
+                waiting::SMALL_PICTURE,
+            ));
         };
         let nothing = catalogue.kinds.is_empty() && catalogue.application_audio.is_none();
         let body = match self.applications() {

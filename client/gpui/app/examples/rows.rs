@@ -147,10 +147,10 @@ fn row_message(id: &ElementId) -> Option<MessageId> {
     (row_id(message) == *id).then_some(message)
 }
 
-/// Whether `message`'s row heads a group: one continuing a group is labelled with the author and
-/// time it does not show, and a row heading one is not.
+/// Whether `message`'s row heads a group: it shows its author's picture, which one continuing a
+/// group does not.
 fn headed(window: &Window, message: MessageId) -> bool {
-    row_of(window, message).is_some_and(|row| row.label().is_none())
+    drawn(window, &format!("author-picture-{}", message.0))
 }
 
 /// The element labelled `label` inside the row of `message`.

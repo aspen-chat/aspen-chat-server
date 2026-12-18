@@ -6,10 +6,10 @@
 //! Each family is registered under a name of Aspen's own (`Aspen Noto Sans Arabic Variable`), so
 //! a system face of the same name is never taken for it.
 
-use super::shipped::{self, Families, NOTO_SANS};
-use gpui_kit::{LazyFont, LazyFontLoad};
+use super::shipped::{self, EMOJI_FAMILY, EMOJI_UNSCALED_FAMILY, Families, NOTO_SANS};
+use gpui_kit::{FontBytes, LazyFont, LazyFontLoad};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::task::Poll;
 
 /// The environment variable naming a directory laid out as [`Roots::find`] says, which is looked
@@ -132,27 +132,56 @@ pub fn packaged_directory(executable: &Path, os: &str) -> Option<PathBuf> {
 
 /// A face read from a WOFF2 file, decompressed, once text needs it.
 fn woff2(path: PathBuf) -> LazyFontLoad {
-    let read = move || {
-        let bytes =
-            std::fs::read(&path).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
-        wuff::decompress_woff2(&bytes)
-            .map_err(|error| anyhow::anyhow!("{}: {error:?}", path.display()))
-    };
-    Arc::new(move || Poll::Ready(read().map(Arc::new)))
+    Arc::new(move || Poll::Ready(decompressed(&path)))
+}
+
+/// [`woff2`] for a face too large to decompress as text first needs it, without holding up the
+/// frame: it is decompressed on a thread of its own from now on, and one needing it sooner waits
+/// for what is left. The families sharing the load share the face's bytes.
+fn woff2_ahead(path: PathBuf) -> LazyFontLoad {
+    let face = Arc::new(LazyLock::new(move || decompressed(&path)));
+    let ahead = face.clone();
+    // Where no thread can be had, the first text needing the face decompresses it.
+    let _ = std::thread::Builder::new()
+        .name("emoji face".into())
+        .spawn(move || {
+            LazyLock::force(&ahead);
+        });
+    Arc::new(move || {
+        Poll::Ready(match &**face {
+            Ok(bytes) => Ok(bytes.clone()),
+            Err(error) => Err(anyhow::anyhow!("{error:#}")),
+        })
+    })
+}
+
+fn decompressed(path: &Path) -> anyhow::Result<FontBytes> {
+    let bytes =
+        std::fs::read(path).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
+    let face = wuff::decompress_woff2(&bytes)
+        .map_err(|error| anyhow::anyhow!("{}: {error:?}", path.display()))?;
+    Ok(Arc::new(face))
 }
 
 /// The families of the faces in `roots` and their faces, once every file is found there.
 pub fn read(roots: &Roots) -> Result<(Families, Vec<LazyFont>), String> {
     let shipped = shipped::read(&roots.fontsource, &roots.emoji)?;
+    // Any character Noto Sans lacks asks for the emoji face, a letter of another script among
+    // them, since it names no characters, and its 5 MB take tens of milliseconds to decompress.
+    let mut emoji: Option<LazyFontLoad> = None;
     let faces = shipped
         .faces
         .into_iter()
         .map(|face| LazyFont {
+            load: if [EMOJI_FAMILY, EMOJI_UNSCALED_FAMILY].contains(&face.family.as_str()) {
+                emoji.get_or_insert_with(|| woff2_ahead(face.file)).clone()
+            } else {
+                woff2(face.file)
+            },
             family: face.family.into(),
             italic: face.italic,
             ranges: face.ranges,
             size_adjust: face.size_adjust,
-            load: woff2(face.file),
         })
         .collect();
     Ok((shipped.families, faces))
@@ -227,5 +256,19 @@ mod tests {
         let found = Roots::find_from(None, Some(&bundle.join("MacOS/aspen-desktop")), "macos");
         std::fs::remove_dir_all(bundle.parent().unwrap().parent().unwrap()).unwrap();
         assert_eq!(found, Ok(Roots::packaged(&fonts)));
+    }
+
+    #[test]
+    fn the_two_sizes_of_emoji_share_one_faces_bytes() {
+        let (_, faces) = read(&Roots::checkout()).expect("run `pnpm install` in client/");
+        let emoji: Vec<_> = faces
+            .iter()
+            .filter(|face| [EMOJI_FAMILY, EMOJI_UNSCALED_FAMILY].contains(&&*face.family))
+            .map(|face| match (face.load)() {
+                Poll::Ready(bytes) => bytes.expect("the emoji face is read"),
+                Poll::Pending => unreachable!("the desktop reads its faces at once"),
+            })
+            .collect();
+        assert!(emoji.len() == 2 && Arc::ptr_eq(&emoji[0], &emoji[1]));
     }
 }

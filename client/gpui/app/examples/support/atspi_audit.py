@@ -293,6 +293,27 @@ def press(pid, role, name):
     return action.do_action(0)
 
 
+def accessibles(accessible, role):
+    """Every node under `accessible` of `role`, in the tree's order, those within another left out."""
+    if accessible.get_role_name() == role:
+        yield accessible
+        return
+    for index in range(accessible.get_child_count()):
+        child = accessible.get_child_at_index(index)
+        if child is not None:
+            yield from accessibles(child, role)
+
+
+def reach(pid, role, at, focus):
+    """Has the app bring the node at `at` among those of `role` (from the last when negative) into
+    view, or give it focus, as a screen reader moving to it does."""
+    found = list(accessibles(find_application(pid), role))[at]
+    component = found.get_component_iface()
+    if focus:
+        return component.grab_focus()
+    return component.scroll_to(Atspi.ScrollType.ANYWHERE)
+
+
 def walk(node, ancestors=()):
     yield node, ancestors
     for child in node["children"]:
@@ -546,6 +567,9 @@ def main():
                     )
                 elif request["cmd"] == "press":
                     reply({"pressed": press(pid, request["role"], request["name"])})
+                elif request["cmd"] == "reach":
+                    at, focus = request["at"], request["focus"]
+                    reply({"reached": reach(pid, request["role"], at, focus)})
                 elif request["cmd"] == "contrast":
                     portal.set_contrast(request["value"])
                     reply({"contrast": request["value"]})

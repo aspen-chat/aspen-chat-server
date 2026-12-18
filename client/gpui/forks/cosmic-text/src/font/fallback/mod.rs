@@ -287,8 +287,15 @@ impl<'a> FontFallbackIter<'a> {
 
         self.font_match_keys
             .iter()
-            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
-            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
+            .find(|m_key| self.face_stands_for(m_key, default_family_name))
+    }
+
+    /// Aspen fork: whether the face is of the family named and has the weight asked for, looked at
+    /// in that order (see `FontSystem::varies_to`).
+    fn face_stands_for(&self, m_key: &FontMatchKey, family_name: &str) -> bool {
+        self.face_contains_family(m_key.id, family_name)
+            && (m_key.font_weight_diff == 0
+                || self.font_system.varies_to(m_key.id, self.ideal_weight))
     }
 
     fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
@@ -300,12 +307,6 @@ impl<'a> FontFallbackIter<'a> {
                 return Some(font);
             }
         }
-
-        let font_match_keys_iter = |is_mono| {
-            self.font_match_keys.iter().filter(move |m_key| {
-                m_key.font_weight_diff == 0 || m_key.variable_weight_match || is_mono
-            })
-        };
 
         'DEF_FAM: while self.default_i < self.default_families.len() {
             self.default_i += 1;
@@ -384,7 +385,9 @@ impl<'a> FontFallbackIter<'a> {
                 Vec::new()
             };
 
-            for m_key in font_match_keys_iter(is_mono) {
+            // Aspen fork: only the monospace family comes this far, whose faces are tried at any
+            // weight.
+            for m_key in self.font_match_keys {
                 if Some(m_key.id) != default_font_match_key.as_ref().map(|m_key| m_key.id) {
                     let is_mono_id = if mono_ids_for_scripts.is_empty() {
                         self.font_system.is_monospace(m_key.id)
@@ -436,9 +439,9 @@ impl<'a> FontFallbackIter<'a> {
             while self.script_i.1 < script_families.len() {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
-                for m_key in font_match_keys_iter(false) {
+                for m_key in self.font_match_keys {
                     // Aspen fork: see `FontSystem::exclude_from_fallback`.
-                    if self.face_contains_family(m_key.id, script_family)
+                    if self.face_stands_for(m_key, script_family)
                         && !self.font_system.fallback_excluded.contains(&m_key.id)
                     {
                         if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
@@ -462,9 +465,9 @@ impl<'a> FontFallbackIter<'a> {
         while self.common_i < common_families.len() {
             let common_family = common_families[self.common_i];
             self.common_i += 1;
-            for m_key in font_match_keys_iter(false) {
+            for m_key in self.font_match_keys {
                 // Aspen fork: see `FontSystem::exclude_from_fallback`.
-                if self.face_contains_family(m_key.id, common_family)
+                if self.face_stands_for(m_key, common_family)
                     && !self.font_system.fallback_excluded.contains(&m_key.id)
                 {
                     if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {

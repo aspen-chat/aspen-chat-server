@@ -135,12 +135,9 @@ impl Gallery {
         let drawn = match seen {
             Seen::Ready(image) if covered => match media.blurred(src, fit, cx) {
                 Seen::Ready(blurred) => {
-                    let natural = media.source_size(src).map_or_else(
-                        || image.size(0),
-                        |(width, height)| {
-                            size(DevicePixels(width as i32), DevicePixels(height as i32))
-                        },
-                    );
+                    let natural = media
+                        .source_size(src)
+                        .unwrap_or((image.size(0).width.0 as u32, image.size(0).height.0 as u32));
                     fitted_blur(blurred, natural, window)
                 }
                 Seen::Reading | Seen::Failed => div().size_full().into_any_element(),
@@ -153,7 +150,11 @@ impl Gallery {
                 .object_fit(ObjectFit::Contain)
                 .occlude()
                 .into_any_element(),
-            Seen::Reading => waiting::skeleton().size(rems(16.)).into_any_element(),
+            // The room it will take, where its message says its size.
+            Seen::Reading => reading(match known_size(picture) {
+                Some(natural) => fitted(natural, window),
+                None => size(UNKNOWN_SIDE, UNKNOWN_SIDE),
+            }),
             Seen::Failed => div()
                 .text_color(gpui_kit::white())
                 .child(tr::attachment_unavailable())
@@ -267,21 +268,51 @@ impl Gallery {
 /// a few pixels, so it is stretched to the picture's proportions rather than its own.
 fn fitted_blur(
     blurred: std::sync::Arc<RenderImage>,
-    size: Size<DevicePixels>,
+    natural: (u32, u32),
     window: &Window,
 ) -> AnyElement {
+    let room = fitted(natural, window);
+    img(blurred)
+        .w(room.width)
+        .h(room.height)
+        .object_fit(ObjectFit::Fill)
+        .rounded_md()
+        .into_any_element()
+}
+
+/// The side of what stands in for a picture on its way whose size its message does not say.
+const UNKNOWN_SIDE: Pixels = px(256.);
+
+/// What stands in the `room` of a picture on its way.
+fn reading(room: Size<Pixels>) -> AnyElement {
+    waiting::loading("gallery-loading")
+        .child(
+            waiting::skeleton()
+                .w(room.width)
+                .h(room.height)
+                .rounded_md(),
+        )
+        .into_any_element()
+}
+
+/// The size `picture`'s message gives it: its own, else its copy's, which has the same shape.
+fn known_size(picture: &Picture) -> Option<(u32, u32)> {
+    picture.width.zip(picture.height).or_else(|| {
+        let preview = picture.preview.as_ref()?;
+        Some((preview.width, preview.height))
+    })
+}
+
+/// The room a picture `natural` pixels in size takes on the stage: within it, no larger than it
+/// is.
+fn fitted(natural: (u32, u32), window: &Window) -> Size<Pixels> {
     let viewport = window.viewport_size();
-    let (width, height) = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
+    let (width, height) = (natural.0.max(1) as f32, natural.1.max(1) as f32);
     // Within the stage: the window less the controls around it, about 12rem each way.
     let room_width = (f32::from(viewport.width) - 160.).max(1.);
     let room_height = (f32::from(viewport.height) - 200.).max(1.);
     let scale = (room_width / width).min(room_height / height).min(1.);
-    img(blurred)
-        .w(px(width * scale))
-        .h(px(height * scale))
-        .object_fit(ObjectFit::Fill)
-        .rounded_md()
-        .into_any_element()
+    size(px(width * scale), px(height * scale))
 }
 
 /// The gallery's round controls, light on the darkened window.

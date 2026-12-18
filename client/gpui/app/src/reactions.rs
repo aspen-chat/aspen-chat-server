@@ -21,6 +21,7 @@ use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
 use crate::motion::Pops;
+use crate::person_chip::on_the_way;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::emoji::custom_id_of;
@@ -655,6 +656,15 @@ impl Render for ReactionsDialog {
                 let removable = moderate && Some(*user) != me;
                 let (emoji, user) = (shown.clone(), *user);
                 let icon = store.user(user).and_then(|held| held.icon);
+                if on_the_way(user, &store) {
+                    return waiting::rows(
+                        ("reactor-loading", at),
+                        tr::loading(),
+                        1,
+                        waiting::SMALL_PICTURE,
+                    )
+                    .into_any_element();
+                }
                 let color = name_color(&self.sync, user, self.community, cx);
                 h_flex()
                     .items_center()

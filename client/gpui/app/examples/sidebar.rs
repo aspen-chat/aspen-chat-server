@@ -878,9 +878,9 @@ fn resizing_the_pane(cx: &mut HeadlessAppContext, window: AnyWindowHandle, direc
     cx.update(|cx| LayoutDirection::Ltr.set_global(cx));
 }
 
-/// Where a channel's options button opens its menu: below the button at its start beside the
-/// conversation, and below it at its end on one pane, where the row spans the window, as the
-/// TypeScript client's `ChannelMenu` places it there ("bottom end").
+/// Where a channel's options button opens its menu, as the TypeScript client's `ChannelMenu`
+/// places it: beside the button, their tops level ("end top"), with the conversation beside the
+/// list, and below it at its end ("bottom end") on one pane, where the row spans the window.
 fn one_pane_channel_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     let options = tr::mute::options("general");
     let opened = |cx: &mut HeadlessAppContext| -> (Bounds<Pixels>, Bounds<Pixels>) {
@@ -912,13 +912,15 @@ fn one_pane_channel_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, d
         });
     };
     let (button, menu) = opened(cx);
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "channel-menu-beside");
     assert!(
-        menu.top() >= button.bottom(),
-        "{menu:?} not below {button:?}"
+        menu.left() >= button.right() && menu.left() - button.right() <= px(8.),
+        "{menu:?} not beside {button:?}"
     );
     assert!(
-        (menu.left() - button.left()).abs() < px(1.),
-        "beside the conversation, {menu:?} does not start where {button:?} does"
+        (menu.top() - button.top()).abs() < px(1.),
+        "{menu:?} and {button:?} do not begin level"
     );
     close(cx);
 

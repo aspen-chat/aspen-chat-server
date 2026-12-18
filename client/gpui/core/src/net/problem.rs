@@ -87,6 +87,9 @@ pub enum Error {
         operation: &'static str,
         cause: String,
     },
+    /// A success answering with something only a newer build knows (the deployment asks for a step
+    /// of signing in this build has no screen for), so this build cannot go on from it.
+    Unrecognized { operation: &'static str },
     /// The browser the page runs in would not do what was asked of it, saying why: its
     /// authenticators refused a passkey ceremony for a reason other than the person dismissing it
     /// (in the browser's words, a WebAuthn `DOMException`'s name and message), or its storage
@@ -110,7 +113,10 @@ impl Error {
             Error::Unreachable { .. } => true,
             Error::Problem(problem) => super::status_passes(problem.status),
             Error::Status(status) => super::status_passes(*status),
-            Error::PuzzleRefused { .. } | Error::Malformed { .. } | Error::Browser(_) => false,
+            Error::PuzzleRefused { .. }
+            | Error::Malformed { .. }
+            | Error::Unrecognized { .. }
+            | Error::Browser(_) => false,
         }
     }
 
@@ -125,6 +131,7 @@ impl Error {
             | Error::Unreachable { .. }
             | Error::PuzzleRefused { .. }
             | Error::Malformed { .. }
+            | Error::Unrecognized { .. }
             | Error::Browser(_) => None,
         }
     }
@@ -158,6 +165,9 @@ impl fmt::Display for Error {
             Error::Malformed { operation, cause } => {
                 write!(f, "{operation} answered a body not as documented: {cause}")
             }
+            Error::Unrecognized { operation } => {
+                write!(f, "{operation} answered with what this build does not know")
+            }
             Error::Browser(said) => write!(f, "the browser refused: {said}"),
         }
     }
@@ -174,6 +184,10 @@ pub fn failure_text(error: &Error, server: &str) -> String {
         Error::Problem(problem) => problem.detail.clone().unwrap_or(problem.title.clone()),
         // As the TypeScript client shows an error of the browser's: in its own words.
         Error::Browser(said) => said.clone(),
+        Error::Unrecognized { .. } => {
+            log::warn!("a request to {server} failed: {error}");
+            crate::i18n::tr::newer_answer(super::host_of(server))
+        }
         Error::Unreachable { .. }
         | Error::PuzzleRefused { .. }
         | Error::Status(_)

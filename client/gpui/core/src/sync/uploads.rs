@@ -197,6 +197,7 @@ fn failure_of(error: &Error, server: &str) -> (FailureCause, Option<String>) {
         | Error::Unreachable { .. }
         | Error::PuzzleRefused { .. }
         | Error::Malformed { .. }
+        | Error::Unrecognized { .. }
         | Error::Browser(_) => (FailureCause::Unreachable, None),
     }
 }

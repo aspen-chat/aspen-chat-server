@@ -243,6 +243,19 @@ impl DispatchTree {
         self.node_stack.pop();
     }
 
+    /// Aspen fork: makes `node` the one nodes are pushed into and listeners added to, or none, as
+    /// it was before drawing that unwound left others open.
+    pub fn reactivate(&mut self, node: Option<DispatchNodeId>) {
+        match node {
+            Some(node) => self.set_active_node(node),
+            None => {
+                while !self.node_stack.is_empty() {
+                    self.pop_node();
+                }
+            }
+        }
+    }
+
     fn move_node(&mut self, source: &mut DispatchNode) {
         self.push_node();
         if let Some(context) = source.context.clone() {

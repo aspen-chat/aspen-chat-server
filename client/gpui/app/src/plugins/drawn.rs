@@ -61,19 +61,25 @@ pub fn card(
     let title = card.title.as_ref().map(|title| plugin_text(plugin, title));
     let id = message.id;
     let fields = card.fields.iter().enumerate().map(|(at, field)| {
+        let said = |text: String| spoken::said(("card-value", at), text).test_support();
         let value = match &field.value {
-            CardValue::Plain { text } => text.clone().into_any_element(),
+            CardValue::Plain { text } => said(text.clone()).into_any_element(),
             CardValue::Time { at } => {
-                i18n::full_date_time(io.local_time(at.timestamp_millis())).into_any_element()
+                said(i18n::full_date_time(io.local_time(at.timestamp_millis()))).into_any_element()
             }
-            CardValue::Count { count } => i18n::number(*count).into_any_element(),
-            CardValue::Person { user } => person_name(*user, community, store)
-                .unwrap_or_else(tr::unknown_user)
+            CardValue::Count { count } => said(i18n::number(*count)).into_any_element(),
+            CardValue::Person { user } => {
+                said(person_name(*user, community, store).unwrap_or_else(tr::unknown_user))
+                    .into_any_element()
+            }
+            // The rest of the card still stands; this line says why it is not all here.
+            CardValue::Unrecognized => said(tr::plugins::unknown_card_value())
+                .text_color(tokens.ink_muted)
                 .into_any_element(),
             CardValue::Link { url, text } => {
                 let shown = plugin_text(plugin, text);
                 match web_page_url(url) {
-                    None => shown.into_any_element(),
+                    None => said(shown).into_any_element(),
                     Some(href) => div()
                         .id(("card-link", at))
                         .role(Role::Link)
@@ -92,11 +98,11 @@ pub fn card(
             .items_start()
             .gap_3()
             .child(
-                div()
+                spoken::said(("card-label", at), plugin_text(plugin, &field.label))
                     .flex_none()
                     .max_w(relative(0.45))
                     .text_color(tokens.ink_muted)
-                    .child(plugin_text(plugin, &field.label)),
+                    .test_support(),
             )
             .child(div().flex_1().min_w_0().child(value))
     });

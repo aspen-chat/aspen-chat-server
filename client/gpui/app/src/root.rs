@@ -4,6 +4,7 @@ pub use accounts::{AccountEntry, AccountsHandle, ActingAs};
 
 use crate::age_gate;
 use crate::attributions::AttributionsPage;
+use crate::contained::{Boundary, Kept};
 use crate::documents::DocumentPage;
 use crate::handoff;
 use crate::home::Home;
@@ -19,6 +20,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
     self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
 };
+use aspen_client_core::route::Destination;
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use aspen_client_markup::links::{PageRoute, SelfLinkTarget, SelfRoute, page_route};
@@ -66,7 +68,16 @@ pub struct Root {
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
     page: Option<OpenPage>,
+    /// Whether what the window shows failed to draw as a whole; a screen within it that fails is
+    /// its own ([`Home`]'s).
+    boundary: Boundary<Option<EntityId>>,
 }
+
+/// Where [`Root`] keeps its boundary.
+const BOUNDARY: Kept<Root, Option<EntityId>> = Kept {
+    what: "what the window shows",
+    of: |root| &mut root.boundary,
+};
 
 /// What is held for the app to open once it can.
 enum Held {
@@ -208,6 +219,7 @@ impl Root {
             _pointer: crate::layout::follow_pointer(cx),
             title: String::new(),
             page: None,
+            boundary: Boundary::default(),
         };
         root.hold_page_address();
         match root.io.ask_age() {
@@ -696,6 +708,77 @@ impl Root {
             )
             .into_any_element()
     }
+
+    /// What the window shows beneath its own overlays: the page open, or the screen.
+    fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(page) = &self.page {
+            self.page(page, cx)
+        } else {
+            match &self.screen {
+                Screen::AgeChecking { .. } => div().into_any_element(),
+                Screen::AgeQuestion => age_gate::question(
+                    &self.gate_focus,
+                    {
+                        let root = cx.entity().downgrade();
+                        move |over_18, window, cx| {
+                            let _ =
+                                root.update(cx, |root, cx| root.answer_age(over_18, window, cx));
+                        }
+                    },
+                    cx,
+                ),
+                Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
+                Screen::Opening { .. } => v_flex()
+                    .size_full()
+                    .justify_center()
+                    .items_center()
+                    .child(tr::saved_sign_ins::opening())
+                    .into_any_element(),
+                Screen::Refused { unreadable } => self.refused(*unreadable, cx),
+                Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
+                Screen::Home { shown, .. } => match shown {
+                    Shown::App(home) => home.clone().into_any_element(),
+                    Shown::Enrolling(enrollment) => enrollment.clone().into_any_element(),
+                    Shown::Verifying(verification) => verification.clone().into_any_element(),
+                },
+            }
+        }
+    }
+
+    /// The view that is what the window shows, where one is: for [`Boundary`], whose failure is of
+    /// that view alone.
+    fn shown_view(&self) -> Option<EntityId> {
+        if let Some(page) = &self.page {
+            return Some(page.view().entity_id());
+        }
+        match &self.screen {
+            Screen::AgeChecking { .. }
+            | Screen::AgeQuestion
+            | Screen::AgeRefused
+            | Screen::Opening { .. }
+            | Screen::Refused { .. } => None,
+            Screen::SignedOut { signed_out, .. } => Some(signed_out.entity_id()),
+            Screen::Home { shown, .. } => Some(match shown {
+                Shown::App(home) => home.entity_id(),
+                Shown::Enrolling(enrollment) => enrollment.entity_id(),
+                Shown::Verifying(verification) => verification.entity_id(),
+            }),
+        }
+    }
+
+    /// Leaves what failed to draw for the front page of the account shown.
+    fn show_front_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = None;
+        self.boundary.retry();
+        if let Screen::Home {
+            shown: Shown::App(home),
+            ..
+        } = &self.screen
+        {
+            home.update(cx, |home, cx| home.go(Destination::Home, window, cx));
+        }
+        cx.notify();
+    }
 }
 
 impl Render for Root {
@@ -734,38 +817,23 @@ impl Render for Root {
                 ..
             }
         ) && self.page.is_none();
-        let content = if let Some(page) = &self.page {
-            self.page(page, cx)
-        } else {
-            match &self.screen {
-                Screen::AgeChecking { .. } => div().into_any_element(),
-                Screen::AgeQuestion => age_gate::question(
-                    &self.gate_focus,
-                    {
-                        let root = cx.entity().downgrade();
-                        move |over_18, window, cx| {
-                            let _ =
-                                root.update(cx, |root, cx| root.answer_age(over_18, window, cx));
-                        }
-                    },
-                    cx,
-                ),
-                Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
-                Screen::Opening { .. } => v_flex()
-                    .size_full()
-                    .justify_center()
-                    .items_center()
-                    .child(tr::saved_sign_ins::opening())
-                    .into_any_element(),
-                Screen::Refused { unreadable } => self.refused(*unreadable, cx),
-                Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
-                Screen::Home { shown, .. } => match shown {
-                    Shown::App(home) => home.clone().into_any_element(),
-                    Shown::Enrolling(enrollment) => enrollment.clone().into_any_element(),
-                    Shown::Verifying(verification) => verification.clone().into_any_element(),
-                },
-            }
+        let again = crate::route_error::again(cx.weak_entity(), BOUNDARY);
+        let front_page = {
+            let root = cx.weak_entity();
+            let show = move |window: &mut Window, cx: &mut App| {
+                let _ = root.update(cx, |root, cx| root.show_front_page(window, cx));
+            };
+            std::rc::Rc::new(show)
         };
+        let content = crate::contained::screen(
+            self,
+            BOUNDARY,
+            self.shown_view(),
+            |root, _, cx| root.content(cx),
+            move |cx| crate::route_error::route_error(again.clone(), front_page.clone(), cx),
+            window,
+            cx,
+        );
         // Home marks its own main region, the conversation, beside its sidebars; every other
         // screen is the main region whole.
         let content = if home {

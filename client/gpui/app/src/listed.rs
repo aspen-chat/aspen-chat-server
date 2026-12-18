@@ -20,6 +20,7 @@ use crate::message_end::{Ending, Tail};
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
+use crate::person_chip::{name_on_the_way, on_the_way};
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
@@ -554,9 +555,10 @@ pub fn row(
         .and_then(|author| store.user(author))
         .and_then(|user| user.icon);
     let blocked = author.is_some_and(|author| store.silenced(author));
+    let coming = author.is_some_and(|author| on_the_way(author, &store));
     let picture = match listed.message {
-        Some(_) => avatar(&name, icon, AvatarSize::Sm, sync, cx),
-        None => waiting::skeleton()
+        Some(_) if !coming => avatar(&name, icon, AvatarSize::Sm, sync, cx),
+        _ => waiting::skeleton()
             .size(px(24.))
             .flex_none()
             .rounded_full()
@@ -598,7 +600,12 @@ pub fn row(
                     }),
                     |name, color| name.text_color(color),
                 )
-                .child(name.clone()),
+                .child(match author {
+                    Some(_) if coming => {
+                        name_on_the_way(SharedString::from(format!("listed-author-loading-{id}")))
+                    }
+                    _ => name.clone().into_any_element(),
+                }),
         )
         .children(sent.clone().map(|sent| {
             div()

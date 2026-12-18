@@ -22,6 +22,7 @@ use crate::person_chip::person_chip;
 use crate::profile_card::Place;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     ReportCase, ReportCaseList, ReportContext, ReportCounts, ReportKind, ReportResolutionRequest,
     ReportStatus, ReviewedMessage, UserBanRequest, UserBanRequestReason,
@@ -697,8 +698,13 @@ impl Reports {
             .flatten()
             .map(|kept| self.reviewed(kept, around.community, kept.message.id == reported, cx))
             .collect();
-        let loading = (around.messages.is_none() && around.error.is_none())
-            .then(|| hint(tr::reports::embed_loading(), cx));
+        let loading = (around.messages.is_none() && around.error.is_none()).then(|| {
+            waiting::blocks(
+                SharedString::from(format!("report-context-loading-{case}")),
+                tr::reports::embed_loading(),
+                &[48., 48.],
+            )
+        });
         v_flex()
             .id(SharedString::from(format!("report-context-{case}")))
             .role(Role::Region)
@@ -1115,11 +1121,10 @@ impl Render for Reports {
         });
         let list = self.list.take();
         let cases: Vec<AnyElement> = match &list {
-            None if self.error.is_none() => vec![note(
-                "admin-reports-loading",
-                tr::reports::categories_loading(),
-                cx,
-            )],
+            None if self.error.is_none() => vec![
+                waiting::blocks("admin-reports-loading", tr::loading(), &[128., 128.])
+                    .into_any_element(),
+            ],
             None => Vec::new(),
             Some(list) if list.cases.is_empty() => {
                 vec![note("admin-reports-none", none_label(self.status), cx)]

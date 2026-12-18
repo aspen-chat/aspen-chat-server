@@ -8,6 +8,7 @@ use std::{
     marker::PhantomData,
     mem::{self, DropGuard},
     ops::{Deref, DerefMut},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Arc,
@@ -1612,9 +1613,22 @@ impl App {
 
     #[inline(always)]
     pub(crate) fn update<R>(&mut self, update: impl FnOnce(&mut Self) -> R) -> R {
+        // Aspen fork: the count is lowered when `update` unwinds too, so an app that goes on
+        // after a panic was caught still carries out its effects. Those waiting are carried out
+        // at the end of the next update, not while unwinding.
+        struct Updating<'a>(&'a mut App);
+        impl Drop for Updating<'_> {
+            fn drop(&mut self) {
+                self.0.pending_updates -= 1;
+            }
+        }
+
         self.start_update();
-        let result = update(self);
-        self.finish_update();
+        let updating = Updating(self);
+        let result = update(updating.0);
+        if updating.0.pending_updates == 1 {
+            updating.0.flush_effects();
+        }
         result
     }
 
@@ -3608,7 +3622,10 @@ impl App {
                 display_id: window.display_id(),
                 pending_image_drops: Vec::new(),
             });
-            update(Some((root_view, &mut window, cx)));
+            // Aspen fork: the window is given back before a panic goes on, as an entity is.
+            let updated = catch_unwind(AssertUnwindSafe(|| {
+                update(Some((root_view, &mut window, cx)));
+            }));
             if let Some(entry) = cx.window_update_stack.pop() {
                 for image in entry.pending_image_drops {
                     window.drop_image(image).log_err();
@@ -3651,7 +3668,11 @@ impl App {
                 }
                 Some(())
             }
-            if trail(window_id, window, cx).is_none() {
+            let given_back = trail(window_id, window, cx);
+            if let Err(panic) = updated {
+                resume_unwind(panic);
+            }
+            if given_back.is_none() {
                 update(None);
             }
         });
@@ -3666,8 +3687,15 @@ impl App {
     ) {
         self.update(|cx| {
             let mut lease = cx.entities.lease_erased(handle, entity_type);
-            update(lease.entity.as_deref_mut().unwrap(), cx);
+            // Aspen fork: the entity is given back before a panic goes on, so it is still there
+            // for an app that contains the panic.
+            let updated = catch_unwind(AssertUnwindSafe(|| {
+                update(lease.entity.as_deref_mut().unwrap(), cx);
+            }));
             cx.entities.end_lease_erased(handle.entity_id, lease);
+            if let Err(panic) = updated {
+                resume_unwind(panic);
+            }
         });
     }
 

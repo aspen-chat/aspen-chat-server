@@ -6,7 +6,7 @@
 //! window is laid out again.
 
 use super::shipped::{Families, Shipped};
-use gpui_kit::{App, AsyncApp, LazyFont};
+use gpui_kit::{App, AsyncApp, FontBytes, LazyFont};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -79,10 +79,11 @@ enum State {
 }
 
 /// `file`'s bytes if they are here, asking for them the first time.
-fn ask(file: &Arc<File>) -> Poll<anyhow::Result<Arc<Vec<u8>>>> {
+fn ask(file: &Arc<File>) -> Poll<anyhow::Result<FontBytes>> {
     let mut state = file.state.lock().unwrap_or_else(|held| held.into_inner());
     match &*state {
-        State::Here(bytes) => Poll::Ready(bytes.clone().map_err(anyhow::Error::msg)),
+        State::Here(Ok(bytes)) => Poll::Ready(Ok(bytes.clone())),
+        State::Here(Err(error)) => Poll::Ready(Err(anyhow::Error::msg(error.clone()))),
         State::OnItsWay => Poll::Pending,
         State::Unasked => {
             *state = State::OnItsWay;

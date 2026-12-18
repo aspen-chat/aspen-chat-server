@@ -6,6 +6,7 @@
 use crate::failure::failure_text;
 use crate::manage::{failed, hint};
 use crate::replies::person_name;
+use crate::waiting;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::store::PagedList;
 use aspen_client_core::sync::Sync;
@@ -96,7 +97,13 @@ impl Render for MutedList {
                 .collect()
         });
         let body = match mutes {
-            None => hint(tr::loading(), cx).into_any_element(),
+            None => waiting::rows(
+                "voice-muted-loading",
+                tr::loading(),
+                2,
+                waiting::SMALL_PICTURE,
+            )
+            .into_any_element(),
             Some(mutes) if mutes.is_empty() => {
                 hint(tr::members::voice_muted_none(), cx).into_any_element()
             }

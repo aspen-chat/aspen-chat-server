@@ -525,6 +525,20 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   submenu giving and taking a role while it stays open, the channel menu's order and its Channel
   mana dialog, and a DM's menu joined with its person's, checking what the deployment holds and the
   clipboard after each.
+- **The budget driver.**
+  `cargo run --release -p aspen_gpui --features loopback-http --example budget -- <origin> <directory>`
+  fails when input waits past 50 milliseconds while a channel opens, pages land, or focus moves
+  between rows, or when a window of messages holds more memory than it may (the GPUI client's The
+  message list says how it measures). An unoptimised build is several times slower and is refused.
+  Run it with nothing else busy: it leaves out the time the processor was taken from it, but not
+  what sharing the caches costs.
+- **The screens that fail driver.**
+  `cargo run -p aspen_gpui --example route_error -- <origin> <directory>` breaks each of the app's
+  screens on purpose and checks the rest of the window goes on (the GPUI client's A screen that
+  fails to draw).
+- **The skeletons driver.** `cargo run -p aspen_gpui --example skeletons -- <origin> <directory>`
+  holds reads back and checks the skeleton each place shows meanwhile, its size, and that it goes
+  once the answer comes.
 - **The web build's driver.** `node gpui/web/drive/check.mjs <origin> <directory> [scenario…]` (from
   `client/`) drives the web build in headless Chromium, as `pnpm install` lays Playwright out, and
   exits non-zero when a scenario of `web/drive/scenarios/` fails. The deployment at `<origin>` must
@@ -542,7 +556,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   reports, manage their categories, and ban users, and audits the deployment ban dialog a person's
   menu opens and the dashboard's tabs too. It runs in a D-Bus session of its own and never reads the
   desktop's; it needs `dbus-run-session`, `at-spi-bus-launcher` (at-spi2-core), and Python's
-  `gi.repository.Atspi`.
+  `gi.repository.Atspi`. `--example read_aloud -- <origin> <directory>` needs the same, and reads a
+  long channel's messages through AT-SPI, those out of view too.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
   checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test

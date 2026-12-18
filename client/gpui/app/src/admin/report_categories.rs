@@ -3,12 +3,13 @@
 //! deployment's own, which may also be renamed, described, and put in order, and to which more
 //! may be added. A hidden category is no longer offered; reports made in it keep it.
 
-use super::parts::{note, read_failed, section};
+use super::parts::{read_failed, section};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::admin::moved;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Error;
@@ -464,11 +465,14 @@ impl Render for ReportCategories {
         });
         let categories = self.categories.clone();
         let list = match categories {
-            None if self.read_error.is_none() => Some(note(
-                "admin-report-categories-loading",
-                tr::reports::categories_loading(),
-                cx,
-            )),
+            None if self.read_error.is_none() => Some(
+                waiting::blocks(
+                    "admin-report-categories-loading",
+                    tr::reports::categories_loading(),
+                    &[40., 40., 40.],
+                )
+                .into_any_element(),
+            ),
             None => None,
             Some(categories) => Some(
                 v_flex()
