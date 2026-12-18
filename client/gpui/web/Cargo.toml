@@ -11,6 +11,10 @@ description = "The GPUI client in a browser: the app compiled to WebAssembly and
 # which says where each control is on the canvas. Shipping builds leave it off.
 automation = ["dep:unicode-segmentation"]
 
+[build-dependencies]
+aspen_attributions = { path = "../attributions" }
+serde_json = "1"
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

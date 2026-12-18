@@ -653,6 +653,7 @@ dependencies = [
 name = "aspen-web"
 version = "0.1.0"
 dependencies = [
+ "aspen_attributions",
  "aspen_client_core",
  "aspen_client_io",
  "aspen_gpui",

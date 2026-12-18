@@ -1967,8 +1967,8 @@ window is not active until a driver activates it.
   reads from `client/package.json`, so the one command that sets every package's version
   ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
   their manifests are not it. What else a build says of itself is `about::Shipped`, which the
-  desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
-  none shows the version alone and lists no packages.
+  desktop app's and the web build's build scripts write and each installs as the app starts; a build
+  that installs none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
   Privacy Policy and Terms of Use, signed in or out, as `/attributions`, `/privacy`, and `/terms`
   are in the TypeScript client. Opening one closes the dialogs over the screen; the screen stays
@@ -1976,20 +1976,20 @@ window is not active until a driver activates it.
   communities signed in). The window is titled by the page.
 - **The attributions** (`app::attributions`) list every package each part of this build ships, the
   app's and its helpers', filtered by name or licence, a row at a time as the list scrolls; a
-  package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build script
-  (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every crate the
-  binary and the helpers it ships link, read from Cargo's registry, with the licence files each
-  publishes (the rules `licenseFiles` follows, held together by
+  package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build script, or
+  `aspen-web`'s (`aspen_attributions::collect`), from `cargo metadata` for the target being built:
+  every crate the binary and the helpers it ships link, read from Cargo's registry, with the licence
+  files each publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
-  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop;
-  and on Linux, FreeBSD, and macOS the faces the app falls back to, where one decision,
-  `aspen_attributions::draws_fallback_fonts`, says both that the app draws them and that the list
-  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download
-  and zypak, which the Flatpak starts the browser helper through. The helpers are those
-  `desktop/helpers.json` names for the target's system, which the Linux packaging reads too: the
-  browser helper everywhere, and on Linux the capture helper, whose crates come from its own
-  workspace's lockfile, so the build reads that workspace's metadata as well (offline;
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop
+  and in a browser; and on Linux, FreeBSD, and macOS, and in a browser, the faces the app falls back
+  to, where one decision, `aspen_attributions::draws_fallback_fonts`, says both that the app draws
+  them and that the list credits them), with, on Linux, Cisco's licence of the OpenH264 build the
+  app offers to download and zypak, which the Flatpak starts the browser helper through. The helpers
+  are those `desktop/helpers.json` names for the target's system, which the Linux packaging reads
+  too: the browser helper everywhere, and on Linux the capture helper, whose crates come from its
+  own workspace's lockfile, so the build reads that workspace's metadata as well (offline;
   `cargo fetch --locked` there first). A test of `aspen-desktop`
   (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
   is missing from the list. A package it cannot attribute fails the build. The list is packed with
@@ -2718,7 +2718,9 @@ out what a deployment serves in place of the TypeScript client (see
   leaves text whose `@font-face` it is fetching, and lines keep their places. What no face of the
   stack has, and what a slice that cannot be fetched would have drawn, the browser's own fonts draw
   (the `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
-- **Icons** are all in the module, gpui-kit's own among them (`icons::KitIcons`): gpui-kit would ask
-  the server for each.
+- **What else is beside the module.** The attributions, fetched when their page opens. Like the
+  fonts, they are listed by a build script (`app/build/served.rs`) and copied under `/assets/`, each
+  named for its contents, which browsers keep for good. The icons are all in the module, gpui-kit's
+  own among them (`icons::KitIcons`): gpui-kit would ask the server for each.
 - **The driver.** A build made with `--automation` exports the app's accessibility tree, which
   `web/drive` finds controls by; `client/AGENTS.md` says how to run it.

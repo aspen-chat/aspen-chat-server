@@ -36,12 +36,20 @@ pub struct Shipped {
     /// GPUI's version, the runtime the app draws with.
     pub gpui: &'static str,
     /// Every package the build ships, packed ([`aspen_attributions::Attributions::pack`]).
-    pub attributions: &'static [u8],
+    pub attributions: Listing,
     /// Where Chromium's notices ship, from the directory of the app's executable
     /// ([`aspen_attributions::chromium_notices_from_executable`]); `None` for a build that ships
     /// no Chromium. An absolute path is taken as it is.
     pub chromium_notices: Option<&'static str>,
 }
+
+/// The list of what a build ships, in the binary.
+#[cfg(not(target_family = "wasm"))]
+pub type Listing = &'static [u8];
+/// The path the list of what a build ships is served at beside the app, which fetches it when the
+/// attributions page opens: in the module, every page load would carry its texts.
+#[cfg(target_family = "wasm")]
+pub type Listing = &'static str;
 
 struct Installed(&'static Shipped);
 
@@ -211,12 +219,17 @@ impl Render for About {
                     .gap_1()
                     .child(plane_heading("about-versions", tr::about::versions()))
                     .child(row(tr::about::app(), app_version(shipped)))
-                    .children(shipped.map(|shipped| {
-                        row(
-                            tr::about::desktop(),
-                            tr::about::desktop_version_gpui(shipped.gpui),
-                        )
-                    }))
+                    // A browser's page names no desktop app, as the TypeScript client's names none.
+                    .children(
+                        shipped
+                            .filter(|_| !cfg!(target_family = "wasm"))
+                            .map(|shipped| {
+                                row(
+                                    tr::about::desktop(),
+                                    tr::about::desktop_version_gpui(shipped.gpui),
+                                )
+                            }),
+                    )
                     .child(row(tr::about::server(), server))
                     .child(row(tr::about::protocol(), protocol))
                     .child(

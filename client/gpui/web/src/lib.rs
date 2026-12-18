@@ -8,6 +8,11 @@ mod automation;
 mod failure;
 
 #[cfg(target_family = "wasm")]
+mod shipped {
+    include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
+}
+
+#[cfg(target_family = "wasm")]
 mod start {
     use crate::failure::{self, Reason};
     use aspen_client_io::Io;
@@ -43,6 +48,7 @@ mod start {
             .run(move |cx| {
                 gpui_kit::init(cx);
                 failure::follow(cx);
+                aspen_gpui::about::install(&crate::shipped::SHIPPED, cx);
                 if let Err(error) = aspen_gpui::fonts::install(cx) {
                     return not_loaded(&error);
                 }

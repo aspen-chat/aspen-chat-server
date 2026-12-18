@@ -2,7 +2,7 @@
 """Builds the GPUI client's web page into a directory: the app compiled to WebAssembly, bound to
 the page by wasm-bindgen; `index.html`; `start.js`, which loads it; `failure.js`, which says so when
 it cannot, with its words in every language of the catalogue; what the app fetches when it needs it,
-under `assets/` (the fonts); and the link-preview picture a deployment serving the
+under `assets/` (the fonts, the attributions); and the link-preview picture a deployment serving the
 page requires.
 
     python3 client/gpui/web/build.py [--release] [--automation] [--out DIR]
@@ -26,8 +26,9 @@ WEB = Path(__file__).resolve().parent
 WORKSPACE = WEB.parent
 LOCALES = WORKSPACE.parent / "packages" / "app" / "src" / "i18n" / "locales"
 TARGET = "wasm32-unknown-unknown"
-# The crates whose build scripts list files to serve: the app, its fonts.
-SERVING = {"app"}
+# The crates whose build scripts list files to serve: the app, its fonts, and the page's own, the
+# attributions.
+SERVING = {"app", "web"}
 
 
 def locked_version(name: str) -> str:
