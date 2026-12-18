@@ -9,6 +9,7 @@ use aspen_client_spelling::linux::Setup;
 use aspen_client_spelling::{Answer, Checker, Engine, Found, Opened, Refusal, Speller, open};
 use futures::StreamExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use url::Url;
 
 fn fixtures() -> PathBuf {
@@ -21,6 +22,13 @@ fn setup(kept: &Path) -> Setup {
         folders: Vec::new(),
         ..Setup::of_the_system(kept.join("learned"))
     }
+}
+
+/// Held by each test that opens Hunspell: before 1.7.2 its table of capitals is one for the whole
+/// process, counted and freed with no lock, which the app's one thread never minds.
+fn one_thread() -> MutexGuard<'static, ()> {
+    static HELD: Mutex<()> = Mutex::new(());
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn hunspell_only(kept: &Path) -> Setup {
@@ -72,6 +80,7 @@ fn guesses(engine: &mut dyn Engine, word: &str) -> Vec<String> {
 
 #[test]
 fn hunspell_checks_the_readers_languages_in_their_own_encodings() {
+    let _one_thread = one_thread();
     let kept = tempfile::tempdir().unwrap();
     let opened = open(
         &hunspell_only(kept.path()),
@@ -118,6 +127,7 @@ fn hunspell_checks_the_readers_languages_in_their_own_encodings() {
 
 #[test]
 fn a_word_taught_to_hunspell_is_right_in_the_next_run_too() {
+    let _one_thread = one_thread();
     let kept = tempfile::tempdir().unwrap();
     let setup = Setup {
         learned: kept.path().join("aspen/learned"),
@@ -140,6 +150,7 @@ fn a_word_taught_to_hunspell_is_right_in_the_next_run_too() {
 
 #[test]
 fn a_chosen_folder_is_read_whole_and_refused_where_it_holds_no_dictionary() {
+    let _one_thread = one_thread();
     let kept = tempfile::tempdir().unwrap();
     let setup = Setup {
         folders: Vec::new(),
@@ -211,6 +222,7 @@ fn a_chosen_folder_is_read_whole_and_refused_where_it_holds_no_dictionary() {
 
 #[test]
 fn a_chosen_file_that_is_no_spell_checker_is_refused() {
+    let _one_thread = one_thread();
     let kept = tempfile::tempdir().unwrap();
     let setup = setup(kept.path());
     let choose = |file: &Path| {
@@ -223,7 +235,14 @@ fn a_chosen_file_that_is_no_spell_checker_is_refused() {
     };
     let text = kept.path().join("notes.so");
     std::fs::write(&text, "not a library").unwrap();
-    assert!(matches!(choose(&text), Some(Refusal::Unloadable(_))));
+    // For the linker's reason, whose words are the C library's and in the system's language.
+    let Some(Refusal::Unloadable(why)) = choose(&text) else {
+        panic!("a text file is no library");
+    };
+    assert!(
+        !why.contains("notes.so") && !why.contains("dlopen"),
+        "{why:?}"
+    );
     assert_eq!(choose(&kept.path().join("gone.so")), Some(Refusal::Gone));
     assert_eq!(choose(kept.path()), Some(Refusal::Gone), "a folder");
     // Every Linux process has the C library, which is a library and no spell checker.
@@ -334,7 +353,9 @@ fn enchant_with_dictionaries() {
 #[test]
 #[ignore = "run by enchant_checks_learns_and_says_where_it_has_no_dictionary"]
 fn enchant_without_dictionaries() {
-    let Opened { mut engine, found } = enchant(&["en"]);
+    // Manx, since Enchant also reads the machine's own dictionaries, and Debian's comes with one of
+    // English.
+    let Opened { mut engine, found } = enchant(&["gv"]);
     assert!(matches!(found.checker, Checker::Enchant { .. }));
     assert!(found.dictionaries.is_empty(), "{found:?}");
     let none: [&str; 0] = [];
@@ -361,6 +382,7 @@ fn opened(answer: Answer) -> (Option<Found>, Option<Refusal>, u64) {
 
 #[test]
 fn the_checkers_thread_keeps_the_one_in_use_where_a_new_choice_is_refused() {
+    let _one_thread = one_thread();
     let kept = tempfile::tempdir().unwrap();
     let setup = hunspell_only(kept.path());
     if or_skip(open(&setup, &Chosen::System, &[]).unwrap(), "Hunspell").is_none() {
@@ -403,4 +425,8 @@ fn the_checkers_thread_keeps_the_one_in_use_where_a_new_choice_is_refused() {
     speller.learn("shön".to_owned());
     speller.check(passage);
     assert!(matches!(next(&mut answers), Answer::Checked { wrong, .. } if wrong == [false]));
+
+    // Let go of, the thread ends, its checker closed.
+    drop(speller);
+    assert!(futures::executor::block_on(answers.next()).is_none());
 }

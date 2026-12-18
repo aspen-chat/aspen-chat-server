@@ -166,8 +166,12 @@ fn load(name: &Path) -> Result<&'static Library, String> {
     match unsafe { Library::new(name) } {
         Ok(library) => Ok(Box::leak(Box::new(library))),
         Err(error) => {
-            log::debug!("{} was not opened: {error}", name.display());
-            Err(error.to_string())
+            // The linker's own words are the error's cause, and begin with the file's name.
+            let said = std::error::Error::source(&error)
+                .map_or_else(|| error.to_string(), ToString::to_string);
+            log::debug!("{} was not opened: {said}", name.display());
+            let named = format!("{}: ", name.display());
+            Err(said.strip_prefix(&named).unwrap_or(&said).to_owned())
         }
     }
 }
