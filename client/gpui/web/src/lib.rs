@@ -22,10 +22,17 @@ mod start {
     use std::rc::Rc;
     use wasm_bindgen::prelude::*;
 
+    #[wasm_bindgen(raw_module = "./worker_address.js")]
+    extern "C" {
+        /// Where `build.py` laid this build's worker (`client/gpui/worker`).
+        fn worker_address() -> String;
+    }
+
     #[wasm_bindgen(start)]
     pub fn start() {
         gpui_kit::platform::web_init();
         failure::show_panics();
+        aspen_client_io::work_at(&worker_address());
         if let Err(error) = run() {
             not_loaded(&error);
         }

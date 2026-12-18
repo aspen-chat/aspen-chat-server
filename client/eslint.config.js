@@ -59,6 +59,10 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser, WebAssembly: "readonly" } },
   },
   {
+    files: ["gpui/worker/**/*.js"],
+    languageOptions: { globals: globals.worker },
+  },
+  {
     files: ["packages/protocol/**/*.ts"],
     languageOptions: { globals: { ...globals.browser, ...globals.node } },
   },

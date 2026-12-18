@@ -26,6 +26,8 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
 | `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
+| `pictures` (`aspen_client_pictures`)             | Decodes pictures into the frames GPUI draws, fitted to how they are drawn, for a background thread or the web build's worker.                                                                                |
+| `worker` (`aspen-worker`)                        | The module the web build's workers run, which does the page's long work off its one thread (see The web build).                                                                                              |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -655,8 +657,8 @@ What differs from the TypeScript client:
   its picture over them and reads the line out with its `:name:`. The picture is `emojiScale` times
   the box (`fonts::emoji_scale`, as the TypeScript client's `--emoji-scale`), its foot on the text's
   and rising into the space above, centred on the room, so it never makes its line taller.
-- **The web build** decodes on the page's one thread, and reads files from a storage that must
-  answer the page's origin with CORS.
+- **The web build** decodes in its worker (see The web build), and reads files from a storage that
+  must answer the page's origin with CORS.
 
 ## Media
 
@@ -1880,8 +1882,7 @@ it.
   ([Device credentials](../../../docs/architecture/sign-in-and-security/device-credentials.md)). The
   desktop and phones solve the puzzle on a thread per core, up to eight, each searching the range
   `puzzle_ranges` gives it, which `spec/device_puzzle_range_vectors.json` holds to `puzzleRanges`
-  (`ThreadSolver`); the web build, which has no threads, solves a slice at a time between frames
-  (`SlicedSolver`).
+  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`).
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
@@ -2723,11 +2724,11 @@ out what a deployment serves in place of the TypeScript client (see
   script, or an emoji, is on it. The faces Linux falls back to (The fonts) are files beside it,
   `assets/fonts/<name>-<digest>.woff2`, which `aspen_gpui`'s build script lists for the web
   (`build/web_fonts.rs`) with the characters each draws and `build.py` copies by that list. A line
-  that holds a character no face before has fetches the one slice that has it, `fonts::web`
-  decompresses it, and every line is laid out again; until then the text is blank, as a browser
-  leaves text whose `@font-face` it is fetching, and lines keep their places. What no face of the
-  stack has, and what a slice that cannot be fetched would have drawn, the browser's own fonts draw
-  (the `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
+  that holds a character no face before has fetches the one slice that has it, `fonts::web` has it
+  unpacked, and every line is laid out again; until then the text is blank, as a browser leaves text
+  whose `@font-face` it is fetching, and lines keep their places. What no face of the stack has, and
+  what a slice that cannot be fetched would have drawn, the browser's own fonts draw (the
+  `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
 - **`view-fonts.css`.** A deployment hands every plugin's view the address of a stylesheet naming
   the app's fonts, whichever client it serves and whichever asks (`spec/plugin_view_bridge.json`).
   The same build script writes it (`build/view_fonts.rs`) from the listing of the faces above, and
@@ -2735,6 +2736,18 @@ out what a deployment serves in place of the TypeScript client (see
   its files are the app's own. It names Aspen's two families in Fontsource's slices, which the app
   draws from the module instead, and the emoji face in both of its builds, since a view may be drawn
   by a browser the app is not.
+- **Long work.** The page has one thread, which draws, so what takes long is done in workers
+  (`client/gpui/worker`, a module of its own, asked through `aspen_client_io`'s `worker`). A puzzle
+  takes one for each core up to eight, as `solveInWorkers` does, all ended at the first nonce. One
+  more, started when first asked and ended 15 seconds after its last answer, unpacks fonts and
+  decodes pictures: a still by the browser (`createImageBitmap`), which turns it by its orientation
+  and scales it to what is drawn, and an animation by the decoders the other platforms use, since a
+  browser gives only its first frame. What crosses is handed over rather than copied. A panic in the
+  worker ends it and costs the pictures it was decoding, which are tried again as any picture that
+  failed is, and not the app. Where no worker starts, as when a page outlives the release whose
+  worker the deployment serves, the page does the work itself. The worker is served in a directory
+  of `/assets/` named for its contents, which `worker_address.js` names, so a page only ever asks
+  its own build's.
 - **What the browser says of the device.** The reader's text size, more contrast, the system it runs
   on, and whether its one pointer is a finger (`layout::touch_only`, by the TypeScript client's
   media query) are the browser's to say, each followed as it changes (`web_page::MediaQuery`).

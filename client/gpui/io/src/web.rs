@@ -1,4 +1,7 @@
 pub mod font_files;
+mod worker;
+
+pub use worker::{decode_picture, unpack_font, work_at};
 
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
@@ -45,10 +48,9 @@ impl Io {
         Ok(Io)
     }
 
-    /// What earns this device its credential: a search in slices on the page's one thread,
-    /// yielding between them so the page keeps drawing.
+    /// What earns this device its credential: a search across workers.
     pub fn solver(&self) -> Rc<dyn aspen_client_core::net::PuzzleSolver> {
-        Rc::new(aspen_client_core::net::SlicedSolver(Rc::new(self.clone())))
+        Rc::new(worker::WorkerSolver(self.clone()))
     }
 
     /// The page's `localStorage`, which keeps sessions too, and the page's origin.

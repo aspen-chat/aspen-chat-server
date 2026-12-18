@@ -7,9 +7,11 @@
 #[allow(dead_code, reason = "the app's fonts alone are served from the root")]
 mod served;
 
+use aspen_attributions::Attributions;
 use aspen_attributions::collect::{self, Shipped};
 use served::Served;
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -37,6 +39,7 @@ fn main() {
         },
     )
     .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));
+    holds_the_workers(&listed.attributions, &workspace);
     let info = aspen_attributions::build_info::read(&repository)
         .unwrap_or_else(|error| panic!("reading the commit the build is of: {error}"));
     let gpui = listed
@@ -77,6 +80,40 @@ fn main() {
     ] {
         println!("cargo::rerun-if-env-changed={variable}");
     }
+}
+
+/// Fails where the worker the page starts (`client/gpui/worker`) ships what `page`, the page's own
+/// list, leaves out.
+fn holds_the_workers(page: &Attributions, workspace: &Path) {
+    let worker = collect::list(
+        &PathBuf::from(env("CARGO")),
+        workspace,
+        &env("TARGET"),
+        &Shipped {
+            app: "aspen-worker",
+            sounds: false,
+            target_os: &env("CARGO_CFG_TARGET_OS"),
+            openh264: false,
+            beside: &[],
+            zypak: false,
+        },
+    )
+    .unwrap_or_else(|error| panic!("listing what the worker ships: {error}"));
+    let packages = |attributions: &Attributions| -> BTreeSet<_> {
+        let parts = attributions.parts.iter();
+        parts
+            .flat_map(|part| &part.packages)
+            .map(|package| (package.name.clone(), package.version.clone()))
+            .collect()
+    };
+    let missing: Vec<_> = packages(&worker.attributions)
+        .difference(&packages(page))
+        .cloned()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the worker ships {missing:?}, which the page does not list"
+    );
 }
 
 fn env(name: &str) -> String {

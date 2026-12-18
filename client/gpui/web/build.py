@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Builds the GPUI client's web page into a directory: the app compiled to WebAssembly, bound to
 the page by wasm-bindgen; `index.html`; `start.js`, which loads it; `failure.js`, which says so when
-it cannot, with its words in every language of the catalogue; what the app fetches when it needs it,
-under `assets/` (the fonts, the attributions); `view-fonts.css`, by which plugins' views draw in the
-app's fonts; and the link-preview picture a deployment serving the page requires.
+it cannot, with its words in every language of the catalogue; `worker_address.js`, which says where
+the worker its long work is done in lies; what it fetches when it needs it, under `assets/` (the
+worker, the fonts, the attributions); `view-fonts.css`, by which plugins' views draw in the app's
+fonts; and the link-preview picture a deployment serving the page requires.
 
     python3 client/gpui/web/build.py [--release] [--automation] [--out DIR]
 
@@ -15,15 +16,18 @@ wasm-bindgen's command must be the version of the `wasm-bindgen` crate in `clien
 """
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent
 WORKSPACE = WEB.parent
+WORKER = WORKSPACE / "worker"
 LOCALES = WORKSPACE.parent / "packages" / "app" / "src" / "i18n" / "locales"
 TARGET = "wasm32-unknown-unknown"
 # The crates whose build scripts list files to serve: the app, its fonts, and the page's own, the
@@ -104,11 +108,47 @@ def lay_out(files: dict[str, str], out: Path) -> None:
     for left in assets.rglob("*"):
         if left.is_file() and left.relative_to(out).as_posix() not in files:
             left.unlink()
+    for emptied in assets.glob("worker-*"):
+        emptied.rmdir()
     for path, source in files.items():
         to = out / path
         if not (to.is_relative_to(assets) and to.exists()):
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, to)
+
+
+def bind(module: Path, out: Path, release: bool) -> None:
+    """Writes `module` to `out` with the script that loads it."""
+    subprocess.run(
+        [
+            "wasm-bindgen",
+            "--target",
+            "web",
+            "--no-typescript",
+            # The functions' names, a fifth of the module, which only a debugger shows.
+            *(["--remove-name-section"] if release else []),
+            "--out-dir",
+            str(out),
+            str(module),
+        ],
+        check=True,
+    )
+
+
+def lay_out_worker(module: Path, out: Path, release: bool) -> str:
+    """Lays the worker out in a directory of `assets/` named by what it holds, so a page never asks
+    another build's, and answers its script's address."""
+    with tempfile.TemporaryDirectory() as held:
+        # Not the temporary directory itself, which only its owner may read.
+        made = Path(held) / "worker"
+        bind(module, made, release)
+        shutil.copy(WORKER / "worker.js", made)
+        digest = hashlib.sha256()
+        for file in sorted(made.iterdir()):
+            digest.update(file.read_bytes())
+        directory = f"assets/worker-{digest.hexdigest()[:16]}"
+        shutil.copytree(made, out / directory)
+    return f"/{directory}/worker.js"
 
 
 def main() -> None:
@@ -132,29 +172,23 @@ def main() -> None:
 
     # Cargo's development profile builds into `debug`.
     profile = "web-release" if args.release else "debug"
-    build = ["cargo", "build", "-p", "aspen-web", "--target", TARGET]
+    build = ["cargo", "build", "--target", TARGET]
     if args.release:
         build += ["--profile", profile]
+    # Built apart, so neither has the features only the other asks of a crate both use.
+    subprocess.run([*build, "-p", "aspen-worker"], cwd=WORKSPACE, check=True)
+    build += ["-p", "aspen-web"]
     if args.automation:
         build += ["--features", "automation"]
     files = listed_files(build)
 
     out.mkdir(parents=True, exist_ok=True)
     lay_out(files, out)
-    module = target / TARGET / profile / "aspen_web.wasm"
-    subprocess.run(
-        [
-            "wasm-bindgen",
-            "--target",
-            "web",
-            "--no-typescript",
-            # The functions' names, a fifth of the module, which only a debugger shows.
-            *(["--remove-name-section"] if args.release else []),
-            "--out-dir",
-            str(out),
-            str(module),
-        ],
-        check=True,
+    built = target / TARGET / profile
+    bind(built / "aspen_web.wasm", out, args.release)
+    worker = lay_out_worker(built / "aspen_worker.wasm", out, args.release)
+    (out / "worker_address.js").write_text(
+        f"export const worker_address = () => {json.dumps(worker)};\n", encoding="utf-8"
     )
     for page in ("index.html", "start.js", "failure.js"):
         shutil.copy(WEB / page, out / page)

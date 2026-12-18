@@ -201,12 +201,14 @@ flowchart TB
     subgraph gpui_shells["Shells"]
         gpui_desktop["aspen-desktop<br/>client/gpui/desktop:<br/>Linux, macOS, Windows, iOS"]
         gpui_web["aspen-web<br/>client/gpui/web: wasm32,<br/>drawn on a canvas"]
+        gpui_worker["aspen-worker<br/>client/gpui/worker: wasm32, the web<br/>build's work off the page's thread"]
         gpui_android["aspen-android<br/>client/gpui/android: the native<br/>library the APK loads"]
     end
     gpui_app["aspen_gpui<br/>client/gpui/app: the views"]
     gpui_io["aspen_client_io<br/>client/gpui/io: HTTP, WebSockets, timers:<br/>tokio natively, the browser on the web"]
     gpui_core["aspen_client_core<br/>client/gpui/core: the store, sync,<br/>strings, no UI"]
     gpui_markup["aspen_client_markup<br/>client/gpui/markup: a message's Markdown"]
+    gpui_pictures["aspen_client_pictures<br/>client/gpui/pictures: pictures decoded<br/>to the frames GPUI draws"]
     gpui_attributions["aspen_attributions<br/>client/gpui/attributions: what a build<br/>ships, listed by its build script"]
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
@@ -248,6 +250,10 @@ flowchart TB
 
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
     gpui_web --> gpui_core
+    gpui_web -- "asks, in a worker" --> gpui_worker
+    gpui_worker --> gpui_pictures & gpui_limits
+    gpui_app & gpui_io --> gpui_pictures
+    gpui_pictures --> gpui_core
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
     gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client & gpui_media
     gpui_app --> gpui_attributions

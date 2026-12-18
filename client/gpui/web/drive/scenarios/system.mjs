@@ -3,16 +3,30 @@
 
 import assert from "node:assert/strict";
 
+/** More than the room the scroll bar takes at the edge of what it scrolls, in pixels. */
+const SCROLL_BAR = 16;
+
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
 
-/** The picture of `area` of the page, or of all of it, once two in a row are the same. */
-async function settled(app, area) {
+/** The page but for the scroll bar at the history's far edge, which fades at a time of its own. */
+async function drawn(app) {
+  const { bounds } = await app.find("Members", "Complementary");
+  const { height } = app.page.viewportSize();
+  return app.page.screenshot({ clip: { x: 0, y: 0, width: bounds.x - SCROLL_BAR, height } });
+}
+
+/** What is `drawn` once nothing is on its way, the last fonts among it, and it has stayed the same
+ *  for half a second, which a font takes to be unpacked and drawn. */
+async function settled(app) {
+  await app.page.waitForLoadState("networkidle");
   let last;
+  let since;
   return app.until(async () => {
-    const shot = await app.page.screenshot({ clip: area });
-    const same = last?.equals(shot);
-    last = shot;
-    return same && shot;
+    const shot = await drawn(app);
+    if (!last?.equals(shot)) {
+      [last, since] = [shot, Date.now()];
+    }
+    return Date.now() - since > 500 && shot;
   }, "the page to come to rest");
 }
 
@@ -46,12 +60,13 @@ async function contrast(signed_in) {
   const app = await signed_in();
   await app.find(LATEST);
   const standard = await settled(app);
+  await app.shot("standard-contrast");
   await app.page.emulateMedia({ contrast: "more" });
-  await app.until(async () => !(await app.page.screenshot()).equals(standard), "more contrast");
+  await app.until(async () => !(await drawn(app)).equals(standard), "more contrast");
   const more = await settled(app);
   await app.shot("more-contrast");
   await app.page.emulateMedia({ contrast: "no-preference" });
-  await app.until(async () => (await app.page.screenshot()).equals(standard), "standard contrast");
+  await app.until(async () => (await drawn(app)).equals(standard), "standard contrast");
   assert.deepEqual(app.errors, []);
 
   // As the reader's own choice of More draws it, kept on the install.
@@ -60,7 +75,7 @@ async function contrast(signed_in) {
   });
   await chosen.find(LATEST);
   await chosen.until(
-    async () => (await chosen.page.screenshot()).equals(more),
+    async () => (await drawn(chosen)).equals(more),
     "Contrast: More to draw what System drew",
   );
 }

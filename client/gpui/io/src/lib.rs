@@ -19,7 +19,9 @@ mod ranges;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
-pub use web::{Io, font_files, hang_up, own_file, user_agent};
+pub use web::{
+    Io, decode_picture, font_files, hang_up, own_file, unpack_font, user_agent, work_at,
+};
 
 /// The most of an answer's body that is read; past it the request fails. Nothing the API answers
 /// comes near it, so only a broken or hostile server is cut off.

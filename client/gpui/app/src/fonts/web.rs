@@ -107,8 +107,7 @@ fn ask(file: &Arc<File>) -> Poll<anyhow::Result<Arc<Vec<u8>>>> {
 }
 
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let bytes = aspen_client_io::own_file(url)
-        .await
-        .map_err(|error| format!("{url}: {error}"))?;
-    wuff::decompress_woff2(&bytes).map_err(|error| format!("{url}: {error:?}"))
+    let said = |error| format!("{url}: {error}");
+    let woff2 = aspen_client_io::own_file(url).await.map_err(said)?;
+    aspen_client_io::unpack_font(&woff2).await.map_err(said)
 }

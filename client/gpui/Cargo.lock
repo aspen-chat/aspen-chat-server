@@ -665,6 +665,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aspen-worker"
+version = "0.1.0"
+dependencies = [
+ "aspen_client_pictures",
+ "aspen_limits",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wuff",
+]
+
+[[package]]
 name = "aspen_attributions"
 version = "0.1.0"
 dependencies = [
@@ -759,6 +772,7 @@ dependencies = [
  "aspen_client_api",
  "aspen_client_core",
  "aspen_client_media",
+ "aspen_client_pictures",
  "aspen_wire",
  "async-trait",
  "base64 0.22.1",
@@ -784,6 +798,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-native-keyring-store",
+ "wuff",
  "zbus-secret-service-keyring-store",
 ]
 
@@ -815,6 +830,16 @@ dependencies = [
  "rubato",
  "symphonia",
  "yuv",
+]
+
+[[package]]
+name = "aspen_client_pictures"
+version = "0.1.0"
+dependencies = [
+ "aspen_client_core",
+ "image",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -855,6 +880,7 @@ dependencies = [
  "aspen_client_io",
  "aspen_client_markup",
  "aspen_client_media",
+ "aspen_client_pictures",
  "aspen_client_webrtc",
  "aspen_embed_shell",
  "aspen_wire",
