@@ -103,7 +103,8 @@ release (`release`).
   library, binary, and integration tests (its text checks among them), built without debug
   information to fit a Mac runner's disk; the doc tests are `gpui-client`'s, and the drivers are
   linted, not linked. Then the macOS platform fork's tests (`gpui_platform_macos`, which open real
-  windows), the app bundle `client/gpui/desktop/macos/bundle.py` assembles, unsigned, which fails
+  windows) and the Apple fork's of how Core Text paints colour fonts (`gpui_platform_apple`'s
+  `colr`), the app bundle `client/gpui/desktop/macos/bundle.py` assembles, unsigned, which fails
   when the app inside cannot read every fallback face from the bundle (`--fonts`), the app's text
   checks again with `ASPEN_FONTS` naming the bundle's faces, so they draw with what the bundle
   ships, and the browser helper's frame tests against the helper inside it (`ASPEN_BROWSER`), since

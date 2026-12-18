@@ -687,12 +687,13 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --exclude aspen-browser --lib --bins --tests
       - run: cargo test --locked -p aspen-browser --bins
-      - name: The macOS platform fork's tests
+      - name: The macOS platform fork's tests, and Core Text's painting of colour fonts
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
         run: |
-          cp Cargo.lock forks/gpui_platform_macos/
+          for fork in gpui_platform_macos gpui_platform_apple; do cp Cargo.lock forks/$fork/; done
           (cd forks/gpui_platform_macos && cargo test --features runtime_shaders,test-support)
+          (cd forks/gpui_platform_apple && cargo test --features runtime_shaders,font-kit --test colr)
       - run: python3 desktop/macos/bundle.py --runtime-shaders
       - name: The text checks, drawing with the fallback faces in the bundle
         env:
