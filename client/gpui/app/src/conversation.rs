@@ -1621,7 +1621,10 @@ impl Conversation {
         self.steered(cx);
         cx.notify();
         cx.defer_in(window, |conversation, _, cx| {
-            conversation.list.scroll_to_end();
+            let list = &conversation.list;
+            conversation
+                .scroll_watch
+                .moving_at_layout("latest", || list.scroll_to_end());
             let at_latest = conversation
                 .sync
                 .store()
@@ -1644,7 +1647,10 @@ impl Conversation {
                         .err()
                         .map(|error| failure_text(&error, conversation.sync.client().base_url()));
                     conversation.refresh(cx);
-                    conversation.list.scroll_to_end();
+                    let list = &conversation.list;
+                    conversation
+                        .scroll_watch
+                        .moving_at_layout("latest", || list.scroll_to_end());
                     cx.notify();
                 });
             }));

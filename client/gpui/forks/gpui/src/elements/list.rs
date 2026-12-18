@@ -90,6 +90,9 @@ struct StateInner {
     drawn_stretch: Pixels,
     /// Aspen fork: the burst of resizes the view is in, if any.
     resizing: Option<Resizing>,
+    /// Aspen fork: how far layouts have moved the view down the content to keep its bottom edge
+    /// since `ListState::take_bottom_edge_kept` last asked.
+    bottom_edge_kept: Pixels,
 }
 
 /// Aspen fork: changes of the view's height that follow one another within [`RESIZE_BURST`] are
@@ -453,6 +456,7 @@ impl ListState {
             stretch: Stretch::default(),
             drawn_stretch: px(0.),
             resizing: None,
+            bottom_edge_kept: px(0.),
         })))
     }
 
@@ -937,6 +941,20 @@ impl ListState {
         self.0.borrow().centred
     }
 
+    /// Aspen fork: whether the list is aligned to its bottom and pinned to its end, each layout
+    /// putting its last item at the bottom of the view, rather than held by an item.
+    pub fn is_pinned_to_end(&self) -> bool {
+        let state = self.0.borrow();
+        state.alignment == ListAlignment::Bottom && state.scroll_anchor.is_none()
+    }
+
+    /// Aspen fork: how far layouts have moved the view down the content to keep its bottom edge
+    /// as the view lost height (`shrinking_keeps_bottom_edge`) since this was last asked, which a
+    /// record of the view's moves takes as meant.
+    pub fn take_bottom_edge_kept(&self) -> Pixels {
+        std::mem::take(&mut self.0.borrow_mut().bottom_edge_kept)
+    }
+
     /// Aspen fork: where the last layout put the top of the view, which differs from
     /// [`Self::logical_scroll_top`] while a list aligned to its bottom is pinned to its end.
     pub fn laid_out_scroll_top(&self) -> ListOffset {
@@ -1100,17 +1118,20 @@ impl StateInner {
     /// for the reader.
     ///
     /// While the anchor's item waits to be measured (`ListState::remeasure`), the items around
-    /// it have no heights to move across, so the distance waits with it.
-    fn shift_anchor(&mut self, distance: Pixels) {
+    /// it have no heights to move across, so the distance waits with it. Returns how far the view
+    /// moved, or is to move once measured: less than `distance` where the content's top stops it.
+    fn shift_anchor(&mut self, distance: Pixels) -> Pixels {
         if let Some(anchor) = self.scroll_anchor.as_mut()
             && anchor.pending.is_some()
         {
             anchor.pending_shift += distance;
-            return;
+            return distance;
         }
         let current = self.logical_scroll_top();
-        let top = (self.scroll_top(&current) + distance).max(px(0.));
+        let from = self.scroll_top(&current);
+        let top = (from + distance).max(px(0.));
         self.set_scroll_anchor(Some(self.list_offset_at_y(top)));
+        top - from
     }
 
     /// Aspen fork: where the top of the view goes for the centred item `ix` to stand in the
@@ -1941,7 +1962,8 @@ impl Element for List {
                 && !state.follow_state.is_following()
                 && by != px(0.)
             {
-                state.shift_anchor(by);
+                let moved = state.shift_anchor(by);
+                state.bottom_edge_kept += moved;
             }
         }
 
@@ -4268,11 +4290,33 @@ mod test {
                 Some(top)
             );
             assert_eq!(state.laid_out_scroll_top(), list_offset(top, 0.));
+            // The move is told once, to whoever asks first.
+            let told = if keeps { px(100.) } else { px(0.) };
+            assert_eq!(state.take_bottom_edge_kept(), told);
+            assert_eq!(state.take_bottom_edge_kept(), px(0.));
+            assert!(!state.is_pinned_to_end());
         }
 
-        // Pinned to its end, the list stays there.
+        // Within a burst, what is told is the move in all: losing 100 pixels and then gaining
+        // 50 back.
         let state =
             ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        state.scroll_to(list_offset(5, 0.));
+        for height in [300., 200., 250.] {
+            draw_list(
+                &state,
+                height,
+                |_| div().h(px(100.)).w_full().into_any(),
+                cx,
+            );
+        }
+        assert_eq!(state.laid_out_scroll_top(), list_offset(5, 50.));
+        assert_eq!(state.take_bottom_edge_kept(), px(50.));
+
+        // Pinned to its end, the list stays there, and tells of no move.
+        let state =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        assert!(state.is_pinned_to_end());
         for height in [300., 200.] {
             draw_list(
                 &state,
@@ -4282,6 +4326,8 @@ mod test {
             );
         }
         assert_eq!(state.laid_out_scroll_top(), list_offset(18, 0.));
+        assert!(state.is_pinned_to_end());
+        assert_eq!(state.take_bottom_edge_kept(), px(0.));
     }
 
     #[gpui::test]
