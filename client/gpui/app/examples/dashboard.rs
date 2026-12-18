@@ -838,8 +838,14 @@ fn bulk_ban(
     press_label(cx, window, &tr::bulk_ban::confirm(1));
     shows(cx, window, &tr::bulk_ban::status::done());
     save(cx, window, directory, "bulk-ban-deployment-done");
-    block_on(admin.client.call(operations::read_user_ban(&fresh.id)))
-        .expect("the bulk ban banned the fresh account");
+    // The ban is announced just before it is committed, so it may not read as made at once.
+    settle(cx, window, "the fresh account's ban", |_| {
+        match block_on(admin.client.call(operations::read_user_ban(&fresh.id))) {
+            Ok(_) => true,
+            Err(error) if error.is(ProblemCode::NotFound) => false,
+            Err(error) => panic!("reading the fresh account's ban: {error}"),
+        }
+    });
     let spared = block_on(admin.client.call(operations::read_user_ban(&nobody.id)));
     assert!(
         spared.is_err_and(|error| error.is(ProblemCode::NotFound)),
