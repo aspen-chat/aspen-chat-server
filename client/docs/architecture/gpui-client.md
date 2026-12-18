@@ -1196,7 +1196,9 @@ than shared:
   own (`Media::hold_local`) and decodes as it decodes any other picture.
 - A description or spoiler mark is given as soon as the attachment is reserved, and again before the
   message is sent. Sending waits only for each file's reservation, then hands the uploads to the
-  session and names them with `awaitUploads`; a refused message takes them back into the box.
+  session and names them with `awaitUploads`; a refused message takes them back into the box, and
+  where a file could not be reserved nothing is sent, the message staying in the box with the file
+  showing why.
 - The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
 - A message sent before its files arrived is drawn under the newest message, faded, until it is
   posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
