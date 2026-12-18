@@ -1507,7 +1507,9 @@ pub fn chunk_bytes(sdp: &str) -> u64 {
 
 /// The route of a connection's selected candidate pair, from its statistics as the W3C array
 /// (`PeerConnection::stats`): relayed when either end is a relay candidate. Chromium names the
-/// pair from its transport; Firefox marks it nominated; native WebRTC does the former.
+/// pair from its transport; Firefox marks it nominated; native WebRTC does the former. Where
+/// several are reported, the last transport naming a pair decides, and failing that pair, the
+/// last pair nominated and succeeded, as the web's `routeOf` reads them.
 pub fn route_of(stats: &str) -> Option<TransferRoute> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -1529,11 +1531,13 @@ pub fn route_of(stats: &str) -> Option<TransferRoute> {
         .collect();
     let selected = entries
         .iter()
-        .find(|entry| entry.kind.as_deref() == Some("transport"))
-        .and_then(|transport| by_id.get(transport.selected_candidate_pair_id.as_deref()?))
+        .rev()
+        .filter(|entry| entry.kind.as_deref() == Some("transport"))
+        .find_map(|transport| transport.selected_candidate_pair_id.as_deref())
+        .and_then(|pair| by_id.get(pair))
         .copied();
     let pair = selected.or_else(|| {
-        entries.iter().find(|entry| {
+        entries.iter().rev().find(|entry| {
             entry.kind.as_deref() == Some("candidate-pair")
                 && entry.nominated == Some(true)
                 && entry.state.as_deref() == Some("succeeded")
