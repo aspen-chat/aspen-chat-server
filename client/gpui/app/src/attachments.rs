@@ -650,7 +650,9 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
                     .code_font(cx)
                     .text_size(crate::message_text::CODE)
                     .whitespace_nowrap()
-                    .child(shown)
+                    // The lines as wide as the longest, which is what the card scrolls over.
+                    .flex()
+                    .child(div().flex_none().child(shown))
             }
             let lines = if still {
                 code(div(), shown, cx).overflow_hidden().into_any_element()

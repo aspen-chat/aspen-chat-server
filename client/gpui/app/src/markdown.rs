@@ -4,6 +4,7 @@
 //! that answer a click. A link to a route of the home is drawn as a chip naming what it leads to
 //! rather than its address (`SelfLink`), the address its tooltip.
 
+use crate::auto_table::{self, AutoTable, CellText, ColumnCell, Columns};
 use crate::code_colours::code_text;
 use crate::contained::contained;
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
@@ -15,6 +16,7 @@ use crate::named_menu::NamedContextMenu as _;
 use crate::person_menu;
 use crate::profile_card::Place;
 use crate::selectable::SelectableLine;
+use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
@@ -89,6 +91,13 @@ struct Chip {
 /// A word-sized stand-in for a name on its way (`NameSkeleton`, `w-16`): figure spaces, which
 /// do not break, drawn as a solid block.
 const NAME_SKELETON: &str = "\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}\u{2007}";
+
+/// The room a table's cell adds to its text across (`.message-body td`'s `padding: 0.25rem
+/// 0.5rem` and `border: 1px`); its cells are drawn with these.
+const TABLE_FRAME: auto_table::Frame = auto_table::Frame {
+    padding: rems(0.5),
+    rule: px(1.),
+};
 
 /// What separates two names in a chip (`CaretRight`); mirrored where the line reads right to
 /// left, as a bidirectionally mirrored character.
@@ -184,11 +193,18 @@ pub fn body_after(
                 drawing,
                 cx,
                 texts: 0,
+                tables: 0,
+                codes: 0,
                 room: None,
                 bold: false,
+                aligned: false,
                 after,
             };
-            drawer.blocks(&document.blocks, false).into_any_element()
+            drawer
+                .blocks(&document.blocks, false)
+                .id("message-body")
+                .test_support()
+                .into_any_element()
         },
         || plain(source, drawing.message, after, cx),
     )
@@ -267,13 +283,25 @@ struct Drawer<'a, 'b> {
     cx: &'a App,
     /// How many lines of text are drawn so far, which names the next one's spoilers.
     texts: usize,
+    /// How many tables and code blocks are drawn so far, which names the next of each.
+    tables: usize,
+    codes: usize,
     /// How many spaces a custom emoji's room is, worked out at its first.
     room: Option<usize>,
     /// Whether the line drawn is a heading's or a table's head, semibold throughout: each run
     /// names its own face, which a weight set on what holds the line does not reach.
     bold: bool,
+    /// Whether the line drawn is aligned by what holds it (a table's cell), rather than set right
+    /// where it reads right to left as a paragraph is.
+    aligned: bool,
     /// What is drawn where the text ends.
     after: &'a [AfterMark],
+}
+
+/// A line's text as it is set, and the runs it is drawn in.
+struct Measure {
+    text: SharedString,
+    runs: Vec<TextRun>,
 }
 
 /// A line's text as it is set and as it is read out, with its custom emoji.
@@ -345,27 +373,33 @@ impl Drawer<'_, '_> {
                 .w_full()
                 .child(self.code(language.as_deref(), text))
                 .into_any_element(),
-            Block::Table(table) => self.table(table),
+            // At the line's start, as wide as its columns ([`AutoTable`]).
+            Block::Table(table) => div()
+                .w_full()
+                .flex()
+                .flex_row_dir(self.cx)
+                .child(self.table(table))
+                .into_any_element(),
             Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
             Block::AfterText => after_line("after-text", self.drawing.message, self.after, self.cx)
                 .into_any_element(),
-            // As the TypeScript client's `.message-after-row` lays it out, marks or none: code as
-            // wide as what it holds, the marks beside the block where they fit and under it where
-            // they do not (the row wraps), and a rule growing to fill what the marks leave. A
-            // table shares the line's width among its columns ([`Self::table`]), so it fills the
-            // line and the marks go under it.
+            // As the TypeScript client's `.message-after-row` lays it out, marks or none: code
+            // and a table as wide as what they hold, the marks beside the block where they fit
+            // and under it where they do not (the row wraps), a block wider than the line
+            // narrowed to it (code scrolling sideways, a table's text wrapping), and a rule
+            // growing to fill what the marks leave.
             Block::AfterRow(block) => {
                 let block_of_row = match &**block {
                     Block::Code { language, text } => {
                         div().min_w_0().child(self.code(language.as_deref(), text))
                     }
+                    Block::Table(table) => div().min_w_0().child(self.table(table)),
                     Block::Rule => div()
                         .flex_grow(1.)
                         .min_w(rems(3.))
                         .self_center()
                         .child(self.block(block)),
-                    Block::Table(_)
-                    | Block::Paragraph(_)
+                    Block::Paragraph(_)
                     | Block::Heading { .. }
                     | Block::Quote(_)
                     | Block::List(_)
@@ -399,10 +433,19 @@ impl Drawer<'_, '_> {
     }
 
     /// A code block, as wide as its longest line unless its parent makes it wider, which a
-    /// block's own place does ([`Self::block`]) and a row of marks beside it does not.
-    fn code(&mut self, language: Option<&str>, text: &str) -> Div {
+    /// block's own place does ([`Self::block`]) and a row of marks beside it does not. Its lines
+    /// never wrap: one longer than the block scrolls it sideways (`pre`'s `overflow-x: auto`),
+    /// and while one does the block is a tab stop the arrow keys scroll, as a browser makes a
+    /// scroller with nothing focusable in it one ([`Sideways::reached_while_scrolling`]).
+    /// Unnamed, as the `pre` is; its code is read as text.
+    fn code(&mut self, language: Option<&str>, text: &str) -> Sideways {
+        let index = self.codes;
+        self.codes += 1;
         let theme = self.cx.theme();
-        div()
+        let code = SharedString::from(text.trim_end_matches('\n').to_owned());
+        Sideways::new(("code", index))
+            .reached_while_scrolling()
+            .role(Role::ScrollView)
             .rounded_md()
             .px_3()
             .py_2()
@@ -411,11 +454,22 @@ impl Drawer<'_, '_> {
             .border_color(theme.border)
             .code_font(self.cx)
             .text_size(message_text::CODE)
-            .child(code_text(
-                SharedString::from(text.trim_end_matches('\n').to_owned()),
-                language,
-                self.cx,
-            ))
+            .whitespace_nowrap()
+            // The code as wide as its longest line, which is what the block scrolls over.
+            .flex()
+            .child(
+                div()
+                    .id("code-text")
+                    .test_support()
+                    .flex_none()
+                    // Code reads left to right whichever way the app does, its lines starting
+                    // at the left of the lines it scrolls over, as a paragraph is set by the
+                    // way its own text reads.
+                    .text_left()
+                    .role(Role::Label)
+                    .aria_label(code.clone())
+                    .child(code_text(code, language, self.cx)),
+            )
     }
 
     fn list(&mut self, list: &List) -> AnyElement {
@@ -445,52 +499,99 @@ impl Drawer<'_, '_> {
             .into_any_element()
     }
 
-    /// A table, each row holding only the cells written (`tableRow`), each cell one column's
-    /// share of the width, so the columns line up without drawing cells no one wrote: a wide
-    /// header over many short rows costs no more than what the rows hold.
+    /// A table, each row holding only the cells written (`tableRow`), laid out as the TypeScript
+    /// client's `<table>` is ([`AutoTable`]): each column as wide as what it holds, wrapping only
+    /// where the line runs out. The head's cells are centred where their column names no side,
+    /// as a browser centres a `th`, and every cell's text sits in the middle of its row's height,
+    /// as a `td`'s does.
     fn table(&mut self, table: &Table) -> AnyElement {
+        let index = self.tables;
+        self.tables += 1;
         let (line, head) = {
             let theme = self.cx.theme();
             (theme.border, theme.muted)
         };
-        let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
-        let share = relative(1. / columns.max(1) as f32);
-        // Each cell written draws its own rule and ground, and a row short of cells ends where
-        // they do, nothing drawn in their place (`tableRow`). Neighbouring cells overlap by their
-        // rule, so two rules meet as one, as `border-collapse` draws them.
-        v_flex()
-            .children(table.rows.iter().enumerate().map(|(row, cells)| {
-                h_flex()
+        let count = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let columns = Columns::default();
+        let mut measured = Vec::new();
+        let mut rows = Vec::with_capacity(table.rows.len());
+        for (row, cells) in table.rows.iter().enumerate() {
+            let mut drawn = Vec::with_capacity(cells.len() + 1);
+            for (column, text) in cells.iter().enumerate() {
+                let align = table.align.get(column).copied().unwrap_or(Align::None);
+                let headed = row == 0;
+                self.bold = headed;
+                self.aligned = headed || align != Align::None;
+                let (written, measure) = self.text_measured(text);
+                self.bold = false;
+                self.aligned = false;
+                measured.push(CellText {
+                    column,
+                    text: measure.text,
+                    runs: measure.runs,
+                });
+                // Each cell written draws its own rule and ground, and a row short of cells ends
+                // where they do, nothing drawn in their place (`tableRow`). Neighbouring cells
+                // overlap by their rule, so two rules meet as one, as `border-collapse` draws
+                // them.
+                let cell = div()
+                    .id(("table-cell", column))
+                    .test_support()
+                    .role(if headed {
+                        Role::ColumnHeader
+                    } else {
+                        Role::Cell
+                    })
+                    .aria_column_index(column)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .px(TABLE_FRAME.padding)
+                    .py_1()
+                    .border_1()
+                    .border_color(line)
+                    .when(headed, |cell| cell.bg(head))
+                    .when(column > 0, |cell| cell.ms(-TABLE_FRAME.rule, self.cx))
+                    // A column with no alignment written takes the reading direction's, but for
+                    // the head's cells, which are centred; one written left or right is that
+                    // side, as GFM writes `text-align`.
+                    .map(|cell| match align {
+                        Align::None if headed => cell.text_center(),
+                        Align::None => cell.text_start(self.cx),
+                        Align::Left => cell.text_left(),
+                        Align::Center => cell.text_center(),
+                        Align::Right => cell.text_right(),
+                    })
+                    .child(written);
+                drawn.push(ColumnCell::new(&columns, column, cell).into_any_element());
+            }
+            if cells.len() < count {
+                drawn.push(ColumnCell::rest(&columns, cells.len()).into_any_element());
+            }
+            rows.push(
+                div()
+                    .id(("table-row", row))
+                    .test_support()
+                    .role(Role::Row)
+                    .aria_row_index(row)
+                    .flex()
                     .flex_row_dir(self.cx)
-                    .when(row > 0, |row| row.mt(px(-1.)))
-                    .children(cells.iter().enumerate().map(|(column, text)| {
-                        let align = table.align.get(column).copied().unwrap_or(Align::None);
-                        self.bold = row == 0;
-                        let written = self.text(text);
-                        self.bold = false;
-                        div()
-                            .w(share)
-                            .flex_none()
-                            .min_w_0()
-                            .px_2()
-                            .py_1()
-                            .border_1()
-                            .border_color(line)
-                            .when(row == 0, |cell| cell.bg(head))
-                            .when(column > 0, |cell| cell.ms(px(-1.), self.cx))
-                            // A column with no alignment written takes the reading
-                            // direction's; one written left or right is that side, as GFM
-                            // writes `text-align`.
-                            .map(|cell| match align {
-                                Align::None => cell.text_start(self.cx),
-                                Align::Left => cell.text_left(),
-                                Align::Center => cell.text_center(),
-                                Align::Right => cell.text_right(),
-                            })
-                            .child(written)
-                    }))
-            }))
-            .into_any_element()
+                    .when(row > 0, |row| row.mt(-TABLE_FRAME.rule))
+                    .children(drawn),
+            );
+        }
+        let body = div()
+            .id(("table", index))
+            .test_support()
+            .role(Role::Table)
+            .aria_row_count(table.rows.len())
+            .aria_column_count(count)
+            .flex()
+            .flex_col()
+            .children(rows);
+        AutoTable::new(columns, count, measured, TABLE_FRAME, body).into_any_element()
     }
 
     fn footnotes(&mut self, notes: &[Footnote]) -> AnyElement {
@@ -518,6 +619,12 @@ impl Drawer<'_, '_> {
     /// A line of text: its runs set as one piece, set right where it reads right to left, with
     /// its links and spoilers answering a click.
     fn text(&mut self, text: &RichText) -> AnyElement {
+        self.text_measured(text).0
+    }
+
+    /// [`Self::text`], with what it writes and the runs it draws it in, by which a table measures
+    /// its cell ([`AutoTable`]).
+    fn text_measured(&mut self, text: &RichText) -> (AnyElement, Measure) {
         let index = self.texts;
         self.texts += 1;
         let drawing = self.drawing;
@@ -723,6 +830,10 @@ impl Drawer<'_, '_> {
         tips.extend(saved.clone().map(|room| (room, tr::saved::marker())));
         let right_to_left = reads_right_to_left(&written);
         let written = SharedString::from(written);
+        let measure = Measure {
+            text: written.clone(),
+            runs: runs.clone(),
+        };
         let styled = StyledText::new(written.clone()).with_runs(runs);
         let layout = styled.layout().clone();
         let (ranges, actions): (Vec<_>, Vec<_>) = clicks.into_iter().unzip();
@@ -737,7 +848,7 @@ impl Drawer<'_, '_> {
         let chip_menu = (!menu_chips.is_empty()).then(|| chip_menu(index, &layout, menu_chips));
         let line = div()
             .w_full()
-            .when(right_to_left, |line| line.text_right())
+            .when(right_to_left && !self.aligned, |line| line.text_right())
             .when_some(chip_menu, |line, menu| line.relative().child(menu))
             .map(|line| self.on_right_click(line, layout.clone(), pointed, &people, &tagged));
         // Each emoji is named on hover, as its picture's title is.
@@ -765,11 +876,12 @@ impl Drawer<'_, '_> {
             )
         };
         if glyphs.is_empty() && keys.is_empty() && saved.is_none() && !unspoken {
-            return self.tags_menu(
+            let drawn = self.tags_menu(
                 line.child(selectable(interactive.into_any_element())),
                 &people,
                 &tagged,
             );
+            return (drawn, measure);
         }
         let drawn = glyphs
             .into_iter()
@@ -794,7 +906,7 @@ impl Drawer<'_, '_> {
             .with_keys(keys)
             .into_any_element(),
         ));
-        self.tags_menu(line, &people, &tagged)
+        (self.tags_menu(line, &people, &tagged), measure)
     }
 
     /// Where the text is: the community its tags name people as they are known in, and the
