@@ -11,6 +11,8 @@
 //! [`BrowserView::set_context`] to it, so a plugin channel's bridge works on any host.
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+mod full_screen;
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod helper;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod keys;
@@ -24,8 +26,10 @@ pub use aspen_embed_shell::Page;
 /// The log target the browser helper's own lines, and its end, are logged under, which the
 /// desktop app's log file names as their source.
 pub const LOG_TARGET: &str = "browser";
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+pub use full_screen::{layer as full_screen_layer, shown as full_screen_shown};
 #[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
-pub use unavailable::BrowserView;
+pub use unavailable::{BrowserView, full_screen_layer, full_screen_shown};
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub use view::BrowserView;
 

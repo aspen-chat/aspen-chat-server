@@ -1116,6 +1116,12 @@ system web view.
   inline, allowed by their hashes alone. What is specific to the host is one small transport script
   (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
   (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Full screen.** A page may go full screen only where its frame's `allow` delegates it, which a
+  player's does and a plugin's view's and a mail's do not; Chromium refuses the others. The helper
+  says so (`Event::FullScreen`), and the app draws the view over the whole window, dialogs and title
+  bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
+  root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
+  the page's own button, the page ending, and the view being dropped leave it too.
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
   permission prompts are refused. The profile is kept in memory. The shell's origin may let its
@@ -1161,8 +1167,9 @@ the app bundles; the per-script Noto faces and the reader's own fonts that the T
 also names are not handed over.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
-channel list; `--example attachments` plays a video card. Each says how to run it.
+provider's player (and a page going full screen and back, and refused it as a plugin's view), and
+the calendar plugin's view headlessly, the last also opened from the app's channel list;
+`--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 

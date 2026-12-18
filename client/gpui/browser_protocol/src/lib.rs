@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 
 /// Raised whenever a message changes shape, so an app and a helper from different builds refuse
 /// each other rather than misreading each other.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The most bytes one message may hold: a frame of [`MAX_VIEW_PIXELS`] and what comes with it.
 pub const MAX_MESSAGE_BYTES: usize = MAX_VIEW_PIXELS * 4 + 4096;
@@ -90,6 +90,11 @@ pub enum Command {
     Post {
         view: ViewId,
         message: String,
+    },
+    /// The person left full screen: whatever the page shows full screen goes back to its place in
+    /// the page, as if the page had left it.
+    LeaveFullScreen {
+        view: ViewId,
     },
     /// The app has drawn the view's last [`Event::Frame`] and can take another.
     FrameTaken {
@@ -261,6 +266,10 @@ pub enum Event {
     /// Where an input method's composition is, in logical pixels within the view, for the app to
     /// place the input method's window by.
     Composition { view: ViewId, bounds: Rect },
+    /// The page made part of itself full screen, so that it fills the view, for the app to fill the
+    /// screen with the view; or, when `full` is false, left it. Only a page whose frame allows it
+    /// ([`aspen_embed_shell::FrameAttributes::may_go_full_screen`]) is let.
+    FullScreen { view: ViewId, full: bool },
     /// The process drawing the view's page ended; the view shows nothing more until it is
     /// opened again.
     Crashed { view: ViewId },
@@ -528,6 +537,7 @@ mod tests {
                 view: 2,
                 message: r#"{"aspen":1,"type":"theme"}"#.into(),
             },
+            Command::LeaveFullScreen { view: 1 },
             Command::FrameTaken { view: 1 },
             Command::Close { view: 1 },
         ];
@@ -579,6 +589,10 @@ mod tests {
                     width: 0.0,
                     height: 18.0,
                 },
+            },
+            Event::FullScreen {
+                view: 1,
+                full: true,
             },
             Event::Crashed { view: 1 },
         ];

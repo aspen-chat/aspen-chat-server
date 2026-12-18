@@ -2,7 +2,7 @@
 //! image, and the pointer, keys, input method, and focus passed back to it.
 
 use super::helper::{Heard, Link};
-use super::{EmbedEvent, NoticeAction, Port, keys, notice, unavailable};
+use super::{EmbedEvent, NoticeAction, Port, full_screen, keys, notice, unavailable};
 use aspen_browser_protocol::{
     Command, Cursor, Event, Ime, Modifiers, Mouse, MouseButton as PageButton, Page, Size, Span,
     ViewId,
@@ -57,12 +57,12 @@ pub struct BrowserView {
     bounds: Bounds<Pixels>,
     window: Option<AnyWindowHandle>,
     cursor: CursorStyle,
-    /// Where the page's composition is, relative to the view.
-    composition: Option<Bounds<Pixels>>,
-    /// How long the text being composed is, in UTF-16 code units, while there is one.
-    composing: Option<usize>,
+    typing: Entity<Typing>,
     pressed: Option<PageButton>,
     hovered: bool,
+    /// The page shows part of itself full screen, so the view is drawn over the whole window
+    /// (`full_screen`) rather than in its place.
+    full: bool,
 }
 
 impl EventEmitter<EmbedEvent> for BrowserView {}
@@ -75,12 +75,19 @@ impl BrowserView {
         context: Option<serde_json::Value>,
         cx: &mut Context<Self>,
     ) -> BrowserView {
+        let link = Link::get(cx);
+        let typing = cx.new(|_| Typing {
+            link: link.clone(),
+            view: None,
+            composition: None,
+            composing: None,
+        });
         BrowserView {
             page,
             outside,
             left,
             context,
-            link: Link::get(cx),
+            link,
             state: State::Opening,
             focus: cx.focus_handle().tab_stop(true),
             focused: false,
@@ -93,10 +100,10 @@ impl BrowserView {
             bounds: Bounds::default(),
             window: None,
             cursor: CursorStyle::Arrow,
-            composition: None,
-            composing: None,
+            typing,
             pressed: None,
             hovered: false,
+            full: false,
         }
     }
 
@@ -145,12 +152,13 @@ impl BrowserView {
 
     /// Closes the page in the helper and opens it again.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.close();
+        self.close(cx);
         self.state = State::Opening;
         cx.notify();
     }
 
-    fn close(&mut self) {
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.set_full(false, cx);
         if let Some(view) = self.view() {
             self.link.close(view);
         }
@@ -160,14 +168,18 @@ impl BrowserView {
         self.unpainted = false;
         self.visible = false;
         self.size = None;
-        self.composing = None;
+        self.typing.update(cx, |typing, _| {
+            typing.view = None;
+            typing.composition = None;
+            typing.composing = None;
+        });
         self.unseen_check = None;
     }
 
     /// The helper this view was open in has ended; `heard` is whether it ever spoke, since a
     /// helper that never did would not start.
     pub(super) fn helper_ended(&mut self, heard: bool, cx: &mut Context<Self>) {
-        self.close();
+        self.close(cx);
         self.state = if heard {
             State::Crashed
         } else {
@@ -202,12 +214,12 @@ impl BrowserView {
             Event::Loading { .. } | Event::Frame { .. } => {}
             Event::LoadFailed { code, text, .. } => {
                 log::warn!("a view's shell did not load: {text} ({code})");
-                self.close();
+                self.close(cx);
                 self.state = State::Crashed;
                 cx.notify();
             }
             Event::Crashed { .. } => {
-                self.close();
+                self.close(cx);
                 self.state = State::Crashed;
                 cx.notify();
             }
@@ -219,7 +231,7 @@ impl BrowserView {
                 Err(error) => log::warn!("a view's message is not JSON: {error}"),
             },
             Event::Left { .. } => {
-                self.close();
+                self.close(cx);
                 self.state = State::Left;
                 cx.emit(EmbedEvent::Left);
                 cx.notify();
@@ -243,13 +255,53 @@ impl BrowserView {
                     });
                 });
             }
+            Event::FullScreen { full, .. } => {
+                if !full || self.page.frame().may_go_full_screen() {
+                    self.set_full(full, cx);
+                }
+            }
             Event::Composition { bounds, .. } => {
-                self.composition = Some(Bounds::new(
+                let bounds = Bounds::new(
                     point(px(bounds.x), px(bounds.y)),
                     size(px(bounds.width), px(bounds.height)),
-                ));
+                );
+                self.typing
+                    .update(cx, |typing, _| typing.composition = Some(bounds));
             }
         }
+    }
+
+    /// Draws the view over the whole window, or back in its place.
+    fn set_full(&mut self, full: bool, cx: &mut Context<Self>) {
+        let Some(window) = self.window else {
+            return;
+        };
+        if self.full == full {
+            return;
+        }
+        self.full = full;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                if full {
+                    full_screen::show(&view, window, cx);
+                } else {
+                    full_screen::hide(&view, window, cx);
+                }
+            });
+        });
+    }
+
+    /// The person left full screen: the view goes back to its place at once, whether or not the
+    /// page answers.
+    pub(super) fn leave_full_screen(&mut self, cx: &mut Context<Self>) {
+        self.send(|view| Command::LeaveFullScreen { view });
+        self.set_full(false, cx);
+    }
+
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// After a frame arrives, counts the view out of sight if the frame goes unpainted, and
@@ -307,6 +359,7 @@ impl BrowserView {
                     Some(view) => State::Showing(view),
                     None => State::Unavailable,
                 };
+                self.typing.update(cx, |typing, _| typing.view = opened);
                 self.size = Some(size);
                 if opened.is_none() {
                     cx.notify();
@@ -373,7 +426,7 @@ impl BrowserView {
         }
         window.handle_input(
             &self.focus,
-            ElementInputHandler::new(bounds, cx.entity()),
+            ElementInputHandler::new(bounds, self.typing.clone()),
             cx,
         );
         window.set_cursor_style(self.cursor, hitbox);
@@ -532,11 +585,11 @@ impl BrowserView {
 
     /// Passes a key going down to the page if this view has the focus; returns whether it did.
     /// While an input method composes, its keys are its own.
-    pub(super) fn key_down(&self, keystroke: &Keystroke, window: &Window) -> bool {
+    pub(super) fn key_down(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
         let Some(view) = self.view() else {
             return false;
         };
-        if !self.focus.is_focused(window) || self.composing.is_some() {
+        if !self.focus.is_focused(window) || self.typing.read(cx).composing.is_some() {
             return false;
         }
         for event in keys::pressed(keystroke) {
@@ -548,6 +601,33 @@ impl BrowserView {
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
         let key = keys::released(&event.keystroke);
         self.send(|view| Command::Key { view, event: key });
+    }
+
+    /// The page as the helper draws it, filling what it is put in, with the pointer, keys, and focus
+    /// that reach it.
+    pub(super) fn surface(&self, cx: &mut Context<Self>) -> AnyElement {
+        let prepainted = cx.entity();
+        let painted = cx.entity();
+        div()
+            .id("browser-view")
+            .test_support()
+            .size_full()
+            .track_focus(&self.focus)
+            .role(Role::Iframe)
+            .aria_label(SharedString::from(self.title().to_owned()))
+            .on_key_up(cx.listener(Self::key_up))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        prepainted.update(cx, |this, cx| this.prepaint(bounds, window, cx))
+                    },
+                    move |bounds, hitbox, window, cx| {
+                        painted.update(cx, |this, cx| this.paint(bounds, &hitbox, window, cx))
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
     }
 
     fn title(&self) -> &str {
@@ -570,31 +650,9 @@ impl Drop for BrowserView {
 impl Render for BrowserView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.state {
-            State::Opening | State::Showing(_) => {
-                let prepainted = cx.entity();
-                let painted = cx.entity();
-                div()
-                    .id("browser-view")
-                    .test_support()
-                    .size_full()
-                    .track_focus(&self.focus)
-                    .role(Role::Iframe)
-                    .aria_label(SharedString::from(self.title().to_owned()))
-                    .on_key_up(cx.listener(Self::key_up))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                prepainted.update(cx, |this, cx| this.prepaint(bounds, window, cx))
-                            },
-                            move |bounds, hitbox, window, cx| {
-                                painted
-                                    .update(cx, |this, cx| this.paint(bounds, &hitbox, window, cx))
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .into_any_element()
-            }
+            // Drawn over the window instead; its place is kept.
+            State::Opening | State::Showing(_) if self.full => div().size_full().into_any_element(),
+            State::Opening | State::Showing(_) => self.surface(cx),
             State::Unavailable => unavailable(self.outside.clone(), cx),
             State::Crashed | State::Left => {
                 let (text, again) = match (&self.state, &self.left) {
@@ -614,7 +672,20 @@ impl Render for BrowserView {
     }
 }
 
-impl EntityInputHandler for BrowserView {
+/// The text typed into the page, an input method's among it. It is an entity of its own because the
+/// window holds what it types into from one frame to the next, which would keep a view dropped
+/// while full screen, and so drawn again, from ever going.
+struct Typing {
+    link: Link,
+    /// The view in the helper, while it shows.
+    view: Option<ViewId>,
+    /// Where the page's composition is, relative to the view.
+    composition: Option<Bounds<Pixels>>,
+    /// How long the text being composed is, in UTF-16 code units, while there is one.
+    composing: Option<usize>,
+}
+
+impl EntityInputHandler for Typing {
     fn text_for_range(
         &mut self,
         _: Range<usize>,
@@ -643,8 +714,10 @@ impl EntityInputHandler for BrowserView {
     }
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        if self.composing.take().is_some() {
-            self.send(|view| Command::Ime {
+        if self.composing.take().is_some()
+            && let Some(view) = self.view
+        {
+            self.link.send(Command::Ime {
                 view,
                 event: Ime::Finish,
             });
@@ -658,7 +731,7 @@ impl EntityInputHandler for BrowserView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        let Some(view) = self.view() else {
+        let Some(view) = self.view else {
             return;
         };
         if self.composing.take().is_some() {
@@ -684,7 +757,7 @@ impl EntityInputHandler for BrowserView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        let Some(view) = self.view() else {
+        let Some(view) = self.view else {
             return;
         };
         let length = text.encode_utf16().count();

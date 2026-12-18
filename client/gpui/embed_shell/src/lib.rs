@@ -72,6 +72,18 @@ pub struct FrameAttributes {
     pub referrer_policy: String,
 }
 
+impl FrameAttributes {
+    /// Whether the page in the frame may make part of itself full screen: whether `allow` delegates
+    /// `fullscreen` to it, without which the browser refuses the page's request.
+    pub fn may_go_full_screen(&self) -> bool {
+        self.allow.as_deref().is_some_and(|allow| {
+            allow
+                .split(';')
+                .any(|feature| feature.split_whitespace().next() == Some("fullscreen"))
+        })
+    }
+}
+
 /// The frames of `spec/embed_frames.json`, which the TypeScript client's iframes have too.
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -267,6 +279,14 @@ mod tests {
         assert!(!frames.plugin_view.sandbox.contains("allow-same-origin"));
         assert_eq!(frames.plugin_view.allow, None);
         assert_eq!(frames.plugin_view.referrer_policy, "no-referrer");
+    }
+
+    #[test]
+    fn only_a_player_may_go_full_screen() {
+        let frames = frames();
+        assert!(frames.player.may_go_full_screen());
+        assert!(!frames.plugin_view.may_go_full_screen());
+        assert!(!frames.mail.may_go_full_screen());
     }
 
     #[test]

@@ -228,6 +228,12 @@ fn carry_out(command: Command) {
             Ok(message) => run_in_shell(view, &ToShell::Post { message }),
             Err(_) => eprintln!("aspen-browser: a message for a view is not JSON"),
         },
+        Command::LeaveFullScreen { view } => {
+            if let Some(host) = host(view) {
+                // The app gives the view its own size back, which resizes the page.
+                host.exit_fullscreen(1);
+            }
+        }
         Command::FrameTaken { view } => {
             let pending = STATE.with_borrow_mut(|state| {
                 let view = state.views.get_mut(&view)?;
