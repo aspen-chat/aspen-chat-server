@@ -439,12 +439,22 @@ impl Drawer<'_, '_> {
     /// never wrap: one longer than the block scrolls it sideways (`pre`'s `overflow-x: auto`),
     /// and while one does the block is a tab stop the arrow keys scroll, as a browser makes a
     /// scroller with nothing focusable in it one ([`Sideways::reached_while_scrolling`]).
-    /// Unnamed, as the `pre` is; its code is read as text.
+    /// Unnamed, as the `pre` is; its code is read as text. Its lines are part of the window's
+    /// selection as a paragraph's are ([`SelectableLine`]), those scrolled out of sight too: a
+    /// selection's ends are kept where they lie in the code, not in the window.
     fn code(&mut self, language: Option<&str>, text: &str) -> Sideways {
         let index = self.codes;
         self.codes += 1;
         let theme = self.cx.theme();
         let code = SharedString::from(text.trim_end_matches('\n').to_owned());
+        let styled = code_text(code.clone(), language, self.cx);
+        let layout = styled.layout().clone();
+        let selectable = SelectableLine::new(
+            ElementId::NamedInteger("selectable-code".into(), index as u64),
+            code.clone(),
+            layout,
+            styled,
+        );
         Sideways::new(("code", index))
             .reached_while_scrolling()
             .role(Role::ScrollView)
@@ -469,8 +479,8 @@ impl Drawer<'_, '_> {
                     // way its own text reads.
                     .text_left()
                     .role(Role::Label)
-                    .aria_label(code.clone())
-                    .child(code_text(code, language, self.cx)),
+                    .aria_label(code)
+                    .child(selectable),
             )
     }
 

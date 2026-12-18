@@ -1328,6 +1328,7 @@ fn tables_and_code(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle
     check_tables(cx, window, aligned, wide_table, false);
     shot(cx, window, "tables");
     check_code(cx, window, long_code, short_code, false);
+    select_code(cx, window, long_code, &long_line);
     text_file_scrolls(cx, io, window, cast);
 
     // Right to left: the tables start at the line's right, their columns from the right, and
@@ -1746,6 +1747,49 @@ fn check_code(
     // Back to the newest, as the next step expects.
     swipe(cx, window, long, point(px(0.), px(-4000.)));
     press(cx, window, "home");
+}
+
+/// A drag across the long code block's second line, from its start to the start of the line under
+/// it, selects the line whole, past the block's edge, where the rest of it is out of sight, and
+/// copying gives it: `line`, the indentation before it trimmed as the copy trims what it copies.
+fn select_code(cx: &mut HeadlessAppContext, window: AnyWindowHandle, long: MessageId, line: &str) {
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
+    let (block, text) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                code_of(window, long).expect("the long code block").bounds(),
+                code_text_of(window, long).expect("its code").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        text.right() > block.right() + px(100.),
+        "the line runs out of sight past the block's edge: {text:?} in {block:?}"
+    );
+    // Three lines, the second the long one.
+    let row = text.size.height / 3.;
+    let from = point(text.left() + px(1.), text.top() + row * 1.5);
+    let to = point(text.left() + px(1.), text.top() + row * 2.5);
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the code selected", |_| true);
+    shot(cx, window, "code-selected");
+    press(cx, window, "ctrl-c");
+    let copied = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|copied| copied.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some(line),
+        "copying the selection gives the code's line whole"
+    );
+    // Let go of the selection, as the next step expects none.
+    click_box(cx, window, "general");
 }
 
 /// A text file whose line is wider than its card scrolls the card sideways: End, once the card
