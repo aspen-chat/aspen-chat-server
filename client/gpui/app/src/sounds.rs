@@ -147,9 +147,14 @@ mod speaker {
     use aspen_client_core::preferences::DeviceChoice;
     use aspen_client_media::output::Ring;
     use aspen_client_media::player::OpenSpeaker;
-    use aspen_client_webrtc::{Audio, Playing, WebRtc};
+    use aspen_client_webrtc::{Audio, H264Library, Playing, VideoCodecs, WebRtc};
     use gpui_kit::{App, Global};
     use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+    /// The codecs of a factory that only plays sound, which makes no connection to offer them on.
+    fn no_video() -> VideoCodecs {
+        VideoCodecs::All(H264Library::default())
+    }
 
     /// The joined call's WebRTC and the speaker it plays to, while the user is in a call, which
     /// the call keeps (`Calls::follow_speaker`); held weakly, so a call whose account went
@@ -197,7 +202,7 @@ mod speaker {
         let webrtc = match &own.webrtc {
             Some(webrtc) => webrtc.clone(),
             None => {
-                let webrtc = WebRtc::new(audio, crate::calls::engine::speaker())?;
+                let webrtc = WebRtc::new(audio, crate::calls::engine::speaker(), no_video())?;
                 own.webrtc = Some(webrtc.clone());
                 webrtc
             }
@@ -245,7 +250,7 @@ mod speaker {
         let mut own = OWN_MEDIA.lock().unwrap_or_else(PoisonError::into_inner);
         let webrtc = match &*own {
             Some((webrtc, _)) => webrtc.clone(),
-            None => match WebRtc::new(audio.clone(), crate::calls::engine::speaker()) {
+            None => match WebRtc::new(audio.clone(), crate::calls::engine::speaker(), no_video()) {
                 Ok(webrtc) => webrtc,
                 Err(reason) => {
                     log::warn!("media players have no speaker: {reason}");

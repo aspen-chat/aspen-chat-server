@@ -5,8 +5,9 @@ mod common;
 use common::{Peer, media, send, sending};
 use std::time::Duration;
 use uuid::Uuid;
+use voice_media::peer::PeerOptions;
 use voice_media::{CallId, Command, Event};
-use voice_protocol::signal::{MediaSource, SectionContent};
+use voice_protocol::signal::{MediaSource, SectionContent, VideoCodec};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -254,6 +255,92 @@ async fn video_reaches_a_watcher_and_starts_on_a_keyframe() {
         "{} after {}",
         again[0].seq,
         last.seq
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_in_a_codec_a_watcher_refused_is_not_sent_and_the_watcher_is_told() {
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join_with(
+        &media,
+        call,
+        2,
+        PeerOptions {
+            refuse_h264: true,
+            ..PeerOptions::default()
+        },
+    );
+    ann.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .unwrap();
+    bob.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .unwrap();
+    send(
+        &media,
+        Command::Send {
+            participant: ann.id,
+            source: MediaSource::Camera,
+            external: false,
+        },
+    );
+    ann.until(&media, WAIT, |e| {
+        matches!(e, Event::Offer { revision: 2, .. })
+    })
+    .await
+    .unwrap();
+    let mid = ann.mid_of(&sending(MediaSource::Camera)).unwrap();
+    ann.settle(&media).await;
+    ann.send_video(&mid);
+
+    let camera = SectionContent::Video {
+        user: ann.user,
+        source: MediaSource::Camera,
+    };
+    send(
+        &media,
+        Command::Watch {
+            participant: bob.id,
+            video: vec![(ann.user, MediaSource::Camera)],
+        },
+    );
+    bob.until(&media, WAIT, |e| {
+        matches!(e, Event::Offer { revision: 2, .. })
+    })
+    .await
+    .expect("Bob is offered Ann's camera");
+    let video_mid = bob.mid_of(&camera).expect("a section for Ann's camera");
+    let section = |bob: &Peer| {
+        bob.sections
+            .iter()
+            .find(|s| s.mid == video_mid)
+            .cloned()
+            .expect("the section stays")
+    };
+    assert_eq!(section(&bob).unplayable, None, "nothing has arrived yet");
+    bob.until(&media, WAIT, |e| matches!(e, Event::Sections { .. }))
+        .await
+        .expect("Bob is told his section cannot play Ann's camera");
+    assert_eq!(section(&bob).content, camera);
+    assert_eq!(section(&bob).unplayable, Some(VideoCodec::H264));
+    bob.drain();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    bob.settle(&media).await;
+    let seen = bob
+        .drain()
+        .into_iter()
+        .filter(|p| p.mid == video_mid)
+        .count();
+    assert_eq!(seen, 0, "Bob was sent {seen} packets he refused");
+    assert!(
+        !bob.log
+            .iter()
+            .skip_while(|e| !matches!(e, Event::Sections { .. }))
+            .skip(1)
+            .any(|e| matches!(e, Event::Sections { .. } | Event::Offer { .. })),
+        "Bob is told once"
     );
 }
 

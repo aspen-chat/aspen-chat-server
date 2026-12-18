@@ -18,7 +18,7 @@ use voice_client::state::{CallState, CallStatus, EndedReason, ErrorKind, Session
 use voice_protocol::signal::Grants;
 use voice_protocol::signal::{
     ClientMessage, ConnectionKind, KickReason, MediaSource, Section, ServerMessage, SlotAssignment,
-    SourceInfo, WatchedVideo,
+    SourceInfo, VideoCodec, WatchedVideo,
 };
 
 const A: &str = "https://a.example.org";
@@ -3512,4 +3512,28 @@ async fn leaving_stops_the_sender_outside_and_a_second_while_one_is_held_is_refu
     assert_eq!(second.stops(), 1);
     assert!(second.revisions().is_empty());
     assert_eq!(first.stops(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_video_the_server_cannot_send_says_its_codec_until_it_can() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    let pc = w.pcs.latest();
+    let bob = Uuid::now_v7();
+    a.offer(2, vec![slot("0", 0), video("1", bob, MediaSource::Camera)]);
+    settle().await;
+    assert_eq!(w.state().videos[0].unplayable, None);
+    let unplayable = |codec| Section {
+        unplayable: codec,
+        ..video("1", bob, MediaSource::Camera)
+    };
+    a.sections(vec![slot("0", 0), unplayable(Some(VideoCodec::H264))]);
+    settle().await;
+    let state = w.state();
+    assert_eq!(state.videos.len(), 1);
+    assert_eq!(state.videos[0].unplayable, Some(VideoCodec::H264));
+    assert_eq!(state.videos[0].track, pc.received("1"));
+    a.sections(vec![slot("0", 0), unplayable(None)]);
+    settle().await;
+    assert_eq!(w.state().videos[0].unplayable, None);
 }

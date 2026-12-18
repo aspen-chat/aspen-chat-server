@@ -14,6 +14,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[cfg(all(webrtc_linked, target_os = "linux"))]
+mod h264;
 #[cfg(webrtc_linked)]
 mod linked;
 
@@ -51,6 +53,28 @@ pub enum Audio {
         played: PlayedLevel,
         cues: PlayedLevel,
     },
+}
+
+/// The OpenH264 Linux's calls encode and decode H.264 with: the app's handle on the library it
+/// found or downloaded, read each time a connection offers its codecs, so H.264 is offered while
+/// a library is there and not otherwise.
+#[cfg(target_os = "linux")]
+pub type H264Library = aspen_client_media::openh264::Current;
+
+/// macOS's calls encode and decode H.264 through VideoToolbox, which needs no library.
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug, Default)]
+pub struct H264Library;
+
+/// Which video codecs a factory's connections offer.
+#[derive(Clone, Debug)]
+pub enum VideoCodecs {
+    /// WebRTC's own VP8, VP9, and AV1, then H.264: VideoToolbox's on macOS, and on Linux
+    /// OpenH264's while the library holds one.
+    All(H264Library),
+    /// H.264 alone, so a peer is made to send it and be sent it: how a check proves H.264
+    /// crosses a call where the voice server offers VP8 first.
+    H264Alone(H264Library),
 }
 
 /// How a factory's speakers wake and sleep for the sounds it plays (`WebRtc::play`), as the
@@ -240,7 +264,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 mod unlinked {
     use super::{
         Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ScreenContent,
-        ShareEvents, Speaker,
+        ShareEvents, Speaker, VideoCodecs,
     };
     use async_trait::async_trait;
     use std::sync::Arc;
@@ -256,7 +280,11 @@ mod unlinked {
     pub enum VideoWatch {}
 
     impl WebRtc {
-        pub fn new(_audio: Audio, _speaker: Speaker) -> Result<Arc<Self>, String> {
+        pub fn new(
+            _audio: Audio,
+            _speaker: Speaker,
+            _video: VideoCodecs,
+        ) -> Result<Arc<Self>, String> {
             Err("this build of Aspen was made without WebRTC, so it cannot join calls".into())
         }
 

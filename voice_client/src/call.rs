@@ -2456,6 +2456,7 @@ impl Call {
                             user: *user,
                             source: *source,
                             track,
+                            unplayable: section.unplayable,
                         });
                     }
                 }

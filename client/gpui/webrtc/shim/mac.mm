@@ -5,6 +5,7 @@
 // reference counting.
 
 #include "platform.h"
+#include "beside.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
@@ -407,35 +408,6 @@ bool ListKind(bool window, void* out) {
   return true;
 }
 
-// `library`'s formats and encoders or decoders, with `platform`'s beside them, after them in the
-// order offered; a format `platform` supports is made by it.
-template <typename Factory, typename Made>
-class Beside : public Factory {
- public:
-  Beside(std::unique_ptr<Factory> library, std::unique_ptr<Factory> platform)
-      : library_(std::move(library)), platform_(std::move(platform)) {}
-  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
-    std::vector<webrtc::SdpVideoFormat> formats = library_->GetSupportedFormats();
-    for (const webrtc::SdpVideoFormat& format : platform_->GetSupportedFormats()) {
-      formats.push_back(format);
-    }
-    return formats;
-  }
-  std::unique_ptr<Made> Create(const webrtc::Environment& env,
-                               const webrtc::SdpVideoFormat& format) override {
-    for (const webrtc::SdpVideoFormat& offered : platform_->GetSupportedFormats()) {
-      if (format.IsSameCodec(offered)) {
-        return platform_->Create(env, format);
-      }
-    }
-    return library_->Create(env, format);
-  }
-
- private:
-  const std::unique_ptr<Factory> library_;
-  const std::unique_ptr<Factory> platform_;
-};
-
 // The level of H.264 VideoToolbox is offered and encoded at: 5.2, the highest the SDK's encoder
 // names a VideoToolbox level for (`ExtractProfile` in `RTCVideoEncoderH264.mm`), whose largest
 // picture is 4096 by 2304 (ITU-T H.264, table A-1). The SDK asks the device's level on iOS alone
@@ -582,8 +554,10 @@ std::unique_ptr<Screen> OpenSource(bool window, int64_t source, int fps) {
   return std::make_unique<SourceScreen>(std::move(capturer));
 }
 
+// macOS's H.264 is VideoToolbox's, the system's own, which loads no library.
 std::unique_ptr<webrtc::VideoEncoderFactory> VideoEncoders(
-    std::unique_ptr<webrtc::VideoEncoderFactory> library) {
+    std::unique_ptr<webrtc::VideoEncoderFactory> library,
+    void* /*h264*/) {
   return std::make_unique<Beside<webrtc::VideoEncoderFactory, webrtc::VideoEncoder>>(
       std::move(library),
       std::make_unique<AtLevel<webrtc::VideoEncoderFactory, webrtc::VideoEncoder>>(
@@ -592,7 +566,8 @@ std::unique_ptr<webrtc::VideoEncoderFactory> VideoEncoders(
 }
 
 std::unique_ptr<webrtc::VideoDecoderFactory> VideoDecoders(
-    std::unique_ptr<webrtc::VideoDecoderFactory> library) {
+    std::unique_ptr<webrtc::VideoDecoderFactory> library,
+    void* /*h264*/) {
   return std::make_unique<Beside<webrtc::VideoDecoderFactory, webrtc::VideoDecoder>>(
       std::move(library),
       std::make_unique<AtLevel<webrtc::VideoDecoderFactory, webrtc::VideoDecoder>>(

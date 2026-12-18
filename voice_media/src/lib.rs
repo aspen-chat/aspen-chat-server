@@ -12,6 +12,9 @@
 //! whom each carries), and a video section for each video it watches (at most
 //! `max_watched_video`), with a share's sound beside its picture.
 //!
+//! Video arriving in a codec a receiver's answers did not accept is not sent to it; its section
+//! says so instead (`Section::unplayable`), restated whenever that changes.
+//!
 //! The rooms decide who may do what; this crate only does what they ask, and tells them what
 //! happened (a connection up or failed, a source's first media, speaking).
 
@@ -153,7 +156,8 @@ pub enum Event {
         sdp: String,
         sections: Vec<Section>,
     },
-    /// What every section of a connection with no outstanding offer carries (`Restate`).
+    /// What every section of a connection with no outstanding offer carries: for `Restate`, and
+    /// whenever a section's video becomes unplayable or playable again (`Section::unplayable`).
     Sections {
         participant: ParticipantId,
         connection: ConnectionKind,

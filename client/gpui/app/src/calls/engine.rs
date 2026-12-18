@@ -11,7 +11,8 @@ use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents, Speaker, WebRtc,
+    Audio, CameraChoice, CameraError, H264Library, ScreenChoice, ScreenContent, ShareEvents,
+    Speaker, VideoCodecs, WebRtc,
 };
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
@@ -33,6 +34,19 @@ pub fn speaker() -> Speaker {
         start_limit: START_LIMIT,
         end_grace: END_GRACE,
     }
+}
+
+/// The video codecs a call offers: WebRTC's own and H.264, which on Linux follows the OpenH264
+/// the install has (`h264`), offered while it has one.
+pub fn video_codecs(cx: &gpui_kit::App) -> VideoCodecs {
+    #[cfg(target_os = "linux")]
+    let h264 = crate::h264::library(cx);
+    #[cfg(not(target_os = "linux"))]
+    let h264 = {
+        let _ = cx;
+        H264Library::default()
+    };
+    VideoCodecs::All(h264)
 }
 
 pub struct CallEngine {
@@ -77,7 +91,7 @@ impl CallEngine {
     };
 
     /// Starts an engine acting as `client`'s session, with `audio` as its microphone and
-    /// speakers. The future answers the engine's asks for the session token, and must run on
+    /// speakers, offering WebRTC's own video codecs and no OpenH264's. The future answers the engine's asks for the session token, and must run on
     /// this thread for as long as the engine does; it ends once the engine has.
     pub fn start(
         io: &Io,
@@ -85,7 +99,8 @@ impl CallEngine {
         audio: Audio,
         observer: Arc<dyn CallObserver>,
     ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
-        CallEngine::start_with(io, client, WebRtc::new(audio, speaker())?, observer)
+        let webrtc = WebRtc::new(audio, speaker(), VideoCodecs::All(H264Library::default()))?;
+        CallEngine::start_with(io, client, webrtc, observer)
     }
 
     /// Starts an engine as `start` does, on a WebRTC made already, which the account's device

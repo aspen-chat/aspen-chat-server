@@ -73,6 +73,20 @@ pub enum MediaKind {
     Video,
 }
 
+/// A video codec, as a section's `unplayable` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoCodec {
+    Vp8,
+    Vp9,
+    H264,
+    H265,
+    Av1,
+    /// One this build does not know: a newer voice server's, read by an older client.
+    #[serde(other)]
+    Other,
+}
+
 /// Which of a participant's peer connections a frame is about: the one every participant holds,
 /// or the one the desktop shell's game capture helper holds for what it sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -117,6 +131,7 @@ pub enum SectionContent {
 }
 
 /// One media section of an offer.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
@@ -126,6 +141,13 @@ pub struct Section {
     pub kind: MediaKind,
     #[serde(flatten)]
     pub content: SectionContent,
+    /// Set on a video section whose video arrives in a codec the client's answers did not
+    /// accept: the server sends none of it on, and the client says what is missing in its place.
+    /// `null` while the video is sent on, before any has arrived, and on every other section.
+    /// Absent from a voice server that predates it, which sends the video on regardless, where
+    /// the client's WebRTC drops it unseen.
+    #[serde(default)]
+    pub unplayable: Option<VideoCodec>,
 }
 
 /// Which microphone one audio slot carries from now on; `None` leaves it silent.
@@ -545,8 +567,9 @@ pub enum ServerMessage {
         /// Every section of the offer, in order.
         sections: Vec<Section>,
     },
-    /// What every section of a connection carries, after a `resume`, where no offer is
-    /// outstanding to say so.
+    /// What every section of a connection carries, where no offer is outstanding to say so:
+    /// after a `resume`, and whenever a section's `unplayable` changes (once the offer
+    /// outstanding then is answered). The client takes it in place of what it was told before.
     Sections {
         /// The connection described.
         connection: ConnectionKind,

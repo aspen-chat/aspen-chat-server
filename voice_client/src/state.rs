@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use voice_protocol::signal::Grants;
 use voice_protocol::signal::{
-    MediaSource, SourceInfo, TransferLink, TransferMode, TransferRole, WatchedVideo,
+    MediaSource, SourceInfo, TransferLink, TransferMode, TransferRole, VideoCodec, WatchedVideo,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
@@ -104,6 +104,7 @@ pub struct AudioSlot {
 
 /// A video the client watches and has a section for: a camera or a shared screen. The client's
 /// own share, watched for its preview, is one too.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteVideo {
@@ -113,6 +114,10 @@ pub struct RemoteVideo {
     pub source: MediaSource,
     /// The platform's track it plays from.
     pub track: TrackId,
+    /// The codec its video arrives in at the server, where this client's connection did not
+    /// accept it: the server sends none of it, and the interface says what is missing in its
+    /// place. `None` while it is sent, and from a voice server that never says.
+    pub unplayable: Option<VideoCodec>,
 }
 
 /// The sound of a shared screen the client watches. Only others' shares have one: the server

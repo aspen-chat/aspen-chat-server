@@ -7,8 +7,8 @@
 #![cfg(webrtc_linked)]
 
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ScreenContent, ShareState,
-    Speaker, VideoFrame, WebRtc,
+    Audio, CameraChoice, CameraError, H264Library, PlayedLevel, ScreenChoice, ScreenContent,
+    ShareState, Speaker, VideoCodecs, VideoFrame, WebRtc,
 };
 use futures::executor::block_on;
 use std::sync::{Arc, Mutex};
@@ -210,6 +210,7 @@ fn tone(hz: f64, played: PlayedLevel) -> Arc<WebRtc> {
             cues: Arc::new(|_| {}),
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts")
 }
@@ -486,7 +487,6 @@ fn offering_only(sdp: &str, codec: &str) -> String {
 }
 
 /// The first video RTP entry of `kind` (`outbound-rtp`, `inbound-rtp`) in a statistics report.
-#[cfg(target_os = "macos")]
 fn video_rtp(stats: &str, kind: &str) -> serde_json::Value {
     let report: serde_json::Value = serde_json::from_str(stats).expect("statistics are JSON");
     let entries: Vec<serde_json::Value> = match report {
@@ -555,6 +555,173 @@ fn h264_is_encoded_and_decoded_by_video_toolbox() {
             "inbound-rtp",
         );
         assert_eq!(got["decoderImplementation"], "VideoToolbox", "{got}");
+        linked.close();
+    });
+}
+
+/// A tone factory offering `video`.
+#[cfg(target_os = "linux")]
+fn tone_with(video: VideoCodecs) -> Arc<WebRtc> {
+    WebRtc::new(
+        Audio::Tone {
+            hz: 0.0,
+            played: Arc::new(|_| {}),
+            cues: Arc::new(|_| {}),
+        },
+        SPEAKER,
+        video,
+    )
+    .expect("WebRTC starts")
+}
+
+/// The `profile-level-id` of each H.264 format the video section of `sdp` offers.
+#[cfg(target_os = "linux")]
+fn h264_offered(sdp: &str) -> Vec<String> {
+    let mut in_video = false;
+    let mut formats = Vec::new();
+    for line in sdp.split("\r\n") {
+        if let Some(media) = line.strip_prefix("m=") {
+            in_video = media.split(' ').next() == Some("video");
+        } else if in_video && let Some(rest) = line.strip_prefix("a=rtpmap:") {
+            let (format, encoding) = rest.split_once(' ').expect("a=rtpmap:<format> <encoding>");
+            if encoding.split('/').next() == Some("H264") {
+                formats.push(format.to_owned());
+            }
+        }
+    }
+    formats
+        .iter()
+        .map(|format| {
+            let prefix = format!("a=fmtp:{format} ");
+            let parameters = sdp
+                .split("\r\n")
+                .find_map(|line| line.strip_prefix(prefix.as_str()))
+                .expect("each H.264 format has its parameters");
+            parameters
+                .split(';')
+                .find_map(|parameter| parameter.trim().strip_prefix("profile-level-id="))
+                .expect("each H.264 format names its profile and level")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Linux offers H.264 while the factory's library holds one, and not otherwise: connections the
+/// same factory makes as its library is found and removed again offer it and stop offering it,
+/// at constrained baseline and baseline at level 5.2. WebRTC reads a connection's codecs as it
+/// makes it.
+#[cfg(target_os = "linux")]
+#[test]
+fn h264_is_offered_while_a_library_is_there_and_not_otherwise() {
+    use aspen_client_media::openh264::{Found, Origin, Version};
+    let library = H264Library::default();
+    let factory = tone_with(VideoCodecs::All(library.clone()));
+    let camera = factory
+        .open_camera(&CameraChoice::Pattern)
+        .expect("a pattern track");
+    let offered = || {
+        block_on(async {
+            let connection = factory
+                .create(
+                    PeerConnectionKind::Call,
+                    Configuration::default(),
+                    Arc::new(Heard::default()),
+                )
+                .await
+                .expect("a connection");
+            connection
+                .add_transceiver(
+                    MediaKind::Video,
+                    Some(camera.clone()),
+                    Direction::SendOnly,
+                    Some("sent".into()),
+                    Vec::new(),
+                )
+                .await
+                .expect("a sending transceiver");
+            let offer = connection.create_offer(false).await.expect("an offer");
+            connection.close();
+            h264_offered(&offer)
+        })
+    };
+    assert_eq!(offered(), Vec::<String>::new());
+    // Only whether one is there decides the offer; nothing is loaded until a codec is made.
+    library.set(Some(Found {
+        path: "/nonexistent/libopenh264.so".into(),
+        origin: Origin::Cisco,
+        version: Version {
+            major: 2,
+            minor: 7,
+            revision: 0,
+        },
+    }));
+    assert_eq!(offered(), ["42e034", "420034"]);
+    library.set(None);
+    assert_eq!(offered(), Vec::<String>::new());
+}
+
+/// H.264 on Linux is OpenH264's, through the library the factory holds: a sender offering H.264
+/// alone sends it, encoded by OpenH264, and a receiver offering every codec decodes it by OpenH264
+/// and draws it the right way round. Needs Cisco's library, where `ASPEN_OPENH264` names it.
+#[cfg(target_os = "linux")]
+#[test]
+fn h264_is_encoded_and_decoded_by_openh264() {
+    use aspen_client_media::openh264::{Found, Origin, check};
+    let Some(path) = std::env::var_os("ASPEN_OPENH264").map(std::path::PathBuf::from) else {
+        eprintln!("ASPEN_OPENH264 names no OpenH264 library, so calls' H.264 is not checked");
+        return;
+    };
+    let version = check(&path, Origin::Cisco).expect("Cisco's library");
+    let library = H264Library::new(Some(Found {
+        path,
+        origin: Origin::Cisco,
+        version,
+    }));
+    let sender = tone_with(VideoCodecs::H264Alone(library.clone()));
+    let receiver = tone_with(VideoCodecs::All(library));
+    block_on(async {
+        let camera = sender
+            .open_camera(&CameraChoice::Pattern)
+            .expect("a pattern track");
+        let linked = Linked::new(&sender, &receiver, MediaKind::Video, camera).await;
+        let received = linked
+            .b
+            .receiver_track(linked.section)
+            .expect("the section has a track");
+        let (seen, sink) = seeing();
+        let _watch = receiver
+            .watch(&received, false, None, sink)
+            .expect("the received track is watched");
+        linked
+            .until("30 frames were drawn", || seen.lock().unwrap().frames >= 30)
+            .await;
+        {
+            let seen = seen.lock().unwrap();
+            assert!(
+                seen.rising * 10 >= seen.frames * 8,
+                "the picture arrived the right way round: {} of {} rising",
+                seen.rising,
+                seen.frames
+            );
+        }
+        let sent = video_rtp(
+            &linked
+                .a
+                .stats(StatsOf::Connection)
+                .await
+                .expect("statistics"),
+            "outbound-rtp",
+        );
+        assert_eq!(sent["encoderImplementation"], "OpenH264", "{sent}");
+        let got = video_rtp(
+            &linked
+                .b
+                .stats(StatsOf::Connection)
+                .await
+                .expect("statistics"),
+            "inbound-rtp",
+        );
+        assert_eq!(got["decoderImplementation"], "OpenH264", "{got}");
         linked.close();
     });
 }
@@ -718,6 +885,7 @@ fn a_cue_is_played_without_a_call_and_its_playout_ends() {
             cues,
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     // Half a second of 1 kHz at a quarter of full scale, whose root mean square is about 0.18.
@@ -762,6 +930,7 @@ fn a_cue_waits_for_the_device_to_wake_and_its_playout_stays_awake() {
             wake: Duration::from_millis(500),
             ..SPEAKER
         },
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     // Three tenths of a second: it ends at eight tenths, once the device has woken.
@@ -804,6 +973,7 @@ fn two_of_one_sound_play_at_once_and_a_loop_until_stopped() {
             cues,
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     let ring = cue(440.0, 0.5);
@@ -874,6 +1044,7 @@ fn what_one_side_plays_is_not_sent_to_the_other() {
             cues: here_cues,
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     let other = tone(440.0, other_played);
@@ -939,6 +1110,7 @@ fn a_sound_played_as_the_call_is_left_plays_whole() {
             cues: here_cues,
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
     let there = tone(660.0, there_played);

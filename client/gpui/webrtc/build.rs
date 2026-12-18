@@ -18,7 +18,14 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(webrtc_linked)");
     println!("cargo::rerun-if-env-changed=ASPEN_WEBRTC_DIR");
     println!("cargo::rerun-if-env-changed=ASPEN_WEBRTC_REQUIRED");
-    for file in ["shim.h", "shim.cc", "platform.h", "linux.cc", "mac.mm"] {
+    for file in [
+        "shim.h",
+        "shim.cc",
+        "platform.h",
+        "beside.h",
+        "linux.cc",
+        "mac.mm",
+    ] {
         println!("cargo::rerun-if-changed=shim/{file}");
     }
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

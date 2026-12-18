@@ -23,7 +23,10 @@ the `VoiceMedia` interface (`voiceMedia.ts`). It is loaded lazily (`lazyBrowserM
 - A revision already answered, which the server restates after a [resume](joining.md#resuming), is
   answered again with the answer kept for it (`#answered`), never applied a second time. A
   `sections` frame, which a resume brings where no offer is outstanding, only says again what each
-  section carries.
+  section carries. The server sends one too when a video section's `unplayable` changes (its video
+  arrives in a codec this connection did not accept, which the server then does not send); the web
+  client reads nothing of `unplayable`, since a browser accepts every codec the server offers. The
+  GPUI client shows it in the video's tile (see [The GPUI client](../gpui-client.md)).
 - The server offers Opus, VP8, and H.264 (constrained baseline) on the call connection. Its offers
   set each section's own format parameters: a share's sound is stereo at 128 kbps without DTX.
 - An offer the browser cannot apply fails a join in progress as this device's (`CallSetupError`, see
