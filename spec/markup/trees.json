@@ -4000,6 +4000,175 @@
       ]
     },
     {
+      "name": "a file name whose extension starts with a TLD",
+      "content": "play first.mp4 or open notes.docx",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "play first.mp4 or open notes.docx"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a TLD followed by a hyphen",
+      "content": "example.com-x and example.org-",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "example.com-x and example.org-"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a file name with a TLD among its labels",
+      "content": "holiday.photo.mp4 and file.name.mp4",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "holiday.photo.mp4 and file.name.mp4"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain before punctuation",
+      "content": "see example.com. or (example.com) or example.com, then example.com)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "see "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": ". or ("},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": ") or "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": ", then "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain with a path or a port",
+      "content": "example.com/path and example.com:8080 and example.com:8080/a",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com/path",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com/path"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://example.com:8080",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com:8080"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://example.com:8080/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com:8080/a"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain with an IDN TLD",
+      "content": "пример.рф and example.рф and example.xn--p1ai",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "пример.рф and example.рф and example.xn--p1ai"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain before CJK text",
+      "content": "example.jpを見て、example.com。",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.jp",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.jp"}
+              ]
+            },
+            {"type": "text", "value": "を見て、"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "。"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a tagged user",
       "content": "hi <@01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>!",
       "tree": [
