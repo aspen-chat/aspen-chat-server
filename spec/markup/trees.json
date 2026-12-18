@@ -4169,6 +4169,404 @@
       ]
     },
     {
+      "name": "a bare domain after CJK text",
+      "content": "詳しくはexample.com",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "詳しくは"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain between CJK text",
+      "content": "見てexample.comです",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "見て"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "です"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain with a path between CJK text",
+      "content": "見てexample.com/ページです",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "見て"},
+            {
+              "type": "link",
+              "url": "https://example.com/ページです",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com/ページです"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain between Chinese text",
+      "content": "请访问example.cn了解更多",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "请访问"},
+            {
+              "type": "link",
+              "url": "https://example.cn",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.cn"}
+              ]
+            },
+            {"type": "text", "value": "了解更多"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain before Hangul",
+      "content": "자세한 내용은 example.kr에서 확인하세요",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "자세한 내용은 "},
+            {
+              "type": "link",
+              "url": "https://example.kr",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.kr"}
+              ]
+            },
+            {"type": "text", "value": "에서 확인하세요"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a www domain between CJK text",
+      "content": "見てwww.example.comです",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "見て"},
+            {
+              "type": "link",
+              "url": "https://www.example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "www.example.com"}
+              ]
+            },
+            {"type": "text", "value": "です"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an explicit URL after CJK text",
+      "content": "見てhttps://example.com/です",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "見て"},
+            {
+              "type": "link",
+              "url": "https://example.com/です",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://example.com/です"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain before a letter with a diacritic",
+      "content": "example.comé and example.orgñ",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "é and "},
+            {
+              "type": "link",
+              "url": "https://example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.org"}
+              ]
+            },
+            {"type": "text", "value": "ñ"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a TLD followed by an underscore",
+      "content": "example.com_x",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "_x"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address whose local part reads as a domain",
+      "content": "write to example.com@example.org",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "write to "},
+            {
+              "type": "link",
+              "url": "mailto:example.com@example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com@example.org"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address whose local part begins as a domain",
+      "content": "example.com_a@example.org and main.rs:8080@example.org",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:example.com_a@example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com_a@example.org"}
+              ]
+            },
+            {"type": "text", "value": " and main.rs:"},
+            {
+              "type": "link",
+              "url": "mailto:8080@example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "8080@example.org"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a domain before an at sign that makes no address",
+      "content": "example.com@ and example.com@localhost",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "@ and "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "@localhost"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a domain's path and port before an email address",
+      "content": "example.com/ペa@example.org and example.net:80a@example.org",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com/ペ",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com/ペ"}
+              ]
+            },
+            {
+              "type": "link",
+              "url": "mailto:a@example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "a@example.org"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://example.net",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.net"}
+              ]
+            },
+            {"type": "text", "value": ":"},
+            {
+              "type": "link",
+              "url": "mailto:80a@example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "80a@example.org"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an explicit URL longer in bytes than may be linked",
+      "content": "https://example.org/ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.org/ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://example.org/ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an explicit URL after a letter",
+      "content": "xhttps://example.com/a",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "x"},
+            {
+              "type": "link",
+              "url": "https://example.com/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://example.com/a"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an explicit URL holding quotes",
+      "content": "https://example.com/\"a\" and https://example.org/`b`",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://example.com/\"a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://example.com/\"a"}
+              ]
+            },
+            {"type": "text", "value": "\" and "},
+            {
+              "type": "link",
+              "url": "https://example.org/`b`",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://example.org/`b`"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a tagged user",
       "content": "hi <@01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>!",
       "tree": [
