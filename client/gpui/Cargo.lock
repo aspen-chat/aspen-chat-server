@@ -627,6 +627,7 @@ dependencies = [
  "aspen_client_io",
  "aspen_gpui",
  "aspen_wire",
+ "async-signal",
  "chrono",
  "env_logger",
  "fastrand",

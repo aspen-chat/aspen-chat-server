@@ -2068,7 +2068,10 @@ window is not active until a driver activates it.
   Mute microphone during a call under any account, on any deployment (ticked while muted, greyed
   where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
-  deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
+  deployment, waits for files still uploading, and choosing to keep uploading ends the quit.
+  SIGTERM, which the session's end and a shutdown send on Linux and macOS, quits the app at once
+  without asking (`desktop/src/terminated.rs`, `background::terminated`), as Chromium quits on it,
+  and a close after it closes rather than hides; logind's `PrepareForShutdown` is not followed. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
