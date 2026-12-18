@@ -540,6 +540,11 @@ mod tests {
             &[Difference::NamedLinkSource],
         ),
         (
+            "a link whose title has a space before its line's end",
+            &["https://x.example/a"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
             "a link's address with white space at its end",
             &[
                 "https://x.example/a",

@@ -794,6 +794,164 @@
       ]
     },
     {
+      "name": "a list item of code with no end before another item",
+      "content": "- ```\n- b\n- ```js\n  c\n- https://a.example",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": "js", "meta": null, "value": "c"}
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a list item of code with no end before another list",
+      "content": "1. ```\n- ~~~\n+ https://a.example\n",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": true,
+          "start": 1,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an underline after a heading before another heading",
+      "content": "a\n=\n=\nb\n=\n\nc",
+      "tree": [
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "=\nb"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "c"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a list item holding a quote and code",
       "content": "1. > q\n\n   ```\n   x\n   ```",
       "tree": [
@@ -3653,6 +3811,37 @@
               ]
             },
             {"type": "text", "value": "> 'see e.example')"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link whose title has a space before its line's end",
+      "content": "[a](https://x.example/a 'b \nhttps://t.example/c')",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a"}
+              ]
+            },
+            {"type": "text", "value": " 'b \n"},
+            {
+              "type": "link",
+              "url": "https://t.example/c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://t.example/c"}
+              ]
+            },
+            {"type": "text", "value": "')"},
             {"type": "afterText"}
           ]
         }

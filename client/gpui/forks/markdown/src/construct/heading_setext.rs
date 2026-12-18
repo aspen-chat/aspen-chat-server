@@ -243,6 +243,9 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
                 tokenizer.map.add(enter + 1, exit - enter, vec![]);
                 // Remove old Paragraph:Enter.
                 tokenizer.map.add(exit + 3, 1, vec![]);
+                // Aspen fork: and leave its name to the new one, for an underline of the paragraph
+                // to find where the paragraph starts now.
+                tokenizer.events[exit + 3].name = Name::Data;
             } else {
                 // Swap type.
                 tokenizer.events[enter].name = Name::Paragraph;
