@@ -70,7 +70,9 @@ impl OtherServerForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let domain = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr::deployments::domain_placeholder())
+            InputState::new(window, cx)
+                .spell_check(false)
+                .placeholder(tr::deployments::domain_placeholder())
         });
         let invite = cx.new(|cx| InputState::new(window, cx));
         let registration = prefill.map(|prefill| {

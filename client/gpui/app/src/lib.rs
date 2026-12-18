@@ -97,6 +97,8 @@ mod sideways;
 mod sign_in;
 mod signed_out;
 mod sounds;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod spelling;
 mod spoken;
 mod step_slider;
 mod system_contrast;

@@ -9,6 +9,7 @@
 //! 日本語, русский, or עברית, so it says nothing of them.
 
 use aspen_client_markup::prose::prose;
+use icu_experimental::displaynames::multi::LocaleDisplayNamesFormatter;
 use icu_locale::{LocaleCanonicalizer, LocaleExpander};
 use icu_locale_core::{LanguageIdentifier, Locale, subtags};
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup, Script};
@@ -119,32 +120,8 @@ struct Language {
 }
 
 impl Language {
-    /// `None` for a name that is no language's (`C`, `POSIX`).
     fn of(name: &str) -> Option<Language> {
-        let (name, modifier) = name.split_once('@').unwrap_or((name, ""));
-        let name = name.split('.').next().unwrap_or(name).replace('_', "-");
-        // A dictionary's own name may go on past its language's (`de-DE-frami-old-spelling`).
-        let mut id = name.parse::<LanguageIdentifier>().ok().or_else(|| {
-            let subtags: Vec<&str> = name.split('-').collect();
-            (1..subtags.len())
-                .rev()
-                .find_map(|kept| subtags[..kept].join("-").parse().ok())
-        })?;
-        if id.language.is_unknown() || name.eq_ignore_ascii_case("posix") {
-            return None;
-        }
-        id.script = match modifier {
-            "latin" => Some(subtags::script!("Latn")),
-            "cyrillic" => Some(subtags::script!("Cyrl")),
-            _ => id.script,
-        };
-        let mut locale = Locale::from(id);
-        LocaleCanonicalizer::new_common().canonicalize(&mut locale);
-        let mut id = locale.id;
-        // Norwegian, which `no` names too.
-        if id.language == subtags::language!("nb") {
-            id.language = subtags::language!("no");
-        }
+        let id = identifier(name)?;
         let region = id.region;
         let mut full = id;
         LocaleExpander::new_extended().maximize(&mut full);
@@ -165,6 +142,50 @@ impl Language {
     fn same(&self, other: &Language) -> bool {
         self.language == other.language && self.script == other.script
     }
+}
+
+/// The language a dictionary or a setting names, in the spelling BCP 47 settles on; `None` for a
+/// name that is no language's (`C`, `POSIX`).
+fn identifier(name: &str) -> Option<LanguageIdentifier> {
+    let (name, modifier) = name.split_once('@').unwrap_or((name, ""));
+    let name = name.split('.').next().unwrap_or(name).replace('_', "-");
+    // A dictionary's own name may go on past its language's (`de-DE-frami-old-spelling`).
+    let mut id = name.parse::<LanguageIdentifier>().ok().or_else(|| {
+        let subtags: Vec<&str> = name.split('-').collect();
+        (1..subtags.len())
+            .rev()
+            .find_map(|kept| subtags[..kept].join("-").parse().ok())
+    })?;
+    if id.language.is_unknown() || name.eq_ignore_ascii_case("posix") {
+        return None;
+    }
+    id.script = match modifier {
+        "latin" => Some(subtags::script!("Latn")),
+        "cyrillic" => Some(subtags::script!("Cyrl")),
+        _ => id.script,
+    };
+    let mut locale = Locale::from(id);
+    LocaleCanonicalizer::new_common().canonicalize(&mut locale);
+    let mut id = locale.id;
+    // Norwegian, which `no` names too.
+    if id.language == subtags::language!("nb") {
+        id.language = subtags::language!("no");
+    }
+    Some(id)
+}
+
+/// The language a dictionary is of, or a setting names, in the shown language's words ("American
+/// English"), leaving out what a dictionary's name goes on to say; `name` itself where it is none's.
+pub fn language_name(name: &str) -> String {
+    let locale: Locale = (crate::i18n::shown().locale.parse())
+        .unwrap_or_else(|_| "en".parse().expect("en is a locale"));
+    identifier(name)
+        .and_then(|mut id| {
+            id.variants.clear();
+            let names = LocaleDisplayNamesFormatter::try_new((&locale).into(), Default::default());
+            Some(names.ok()?.of(&id.into()).into_owned())
+        })
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// Which of the dictionaries there are, by name, to check a reader of `reader`'s languages with,
@@ -592,6 +613,22 @@ mod tests {
         ] {
             assert_eq!(dictionaries(&reader, &there), expected, "{reader:?}");
         }
+    }
+
+    #[test]
+    fn a_dictionarys_language_is_named_in_words() {
+        crate::i18n::show(crate::i18n::resolve("en", &[]));
+        for (name, said) in [
+            ("en_US", "American English"),
+            ("de_DE_frami", "German (Germany)"),
+            ("sv", "Swedish"),
+            ("C", "C"),
+        ] {
+            assert_eq!(language_name(name), said);
+        }
+        crate::i18n::show(crate::i18n::resolve("es", &[]));
+        assert_eq!(language_name("sv"), "sueco");
+        crate::i18n::show(crate::i18n::resolve("en", &[]));
     }
 
     #[test]

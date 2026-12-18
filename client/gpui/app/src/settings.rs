@@ -291,6 +291,24 @@ fn h264_offered(cx: &App) -> bool {
     }
 }
 
+/// Which spell checker is used and what it checks (`spelling::Entry`), on the builds that look for
+/// one the system may lack.
+fn spelling_entry(cx: &App) -> Option<AnyElement> {
+    #[cfg(target_os = "linux")]
+    return crate::spelling::Entry::in_settings(cx).map(|entry| {
+        anchor(
+            Setting::UserLanguageSpelling,
+            crate::manage::labelled(tr::spelling::heading().into(), entry),
+            cx,
+        )
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        None
+    }
+}
+
 /// A section of Settings: a heading over what it holds.
 pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
@@ -854,6 +872,7 @@ impl Settings {
             )
             .child(hint(tr::settings::language_hint(), cx))
             .when(beta, |section| section.child(beta_hint(cx)))
+            .children(spelling_entry(cx))
             .into_any_element()
     }
 
@@ -1466,6 +1485,7 @@ impl Render for Settings {
                 email: self.email_offered(),
                 fonts: self.fonts.is_some(),
                 h264: h264_offered(cx),
+                spelling: spelling_entry(cx).is_some(),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,

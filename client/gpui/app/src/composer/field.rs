@@ -37,6 +37,7 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::ops::Range;
 
 /// What holds a [`Field`]: the message box, or the message editor.
 pub trait Writes: Sized + 'static {
@@ -138,6 +139,16 @@ impl Field {
                 cx.notify();
             }
         });
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            // Read as the input is drawn, which no update of the host is under way in.
+            let host = cx.weak_entity();
+            let names = move |cx: &App| {
+                host.read_with(cx, |host, _| host.field().names())
+                    .unwrap_or_default()
+            };
+            crate::spelling::check_written(&input, names, cx);
+        }
         Field {
             sync,
             channel,
@@ -176,6 +187,17 @@ impl Field {
     /// Whether the text is a bot's command line, which only the message box writes.
     pub fn command_line(&self) -> bool {
         self.commands.is_some() && self.written.text.starts_with('/')
+    }
+
+    /// Where the text holds names rather than words, as byte ranges: what was picked, and a bot
+    /// command's name, whose spelling is not checked.
+    pub fn names(&self) -> Vec<Range<usize>> {
+        let command = self.command_line().then(|| {
+            let text = &self.written.text;
+            0..text.find(char::is_whitespace).unwrap_or(text.len())
+        });
+        let picks = self.written.picks.iter().map(|pick| pick.start..pick.end);
+        command.into_iter().chain(picks).collect()
     }
 
     /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference,

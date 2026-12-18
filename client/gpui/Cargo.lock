@@ -873,6 +873,7 @@ dependencies = [
  "aspen_client_io",
  "aspen_client_markup",
  "aspen_client_media",
+ "aspen_client_spelling",
  "aspen_client_webrtc",
  "aspen_embed_shell",
  "aspen_wire",

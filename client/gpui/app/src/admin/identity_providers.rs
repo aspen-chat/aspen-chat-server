@@ -108,11 +108,14 @@ impl Form {
         let mut input = |value: &str,
                          disabled: bool,
                          masked: bool,
+                         checked: bool,
                          window: &mut Window,
                          cx: &mut Context<_>| {
             let value = value.to_owned();
             let input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).masked(masked);
+                let mut input = InputState::new(window, cx)
+                    .masked(masked)
+                    .spell_check(checked);
                 input.set_value(value, window, cx);
                 input.set_disabled(disabled, cx);
                 input
@@ -128,10 +131,10 @@ impl Form {
             ));
             input
         };
-        let name = input(&draft.name, false, false, window, cx);
-        let issuer = input(&draft.issuer, fixed, false, window, cx);
-        let client_id = input(&draft.client_id, fixed, false, window, cx);
-        let secret = input("", false, true, window, cx);
+        let name = input(&draft.name, false, false, true, window, cx);
+        let issuer = input(&draft.issuer, fixed, false, false, window, cx);
+        let client_id = input(&draft.client_id, fixed, false, false, window, cx);
+        let secret = input("", false, true, false, window, cx);
         Form {
             editing,
             name,
