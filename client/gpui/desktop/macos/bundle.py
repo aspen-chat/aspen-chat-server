@@ -24,6 +24,11 @@ Dock: the helper apps are background-only (`LSUIElement`), and the browser says 
 framework and the executables are copied as APFS clones (`cp -c`), which take no room until changed.
 Each is signed ad hoc, from the inside out.
 
+The fallback faces the app draws what its own faces lack with, and credits on its attributions
+page, are in `Contents/Resources/fonts`, where the app looks for them in a bundle and the bundle's
+signature seals them as resources (`../fallback_fonts.py`). Once the bundle is signed its app is
+asked to read them (`--fonts`), and a face it would load that the bundle lacks fails the build.
+
 Runs on macOS alone, which has the `sips` and `iconutil` it draws the icon with. `--runtime-shaders`
 builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
 """
@@ -37,6 +42,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import fallback_fonts  # noqa: E402
 
 DESKTOP = Path(__file__).resolve().parent.parent
 WORKSPACE = DESKTOP.parent
@@ -259,14 +267,18 @@ def main() -> None:
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
     (contents / "Frameworks").mkdir()
-    shutil.copy2(built.app, contents / "MacOS" / EXECUTABLE)
+    executable = contents / "MacOS" / EXECUTABLE
+    shutil.copy2(built.app, executable)
     with open(contents / "Info.plist", "wb") as plist:
         plistlib.dump(info(built.version), plist)
     (contents / "PkgInfo").write_text("APPL????")
     icon(contents / "Resources/AppIcon.icns")
+    fonts = contents / "Resources/fonts"
+    fallback_fonts.copy(executable, fonts)
     browser(contents / "Frameworks", built)
     sign(bundle)
-    print(bundle)
+    faces = fallback_fonts.check(executable, fonts)
+    print(f"{bundle} ({faces} fallback faces)")
 
 
 if __name__ == "__main__":

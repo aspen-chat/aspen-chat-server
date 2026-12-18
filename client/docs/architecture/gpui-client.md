@@ -124,16 +124,19 @@ the other's files or both run the same vectors.
   take `Aspen Noto Color Emoji Unscaled`, the same face at the text's size
   (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
 
-  The files are looked for, in order: in the directory `ASPEN_FONTS` names; in `fonts/` beside the
-  executable, laid out as `client/packages/app/node_modules` holds the Fontsource packages
-  (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in `fonts/noto-color-emoji/`,
-  which is where a Linux package puts them; and in the checkout the executable was built from, after
-  `pnpm install`. Where none holds them all, `fonts::install` fails naming every place it looked,
-  and the app does not start: the client never draws in the system's Noto faces in their place. A
-  file that cannot be read later is logged with its family and not asked again. Windows draws with
-  DirectWrite, which reads no lazy faces, so there the stack is the system's Noto Sans and Noto
-  Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build
-  keeps the browser's Canvas fallback.
+  The files are looked for, in order: in the directory `ASPEN_FONTS` names; where a package lays
+  them out (`bundled::packaged_directory`), `fonts/` beside the executable in a Linux package and
+  `Contents/Resources/fonts` in the macOS bundle, laid out as `client/packages/app/node_modules`
+  holds the Fontsource packages (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in
+  `fonts/noto-color-emoji/`; and in the checkout the executable was built from, after
+  `pnpm install`. Both packagings copy them through `desktop/fallback_fonts.py` and then run the
+  packaged app with `--fonts`, which reads them as the app does and fails naming any it lacks. Where
+  none holds them all, `fonts::install` fails naming every place it looked, and the app does not
+  start: the client never draws in the system's Noto faces in their place. A file that cannot be
+  read later is logged with its family and not asked again. Windows draws with DirectWrite, which
+  reads no lazy faces, so there the stack is the system's Noto Sans and Noto Color Emoji
+  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build keeps the
+  browser's Canvas fallback.
 
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
@@ -2582,6 +2585,9 @@ notifications, which it posts only from a process with a bundle identifier, as
 - **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
   CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
   floor.
+- **The fallback faces** (see The fonts), in `Contents/Resources/fonts`, which the bundle's
+  signature seals as resources; `bundle.py` fails when the app inside cannot read every one of them
+  from there.
 
 ## Android
 
