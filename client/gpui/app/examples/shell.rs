@@ -19,8 +19,10 @@ mod support;
 use aspen_attributions::collect::{self, Shipped};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage as _};
+use aspen_client_core::presence::{duration_name, status_name};
 use aspen_client_io::{Io, Profile};
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use aspen_wire::user::UserOnlineStatus;
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -190,6 +192,216 @@ fn chromium_notices(
     save(cx, window, directory, "chromium-notices-missing");
     support::drive::press(cx, window, "escape");
     linger(cx, window, Duration::from_millis(300));
+}
+
+/// Where the strip is drawn, if it is.
+fn strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(aspen_gpui::title_bar::STRIP_ID)
+            .map(|strip| strip.bounds())
+    })
+    .unwrap()
+}
+
+/// The desktop answering the window's request for decorations: `drawn` by the app, or by the
+/// desktop itself.
+fn decorated_by_app(cx: &mut HeadlessAppContext, window: AnyWindowHandle, drawn: bool) {
+    let decorations = if drawn {
+        Decorations::Client {
+            tiling: Tiling::default(),
+        }
+    } else {
+        Decorations::Server
+    };
+    cx.simulate_window_decorations_change(window, decorations);
+    settle(&mut *cx, window, |window| {
+        window.try_find(aspen_gpui::title_bar::STRIP_ID).is_some() == drawn
+    });
+}
+
+/// Linux's title bar (title-bar.md): the strip is drawn where the app decorates the window, and
+/// gone where the reader keeps the desktop's title bar and the desktop draws it; where the
+/// desktop draws none (GNOME, or a compositor that leaves decorating to the app), the strip is
+/// drawn whatever the choice, as Chromium draws a frame of its own for the Electron app there.
+/// A dialog's backdrop starts below the strip, and a menu drawn over the strip takes a press on it,
+/// which moves no window.
+fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    // A headless window starts as one the desktop decorates.
+    assert_eq!(
+        strip(cx, window),
+        None,
+        "a strip drawn under the desktop's title bar"
+    );
+    decorated_by_app(cx, window, true);
+    let drawn = strip(cx, window).expect("the strip");
+    // At the top of what the window draws: inside the shadow it draws around itself, and the
+    // frame's border of a pixel.
+    let inset = cx
+        .update_window(window, |_, window, _| {
+            gpui_kit::component::window_paddings(window).top
+        })
+        .unwrap();
+    assert!(
+        drawn.top() >= inset && drawn.top() <= inset + px(1.),
+        "the strip starts at {:?}, not at the frame's top {inset:?}",
+        drawn.top()
+    );
+    assert_eq!(drawn.size.height, aspen_gpui::title_bar::height(1.));
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "title-strip");
+
+    // A dialog dims the window below the strip and leaves the strip as it was, as a system title
+    // bar is left.
+    let before = cx
+        .capture_screenshot(window)
+        .expect("a picture of the window");
+    click_label(cx, window, &tr::settings::title());
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::settings::title_bar())
+            .is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    let after = cx
+        .capture_screenshot(window)
+        .expect("a picture of the window");
+    save(cx, window, directory, "title-strip-dialog");
+    // Its sections stand in columns in a window this wide (`plane_columns`).
+    let lefts: std::collections::BTreeSet<i32> = cx
+        .update_window(window, |_, window, _| {
+            (0..)
+                .map_while(|at| window.try_find(SharedString::from(format!("plane-{at}"))))
+                .map(|plane| f32::from(plane.bounds().left()).round() as i32)
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        lefts.len() > 1,
+        "Settings' sections in one column: {lefts:?}"
+    );
+    let scale = cx
+        .update_window(window, |_, window, _| window.scale_factor())
+        .unwrap();
+    // A row a little below the strip, beside the dialog, is dimmed.
+    let device = |length: Pixels| (f32::from(length) * scale) as u32;
+    let (top, bottom) = (device(drawn.top()), device(drawn.bottom()));
+    let (left, right) = (device(drawn.left()), device(drawn.right()));
+    // The strip's upper half, which a backdrop over it would dim too, and which the dialog's
+    // shadow, reaching a few pixels into the strip's foot, leaves alone.
+    let changed_in_strip: Vec<(u32, u32)> = (top..(top + bottom) / 2)
+        .flat_map(|y| (left..right).map(move |x| (x, y)))
+        .filter(|(x, y)| before.get_pixel(*x, *y) != after.get_pixel(*x, *y))
+        .collect();
+    assert!(
+        changed_in_strip.is_empty(),
+        "a dialog changed {} of the strip's pixels, from {:?} to {:?}, in the strip at x {left}..{right}, y {top}..{bottom}",
+        changed_in_strip.len(),
+        changed_in_strip.first(),
+        changed_in_strip.last(),
+    );
+    assert_ne!(
+        before.get_pixel(left + 4, bottom + 8),
+        after.get_pixel(left + 4, bottom + 8),
+        "a dialog left the window below the strip undimmed"
+    );
+
+    // Keeping the desktop's title bar, which the desktop draws.
+    reveal_in_settings(cx, window, &tr::settings::title_bar());
+    click_label(cx, window, &tr::settings::title_bar());
+    settle(cx, window, |window| {
+        window.find_by_label(&tr::settings::title_bar()).checked() == Some(false)
+    });
+    decorated_by_app(cx, window, false);
+    save(cx, window, directory, "title-strip-kept-system");
+    // A desktop that draws none leaves the window the strip.
+    decorated_by_app(cx, window, true);
+    save(cx, window, directory, "title-strip-desktop-draws-none");
+    reveal_in_settings(cx, window, &tr::settings::title_bar());
+    click_label(cx, window, &tr::settings::title_bar());
+    settle(cx, window, |window| {
+        window.find_by_label(&tr::settings::title_bar()).checked() == Some(true)
+    });
+    support::drive::press(cx, window, "escape");
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::settings::title_bar())
+            .is_none()
+    });
+
+    // A press on the strip and a little motion, as a hand on a mouse makes, moves the window.
+    let moves = cx.window_moves_started(window);
+    let bare = cx
+        .update_window(window, |_, window, _| {
+            let strip = window
+                .try_find(aspen_gpui::title_bar::STRIP_ID)
+                .expect("the strip")
+                .bounds();
+            point(strip.left() + px(200.), strip.center().y)
+        })
+        .unwrap();
+    press_with_drift(cx, window, bare);
+    assert_eq!(
+        cx.window_moves_started(window),
+        moves + 1,
+        "a press on the strip did not move the window"
+    );
+
+    // A menu reaching over the strip takes a press there: the presence menu, open in a window
+    // too short for it, lies over the strip, and its Online item ends the status chosen before.
+    let names = |status| tr::presence::change(status_name(status));
+    let away = status_name(UserOnlineStatus::Away);
+    click_label(cx, window, &names(UserOnlineStatus::Online));
+    shows(cx, window, &away);
+    click_label(cx, window, &away);
+    shows(cx, window, &duration_name(None));
+    click_label(cx, window, &duration_name(None));
+    shows(cx, window, &names(UserOnlineStatus::Away));
+    click_label(cx, window, &names(UserOnlineStatus::Away));
+    let online = status_name(UserOnlineStatus::Online);
+    shows(cx, window, &online);
+    cx.simulate_window_resize(window, size(px(1100.), px(170.)));
+    let over_strip = |window: &mut Window| {
+        let strip = window.try_find(aspen_gpui::title_bar::STRIP_ID)?.bounds();
+        let shared = strip.intersect(&support::drive::menu_item(window, &online)?.bounds());
+        (shared.size.height > px(4.)).then(|| shared.center())
+    };
+    settle(cx, window, |window| over_strip(window).is_some());
+    save(cx, window, directory, "title-strip-menu-over");
+    let at = cx
+        .update_window(window, |_, window, _| over_strip(window))
+        .unwrap()
+        .expect("the Online item over the strip");
+    let moves = cx.window_moves_started(window);
+    press_with_drift(cx, window, at);
+    assert_eq!(
+        cx.window_moves_started(window),
+        moves,
+        "a press on the menu over the strip moved the window"
+    );
+    cx.simulate_window_resize(window, support::drive::WINDOW);
+    shows(cx, window, &names(UserOnlineStatus::Online));
+    decorated_by_app(cx, window, false);
+}
+
+/// Waits for something labelled `label`.
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, |window| {
+        window.try_find_by_label(label).is_some()
+    });
+}
+
+/// Presses the left button at `at`, moves a few pixels holding it, and lets go there.
+fn press_with_drift(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    cx.update_window(window, |_, window, cx| {
+        let moved = point(at.x + px(3.), at.y + px(1.));
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(moved, Some(MouseButton::Left), cx);
+        window.pointer_up(moved, MouseButton::Left, cx);
+    })
+    .unwrap();
 }
 
 fn main() {
@@ -486,5 +698,9 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "zoomed-67");
     zoom_key(&mut cx, window, "0", 1.);
+
+    if aspen_gpui::title_bar::CHOOSABLE {
+        title_strip(&mut cx, window, &directory);
+    }
     println!("the shell's pages show as they should");
 }

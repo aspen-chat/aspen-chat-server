@@ -450,6 +450,9 @@ def audit(tree, expect):
         ]
         if not found:
             problems.append(f"expected: no {check} in the tree")
+    for name in expect.get("absent", []):
+        if any(n["name"] == name for n, _ in walk(tree)):
+            problems.append(f"absent: {name!r} is in the tree")
     return problems
 
 

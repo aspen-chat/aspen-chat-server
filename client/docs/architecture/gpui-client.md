@@ -2020,9 +2020,13 @@ window is not active until a driver activates it.
   by gpui-kit's `TitleBar`, which places the window's buttons and drags the window. Windows and
   macOS always draw it; on Linux the reader may keep the desktop's title bar instead
   (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
-  gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
-  `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
-  and never under 28 on screen. Settings' Appearance offers the choice on Linux.
+  gets the strip whatever the choice, as Chromium draws a frame of its own for the Electron app
+  there. The strip is hidden from assistive technology, window buttons and all (see Accessibility).
+  The kit's overlays start below it (the `gpui-component` fork's `set_title_bar_height`), so a
+  dialog leaves it undimmed, and a menu drawn over it takes a press there, which moves no window;
+  `--example shell` checks both, and each choice with the desktop drawing its decorations or none.
+  It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings' Appearance offers
+  the choice on Linux.
 - **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
   whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
   `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
@@ -2555,8 +2559,12 @@ level 2 beside the sidebar, whose title is the page's. It presses Settings' anno
 AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
 reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
 same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
-contrast. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
-the reason, and the run fails when one is no longer found.
+contrast. With the title bar Linux's window draws where the app decorates it, it audits the
+conversation again and checks nothing of the strip, its window buttons included, is in the tree: the
+strip is hidden from assistive technology (`title_bar::strip`, through the `gpui` fork's
+`aria_hidden`), as the web client's is, since the window's title says what it shows. A violation the
+kit causes and this client does not fork is listed in its `KNOWN`, with the reason, and the run
+fails when one is no longer found.
 
 ## Forks
 

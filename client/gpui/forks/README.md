@@ -107,6 +107,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `StatefulInteractiveElement::aria_busy` marks an element busy, as `aria-busy` does, written into
     the node as AccessKit's busy flag and into the debug tree as `busy`, so a region standing in
     skeletons says it waits. 0.3.0 has no way to set it.
+  - `StatefulInteractiveElement::aria_hidden` hides an element and everything in it from assistive
+    technology, as `aria-hidden` does: the element makes a node of its own (a group where it has no
+    role) marked hidden, which AccessKit's adapters leave out with its subtree, so the desktop app's
+    title bar, whose words the window's title already says, is drawn but not read. 0.3.0 has no way
+    to set it.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -131,7 +136,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     system browser and the file it last opened with the system's application for it, as the test
     platform records them, so a driver sees where a link or a button led. 0.3.0 keeps the records on
     a platform the headless context does not hand out.
-  - `HeadlessAppContext::simulate_window_resize` resizes a window, as `TestAppContext` already can.
+  - `HeadlessAppContext::simulate_window_decorations_change` answers a window's request for
+    decorations as a desktop would (the other kind, or none drawn), and `simulate_window_resize`
+    resizes a window, as `TestAppContext` already can, and the test platform's window counts the
+    moves it is asked to start (`HeadlessAppContext::window_moves_started`), where 0.3.0's panics,
+    so the client's `shell` driver draws the title bar headless and checks that a press on a menu
+    over it starts no move.
   - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
     app is waiting on the system's file picker and answer it as the reader choosing files would, so
     the client's `editor` driver adds a custom emoji from a picture on disk and its `fonts` driver a

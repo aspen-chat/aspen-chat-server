@@ -3,7 +3,8 @@
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory> [operator command…]`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
-//! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in and
+//! sign-in code, the conversation, the title bar Linux's window draws (held out of the tree), a
+//! message's menu, a dialog, Settings and its search, Sign-in and
 //! security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
 //! search, a sound's player where this build plays sounds, a person's menu, a voice channel's call
 //! and the dialog offering a file in it where this build has WebRTC (failing without it where
@@ -48,7 +49,7 @@ use aspen_client_io::{Io, Profile};
 use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::live::CallAudio;
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
-use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -470,6 +471,44 @@ fn main() {
             }
         }
     }
+
+    // The title bar Linux's window draws where the app decorates it, held out of the tree as
+    // the TypeScript client's strip is: its words are the window's title, and its window buttons
+    // the window manager's to offer.
+    cx.simulate_window_decorations_change(
+        window,
+        Decorations::Client {
+            tiling: Tiling::default(),
+        },
+    );
+    settle(&mut cx, window, |window| {
+        window.try_find(aspen_gpui::title_bar::STRIP_ID).is_some()
+    });
+    let in_strip: Vec<String> = cx
+        .update_window(window, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter(|element| support::drive::within(element, aspen_gpui::title_bar::STRIP_ID))
+                .filter_map(|element| element.label().map(str::to_owned))
+                .collect()
+        })
+        .unwrap();
+    if in_strip.is_empty() {
+        auditor
+            .violations
+            .push("title-strip: the strip draws no window buttons to hold out".to_owned());
+    }
+    audit(
+        &mut cx,
+        &mut auditor,
+        "title-strip",
+        json!({ "absent": in_strip }),
+    );
+    cx.simulate_window_decorations_change(window, Decorations::Server);
+    settle(&mut cx, window, |window| {
+        window.try_find(aspen_gpui::title_bar::STRIP_ID).is_none()
+    });
 
     hover_newest(&mut cx, window, "general");
     click_label(&mut cx, window, &tr::more_message_actions());
