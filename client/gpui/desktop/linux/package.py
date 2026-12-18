@@ -78,7 +78,7 @@ BROWSER = "aspen-browser"
 # gpui-client.md`, The browser), as the `cef` crate's build copies them from CEF's binary
 # distribution beside every binary it builds: its library, its resources and the V8 snapshot, the
 # software Vulkan it draws with headless and that driver's manifest, the Vulkan loader, and the
-# set-uid sandbox for machines without unprivileged user namespaces, with Chromium's notices.
+# set-uid sandbox for machines without unprivileged user namespaces.
 CEF_FILES = (
     "libcef.so",
     "chrome_100_percent.pak",
@@ -90,9 +90,13 @@ CEF_FILES = (
     "vk_swiftshader_icd.json",
     "libvulkan.so.1",
     "chrome-sandbox",
-    "CREDITS.html",
 )
 CEF_DIRECTORIES = ("locales",)
+# Chromium's notices, CEF's `CREDITS.html`, which the attributions page opens, beside the executable
+# under the name the app looks for (`aspen_attributions::CHROMIUM_NOTICES`, which the app's
+# `--chromium-notices` answers with and `check.py` reads).
+CEF_NOTICES = "CREDITS.html"
+CHROMIUM_NOTICES = "LICENSES.chromium.html"
 # The libraries the package carries itself, which no dependency provides.
 SHIPPED_LIBRARIES = ("libcef.so", "libvk_swiftshader.so", "libvulkan.so.1")
 
@@ -327,6 +331,7 @@ def build(out: Path) -> None:
         shutil.copy2(cef / file, layout / file)
     for directory in CEF_DIRECTORIES:
         shutil.copytree(cef / directory, layout / directory)
+    shutil.copy2(cef / CEF_NOTICES, layout / CHROMIUM_NOTICES)
     shutil.copy2(REPOSITORY / "LICENSE", layout / "LICENSE")
     # CEF's binary distribution keeps libcef.so's debug information (over a gigabyte of it), and
     # the release profile keeps the binaries' symbols; the packages ship neither, as Debian's

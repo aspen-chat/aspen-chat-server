@@ -39,6 +39,15 @@ fn main() {
         .get("gpui")
         .expect("the app is built on GPUI")
         .clone();
+    let ships_chromium = listed
+        .attributions
+        .parts
+        .iter()
+        .flat_map(|part| &part.packages)
+        .any(|package| package.chromium);
+    let chromium_notices = ships_chromium
+        .then(|| aspen_attributions::chromium_notices_from_executable(&os))
+        .flatten();
     std::fs::write(out.join("attributions.deflate"), listed.attributions.pack())
         .expect("OUT_DIR is writable");
     let shipped = format!(
@@ -50,6 +59,7 @@ fn main() {
          \x20   issues: {issues:?},\n\
          \x20   gpui: {gpui:?},\n\
          \x20   attributions: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/attributions.deflate\")),\n\
+         \x20   chromium_notices: {chromium_notices:?},\n\
          }};\n",
         commit = info.commit,
         modified = info.modified,

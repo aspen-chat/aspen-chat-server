@@ -128,6 +128,12 @@ impl HeadlessAppContext {
         self.platform.opened_url.borrow().clone()
     }
 
+    /// Aspen fork: the file the app last opened with the system's application for it
+    /// (`App::open_with_system`).
+    pub fn opened_path(&self) -> Option<std::path::PathBuf> {
+        self.platform.opened_path.borrow().clone()
+    }
+
     /// Aspen fork: whether the app has asked for files or folders (`App::prompt_for_paths`) and
     /// waits for an answer, as `TestAppContext` has it.
     pub fn did_prompt_for_paths(&self) -> bool {

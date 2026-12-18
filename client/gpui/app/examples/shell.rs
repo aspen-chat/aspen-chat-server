@@ -5,7 +5,9 @@
 //! `cargo run -p aspen_gpui --example shell -- http://127.0.0.1:19820 <directory>`.
 //! The deployment must allow registration without an invite, and have published a Privacy Policy
 //! (`aspen-ul documents set privacyPolicy <file>`) and no Terms of Use. The attributions listed
-//! are the desktop app's, read from this checkout as its build script reads them.
+//! are the desktop app's, read from this checkout as its build script reads them; Chromium's
+//! notices are a file the driver writes in `<directory>`, opened from the list, and then one that
+//! is not there.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -120,6 +122,76 @@ fn ctrl_wheel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, delta: Scrol
     settle(cx, window, |_| true);
 }
 
+/// Chromium's entry offers its notices, which open in the system's browser from where the build
+/// ships them, and a dialog says so where this copy of the app lacks them (the build `missing`
+/// names).
+fn chromium_notices(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    notices: &Path,
+    missing: &'static aspen_gpui::about::Shipped,
+    directory: &Path,
+) {
+    // The filter holds the last search, which this one replaces.
+    type_into(cx, window, &tr::about::find(), "");
+    let select_all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    support::drive::press(cx, window, select_all);
+    cx.update_window(window, |_, window, cx| window.input("Chromium", cx))
+        .unwrap();
+    settle(cx, window, |window| {
+        window.try_find_by_label("Chromium").is_some()
+            && window
+                .try_find_by_label(&tr::about::open_chromium_notices())
+                .is_some()
+    });
+    let offered = cx
+        .update_window(window, |_, window, _| {
+            window.find_all_by_label(&tr::about::open_chromium_notices())
+        })
+        .unwrap();
+    assert_eq!(
+        offered.len(),
+        1,
+        "Chromium is listed once, with its notices"
+    );
+    let licenses = cx
+        .update_window(window, |_, window, _| {
+            window.find_all_by_label(&tr::about::show_license())
+        })
+        .unwrap();
+    assert!(licenses.is_empty(), "Chromium's texts are its notices");
+    save(cx, window, directory, "attributions-chromium");
+    click_label(cx, window, &tr::about::open_chromium_notices());
+    settle(cx, window, |_| true);
+    assert_eq!(cx.opened_path().as_deref(), Some(notices));
+    assert!(
+        cx.update_window(window, |_, window, _| window
+            .try_find("chromium-notices-missing")
+            .is_none())
+            .unwrap(),
+        "the notices that are there open, and nothing says they are missing"
+    );
+
+    cx.update(|cx| aspen_gpui::about::install(missing, cx));
+    click_label(cx, window, &tr::about::open_chromium_notices());
+    settle(cx, window, |window| {
+        window.try_find("chromium-notices-missing").is_some()
+    });
+    assert_eq!(
+        cx.opened_path().as_deref(),
+        Some(notices),
+        "notices that are not there are not opened"
+    );
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "chromium-notices-missing");
+    support::drive::press(cx, window, "escape");
+    linger(cx, window, Duration::from_millis(300));
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
@@ -127,7 +199,10 @@ fn main() {
     std::fs::create_dir_all(&directory).unwrap();
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
-    let shipped: &'static aspen_gpui::about::Shipped =
+    // Chromium's notices, where the build says they are: here, a file of the driver's.
+    let notices = directory.join(aspen_attributions::CHROMIUM_NOTICES);
+    std::fs::write(&notices, "<p>Chromium's notices</p>").unwrap();
+    let shipped = |chromium_notices: &Path| -> &'static aspen_gpui::about::Shipped {
         Box::leak(Box::new(aspen_gpui::about::Shipped {
             commit: Some("0123456789ab"),
             modified: true,
@@ -135,7 +210,15 @@ fn main() {
             issues: "https://github.com/Xaeroxe/aspen-chat-server/issues",
             gpui: "0.3.0",
             attributions: attributions(),
-        }));
+            chromium_notices: Some(String::leak(chromium_notices.display().to_string())),
+        }))
+    };
+    let missing = shipped(
+        &directory
+            .join("gone")
+            .join(aspen_attributions::CHROMIUM_NOTICES),
+    );
+    let shipped = shipped(&notices);
     let mut cx = support::drive::app();
     cx.update(|cx| aspen_gpui::about::install(shipped, cx));
 
@@ -234,14 +317,17 @@ fn main() {
             window.find_all_by_label(&tr::about::show_license())
         })
         .unwrap();
-    // The app's and the browser helper's, each part listing what it ships.
-    assert_eq!(texts.len(), 2, "each part ships serde_json");
+    // The app's, and the helpers' (the capture helper's workspace may lock another version), each
+    // part listing what it ships.
+    assert!(texts.len() >= 2, "each part ships serde_json");
     cx.update_window(window, |_, window, cx| click(window, &texts[0], cx))
         .unwrap();
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "license-texts");
     support::drive::press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
+
+    chromium_notices(&mut cx, window, &notices, missing, &directory);
 
     type_into(
         &mut cx,

@@ -1944,11 +1944,19 @@ other's.
   `cargo fetch --locked` there first). A test of `aspen-desktop`
   (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
   is missing from the list. A package it cannot attribute fails the build. The list is packed with
-  deflate and included in the binary, unpacked only when the page opens. The libraries the call
-  engine links (WebRTC) and CEF's own Chromium notices are not crates and are not listed yet; CEF's
-  `CREDITS.html` ships beside `libcef.so`. Started with `--attributions` alone, the desktop app
-  prints the list as JSON and exits, and with `--version` alone its id, version, commit, and GPUI's
-  version, opening no window and needing no display, which the packages' checks run.
+  deflate and included in the binary, unpacked only when the page opens. A build whose helpers link
+  CEF (`cef-dll-sys`) lists Chromium among them as the Electron app lists it, with no version or
+  texts: its notices are CEF's `CREDITS.html`, too long for the page, which the packages lay out as
+  `LICENSES.chromium.html` (`aspen_attributions::CHROMIUM_NOTICES`, the name the catalogue's
+  `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
+  resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
+  entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
+  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
+  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
+  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
+  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
+  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
+  and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2532,26 +2540,28 @@ its tests, and when it can be dropped.
 `desktop/linux/package.py` builds `aspen-desktop` and its helpers in release in a Debian 12
 container (`desktop/linux/Dockerfile`, which CI uses too) and makes a `.deb`, an `.rpm`, and a
 Flatpak bundle of them, which [Distribution](../../../docs/development/distribution.md) describes:
-`/opt/aspen-gpui` holds the executable as `aspen-gpui`, the browser helper with CEF's files, the
-capture helper, and `fonts/`, the faces the build's own `--attributions` lists, so what ships is
-what the attributions page names. The desktop entry and the AppStream metadata are made from the
-Electron app's (`packages/desktop/flatpak/`), and the icons are its exported PNGs and SVG
-(`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER` names a script that starts the browser
-helper through zypak, as the Electron app's Flatpak starts Electron.
-`scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's (`APP_ID`,
-the profile's directory, the background portal's id), its Flatpak runtime and base app to the
-Electron app's manifest, and the zypak version the attributions name to the one the Electron app
+`/opt/aspen-gpui` holds the executable as `aspen-gpui`, the browser helper with CEF's files and
+Chromium's notices (`LICENSES.chromium.html`), the capture helper, and `fonts/`, the faces the
+build's own `--attributions` lists, so what ships is what the attributions page names. The desktop
+entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
+the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
+names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
+Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+(`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
+the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
 
 `desktop/linux/check.py` checks what was built: each package's desktop entry (`MimeType` claims
 `aspen://`, `Exec` runs the installed executable with `%U`), validated with `desktop-file-validate`
 and `appstreamcli`; the helpers, CEF's files, and the fonts beside the executable; the attributions
-the installed binary prints, which must hold every crate of each helper (`cargo tree`) and zypak;
-then installs the `.deb` and `.rpm` in throwaway containers, where the app's `--version` must run
-and `ldd` must find every library; and installs the Flatpak bundle in the user's installation and
-runs it with no display, sound, session bus, or network (`flatpak run --command=`), where the app's
-`--version` and `--attributions` run, `ldd` finds every library, zypak is on the path, and the
-capture helper answers. Nothing there opens a window: what a desktop must show is checked by hand.
+the installed binary prints, which must hold every crate of each helper (`cargo tree`), zypak, and
+Chromium; Chromium's notices at the path the binary's `--chromium-notices` answers, in the unpacked
+packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in throwaway
+containers, where the app's `--version` must run and `ldd` must find every library; and installs the
+Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
+network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
+finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+window: what a desktop must show is checked by hand.
 
 ## macOS
 
@@ -2581,7 +2591,8 @@ notifications, which it posts only from a process with a bundle identifier, as
   hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
 - **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
   CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
-  floor.
+  floor. Chromium's notices are `Contents/Resources/LICENSES.chromium.html`, and `bundle.py` fails
+  unless the bundled app's `--chromium-notices` names a file the bundle holds.
 
 ## Android
 
