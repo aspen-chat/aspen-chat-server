@@ -153,6 +153,14 @@ impl ShapedGlyphs {
         self.glyphs
     }
 
+    /// Aspen fork: each glyph's source index and id, to draw another of its font's glyphs in its
+    /// place.
+    pub fn ids_mut(&mut self) -> impl Iterator<Item = (usize, &mut GlyphId)> {
+        self.glyphs
+            .iter_mut()
+            .map(|glyph| (glyph.index, &mut glyph.id))
+    }
+
     /// The glyphs' positions, to move them. Aspen fork: their metrics no longer hold.
     pub(crate) fn positions_mut(&mut self) -> impl Iterator<Item = &mut Point<Pixels>> {
         self.metrics.clear();

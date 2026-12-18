@@ -397,7 +397,7 @@ impl Conversation {
         });
         let list = ListState::new(0, alignment, OVERDRAW)
             .shrinking_keeps_bottom_edge()
-            .overscroll(crate::overscroll::here());
+            .overscroll(crate::overscroll::here(cx));
         let weak = cx.entity().downgrade();
         // Only the reader's own scrolls are told, so what follows from where the view is (what
         // is read, pages, the jump to the latest) is worked out after each frame drawn

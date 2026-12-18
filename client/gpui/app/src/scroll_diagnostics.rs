@@ -135,7 +135,7 @@ mod kept {
     use std::collections::VecDeque;
     use std::fmt::Display;
     use std::rc::Rc;
-    use std::time::Instant;
+    use web_time::Instant;
 
     /// How many of the latest entries are kept.
     const KEPT: usize = 400;

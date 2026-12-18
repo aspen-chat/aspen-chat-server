@@ -21,6 +21,7 @@ aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }
 aspen_client_markup = { path = "../markup" }
+aspen_client_pictures = { path = "../pictures" }
 aspen_embed_shell = { path = "../embed_shell" }
 aspen_wire.workspace = true
 # The dates and times of the schedule form, on the reader's clock.
@@ -57,23 +58,46 @@ web-time = "1.1"
 
 # The browser's sounds and notifications (`sounds`, `notify`); in the tree through `aspen_client_io`.
 [target.'cfg(target_family = "wasm")'.dependencies]
+# The faces text falls back to (`fonts::web`), listed by the build script and decompressed once
+# fetched (MIT).
+anyhow = "1"
 js-sys = "0.3"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "AudioBuffer",
     "AudioBufferSourceNode",
     "AudioContext",
+    "AudioContextOptions",
     "AudioContextState",
     "AudioDestinationNode",
     "AudioNode",
     "AudioScheduledSourceNode",
     "BaseAudioContext",
+    "DomException",
+    "EventTarget",
+    "HtmlAudioElement",
+    "HtmlMediaElement",
+    "MediaDeviceInfo",
+    "MediaDeviceKind",
+    "MediaDevices",
+    "MediaQueryList",
+    "MediaStream",
+    "MediaStreamAudioDestinationNode",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "Navigator",
     "Notification",
     "NotificationOptions",
     "NotificationPermission",
+    "PermissionState",
+    "PermissionStatus",
+    "Permissions",
     "Window",
 ] }
+wuff = "0.2.10"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.
@@ -103,7 +127,12 @@ wuff = "0.2.10"
 
 [build-dependencies]
 cssparser = "0.36"
+# The web build's listing of the fonts it fetches (`build/web_fonts.rs`).
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ttf-parser = "0.25"
+wuff = "0.2.10"
 
 [dev-dependencies]
 aspen_client_api = { path = "../api" }
@@ -165,3 +194,7 @@ gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 # version GPUI's own Linux platform takes.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 accesskit_unix = "=0.22.1"
+
+# The types `clippy.toml` disallows are for the web build alone, which `src/lib.rs` turns on.
+[lints.clippy]
+disallowed_types = "allow"

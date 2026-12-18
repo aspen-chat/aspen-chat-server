@@ -212,6 +212,14 @@ fn node_to_json(
         map.insert("synthetic".into(), json!(synthetic));
     }
 
+    // Aspen fork: where the node is drawn, in physical pixels, so a driver can press it.
+    if let Some(bounds) = node.bounds() {
+        map.insert(
+            "bounds".into(),
+            json!([bounds.x0, bounds.y0, bounds.x1, bounds.y1]),
+        );
+    }
+
     // Accessibility semantics for this node, grouped together.
     let mut aria = serde_json::Map::new();
     aria.insert("role".into(), json!(format!("{:?}", node.role())));

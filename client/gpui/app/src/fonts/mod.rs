@@ -5,27 +5,48 @@
 //! What they do not draw falls back, where the build draws and credits them
 //! ([`aspen_attributions::draws_fallback_fonts`]: Linux, FreeBSD, and macOS), to the faces the
 //! TypeScript client ships, read as it reads them (`bundled`), and elsewhere to the system's Noto
-//! faces; code to the system's monospace faces first
-//! ([`system_monospace`]). On Linux, FreeBSD, and macOS the reader may choose a family of their
-//! own for either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the
-//! stack still draws what the chosen family lacks ([`font_for`]).
+//! faces; code to the system's monospace faces first ([`system_monospace`]). On Linux, FreeBSD,
+//! and macOS, and in a browser, the reader may choose a family of their own for either (`library`,
+//! `section`), drawn ahead of Aspen's face, which with the rest of the stack still draws what the
+//! chosen family lacks ([`font_for`]).
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub mod bundled;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod fontsource;
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos",
+    target_family = "wasm"
+))]
 pub mod library;
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos",
+    target_family = "wasm"
+))]
 pub mod section;
 
+#[allow(
+    dead_code,
+    reason = "the web build has the listing, and the phones only its families' order"
+)]
+mod shipped;
+#[cfg(target_family = "wasm")]
+pub mod web;
+
 pub use aspen_client_core::font_library::FontRole;
+use aspen_client_core::plugin_view::FallbackFaces;
 use aspen_embed_shell::Face;
 use gpui_kit::component::Theme;
 use gpui_kit::{
     App, Font, FontFallbacks, Global, SharedString, Styled, Subscription, Task,
     TextStyleRefinement, Window,
 };
+pub use shipped::Han;
+use shipped::{FALLBACK_FONTS, Families};
 use std::borrow::Cow;
 
 /// The family of Aspen's text face.
@@ -40,27 +61,15 @@ pub const CODE_FAMILY: &str = "Intel One Mono";
 pub const FALLBACK_FAMILIES: [&str; 2] = ["Noto Sans", "Noto Color Emoji"];
 
 /// The faces the TypeScript client ships and their families, once read (`add_bundled`).
-#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
-static BUNDLE: std::sync::OnceLock<(bundled::Bundle, Vec<gpui_kit::LazyFont>)> =
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+static BUNDLE: std::sync::OnceLock<(Families, Vec<gpui_kit::LazyFont>)> =
     std::sync::OnceLock::new();
-
-/// A regional CJK face, by its Fontsource id, as `client/packages/app/fallbackFonts.json` names
-/// them.
-#[derive(serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub enum Han {
-    Sc,
-    Tc,
-    Hk,
-    Jp,
-    Kr,
-}
 
 impl Han {
     /// The family the face is drawn from: the one `bundled` registers where it does, else the
     /// system's, as Linux's `fonts-noto-cjk` names it.
     pub fn family(self) -> &'static str {
-        #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(family) = BUNDLE.get().and_then(|(bundle, _)| bundle.han.get(&self)) {
             return family;
         }
@@ -72,41 +81,7 @@ impl Han {
             Han::Kr => "Noto Sans CJK KR",
         }
     }
-
-    /// Its Fontsource id, after `noto-sans-`.
-    pub fn id(self) -> &'static str {
-        match self {
-            Han::Sc => "sc",
-            Han::Tc => "tc",
-            Han::Hk => "hk",
-            Han::Jp => "jp",
-            Han::Kr => "kr",
-        }
-    }
 }
-
-/// The faces the TypeScript client falls back to, read from the file its stylesheets are written
-/// from (`fallbackFonts.ts`), so both clients choose alike: see the file's own comment.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(
-    any(target_family = "wasm", target_os = "android", target_os = "ios"),
-    allow(dead_code, reason = "only the desktop reads the faces themselves")
-)]
-struct FallbackFonts {
-    variable: Vec<String>,
-    r#static: Vec<String>,
-    serif_variable: Vec<String>,
-    han: Vec<Han>,
-    han_languages: std::collections::BTreeMap<Han, Vec<String>>,
-    shared_subsets: Vec<String>,
-    emoji_scale: f32,
-}
-
-static FALLBACK_FONTS: std::sync::LazyLock<FallbackFonts> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../packages/app/fallbackFonts.json"))
-        .expect("fallbackFonts.json names the faces")
-});
 
 /// The regional CJK faces in the order tried for a reader of `locale` (a BCP 47 tag): the one
 /// its language calls for first, then the rest in the order of a reader whose language calls for
@@ -156,8 +131,10 @@ pub fn install(cx: &mut App) -> Result<(), String> {
     cx.text_system()
         .add_fonts(faces())
         .map_err(|error| format!("Aspen's fonts did not load: {error}"))?;
-    #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
-    if aspen_attributions::draws_fallback_fonts(std::env::consts::OS) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if aspen_attributions::draws_fallback_fonts(target_os()) {
+        #[cfg(target_family = "wasm")]
+        web::tell(cx);
         add_bundled(|faces| cx.text_system().add_lazy_fonts(faces))?;
     }
     Theme::update(cx, |theme| {
@@ -167,24 +144,38 @@ pub fn install(cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+/// The system this build is for, as Cargo names it, which names a browser `unknown` where
+/// `std::env::consts::OS` names none.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn target_os() -> &'static str {
+    if cfg!(target_family = "wasm") {
+        "unknown"
+    } else {
+        std::env::consts::OS
+    }
+}
+
 /// Gives a text system the faces the TypeScript client ships through `add` (its
 /// `add_lazy_fonts`), reading them first where no text system was given them yet. Fails where
 /// they cannot all be found, naming where it looked, and where the text system reads no lazy
 /// faces, which would leave the faces credited but never drawn; [`font_for`] and [`fall_back`] name
 /// them from then on.
-#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn add_bundled(add: impl Fn(Vec<gpui_kit::LazyFont>) -> bool) -> Result<(), String> {
     if !add(Vec::new()) {
         return Err(format!(
             "{}'s text system reads no lazy faces, so it cannot draw the fallback faces this \
              build credits (aspen_attributions::draws_fallback_fonts)",
-            std::env::consts::OS
+            target_os()
         ));
     }
     let (_, faces) = match BUNDLE.get() {
         Some(bundle) => bundle,
         None => {
+            #[cfg(not(target_family = "wasm"))]
             let read = bundled::read(&bundled::Roots::find()?)?;
+            #[cfg(target_family = "wasm")]
+            let read = web::read()?;
             BUNDLE.get_or_init(|| read)
         }
     };
@@ -220,7 +211,12 @@ pub fn observe_chosen(cx: &mut App, changed: impl FnMut(&mut App) + 'static) -> 
 /// The files of the faces the reader chose for text and for code, read off the main thread, for a
 /// page that cannot read the library (a plugin's view); none where this build keeps no library.
 pub fn chosen_faces(cx: &App) -> Task<Vec<Face>> {
-    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_family = "wasm"
+    ))]
     {
         let aliases: Vec<_> = FontRole::ALL
             .into_iter()
@@ -228,7 +224,12 @@ pub fn chosen_faces(cx: &App) -> Task<Vec<Face>> {
             .collect();
         library::faces_under(&aliases, cx)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_family = "wasm"
+    )))]
     {
         let _ = cx;
         Task::ready(Vec::new())
@@ -351,13 +352,13 @@ pub fn emoji_unscaled(cx: &App) -> Font {
 /// `font` with the colour emoji face drawn at the text's own size first among its fallbacks,
 /// where the bundle registers that face.
 fn unscaled(font: Font) -> Font {
-    #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if BUNDLE.get().is_some()
         && let Some(fallbacks) = &font.fallbacks
     {
         return Font {
             fallbacks: Some(FontFallbacks::from_fonts(
-                std::iter::once(bundled::EMOJI_UNSCALED_FAMILY.to_owned())
+                std::iter::once(shipped::EMOJI_UNSCALED_FAMILY.to_owned())
                     .chain(fallbacks.fallback_list().iter().cloned())
                     .collect(),
             )),
@@ -365,6 +366,42 @@ fn unscaled(font: Font) -> Font {
         };
     }
     font
+}
+
+/// The faces a plugin's view draws each script in, which its deployment's `view-fonts.css` names as
+/// Fontsource does: those this build registers, so none where it reads the system's.
+pub fn view_fallbacks() -> FallbackFaces {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some((bundle, _)) = BUNDLE.get() {
+        return served_names(bundle, &shown_locale());
+    }
+    FallbackFaces::default()
+}
+
+/// `families` by Fontsource's names, for a reader of `locale`, without Noto Sans and the emoji
+/// face, which have places of their own in a view's stacks.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn served_names(families: &Families, locale: &str) -> FallbackFaces {
+    let served = |family: &String| {
+        family
+            .strip_prefix(shipped::REGISTERED)
+            .unwrap_or(family)
+            .to_owned()
+    };
+    FallbackFaces {
+        scripts: families
+            .before_han
+            .iter()
+            .filter(|family| *family != shipped::EMOJI_FAMILY)
+            .map(served)
+            .filter(|family| family != "Noto Sans Variable")
+            .collect(),
+        han: han_order(locale)
+            .iter()
+            .filter_map(|han| families.han.get(han))
+            .map(served)
+            .collect(),
+    }
 }
 
 /// How many times the text's size emoji among words are drawn at, which a community's own emoji
@@ -380,9 +417,9 @@ fn shown_locale() -> String {
 /// The colour emoji face's family: the one `bundled` registers where it does, else the
 /// system's.
 pub fn emoji_family() -> &'static str {
-    #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if BUNDLE.get().is_some() {
-        return bundled::EMOJI_FAMILY;
+        return shipped::EMOJI_FAMILY;
     }
     FALLBACK_FAMILIES[1]
 }
@@ -471,14 +508,14 @@ fn family_name(face: &ttf_parser::Face) -> Option<String> {
 
 /// The faces the TypeScript client ships, as [`add_bundled`] gave them to a text system; none
 /// before it has.
-#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn bundled_faces() -> &'static [gpui_kit::LazyFont] {
     BUNDLE.get().map_or(&[], |(_, faces)| faces)
 }
 
 /// The families tried before the regional CJK faces.
 pub fn before_han() -> Vec<String> {
-    #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some((bundle, _)) = BUNDLE.get() {
         return bundle.before_han.clone();
     }
@@ -491,6 +528,42 @@ mod tests {
     use gpui_kit::{FontRun, PlatformTextSystem, font, px};
     use gpui_renderer_wgpu::CosmicTextSystem;
     use std::path::Path;
+
+    /// A name no `@font-face` of the deployment's stylesheet has is passed over by a browser without
+    /// a word, its script then drawn in whatever the system has.
+    #[test]
+    fn a_view_falls_back_to_every_script_by_fontsources_names() {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app");
+        let shipped::Shipped { families, .. } = shipped::read(
+            &app.join("node_modules"),
+            &app.join("fonts/noto-color-emoji"),
+        )
+        .expect("run `pnpm install` in client/");
+        // `fallbackFonts.json` names a family by its script's part of Fontsource's id, which is the
+        // family's name in lower case with no word for variable files.
+        let id = |name: &String| {
+            let name = name.strip_suffix(" Variable").unwrap_or(name);
+            name.trim_start_matches("Noto Sans ")
+                .trim_start_matches("Noto Serif ")
+                .to_lowercase()
+                .replace(' ', "-")
+        };
+        let faces = &*FALLBACK_FONTS;
+        let told = served_names(&families, "ja");
+        assert_eq!(
+            told.scripts.iter().map(id).collect::<Vec<_>>(),
+            [&faces.variable, &faces.r#static, &faces.serif_variable]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(told.han.len(), faces.han.len());
+        assert_eq!(
+            told.han[..2],
+            ["Noto Sans JP Variable", "Noto Sans SC Variable"]
+        );
+    }
 
     /// Without the system's fonts, as on the web, where a missing family is a panic.
     #[test]
@@ -525,7 +598,7 @@ mod tests {
             for run in &line.runs {
                 assert_eq!(
                     text_system.face_source(run.font_id).unwrap().family,
-                    bundled::EMOJI_FAMILY,
+                    shipped::EMOJI_FAMILY,
                     "{text:?}"
                 );
                 for glyph in &run.glyphs {
@@ -561,8 +634,8 @@ mod tests {
             assert!(line.runs[0].glyphs[0].is_emoji);
             line.width
         };
-        let among_words = width(&text_font("en"), bundled::EMOJI_FAMILY);
-        let unscaled = width(&unscaled(text_font("en")), bundled::EMOJI_UNSCALED_FAMILY);
+        let among_words = width(&text_font("en"), shipped::EMOJI_FAMILY);
+        let unscaled = width(&unscaled(text_font("en")), shipped::EMOJI_UNSCALED_FAMILY);
         let scale = FALLBACK_FONTS.emoji_scale;
         assert!(scale > 1.);
         assert!(
@@ -595,6 +668,8 @@ mod tests {
             ("Hello", "en", TEXT_FAMILY),
             ("नमस्ते", "en", "Aspen Noto Sans Variable"),
             ("مرحبا", "en", "Aspen Noto Sans Arabic Variable"),
+            // A mark on a space, which the slice's range leaves out.
+            (" \u{6db}", "en", "Aspen Noto Sans Arabic Variable"),
             ("สวัสดี", "en", "Aspen Noto Sans Thai Variable"),
             ("ᠮᠣᠩᠭᠣᠯ", "en", "Aspen Noto Sans Mongolian"),
             ("བོད", "en", "Aspen Noto Serif Tibetan Variable"),

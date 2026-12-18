@@ -7,10 +7,12 @@ members = [
     "app",
     "desktop",
     "web",
+    "worker",
     "android",
     "markup",
     "spelling",
     "media",
+    "pictures",
     "browser",
     "browser_protocol",
     "embed_shell",
@@ -38,6 +40,13 @@ voice_client = { path = "../../voice_client" }
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 
 # Forks of dependencies, each listed with what it changes in `forks/README.md`.
+# The web build that ships (`web/build.py --release`): what a browser downloads before it draws
+# anything, made smaller by optimizing the crates as one.
+[profile.web-release]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 [patch.crates-io]
 # AccessKit's Android adapter, which the Android platform hands GPUI's tree to, made to send no
 # event while accessibility is off: 0.7.5 unwraps the exception Android throws then, and aborts the
@@ -92,6 +101,10 @@ gpui_platform_macos = { path = "forks/gpui_platform_macos" }
 # back through Core Text's cascade list, which joins Arabic apart where a face changes and draws
 # characters HarfBuzz and Chromium draw as nothing.
 gpui_platform_apple = { path = "forks/gpui_platform_apple" }
+# GPUI's browser platform, made to let the app say in its own words that the browser gives it nothing
+# to draw with (0.3.0 writes an English sentence under the empty canvas), to draw in faces fetched as
+# text needs them, and to leave to the browser's fonts every grapheme no face has.
+gpui_platform_web = { path = "forks/gpui_platform_web" }
 # gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
 # cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
 # keys follow the paragraph as Chromium's do, and the window's text selection holds the text between

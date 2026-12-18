@@ -20,6 +20,7 @@ export default tseslint.config(
       "packages/mobile/android/",
       // Cargo's output, which holds the GPUI client's web build (wasm-bindgen's JavaScript).
       "gpui/target/",
+      "gpui/targets/",
     ],
   },
   js.configs.recommended,
@@ -51,6 +52,15 @@ export default tseslint.config(
     // shell embeds and plugin views load in (`gpui/embed_shell`).
     files: ["gpui/browser/src/**/*.js", "gpui/embed_shell/src/**/*.js"],
     languageOptions: { globals: globals.browser },
+  },
+  {
+    // The GPUI client's web page, and the driver that runs functions inside it.
+    files: ["gpui/web/**/*.{js,mjs}"],
+    languageOptions: { globals: { ...globals.browser, WebAssembly: "readonly" } },
+  },
+  {
+    files: ["gpui/worker/**/*.js"],
+    languageOptions: { globals: globals.worker },
   },
   {
     files: ["packages/protocol/**/*.ts"],

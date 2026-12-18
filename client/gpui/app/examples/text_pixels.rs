@@ -219,7 +219,7 @@ fn app() -> (HeadlessAppContext, Arc<CosmicTextSystem>) {
     let platform = Arc::new(CosmicTextSystem::new("Noto Sans"));
     let mut cx = HeadlessAppContext::with_platform(
         platform.clone(),
-        Arc::new(aspen_gpui::icons::Assets::default()),
+        Arc::new(aspen_gpui::icons::Assets),
         || {
             gpui_kit::platform::current_headless_renderer()
                 .map(|renderer| renderer.map(|renderer| renderer as _))

@@ -63,27 +63,131 @@ impl IconNamed for Weighted {
     }
 }
 
-/// The application's assets: the icons here, and gpui-kit's own, which its controls draw, for
-/// every other path.
-pub struct Assets {
-    kit: gpui_kit::assets::Assets,
-}
+// The icons gpui-kit's own controls draw (a menu's tick, a dialog's close button), all those its
+// `Assets` has, built in as Aspen's are. Its own source for the web asks the server for each
+// instead, again in every frame while one is missing.
+gpui_kit::assets::icon_assets!(
+    KitIcons,
+    [
+        ALargeSmall,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        Asterisk,
+        Ban,
+        BatteryCharging,
+        BatteryFull,
+        BatteryLow,
+        BatteryMedium,
+        BatteryWarning,
+        Battery,
+        Bell,
+        BookOpen,
+        Bot,
+        Building2,
+        Calendar,
+        CaseSensitive,
+        ChartPie,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        ChevronsUpDown,
+        CircleAlert,
+        CircleCheck,
+        CircleUser,
+        CircleX,
+        Close,
+        Copy,
+        Cpu,
+        Dash,
+        Delete,
+        EllipsisVertical,
+        Ellipsis,
+        ExternalLink,
+        EyeOff,
+        Eye,
+        FileText,
+        File,
+        FolderClosed,
+        FolderOpen,
+        Folder,
+        Frame,
+        GalleryVerticalEnd,
+        Github,
+        Globe,
+        HardDrive,
+        HeartOff,
+        Heart,
+        Inbox,
+        Info,
+        Inspector,
+        LayoutDashboard,
+        LoaderCircle,
+        Loader,
+        Map,
+        Maximize,
+        MemoryStick,
+        Menu,
+        Mic,
+        Minimize,
+        Minus,
+        Moon,
+        Network,
+        Palette,
+        PanelBottomOpen,
+        PanelBottom,
+        PanelLeftClose,
+        PanelLeftOpen,
+        PanelLeft,
+        PanelRightClose,
+        PanelRightOpen,
+        PanelRight,
+        Pause,
+        Play,
+        Plus,
+        Redo2,
+        Redo,
+        RefreshCw,
+        Replace,
+        ResizeCorner,
+        RotateCw,
+        Search,
+        Settings2,
+        Settings,
+        SortAscending,
+        SortDescending,
+        SquareTerminal,
+        Square,
+        StarFill,
+        StarOff,
+        Star,
+        Sun,
+        ThumbsDown,
+        ThumbsUp,
+        TriangleAlert,
+        Undo2,
+        Undo,
+        User,
+        WholeWord,
+        WindowClose,
+        WindowMaximize,
+        WindowMinimize,
+        WindowRestore
+    ]
+);
 
-impl Default for Assets {
-    fn default() -> Self {
-        Self {
-            // On the web, gpui-kit fetches its icons from `/assets/icons/` beside the page; natively
-            // they are built in and the address is ignored.
-            kit: gpui_kit::assets::Assets::new(""),
-        }
-    }
-}
+/// The application's assets: the icons here, and gpui-kit's own, for every other path.
+#[derive(Default)]
+pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         match svg(path) {
             Some(svg) => Ok(Some(Cow::Borrowed(svg))),
-            None => self.kit.load(path),
+            None => KitIcons.load(path),
         }
     }
 
@@ -94,7 +198,7 @@ impl AssetSource for Assets {
             .filter(|asset| asset.starts_with(path))
             .map(|asset| SharedString::from(*asset))
             .collect();
-        paths.extend(self.kit.list(path)?);
+        paths.extend(KitIcons.list(path)?);
         Ok(paths)
     }
 }
@@ -102,6 +206,15 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_gpui_kits_controls_draw_is_built_in() {
+        let drawn = |assets: &dyn AssetSource| -> BTreeSet<SharedString> {
+            assets.list("icons/").unwrap().into_iter().collect()
+        };
+        assert_eq!(drawn(&KitIcons), drawn(&gpui_kit::assets::Assets::new("")));
+    }
+
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
@@ -274,7 +387,7 @@ mod tests {
 
     #[test]
     fn every_icon_loads_in_every_weight() {
-        let assets = Assets::default();
+        let assets = Assets;
         for icon in Icon::ALL {
             for weight in Weight::ALL {
                 let path = icon.weight(weight).path();
@@ -288,6 +401,6 @@ mod tests {
     #[test]
     fn gpui_kits_icons_load_through_the_same_assets() {
         let path = gpui_kit::component::IconName::Check.path();
-        assert!(Assets::default().load(&path).unwrap().is_some(), "{path}");
+        assert!(Assets.load(&path).unwrap().is_some(), "{path}");
     }
 }

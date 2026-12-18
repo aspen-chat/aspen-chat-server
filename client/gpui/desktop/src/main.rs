@@ -128,7 +128,7 @@ fn main() {
     let terminations = terminated::listen();
     #[cfg(not(all(unix, not(target_os = "ios"))))]
     let terminations = futures::stream::empty::<()>();
-    let app = application().with_assets(aspen_gpui::icons::Assets::default());
+    let app = application().with_assets(aspen_gpui::icons::Assets);
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({
         let handed = handed.clone();

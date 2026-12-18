@@ -80,24 +80,15 @@ impl FontsSection {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(tr::fonts::add().into()),
-        });
+        let picking = pick_files(cx);
         cx.spawn(async move |section, cx| {
-            let paths = match picked.await {
-                Ok(Ok(Some(paths))) if !paths.is_empty() => paths,
-                Ok(Ok(_)) | Err(_) => return,
-                Ok(Err(error)) => {
-                    log::warn!("the file picker could not be opened: {error:#}");
-                    return;
-                }
-            };
+            let picked = picking.await;
+            if picked.is_empty() {
+                return;
+            }
             let Ok(adding) = section.update(cx, |section, cx| {
                 section.error = None;
-                library::add(paths, section.storage.clone(), cx)
+                library::add(picked, section.storage.clone(), cx)
             }) else {
                 return;
             };
@@ -336,6 +327,38 @@ impl Render for FontsSection {
     }
 }
 
+/// The font files the reader picks, through the system's picker or the browser's; none where they
+/// pick none.
+fn pick_files(cx: &mut Context<FontsSection>) -> Task<Vec<library::Source>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr::fonts::add().into()),
+        });
+        cx.spawn(async move |_, _| match picked.await {
+            Ok(Ok(paths)) => paths.unwrap_or_default(),
+            Err(_) => Vec::new(),
+            Ok(Err(error)) => {
+                log::warn!("the file picker could not be opened: {error:#}");
+                Vec::new()
+            }
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let picking = aspen_client_io::Io.pick_files();
+        cx.spawn(async move |_, _| {
+            picking.await.unwrap_or_else(|error| {
+                log::warn!("the files picked could not be read: {error}");
+                Vec::new()
+            })
+        })
+    }
+}
+
 /// `role`'s font shown in the family registered as `alias`, or in Aspen's own where `None`.
 fn shown_in(role: FontRole, alias: Option<&str>) -> Font {
     font_for(role, alias, &i18n::shown().locale)
@@ -357,8 +380,11 @@ fn refusal_text(refused: &Refused) -> String {
 }
 
 fn error_text(error: LibraryError) -> String {
-    match error {
-        LibraryError::Read => tr::fonts::read_failed_app(),
-        LibraryError::Save => tr::fonts::save_failed_app(),
+    let in_browser = cfg!(target_family = "wasm");
+    match (error, in_browser) {
+        (LibraryError::Read, true) => tr::fonts::read_failed(),
+        (LibraryError::Read, false) => tr::fonts::read_failed_app(),
+        (LibraryError::Save, true) => tr::fonts::save_failed(),
+        (LibraryError::Save, false) => tr::fonts::save_failed_app(),
     }
 }

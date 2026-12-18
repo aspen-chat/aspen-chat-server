@@ -266,6 +266,9 @@ pub struct UserContext {
     /// What this build's calls offer: Audio and video where it makes calls at all, and the
     /// microphone, speaker, and input volume where its calls take them.
     pub call: crate::calls::Capabilities,
+    /// A build that lets the user choose the speaker notification sounds play through
+    /// (`sounds::CHOOSES_SPEAKER`), which Audio and video holds whether it makes calls or not.
+    pub notification_speaker: bool,
     /// The account signs in at other servers, which Settings lists.
     pub other_servers: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
@@ -336,6 +339,10 @@ fn appearance() -> Vec<String> {
 
 fn with_calls(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls)
+}
+
+fn with_notification_speaker(context: &UserContext) -> super::Availability {
+    offered_if(context.notification_speaker)
 }
 
 fn with_audio_device_choice(context: &UserContext) -> super::Availability {
@@ -489,7 +496,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_notification_speaker),
         ..user(Setting::UserAudio, tr::settings::audio, nowhere)
     },
     Entry {
@@ -521,7 +528,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_notification_speaker),
         ..user(
             Setting::UserAudioNotificationOutput,
             tr::settings::notification_output,

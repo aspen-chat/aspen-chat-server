@@ -3,16 +3,20 @@
 //! deployment's storage as a picture is read, without credentials, and says in a notification
 //! what went wrong when it does.
 
+#[cfg(not(target_family = "wasm"))]
 use crate::media::Media;
+use aspen_client_core::call_files::safe_file_name;
 use aspen_client_core::i18n::tr;
 use aspen_client_io::{Io, SaveFailure};
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
+#[cfg(not(target_family = "wasm"))]
 use std::io::Cursor;
 
 /// The most of a picture read to be copied: a deployment's largest attachment.
+#[cfg(not(target_family = "wasm"))]
 const MAX_COPIED_BYTES: usize = 256 << 20;
 
 /// Says `text` in a notification over the window.
@@ -34,7 +38,7 @@ type Target = std::path::PathBuf;
 #[cfg(target_family = "wasm")]
 type Target = String;
 
-/// Saves a file named `name` by `save`: natively where the reader picks, starting in their
+/// Saves a file named `name`, made safe to save under (`safe_file_name`), by `save`: natively where the reader picks, starting in their
 /// downloads, and in a browser as its downloads are saved. What goes wrong is said in a
 /// notification.
 fn save_as(
@@ -43,6 +47,7 @@ fn save_as(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let name = safe_file_name(&name);
     #[cfg(not(target_family = "wasm"))]
     {
         let start = dirs::download_dir()
@@ -108,9 +113,39 @@ pub fn save_made(
     );
 }
 
+/// Whether pictures can be put on the clipboard here: in a browser, only on a secure page with
+/// the Clipboard API.
+pub fn can_copy_pictures(io: &Io) -> bool {
+    #[cfg(target_family = "wasm")]
+    return io.can_copy_pictures();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let _ = io;
+        true
+    }
+}
+
+/// Puts the picture at `url` on the clipboard as a PNG, the one picture type every clipboard
+/// takes. The browser reads the picture and makes the PNG itself, off the page's one thread.
+#[cfg(target_family = "wasm")]
+pub fn copy_picture(io: &Io, url: String, window: &mut Window, cx: &mut App) {
+    // Begun within the press, outside which Safari refuses to write.
+    let copying = io.copy_picture(url);
+    window
+        .spawn(cx, async move |cx| {
+            let said = match copying.await {
+                Ok(()) => tr::context_menu::copied_picture(),
+                Err(failure) => failure_text(&failure),
+            };
+            let _ = cx.update(|window, cx| tell(said, window, cx));
+        })
+        .detach();
+}
+
 /// Puts the picture at `url` on the clipboard as a PNG, the one picture type every clipboard
 /// takes.
-pub fn copy_picture(url: String, window: &mut Window, cx: &mut App) {
+#[cfg(not(target_family = "wasm"))]
+pub fn copy_picture(_: &Io, url: String, window: &mut Window, cx: &mut App) {
     let reader = Media::global(cx).reader();
     let background = cx.background_executor().clone();
     window
@@ -149,6 +184,7 @@ pub fn copy_picture(url: String, window: &mut Window, cx: &mut App) {
 
 /// `bytes`, a picture of any type this build decodes, as a PNG; what the decoder or encoder
 /// said otherwise.
+#[cfg(not(target_family = "wasm"))]
 fn as_png(bytes: &[u8]) -> Result<Vec<u8>, image::ImageError> {
     if image::guess_format(bytes)? == image::ImageFormat::Png {
         return Ok(bytes.to_vec());

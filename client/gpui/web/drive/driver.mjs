@@ -1,0 +1,221 @@
+// Drives the GPUI client's web build in headless Chromium. The app draws on one canvas, so its
+// controls are found in the accessibility tree it hands the driver (a build made with
+// `build.py --automation`), and then pressed and typed into as a person would, through the page's
+// own pointer and keys.
+
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+// Playwright as the web client's end-to-end tests have it (`@playwright/test` depends on it).
+const app = createRequire(new URL("../../../packages/app/package.json", import.meta.url));
+const { chromium } = createRequire(app.resolve("@playwright/test"))("playwright");
+
+/** How long something the deployment or a frame must bring may take. */
+const SETTLE_MS = 60_000;
+
+/** What every account the driver signs in as has (`app/examples/support/mod.rs`). */
+export const PASSWORD = "correct horse battery staple";
+
+/** Opens a browser drawing WebGL on the processor, so it needs no GPU and no display. */
+export function launch({ args = [], ...options } = {}) {
+  return chromium.launch({
+    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...args],
+    ...options,
+  });
+}
+
+/** One node of the app's accessibility tree, its bounds in the page's own pixels. */
+class Node {
+  constructor(tree, key) {
+    const raw = tree.raw.nodes[key];
+    this.key = key;
+    this.role = raw.aria.role;
+    this.aria = raw.aria;
+    this.children = raw.children ?? [];
+    const [x0, y0, x1, y1] = (raw.bounds ?? [0, 0, 0, 0]).map((at) => at / tree.scale);
+    this.bounds = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  }
+
+  /** What a screen reader says it is: its label, or a piece of text's own words. */
+  get name() {
+    return this.aria.label ?? (this.role === "Label" ? this.aria.value : undefined);
+  }
+
+  get middle() {
+    const { x, y, width, height } = this.bounds;
+    return { x: x + width / 2, y: y + height / 2 };
+  }
+}
+
+/** The app's accessibility tree, as of the last frame drawn. */
+class Tree {
+  constructor(raw) {
+    this.raw = raw;
+    this.scale = raw.frame.scale_factor;
+    this.nodes = Object.keys(raw.nodes).map((key) => new Node(this, key));
+    this.focused = this.nodes.find((node) => node.key === raw.gpui_focus);
+  }
+
+  /** The nodes named `name` (text whole, or a pattern), of `role` where one is given. */
+  all(name, role) {
+    return this.nodes.filter(
+      (node) =>
+        (role === undefined || node.role === role) &&
+        (name instanceof RegExp ? name.test(node.name ?? "") : node.name === name),
+    );
+  }
+
+  /** Every name, for saying what is there when something is not. */
+  get names() {
+    return this.nodes.filter((node) => node.name).map((node) => `${node.role} ${node.name}`);
+  }
+}
+
+/** The app in one page, its screenshots saved in `directory`. */
+export class App {
+  /** Opens a page in a context of its own; `init`, a function or several, runs in it before the
+   *  page's own scripts. */
+  static async open(browser, origin, directory, { init, ...context } = {}) {
+    mkdirSync(directory, { recursive: true });
+    const opened = await browser.newContext({
+      viewport: { width: 1100, height: 720 },
+      // What moves is drawn where it comes to rest.
+      reducedMotion: "reduce",
+      locale: "en-US",
+      ...context,
+    });
+    for (const script of [init].flat().filter(Boolean)) {
+      await opened.addInitScript(script);
+    }
+    const app = new App(opened, await opened.newPage(), origin, directory);
+    return app;
+  }
+
+  constructor(context, page, origin, directory) {
+    Object.assign(this, { context, page, origin, directory });
+    /** What the page logged as an error, and what it threw. */
+    this.errors = [];
+    this.shots = 0;
+    page.on("pageerror", (error) => this.errors.push(`thrown: ${error.message}`));
+    page.on("console", (message) => {
+      // A request the deployment answers with a device puzzle first, which the app solves and then
+      // asks again.
+      const puzzle =
+        /status of 401/.test(message.text()) && message.location().url.includes("/api/v1/auth/");
+      if (message.type() === "error" && !puzzle) {
+        this.errors.push(`${message.text()} (${message.location().url})`);
+      }
+    });
+  }
+
+  /** Loads the page at `path` and waits for its first frame. */
+  async goto(path = "/") {
+    await this.page.goto(this.origin + path, { waitUntil: "load" });
+    await this.until(async () => (await this.read()) !== undefined, "the app's first frame");
+  }
+
+  async read() {
+    const json = await this.page.evaluate(async () => {
+      const module = await import(new URL("/aspen_web.js", window.location.href).href);
+      if (!module.accessibility_tree) {
+        throw new Error("this web build was made without `build.py --automation`");
+      }
+      try {
+        return module.accessibility_tree();
+      } catch (error) {
+        // Before `start.js` has started the module, it has no memory to ask.
+        if (error instanceof TypeError) {
+          return undefined;
+        }
+        throw error;
+      }
+    });
+    return json === undefined ? undefined : new Tree(JSON.parse(json));
+  }
+
+  /** The app's accessibility tree now. */
+  async tree() {
+    const tree = await this.read();
+    if (!tree) {
+      throw new Error("the app has drawn nothing");
+    }
+    return tree;
+  }
+
+  /** Waits until `done` answers something truthy, and returns it. */
+  async until(done, what, limit = SETTLE_MS) {
+    const deadline = Date.now() + limit;
+    for (;;) {
+      const answer = await done();
+      if (answer) {
+        return answer;
+      }
+      if (Date.now() > deadline) {
+        await this.shot("timed-out").catch(() => undefined);
+        const tree = await this.read().catch(() => undefined);
+        throw new Error(
+          `timed out waiting for ${what}\nshown: ${tree?.names.join("; ")}\nerrors: ${this.errors.join("\n")}`,
+        );
+      }
+      await this.page.waitForTimeout(100);
+    }
+  }
+
+  /** The one node named `name` (the first, where several are), once it is drawn. */
+  find(name, role) {
+    return this.until(
+      async () => (await this.read())?.all(name, role)[0],
+      `${role ?? "something"} named ${name}`,
+    );
+  }
+
+  /** Waits until nothing is named `name`. */
+  gone(name, role) {
+    return this.until(
+      async () => (await this.read())?.all(name, role).length === 0,
+      `${role ?? "what is"} named ${name} to go`,
+    );
+  }
+
+  /** Presses the middle of what is named `name`, the pointer moved onto it first. */
+  async click(name, role, options) {
+    await this.find(name, role);
+    const { x, y } = (await this.find(name, role)).middle;
+    await this.page.mouse.move(x, y);
+    await this.page.mouse.click(x, y, options);
+  }
+
+  /** Replaces the text of the field named `name`. */
+  async fill(name, text) {
+    await this.click(name);
+    await this.page.keyboard.press("ControlOrMeta+a");
+    await this.page.keyboard.type(text);
+  }
+
+  /** Saves the page as a person sees it. */
+  async shot(name) {
+    const path = join(this.directory, `${String(this.shots++).padStart(2, "0")}-${name}.png`);
+    await this.page.screenshot({ path });
+    return path;
+  }
+
+  /** What a browser hands assistive technology of the page itself. */
+  page_tree() {
+    return this.page.locator("body").ariaSnapshot();
+  }
+
+  /** Signs in as `name` on the page's own deployment, from a page that has signed in to none. */
+  async sign_in(name) {
+    await this.goto("/");
+    await this.click("Yes");
+    await this.fill("Username", name);
+    await this.fill("Password", PASSWORD);
+    await this.page.keyboard.press("Enter");
+    await this.gone("Username");
+  }
+
+  close() {
+    return this.context.close();
+  }
+}

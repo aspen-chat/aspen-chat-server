@@ -482,17 +482,24 @@ impl Composer {
         cx.spawn_in(window, async move |composer, cx| {
             // Files still on their way go with the message all the same, named by the
             // attachments the deployment reserved for them: it holds the message until each has
-            // arrived. One that could not be reserved is left out, and shows as failed.
+            // arrived. Where one could not be reserved nothing is sent: the box keeps the message,
+            // and the file shows why it failed, so its author may send without it.
             let mut attachments = Vec::new();
             let mut awaiting: Vec<UploadKey> = Vec::new();
             for file in named {
                 match file {
                     attaching::Named::Arrived(attachment) => attachments.push(attachment),
-                    attaching::Named::Uploading(upload) => {
-                        if let Some(attachment) = sync.upload_reserved(upload).await {
-                            attachments.push(attachment);
-                            awaiting.push(upload);
-                        }
+                    attaching::Named::Uploading(upload, reserved) => {
+                        let Some(attachment) = reserved.await else {
+                            let _ = composer.update(cx, |composer, cx| {
+                                composer.sending = false;
+                                composer.uploads_changed(cx);
+                                cx.notify();
+                            });
+                            return;
+                        };
+                        attachments.push(attachment);
+                        awaiting.push(upload);
                     }
                 }
             }

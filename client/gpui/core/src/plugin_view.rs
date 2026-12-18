@@ -50,15 +50,54 @@ pub const THEME_TOKENS: [&str; 16] = [
     "away",
 ];
 
-/// The stack a view's text is drawn in, after the family the person chose: the faces `VIEW_FONTS` names that the app draws its own
-/// text in, then the system's.
-pub const SANS_STACK: &str = "\"Inclusive Sans Variable\", \"Noto Sans Variable\", \
-     \"Aspen Noto Color Emoji\", ui-sans-serif, system-ui, sans-serif";
+/// The faces of [`VIEW_FONTS`] that draw what Aspen's own and Noto Sans lack, by the names the
+/// stylesheet gives them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FallbackFaces {
+    /// A face for each script, the TypeScript client's `--font-scripts`.
+    pub scripts: Vec<String>,
+    /// The regional CJK faces in the order the reader's language tries them, its `--font-han`.
+    pub han: Vec<String>,
+}
 
-/// The stack a view's code is drawn in, after the family the person chose, the system's monospace faces before Noto Sans, which is
-/// proportional.
-pub const MONO_STACK: &str = "\"Intel One Mono Variable\", \"Aspen Noto Color Emoji\", \
-     ui-monospace, SFMono-Regular, Menlo, Consolas, \"Noto Sans Variable\", monospace";
+/// `families` as CSS lists them.
+fn css_families<'a>(
+    families: impl IntoIterator<Item = &'a String>,
+) -> impl Iterator<Item = String> {
+    families.into_iter().map(|family| format!("\"{family}\""))
+}
+
+/// The stack a view's text is drawn in, as the TypeScript client's `--font-sans`: the family the
+/// person chose, the faces [`VIEW_FONTS`] names, then the system's.
+fn sans_stack(chosen: Option<&String>, fallbacks: &FallbackFaces) -> String {
+    let own = [
+        "Inclusive Sans Variable",
+        "Noto Sans Variable",
+        "Aspen Noto Color Emoji",
+    ];
+    css_families(chosen)
+        .chain(css_families(&own.map(String::from)))
+        .chain(css_families(&fallbacks.scripts))
+        .chain(css_families(&fallbacks.han))
+        .chain(["ui-sans-serif", "system-ui", "sans-serif"].map(String::from))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The stack a view's code is drawn in, as the TypeScript client's `--font-mono`: the system's
+/// monospace faces come before the Noto ones, which are proportional.
+fn mono_stack(chosen: Option<&String>, fallbacks: &FallbackFaces) -> String {
+    let own = ["Intel One Mono Variable", "Aspen Noto Color Emoji"];
+    css_families(chosen)
+        .chain(css_families(&own.map(String::from)))
+        .chain(["ui-monospace", "SFMono-Regular", "Menlo", "Consolas"].map(String::from))
+        .chain(css_families(&["Noto Sans Variable".to_owned()]))
+        .chain(css_families(&fallbacks.scripts))
+        .chain(css_families(&fallbacks.han))
+        .chain(["monospace".to_owned()])
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// Whether the app is drawn light or dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,22 +135,15 @@ pub struct ChosenFonts {
     pub code: Option<String>,
 }
 
-/// `stack` with the family registered as `chosen` ahead of it, if there is one, so that the stack
-/// still draws what that family lacks.
-fn stack_after(chosen: Option<&str>, stack: &str) -> String {
-    match chosen {
-        Some(alias) => format!("\"{alias}\", {stack}"),
-        None => stack.to_owned(),
-    }
-}
-
 impl Theme {
     /// The theme of a view of the deployment at `api_base` (an origin, as `Client::base_url`
-    /// gives it), drawn in `colors` (by token), `scheme`, and the families `chosen`.
+    /// gives it), drawn in `colors` (by token), `scheme`, and the families `chosen`, then those of
+    /// `fallbacks`.
     pub fn new(
         colors: BTreeMap<&'static str, String>,
         scheme: Scheme,
         chosen: &ChosenFonts,
+        fallbacks: &FallbackFaces,
         api_base: &str,
     ) -> Theme {
         let stylesheet = url::Url::parse(api_base)
@@ -121,8 +153,8 @@ impl Theme {
         Theme {
             colors,
             fonts: Fonts {
-                sans: stack_after(chosen.text.as_deref(), SANS_STACK),
-                mono: stack_after(chosen.code.as_deref(), MONO_STACK),
+                sans: sans_stack(chosen.text.as_ref(), fallbacks),
+                mono: mono_stack(chosen.code.as_ref(), fallbacks),
                 stylesheet,
                 faces: [],
             },
@@ -541,7 +573,20 @@ mod tests {
             text: Some("AspenFont1".into()),
             code: None,
         };
-        let theme = Theme::new(colors, Scheme::Dark, &chosen, "http://127.0.0.1:8000");
+        let fallbacks = FallbackFaces {
+            scripts: vec!["Noto Sans Thai Variable".into(), "Noto Sans Yi".into()],
+            han: vec![
+                "Noto Sans JP Variable".into(),
+                "Noto Sans SC Variable".into(),
+            ],
+        };
+        let theme = Theme::new(
+            colors,
+            Scheme::Dark,
+            &chosen,
+            &fallbacks,
+            "http://127.0.0.1:8000",
+        );
         let told = theme_message(&theme);
         assert_eq!(told["type"], "theme");
         assert_eq!(told["theme"]["scheme"], "dark");
@@ -553,9 +598,18 @@ mod tests {
         assert_eq!(told["theme"]["fonts"]["faces"], json!([]));
         assert_eq!(
             told["theme"]["fonts"]["sans"],
-            format!("\"AspenFont1\", {SANS_STACK}")
+            "\"AspenFont1\", \"Inclusive Sans Variable\", \"Noto Sans Variable\", \
+             \"Aspen Noto Color Emoji\", \"Noto Sans Thai Variable\", \"Noto Sans Yi\", \
+             \"Noto Sans JP Variable\", \"Noto Sans SC Variable\", ui-sans-serif, system-ui, \
+             sans-serif"
         );
-        assert_eq!(told["theme"]["fonts"]["mono"], MONO_STACK);
+        assert_eq!(
+            told["theme"]["fonts"]["mono"],
+            "\"Intel One Mono Variable\", \"Aspen Noto Color Emoji\", ui-monospace, \
+             SFMono-Regular, Menlo, Consolas, \"Noto Sans Variable\", \
+             \"Noto Sans Thai Variable\", \"Noto Sans Yi\", \"Noto Sans JP Variable\", \
+             \"Noto Sans SC Variable\", monospace"
+        );
     }
 
     #[test]

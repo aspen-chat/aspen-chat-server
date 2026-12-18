@@ -294,7 +294,7 @@ fn bridge_theme(cx: &App, chosen: &ChosenFonts, api_base: &str) -> Theme {
         Scheme::Light => plugin_view::Scheme::Light,
         Scheme::Dark => plugin_view::Scheme::Dark,
     };
-    Theme::new(colors, scheme, chosen, api_base)
+    Theme::new(colors, scheme, chosen, &fonts::view_fallbacks(), api_base)
 }
 
 impl Render for PluginChannel {
