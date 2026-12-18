@@ -219,11 +219,6 @@ impl A11y {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
     }
 
-    /// Aspen fork: see [`crate::Window::build_a11y_tree`].
-    pub(crate) fn activate(&self) {
-        self.active_flag.store(true, Ordering::SeqCst);
-    }
-
     pub(crate) fn is_enabled(&self) -> bool {
         !self.force_disabled
     }
@@ -412,6 +407,11 @@ pub(crate) struct A11yNodeBuilder {
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
     focus: Option<NodeId>,
+    /// Aspen fork: how many texts each node of `ids_stack` has been given as nodes of their own,
+    /// which tells them apart.
+    texts_stack: SmallVec<[usize; 16]>,
+    /// Aspen fork: see [`crate::Window::unsaid`].
+    pub(crate) unsaid: bool,
     /// If a node calls `.aria_active_descendant()`, AND an ancestor is focused,
     /// override it as the focused node. This supports the "active descendant"
     /// pattern, which allows a focused container to act as if a descendant is
@@ -429,6 +429,8 @@ impl A11yNodeBuilder {
             all_nodes: Vec::new(),
             seen_ids: FxHashSet::default(),
             focus: None,
+            texts_stack: SmallVec::new(),
+            unsaid: false,
             active_descendant: None,
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
@@ -470,7 +472,44 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
+        self.texts_stack.push(0);
         true
+    }
+
+    /// Aspen fork: text drawn as a plain string, which has no id to be a node by, is a node of its
+    /// own unless what it is drawn in says it already: a string a view draws is heard without the
+    /// view remembering to say so, and one that is only decoration is put in `aria_hidden`.
+    pub(crate) fn say_text(&mut self, text: &str, bounds: accesskit::Rect) {
+        if !self.unsaid && !text.trim().is_empty() && !self.says(text) {
+            self.say(text, bounds);
+        }
+    }
+
+    /// Aspen fork: `text` is a node of its own, the next in what is being drawn in.
+    pub(crate) fn say(&mut self, text: &str, bounds: accesskit::Rect) {
+        let (Some(holder), Some(texts)) = (self.ids_stack.last(), self.texts_stack.last_mut())
+        else {
+            return;
+        };
+        let mut hasher = std::hash::DefaultHasher::default();
+        (holder.0, "text", *texts).hash(&mut hasher);
+        *texts += 1;
+        let mut node = accesskit::Node::new(accesskit::Role::Label);
+        node.set_value(text);
+        node.set_bounds(bounds);
+        self.push_leaf(NodeId(hasher.finish()), node);
+    }
+
+    /// Whether the nodes being drawn in say `text`, or keep it from being said.
+    fn says(&self, text: &str) -> bool {
+        self.nodes_stack.iter().any(accesskit::Node::is_hidden)
+            // The window's own name is its title, which is not drawn in it.
+            || self.nodes_stack.iter().skip(1).any(|node| {
+                let said = [node.label(), node.value()];
+                said.contains(&Some(text))
+                    || (said.iter().flatten().any(|said| !said.is_empty())
+                        && speaks_for_its_content(node.role()))
+            })
     }
 
     /// Add a leaf node as a child of the current top-of-stack node, without
@@ -502,6 +541,7 @@ impl A11yNodeBuilder {
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             self.all_nodes.push((id, node));
         }
+        self.texts_stack.pop();
     }
 
     /// Push the root node to start a new frame.
@@ -509,6 +549,7 @@ impl A11yNodeBuilder {
         self.all_nodes.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
+        self.texts_stack.clear();
         self.seen_ids.clear();
         #[cfg(debug_assertions)]
         self.node_info.clear();
@@ -519,6 +560,7 @@ impl A11yNodeBuilder {
 
         self.ids_stack.push(ROOT_NODE_ID);
         self.nodes_stack.push(root_node);
+        self.texts_stack.push(0);
         self.focus = None;
         self.active_descendant = None;
     }
@@ -595,19 +637,22 @@ impl A11yNodeBuilder {
             }
         }
 
-        let focus = match self.active_descendant {
-            Some(id) if self.has_node(id) => id,
-            Some(id) => {
-                if cfg!(debug_assertions) {
-                    panic!("active_descendant set to {id:?}, which is not in the tree");
-                } else {
-                    log::warn!("active_descendant set to {id:?}, which is not in the tree");
-                    self.focus.unwrap_or(ROOT_NODE_ID)
-                }
+        let focus = self.focus.unwrap_or(ROOT_NODE_ID);
+        // Aspen fork: the active descendant is said of the node that has the focus, which the
+        // adapters' consumer follows to it, where 0.3.0 reports it as the focus itself: a page
+        // keeps the focus, and the keyboard, on the element that has them (a message box) and
+        // names the descendant beside it.
+        if let Some(descendant) = self.active_descendant {
+            if self.has_node(descendant)
+                && let Some((_, focused)) = self.all_nodes.iter_mut().find(|(id, _)| *id == focus)
+            {
+                focused.set_active_descendant(descendant);
+            } else if cfg!(debug_assertions) {
+                panic!("active_descendant set to {descendant:?}, which is not in the tree");
+            } else {
+                log::warn!("active_descendant set to {descendant:?}, which is not in the tree");
             }
-
-            _ => self.focus.unwrap_or(ROOT_NODE_ID),
-        };
+        }
 
         let nodes = std::mem::take(&mut self.all_nodes);
         let update = TreeUpdate {
@@ -667,6 +712,78 @@ impl A11yNodeBuilder {
     }
 }
 
+/// Aspen fork: `bounds` as AccessKit has them, in the window's own pixels.
+pub(crate) fn scaled_bounds(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: (bounds.origin.x.0 * scale) as f64,
+        y0: (bounds.origin.y.0 * scale) as f64,
+        x1: ((bounds.origin.x.0 + bounds.size.width.0) * scale) as f64,
+        y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
+    }
+}
+
+/// Aspen fork: whether a node of `role` with a name is one thing to a person, read by that name
+/// whatever is drawn in it, rather than a place whose content is read after it. Text in a role not
+/// among these is said beside the name: heard twice where the role should be among them, and never
+/// lost.
+fn speaks_for_its_content(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::Alert
+            | Role::Button
+            | Role::Cell
+            | Role::CheckBox
+            | Role::Code
+            | Role::ColorWell
+            | Role::ColumnHeader
+            | Role::ComboBox
+            | Role::DateInput
+            | Role::DateTimeInput
+            | Role::DefaultButton
+            | Role::DisclosureTriangle
+            | Role::EditableComboBox
+            | Role::EmailInput
+            | Role::GridCell
+            | Role::Heading
+            | Role::Image
+            | Role::Label
+            | Role::Link
+            | Role::ListBoxOption
+            | Role::ListItem
+            | Role::ListMarker
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::MenuListOption
+            | Role::Meter
+            | Role::MonthInput
+            | Role::MultilineTextInput
+            | Role::NumberInput
+            | Role::Paragraph
+            | Role::PasswordInput
+            | Role::PhoneNumberInput
+            | Role::ProgressIndicator
+            | Role::RadioButton
+            | Role::Row
+            | Role::RowHeader
+            | Role::SearchInput
+            | Role::Slider
+            | Role::SpinButton
+            | Role::Splitter
+            | Role::Status
+            | Role::Switch
+            | Role::Tab
+            | Role::TextInput
+            | Role::TimeInput
+            | Role::Timer
+            | Role::Tooltip
+            | Role::TreeItem
+            | Role::UrlInput
+            | Role::WeekInput
+    )
+}
+
 #[cfg(test)]
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
@@ -684,6 +801,19 @@ mod tests {
         let mut builder = A11yNodeBuilder::new();
         builder.begin_frame(None);
         builder
+    }
+
+    /// Aspen fork: the focus stays the container's, which names `item` beside it, and AccessKit's
+    /// adapters read the focus as the item's.
+    #[track_caller]
+    fn assert_names_descendant(update: &accesskit::TreeUpdate, container: NodeId, item: NodeId) {
+        assert_eq!(update.focus, container);
+        let (_, focused) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == container)
+            .unwrap();
+        assert_eq!(focused.active_descendant(), Some(item));
     }
 
     fn new_a11y() -> A11y {
@@ -723,7 +853,7 @@ mod tests {
         builder.pop(); // item
         builder.pop(); // container
         let update = builder.finalize();
-        assert_eq!(update.focus, item);
+        assert_names_descendant(&update, container, item);
     }
 
     #[test]
@@ -747,7 +877,7 @@ mod tests {
         builder.pop(); // group
         builder.pop(); // container
         let update = builder.finalize();
-        assert_eq!(update.focus, item);
+        assert_names_descendant(&update, container, item);
     }
 
     #[test]
@@ -935,5 +1065,53 @@ mod tests {
 
         let update = a11y.end_frame(Default::default());
         assert_eq!(update.focus, a);
+    }
+
+    fn texts(update: &accesskit::TreeUpdate) -> Vec<&str> {
+        update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Label)
+            .filter_map(|(_, node)| node.value())
+            .collect()
+    }
+
+    /// Aspen fork.
+    #[test]
+    fn test_aspen_text_is_a_node_unless_what_it_is_drawn_in_says_it() {
+        let mut builder = new_builder();
+        let named = |role, name: &str| {
+            let mut node = accesskit::Node::new(role);
+            node.set_label(name);
+            node
+        };
+        let bounds = accesskit::Rect::ZERO;
+        builder.say_text("by itself", bounds);
+        builder.say_text("by itself", bounds);
+        assert!(builder.push(NodeId(1), named(Role::Button, "Save the draft")));
+        builder.say_text("Save", bounds);
+        builder.pop();
+        assert!(builder.push(NodeId(2), named(Role::Group, "Members")));
+        builder.say_text("Members", bounds);
+        builder.say_text("Nobody yet", bounds);
+        builder.pop();
+        assert!(builder.push(NodeId(3), accesskit::Node::new(Role::Cell)));
+        builder.say_text("in a cell", bounds);
+        builder.pop();
+        let mut decoration = test_node();
+        decoration.set_hidden();
+        assert!(builder.push(NodeId(4), decoration));
+        builder.say_text("•", bounds);
+        builder.pop();
+        builder.say_text(" ", bounds);
+        builder.unsaid = true;
+        builder.say_text("a secret", bounds);
+        builder.say("a part", bounds);
+        builder.unsaid = false;
+        let update = builder.finalize();
+        assert_eq!(
+            texts(&update),
+            ["by itself", "by itself", "Nobody yet", "in a cell", "a part"]
+        );
     }
 }

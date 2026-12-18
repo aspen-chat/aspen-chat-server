@@ -276,6 +276,7 @@ impl Element for &'static str {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        window.say_text(self, bounds);
         text_layout.prepaint(bounds, window.text_style().text_align, self)
     }
 
@@ -342,6 +343,7 @@ impl Element for SharedString {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        window.say_text(self, bounds);
         text_layout.prepaint(bounds, window.text_style().text_align, self.as_ref())
     }
 
@@ -560,6 +562,7 @@ impl Element for StyledText {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        window.say_text(&self.text, bounds);
         self.layout
             .prepaint(bounds, window.text_style().text_align, &self.text)
     }

@@ -106,13 +106,10 @@ fn until_held<T>(
 /// The rail's row for the community named `name`, said as it is or followed by its marks.
 fn rail_row(window: &Window, name: &str) -> Option<ElementSnapshot> {
     let marked = format!("{name}, ");
-    window
-        .find_all_by_role(Role::ListBoxOption)
-        .into_iter()
-        .find(|row| {
-            row.label()
-                .is_some_and(|label| label == name || label.starts_with(&marked))
-        })
+    window.find_all_by_role(Role::Link).into_iter().find(|row| {
+        row.label()
+            .is_some_and(|label| label == name || label.starts_with(&marked))
+    })
 }
 
 /// Right-clicks the rail's row for the community named `name`, opening its menu.

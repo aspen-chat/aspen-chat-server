@@ -11,6 +11,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
+use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::AdminAccess;
@@ -342,11 +343,10 @@ impl DeploymentRoles {
                 });
                 h_flex()
                     .id(SharedString::from(format!("deployment-role-{}", id.0)))
-                    .role(Role::ListBoxOption)
+                    .role(Role::Row)
                     .aria_label(name.clone())
                     .aria_selected(chosen)
-                    .items_center()
-                    .gap_2()
+                    .tab_index(0)
                     .px_2()
                     .py_1()
                     .rounded_md()
@@ -355,15 +355,19 @@ impl DeploymentRoles {
                         row.bg(tokens.accent_soft).text_color(tokens.accent_strong)
                     })
                     .hover(|row| row.bg(tokens.surface_hover))
+                    .focus_visible(|row| row.bg(tokens.surface_hover))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.selected = Some(id);
                         cx.notify();
                     }))
-                    .children(swatch)
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .when_some(index.filter(|_| manage), |row, index| {
-                        row.child(
-                            Button::new(SharedString::from(format!("deployment-role-up-{}", id.0)))
+                    .child(spoken::row_cell(name.clone(), swatch).when_some(
+                        index.filter(|_| manage),
+                        |row, index| {
+                            row.child(
+                                Button::new(SharedString::from(format!(
+                                    "deployment-role-up-{}",
+                                    id.0
+                                )))
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::ArrowUp)
@@ -371,21 +375,24 @@ impl DeploymentRoles {
                                 .tooltip(tr::roles::move_up(&name))
                                 .disabled(index + 1 == movable.len())
                                 .on_click(cx.listener(move |view, _, _, cx| view.shift(id, 1, cx))),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "deployment-role-down-{}",
-                                id.0
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::ArrowDown)
-                            .accessibility_label(tr::roles::move_down(&name))
-                            .tooltip(tr::roles::move_down(&name))
-                            .disabled(index == 0)
-                            .on_click(cx.listener(move |view, _, _, cx| view.shift(id, -1, cx))),
-                        )
-                    })
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "deployment-role-down-{}",
+                                    id.0
+                                )))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::ArrowDown)
+                                .accessibility_label(tr::roles::move_down(&name))
+                                .tooltip(tr::roles::move_down(&name))
+                                .disabled(index == 0)
+                                .on_click(
+                                    cx.listener(move |view, _, _, cx| view.shift(id, -1, cx)),
+                                ),
+                            )
+                        },
+                    ))
                     .test_support()
                     .into_any_element()
             })
@@ -406,7 +413,7 @@ impl DeploymentRoles {
             .child(
                 v_flex()
                     .id("deployment-roles-list")
-                    .role(Role::ListBox)
+                    .role(Role::Grid)
                     .aria_label(tr::admin::deployment_roles())
                     .gap_0p5()
                     .children(rows),

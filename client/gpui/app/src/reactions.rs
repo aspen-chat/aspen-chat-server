@@ -21,6 +21,7 @@ use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
 use crate::motion::Pops;
+use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::emoji::custom_id_of;
@@ -87,8 +88,40 @@ impl Chips<'_> {
             .into_iter()
             .take(VISIBLE_REACTIONS)
             .enumerate()
-            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, pops, cx))
-            .collect::<Vec<_>>();
+            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, pops, cx));
+        let mut items: Vec<AnyElement> = chips.collect();
+        if hidden > 0 {
+            let more = tr::more_reactions(hidden as u64);
+            let sync = sync.clone();
+            items.push(
+                Button::new("more-reactions")
+                    .outline()
+                    .compact()
+                    .rounded(px(999.))
+                    .label(format!("+{hidden}"))
+                    .accessibility_label(more.clone())
+                    .tooltip(more)
+                    .on_click(move |_, window, cx| {
+                        open_reactions(message, community, None, &sync, window, cx)
+                    })
+                    .into_any_element(),
+            );
+        }
+        if self.can_react {
+            items.push(
+                Button::new("add-reaction")
+                    .outline()
+                    .compact()
+                    .rounded(px(999.))
+                    .icon(Icon::Smiley)
+                    .accessibility_label(tr::add_reaction())
+                    .tooltip(tr::add_reaction())
+                    .on_click(move |_, window, cx| {
+                        pick_reaction(message, community, &sync, window, cx)
+                    })
+                    .into_any_element(),
+            );
+        }
         h_flex()
             .id("reactions")
             .role(Role::List)
@@ -96,37 +129,12 @@ impl Chips<'_> {
             .flex_wrap()
             .gap_1()
             .mt_1()
-            .children(chips)
-            .when(hidden > 0, |row| {
-                let more = tr::more_reactions(hidden as u64);
-                let sync = sync.clone();
-                row.child(
-                    Button::new("more-reactions")
-                        .outline()
-                        .compact()
-                        .rounded(px(999.))
-                        .label(format!("+{hidden}"))
-                        .accessibility_label(more.clone())
-                        .tooltip(more)
-                        .on_click(move |_, window, cx| {
-                            open_reactions(message, community, None, &sync, window, cx)
-                        }),
-                )
-            })
-            .when(self.can_react, |row| {
-                row.child(
-                    Button::new("add-reaction")
-                        .outline()
-                        .compact()
-                        .rounded(px(999.))
-                        .icon(Icon::Smiley)
-                        .accessibility_label(tr::add_reaction())
-                        .tooltip(tr::add_reaction())
-                        .on_click(move |_, window, cx| {
-                            pick_reaction(message, community, &sync, window, cx)
-                        }),
-                )
-            })
+            .children(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, chip)| spoken::item(at, chip)),
+            )
             .into_any_element()
     }
 
@@ -657,6 +665,8 @@ impl Render for ReactionsDialog {
                 let icon = store.user(user).and_then(|held| held.icon);
                 let color = name_color(&self.sync, user, self.community, cx);
                 h_flex()
+                    .id(("reactor-row", at))
+                    .role(Role::ListItem)
                     .items_center()
                     .gap_2()
                     .px_1()
@@ -704,7 +714,7 @@ impl Render for ReactionsDialog {
             .child(
                 v_flex()
                     .id("reaction-tabs")
-                    .role(Role::List)
+                    .role(Role::Group)
                     .aria_label(tr::reactions_label())
                     .w(px(112.))
                     .flex_none()

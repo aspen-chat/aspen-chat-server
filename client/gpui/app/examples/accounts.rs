@@ -88,14 +88,11 @@ fn shows(window: &Window, label: &str) -> bool {
 /// Whether the rail's row named `name` (followed by its marks, if any) is the one shown.
 fn chosen(window: &Window, name: &str) -> bool {
     let marked = format!("{name}, ");
-    window
-        .find_all_by_role(Role::ListBoxOption)
-        .into_iter()
-        .any(|row| {
-            row.label()
-                .is_some_and(|label| label == name || label.starts_with(&marked))
-                && row.selected() == Some(true)
-        })
+    window.find_all_by_role(Role::Link).into_iter().any(|row| {
+        row.label()
+            .is_some_and(|label| label == name || label.starts_with(&marked))
+            && row.selected() == Some(true)
+    })
 }
 
 /// Waits until something labelled `label` is drawn.

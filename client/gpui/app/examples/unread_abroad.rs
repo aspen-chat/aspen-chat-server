@@ -99,7 +99,7 @@ fn shows(window: &Window, label: &str) -> bool {
 fn rail_row(window: &Window, name: &str) -> Option<String> {
     let unread = tr::unread_label(name);
     window
-        .find_all_by_role(Role::ListBoxOption)
+        .find_all_by_role(Role::Link)
         .into_iter()
         .filter_map(|row| row.label().map(str::to_owned))
         .find(|label| label == name || *label == unread)

@@ -10,6 +10,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
+use crate::spoken;
 use aspen_client_core::community_settings::{
     PermissionGroup, names_keeping, permission_hint, permission_name,
 };
@@ -328,44 +329,45 @@ impl Roles {
                 });
                 h_flex()
                     .id(SharedString::from(format!("role-{}", id.0)))
-                    .role(gpui_kit::Role::ListBoxOption)
+                    .role(gpui_kit::Role::Row)
                     .aria_label(name.clone())
                     .aria_selected(chosen)
-                    .items_center()
-                    .gap_2()
+                    .tab_index(0)
                     .px_2()
                     .py_1()
                     .rounded_md()
                     .cursor_pointer()
                     .when(chosen, |row| row.bg(theme.accent))
                     .hover(|row| row.bg(theme.accent))
+                    .focus_visible(|row| row.bg(theme.accent))
                     .on_click(cx.listener(move |roles, _, _, cx| roles.select(id, cx)))
-                    .children(swatch)
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .when_some(index.filter(|_| manage), |row, index| {
-                        row.child(
-                            Button::new(SharedString::from(format!("role-up-{}", id.0)))
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::ArrowUp)
-                                .accessibility_label(tr::roles::move_up(&name))
-                                .disabled(index + 1 == movable.len())
-                                .on_click(cx.listener(move |roles, _, window, cx| {
-                                    roles.shift(id, 1, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("role-down-{}", id.0)))
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::ArrowDown)
-                                .accessibility_label(tr::roles::move_down(&name))
-                                .disabled(index == 0)
-                                .on_click(cx.listener(move |roles, _, window, cx| {
-                                    roles.shift(id, -1, window, cx)
-                                })),
-                        )
-                    })
+                    .child(spoken::row_cell(name.clone(), swatch).when_some(
+                        index.filter(|_| manage),
+                        |row, index| {
+                            row.child(
+                                Button::new(SharedString::from(format!("role-up-{}", id.0)))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::ArrowUp)
+                                    .accessibility_label(tr::roles::move_up(&name))
+                                    .disabled(index + 1 == movable.len())
+                                    .on_click(cx.listener(move |roles, _, window, cx| {
+                                        roles.shift(id, 1, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("role-down-{}", id.0)))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::ArrowDown)
+                                    .accessibility_label(tr::roles::move_down(&name))
+                                    .disabled(index == 0)
+                                    .on_click(cx.listener(move |roles, _, window, cx| {
+                                        roles.shift(id, -1, window, cx)
+                                    })),
+                            )
+                        },
+                    ))
                     .test_support()
                     .into_any_element()
             })
@@ -377,7 +379,7 @@ impl Roles {
             .child(
                 v_flex()
                     .id("roles")
-                    .role(gpui_kit::Role::ListBox)
+                    .role(gpui_kit::Role::Grid)
                     .aria_label(tr::roles::list_label())
                     .gap_0p5()
                     .children(rows),

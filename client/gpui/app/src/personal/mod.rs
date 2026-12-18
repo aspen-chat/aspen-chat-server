@@ -16,6 +16,7 @@ mod saved;
 use crate::home::{Source, Sources};
 use crate::listed::{Bodies, OnDemand};
 use crate::navigate::Navigate;
+use crate::spoken::item;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::activity::{ACTIVITY_HIDDEN, ActivityTab};
 use aspen_client_core::composer::drafts::Drafts;
@@ -317,12 +318,13 @@ impl Personal {
                     .role(Role::List)
                     .aria_label(tr::activity::personal())
                     .gap_0p5()
-                    .child(link(Page::Activity, Icon::Tray, tr::activity::open(), cx))
-                    .child(link(
-                        Page::Saved,
-                        Icon::BookmarksSimple,
-                        tr::saved::open(),
-                        cx,
+                    .child(item(
+                        0,
+                        link(Page::Activity, Icon::Tray, tr::activity::open(), cx),
+                    ))
+                    .child(item(
+                        1,
+                        link(Page::Saved, Icon::BookmarksSimple, tr::saved::open(), cx),
                     )),
             )
             .when(self.page == Page::Activity, |rail| {

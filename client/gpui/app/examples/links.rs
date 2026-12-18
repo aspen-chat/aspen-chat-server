@@ -461,7 +461,7 @@ fn links_in_messages(
 
     // A message linked to is shown beneath the link, read for a message that arrived by event;
     // the way to it opens its channel around it, flashed.
-    click_role_starting(cx, window, Role::ListBoxOption, "random");
+    click_role_starting(cx, window, Role::Link, "random");
     settle(cx, window, |window| shows_box(window, "random"));
     pal.post(
         random,
@@ -501,7 +501,7 @@ fn links_in_messages(
     );
 
     // A link to a channel opens it at its newest messages.
-    click_role_starting(cx, window, Role::ListBoxOption, "random");
+    click_role_starting(cx, window, Role::Link, "random");
     settle(cx, window, |window| shows_box(window, "random"));
     addressed(cx, window, &path(random));
     pal.post(random, &place(community, general));
@@ -622,7 +622,7 @@ fn links_in_messages(
     .expect("opening a DM between others")
     .id;
     click_role_starting(cx, window, Role::Link, &tr::dms::label());
-    click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
+    click_role_starting(cx, window, Role::Link, &pal.name);
     settle(cx, window, |window| shows_box(window, in_dm));
     pal.post(dm, &format!("{base}/dms/{}", theirs_dm.0));
     linger(cx, window, Duration::from_millis(500));
@@ -635,7 +635,7 @@ fn links_in_messages(
     let gone = pal.post(general, "Soon gone.");
     block_on(pal.client.call(operations::delete_message(&gone))).expect("deleting a message");
     let unreadable = stranger.post(their_channel, "Only for my community.");
-    click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
+    click_role_starting(cx, window, Role::Link, &pal.name);
     settle(cx, window, |window| shows_box(window, in_dm));
     pal.post(
         dm,
@@ -748,7 +748,7 @@ fn every_own_scroll_leaves_a_link(
     directory: &Path,
 ) {
     let reopen = |cx: &mut HeadlessAppContext| {
-        click_role_starting(cx, window, Role::ListBoxOption, "random");
+        click_role_starting(cx, window, Role::Link, "random");
         settle(cx, window, |window| shows_box(window, "random"));
         click_role_starting(cx, window, Role::Link, &tr::reports::jump_to_message());
         settle(cx, window, |window| shows_box(window, "general"));

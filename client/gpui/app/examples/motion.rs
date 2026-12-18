@@ -806,7 +806,7 @@ fn a_mention_badge_pops_as_it_grows(
     .id;
     let row = |window: &Window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| row.label().is_some_and(|label| label.starts_with("news")))
             .map(|row| row.bounds())
@@ -1072,7 +1072,7 @@ fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
 fn option(window: &Window, name: &str) -> ElementSnapshot {
     let marked = format!("{name}, ");
     let mut found: Vec<_> = window
-        .find_all_by_role(Role::ListBoxOption)
+        .find_all_by_role(Role::Link)
         .into_iter()
         .filter(|row| {
             row.label()

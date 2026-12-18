@@ -649,7 +649,7 @@ impl Home {
                 )
                 .into(),
             ))
-            .role(Role::ListBox)
+            .role(Role::Group)
             .aria_label(label)
             .gap_0p5()
             // A row picked up takes its keys before the row does, so Enter and Space put it down
@@ -972,10 +972,10 @@ impl Home {
             .test_support()
             .group(row_group)
             .track_focus(focus)
-            .role(Role::ListBoxOption)
+            .role(Role::Link)
             .aria_label(accessible_name.clone())
             .aria_selected(listed.current)
-            .aria_position_in_set(at + 1)
+            .aria_position_in_set(at)
             .aria_size_of_set(count)
             .hover(|style| style.bg(tokens.surface_hover).text_color(tokens.ink))
             .focus_visible(|style| {

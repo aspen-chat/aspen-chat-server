@@ -930,7 +930,7 @@ fn window_row(
 ) -> gpui_kit::test::ElementSnapshot {
     cx.update_window(window, |_, window, _| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| row.label() == Some(name))
             .unwrap_or_else(|| panic!("no row {name}"))

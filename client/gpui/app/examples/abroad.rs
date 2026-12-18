@@ -257,13 +257,13 @@ fn names(row: &ElementSnapshot, name: &str) -> bool {
 fn choose(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     settle(cx, window, name, |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| names(row, name))
     });
     cx.update_window(window, |_, window, cx| {
         let row = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| names(row, name))
             .unwrap();
@@ -272,7 +272,7 @@ fn choose(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     .unwrap();
     settle(cx, window, "the community chosen", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| names(row, name) && row.selected() == Some(true))
             && shows_box(window, "general")
@@ -530,7 +530,7 @@ fn dm_rows(window: &Window, host: &str, abroad: &str) -> Vec<(bool, bool)> {
     // The open one-to-one DM's row offers the other person's card, and is named for it.
     let shows_card = tr::profile::show(host);
     window
-        .find_all_by_role(Role::ListBoxOption)
+        .find_all_by_role(Role::Link)
         .into_iter()
         .filter_map(|row| {
             let label = row.label()?;
@@ -576,7 +576,7 @@ fn dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, a
     cx.update_window(window, |_, window, cx| {
         let on = tr::deployments::on_domain("", at.other_domain);
         let row = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| {
                 row.label()
@@ -734,7 +734,7 @@ fn routes(
         "the other deployment's channel open",
         |window| {
             window
-                .find_all_by_role(Role::ListBoxOption)
+                .find_all_by_role(Role::Link)
                 .iter()
                 .any(|row| names(row, far_row) && row.selected() == Some(true))
                 && shows_box(window, "general")
@@ -814,7 +814,7 @@ fn saved(
     .unwrap();
     settle(cx, window, "the far message shown there", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| names(row, at.far_row) && row.selected() == Some(true))
     });
@@ -862,7 +862,7 @@ fn search(
     .unwrap();
     settle(cx, window, "the far result shown there", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| names(row, far_row) && row.selected() == Some(true))
     });
@@ -928,7 +928,7 @@ fn activity(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Pa
     .unwrap();
     settle(cx, window, "the far message shown there", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| names(row, at.far_row) && row.selected() == Some(true))
     });
