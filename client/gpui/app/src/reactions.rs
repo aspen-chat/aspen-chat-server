@@ -45,6 +45,13 @@ use std::rc::Rc;
 const CHIP_TEXT: f32 = 0.875;
 /// How much larger than its count a chip's emoji is drawn (`EmojiKey`'s `1.5em`).
 const CHIP_EMOJI: f32 = 1.5;
+/// How tall a chip is in rems, until the message's size draws an emoji with no room left around it.
+const CHIP_HEIGHT: f32 = 2.;
+/// How tall the emoji face's pictures are, of the size they are set at, at most.
+const EMOJI_EXTENT: f32 = 1.45;
+/// The least room above and below a chip's emoji together, in rems: a chip cuts off what reaches
+/// past it.
+const CHIP_ROOM: f32 = 0.3;
 
 /// How many emoji show as chips under a message; the rest are counted in a "+N" chip.
 const VISIBLE_REACTIONS: usize = 20;
@@ -216,6 +223,7 @@ impl Chips<'_> {
         let chip = Button::new(("reaction", at))
             .outline()
             .compact()
+            .h(rems(CHIP_HEIGHT.max(tall.0 * EMOJI_EXTENT + CHIP_ROOM)))
             .rounded(px(999.))
             .border_color(if mine { tokens.ink_faint } else { tokens.line })
             .toggled(mine)

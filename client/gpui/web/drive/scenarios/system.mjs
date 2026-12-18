@@ -35,6 +35,8 @@ async function text_size(signed_in) {
   const app = await signed_in();
   const before = (await app.find(LATEST)).bounds.height;
   const icon = (await app.find("Settings", "Button")).bounds;
+  const chip = async () => (await app.find(/^(Remove your|React with) /, "Button")).bounds.height;
+  const chip_before = await chip();
   await app.page.evaluate(() => {
     document.documentElement.style.fontSize = "24px";
   });
@@ -46,6 +48,8 @@ async function text_size(signed_in) {
   await grown(1.5);
   const after = (await app.find("Settings", "Button")).bounds;
   assert.deepEqual([after.width, after.height], [icon.width, icon.height]);
+  // A reaction's chip grows with its emoji, which it would otherwise cut off.
+  assert.ok((await chip()) > chip_before * 1.2, `a chip is ${await chip()}px tall`);
   await app.shot("larger-text");
   await app.page.evaluate(() => {
     document.documentElement.style.fontSize = "";
