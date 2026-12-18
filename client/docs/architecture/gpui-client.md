@@ -258,6 +258,31 @@ the other's files or both run the same vectors.
   | `spec/file_transfer_vectors.json`               | the call engine's `voice_client/tests/file_transfer_vectors.rs`, at the repository's root | `packages/protocol/src/transfers.test.ts`                                                                                         |
   | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                          | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
 
+## Reads an event asks for
+
+The deployment announces a change just before committing it
+([Reads that land after events](server-connection.md#reads-that-land-after-events)), so a read sent
+as its event arrives may answer with what stood before the change, and nothing would ask again.
+Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
+first: a community's access, the tags left in a channel read partway on another device, what a block
+changes, a reaction summary's next name, the account's preferences, report cases, and the email and
+security panels. A channel's bot commands are let go of as the event arrives and once more after the
+wait.
+
+A commit may take longer than that, so where an answer shows that it came too early the read is made
+again, up to `ANNOUNCED_READ_ATTEMPTS` times: a community that is not found though the caller is a
+member of it (`Sync::read_access`), preferences older than the write announced, and a bulk ban still
+running though its event said it ended (`Sync::bulk_ban_committed`), which the users directory waits
+for before it reads its rows again. `core/src/sync/tests/committed.rs` holds these.
+
+An event may also update a record the store does not hold while a read is bringing it: a community
+made on another device is read after the event of the caller's membership, and the update naming its
+default channel may arrive before the answer. The store keeps the updates of a user, community,
+channel, or category it lacks (`RecordStore::touch_unheld`, at most `UNAPPLIED_UPDATES_MAX` of each
+for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them over it
+(`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
+read is not installed, as `spec/store/polls.json` has both clients do.
+
 ## Text
 
 Text in every script is held right by machine, since no one reviewing the client reads them all.

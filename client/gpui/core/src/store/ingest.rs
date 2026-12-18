@@ -222,19 +222,23 @@ impl RecordStore {
                 .collect()
         });
         for community in included_communities.into_iter().flatten() {
-            if self.fresh(Touched::Community(community.id), since) {
-                self.put_community(community);
-            }
+            let id = community.id;
+            let held = self.communities.contains_key(&id);
+            self.install(Touched::Community(id), since, held, |store| {
+                store.put_community(community)
+            });
         }
         for user in users.into_iter().flatten() {
-            if self.fresh(Touched::User(user.id), since) {
-                self.put_user(user);
-            }
+            let id = user.id;
+            let held = self.users.contains_key(&id);
+            self.install(Touched::User(id), since, held, |store| store.put_user(user));
         }
         for channel in channels.into_iter().flatten() {
-            if self.fresh(Touched::Channel(channel.id), since) {
-                self.put_channel(channel);
-            }
+            let id = channel.id;
+            let held = self.channels.contains_key(&id);
+            self.install(Touched::Channel(id), since, held, |store| {
+                store.put_channel(channel)
+            });
         }
         // Messages outside any loaded window, such as the thread replies echoes show.
         for id in self.install_read(messages.unwrap_or_default(), since) {
@@ -243,9 +247,11 @@ impl RecordStore {
         self.put_links(linked_messages.unwrap_or_default());
         self.put_warned(warned_messages.unwrap_or_default());
         for category in categories.into_iter().flatten() {
-            if self.fresh(Touched::Category(category.id), since) {
-                self.put_category(category);
-            }
+            let id = category.id;
+            let held = self.categories.contains_key(&id);
+            self.install(Touched::Category(id), since, held, |store| {
+                store.put_category(category)
+            });
         }
         for attachment in attachments.into_iter().flatten() {
             self.put_attachment(attachment);

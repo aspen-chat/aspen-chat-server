@@ -124,7 +124,7 @@ impl RecordStore {
         let starter = (channel.ty == ChannelType::Thread)
             .then_some(channel.starter_message)
             .flatten();
-        self.touch_record(Touched::Channel(id));
+        self.touch_removed(Touched::Channel(id));
         let threads: Vec<ChannelId> = self
             .channels
             .values()

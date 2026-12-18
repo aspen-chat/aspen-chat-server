@@ -3,6 +3,7 @@
 //! users), reading the member sample again, reporting to the deployment's moderators, and the
 //! messages warnings are about.
 
+use super::reads::ANNOUNCED_READ_ATTEMPTS;
 use super::{LIST_PAGE, Sync};
 use crate::community_settings::{BanTerms, BulkBanFrom, BulkBanPreview, BulkBanSpan};
 use crate::net::Error;
@@ -18,7 +19,7 @@ use aspen_client_api::{
     MessageReportRequestExplanation, NicknameReportRequest, NicknameReportRequestExplanation,
     ProblemCode, ProfileReportRequest, ProfileReportRequestExplanation,
 };
-use aspen_wire::bulk_ban::BulkBan;
+use aspen_wire::bulk_ban::{BulkBan, BulkBanStatus};
 use aspen_wire::message_enum::server_event::{
     CommunityBanEvent, RoleEvent, ServerEvent, UserCommunityEvent,
 };
@@ -245,6 +246,19 @@ impl Sync {
         let bulk_ban = self.0.client.call(ops::read_bulk_ban(&id)).await?;
         self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
         Ok(bulk_ban)
+    }
+
+    /// Waits until a bulk ban an event told has ended reads as ended, which says that its last
+    /// bans are committed and a list read now shows them. Gives up after a few reads, when what
+    /// the caller reads next is as good as it will get.
+    pub async fn bulk_ban_committed(&self, id: BulkBanId) {
+        for _ in 0..ANNOUNCED_READ_ATTEMPTS {
+            match self.0.client.call(ops::read_bulk_ban(&id)).await {
+                Ok(bulk_ban) if bulk_ban.status != BulkBanStatus::Running => return,
+                Err(error) if !error.passes() => return,
+                Ok(_) | Err(_) => self.committed().await,
+            }
+        }
     }
 
     /// The community whose member sample `event` may change, before it is applied: the server
