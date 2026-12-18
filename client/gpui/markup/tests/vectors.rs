@@ -9,6 +9,7 @@
 use aspen_client_markup::links::{
     SelfLinkTarget, SelfRoute, channel_url, community_url, message_url, pasted_invite,
 };
+use aspen_client_markup::prose::prose;
 use aspen_client_markup::reply_preview::{REPLY_PREVIEW_MAX_CHARS, reply_preview};
 use aspen_client_markup::syntax::{Align, Kind, MentionKind, Node};
 use aspen_client_markup::{
@@ -158,6 +159,53 @@ fn trees_are_drawn_as_the_vectors_say() {
         }
     }
     report(failures, cases.len());
+}
+
+/// The text of each link in `node`, and the text outside them, in order.
+fn links_and_words(node: &Node, links: &mut Vec<String>, words: &mut Vec<String>) {
+    match (&node.kind, node.as_text()) {
+        (Kind::Link { .. }, _) => {
+            let mut text = Vec::new();
+            for child in &node.children {
+                links_and_words(child, &mut Vec::new(), &mut text);
+            }
+            links.push(text.concat());
+        }
+        (_, Some(text)) => words.push(text.value.clone()),
+        _ => {
+            for child in &node.children {
+                links_and_words(child, links, words);
+            }
+        }
+    }
+}
+
+/// A draft's spelling is checked in its prose, which is told from the text before bare addresses
+/// and the parts of named links are found, so this holds the two readings together.
+#[test]
+fn no_address_a_vector_draws_is_prose() {
+    let file = spec("markup/trees.json");
+    let mut checked = 0;
+    for case in vectors(&file) {
+        let content = string(&case["content"]);
+        let (mut links, mut words) = (Vec::new(), Vec::new());
+        links_and_words(&markdown_tree(content), &mut links, &mut words);
+        for link in links {
+            // Text like the link's may be written elsewhere as words.
+            if words.iter().any(|text| text.contains(&link)) {
+                continue;
+            }
+            checked += 1;
+            for range in prose(content) {
+                assert!(
+                    !content[range].contains(&link),
+                    "{}: {link:?} is prose in {content:?}",
+                    string(&case["name"])
+                );
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} addresses were looked for");
 }
 
 /// What a link target is, as `link_targets.json` writes it.

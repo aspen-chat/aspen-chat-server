@@ -128,6 +128,31 @@ mod tests {
     }
 
     #[test]
+    fn an_address_is_left_out_as_far_as_it_is_drawn() {
+        for (source, kept) in [
+            (
+                "[teh https://a.example/wrod](https://b.example/wrod) here",
+                vec!["teh", "here"],
+            ),
+            (
+                "[teh](<https://x.example/wrod wrod>) here",
+                vec!["teh", "here"],
+            ),
+            // The address takes the bracket and what follows it, and emphasis ends it.
+            ("[https://a.example/teh]wrod here", vec!["[", "here"]),
+            (
+                "[https://a.example/*teh* here][r]",
+                vec!["[", "teh", "here][r]"],
+            ),
+            ("[kate@exmaple.org] here", vec!["[", "] here"]),
+            // A name with an accented letter is no address, and none of it is taken for one.
+            ("see bücher.de today", vec!["see bücher.de today"]),
+        ] {
+            assert_eq!(written(source), kept, "{source:?}");
+        }
+    }
+
+    #[test]
     fn marks_around_words_are_not_part_of_them() {
         assert_eq!(written("_wurld_ and **teh**"), ["wurld", "and", "teh"]);
         assert_eq!(written("> teh\n> quote"), ["teh\n> quote"]);

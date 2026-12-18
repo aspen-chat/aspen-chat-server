@@ -6,8 +6,8 @@
 //! read. Debug assertions are on in tests, so a tree that contradicts its text is caught too.
 
 use aspen_client_markup::{
-    custom_emoji, documents, emoticons, mask_spoilers, mentions, parse, pictures, reply_preview,
-    spoilered_links,
+    custom_emoji, documents, emoticons, mask_spoilers, mentions, parse, pictures, prose,
+    reply_preview, spoilered_links,
 };
 
 /// What the texts are made of.
@@ -55,6 +55,9 @@ fn read(content: &str) {
     reply_preview::reply_preview(content, "spoiler", str::to_owned);
     mentions::query_at(content, content.len());
     custom_emoji::query_at(content, content.len());
+    for range in prose::prose(content) {
+        assert!(content.get(range).is_some());
+    }
     for found in emoticons::emoticons_in(content) {
         emoticons::in_code(content, found.start, found.end);
     }
