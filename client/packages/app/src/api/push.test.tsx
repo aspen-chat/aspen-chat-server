@@ -1,7 +1,7 @@
 import { EMPTY_PUSH_STATE, type PushState } from "@aspen/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -64,6 +64,15 @@ vi.mock("@tanstack/react-router", () => {
 });
 
 let root: Root | null = null;
+
+/** How long compiling everything `push.tsx` imports may take on a busy machine. */
+const FIRST_IMPORT_MS = 60_000;
+
+// Every test imports the modules afresh, and the first import compiles them. Done here, that
+// counts against no test's own time limit.
+beforeAll(async () => {
+  await import("./push");
+}, FIRST_IMPORT_MS);
 
 beforeEach(() => {
   vi.resetModules();
