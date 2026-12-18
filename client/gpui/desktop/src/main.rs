@@ -197,9 +197,10 @@ fn main() {
 /// Answers a launch whose one argument asks about the build alone, on standard output and before
 /// anything else of the app starts, and says whether it did: `--version`; `--attributions`,
 /// every package the build ships as the Open Source Attributions page lists them, texts and all,
-/// as JSON (`aspen_attributions::Attributions`), which the Linux packages' check reads
-/// (`desktop/linux/check.py`); and `--fonts`, the fallback faces read as the app reads them
-/// ([`fonts_found`]), which the macOS bundle's check reads (`desktop/macos/bundle.py`).
+/// as JSON (`aspen_attributions::Attributions`); `--fonts`, the fallback faces read as the app
+/// reads them ([`fonts_found`]); and `--chromium-notices`, the file the page opens for Chromium's
+/// notices, failing for a build that ships no Chromium. The Linux packages' check
+/// (`desktop/linux/check.py`) and the macOS bundle's (`desktop/macos/bundle.py`) read them.
 #[cfg(not(target_os = "ios"))]
 fn answered_of_build() -> bool {
     let mut args = std::env::args_os().skip(1);
@@ -234,6 +235,16 @@ fn answered_of_build() -> bool {
                 Ok(found) => println!("{found}"),
                 Err(error) => {
                     eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+            true
+        }
+        Some("--chromium-notices") => {
+            match aspen_gpui::about::chromium_notices(shipped) {
+                Some(path) => println!("{}", path.display()),
+                None => {
+                    eprintln!("this build ships no Chromium");
                     std::process::exit(1);
                 }
             }

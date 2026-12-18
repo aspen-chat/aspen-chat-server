@@ -23,6 +23,24 @@ pub fn draws_fallback_fonts(target_os: &str) -> bool {
     matches!(target_os, "linux" | "freebsd" | "macos")
 }
 
+/// The file Chromium's notices ship as beside the desktop app, which the attributions page opens
+/// in the system's browser since they are too long to list. It is CEF's `CREDITS.html` under the
+/// name the Electron app ships Electron's copy as, which the catalogue's `about.chromiumNotices`
+/// names to the reader.
+pub const CHROMIUM_NOTICES: &str = "LICENSES.chromium.html";
+
+/// Where a build for `target_os` that ships the browser helper keeps [`CHROMIUM_NOTICES`], from
+/// the directory of the app's executable: beside it, as the Linux packages lay it out
+/// (`desktop/linux/package.py`) and CEF's build leaves its files, and on macOS among the app
+/// bundle's resources (`desktop/macos/bundle.py`). `None` where no build ships the helper.
+pub fn chromium_notices_from_executable(target_os: &str) -> Option<&'static str> {
+    match target_os {
+        "linux" | "freebsd" | "windows" => Some(CHROMIUM_NOTICES),
+        "macos" => Some("../Resources/LICENSES.chromium.html"),
+        _ => None,
+    }
+}
+
 /// Every package of each part a build ships, and the licence texts they name, each kept once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attributions {
@@ -62,6 +80,10 @@ pub struct Package {
     /// Whether the package publishes no licence file, so its texts are its licences' standard
     /// wording.
     pub standard_text: bool,
+    /// Whether this is Chromium, whose notices ship beside the app ([`CHROMIUM_NOTICES`]) rather
+    /// than among its texts.
+    #[serde(default)]
+    pub chromium: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +141,7 @@ mod tests {
                         text: 0,
                     }],
                     standard_text: false,
+                    chromium: false,
                 }],
             }],
             texts: vec!["Permission is hereby granted".repeat(100)],
@@ -126,6 +149,23 @@ mod tests {
         let packed = list.pack();
         assert!(packed.len() < list.texts[0].len());
         assert_eq!(Attributions::unpack(&packed), Ok(list));
+    }
+
+    #[test]
+    fn the_notices_are_found_where_each_system_ships_them() {
+        assert_eq!(
+            chromium_notices_from_executable("linux"),
+            Some(CHROMIUM_NOTICES)
+        );
+        let mac = chromium_notices_from_executable("macos").expect("macOS ships them");
+        assert_eq!(
+            std::path::Path::new("Aspen GPUI.app/Contents/MacOS").join(mac),
+            std::path::Path::new("Aspen GPUI.app/Contents/MacOS/../Resources")
+                .join(CHROMIUM_NOTICES)
+        );
+        for os in ["android", "ios"] {
+            assert_eq!(chromium_notices_from_executable(os), None);
+        }
     }
 
     #[test]

@@ -81,7 +81,9 @@ own inside the app's, `Contents/Frameworks/aspen-browser.app`, with
 `(GPU)`, `(Renderer)`, `(Plugin)`, and `(Alerts)` variants) in its own `Contents/Frameworks`, which
 `client/gpui/desktop/macos/bundle.py` lays out and signs. CEF's framework needs macOS 13, so on
 macOS 12 the helper does not start and the app shows its pages' notice instead. CEF's standard build
-is shipped, which plays no H.264.
+is shipped, which plays no H.264. Chromium's notices, CEF's `CREDITS.html`, ship as
+`LICENSES.chromium.html`, the name the attributions page gives them, beside the app's executable on
+Linux and in `Contents/Resources` on macOS.
 
 ### The GPUI client's capture helper
 
@@ -134,7 +136,7 @@ desktop entry and the AppStream metadata are made from the Electron app's
 apps describe Aspen alike. The entry claims `aspen://` (`MimeType=x-scheme-handler/aspen;`); the app
 never claims it at run time. `/opt/aspen-gpui` holds the executable, the helpers
 ([browser](#the-gpui-clients-browser) and [capture](#the-gpui-clients-capture-helper)), CEF's files,
-and the [fonts](#the-gpui-clients-fonts). OpenH264 is never shipped.
+Chromium's notices, and the [fonts](#the-gpui-clients-fonts). OpenH264 is never shipped.
 
 The binaries are built in a Debian 12 container (`desktop/linux/Dockerfile`, with clang and lld from
 apt.llvm.org for the WebRTC library's C++), so they need glibc 2.36 and run on Debian 12, Ubuntu

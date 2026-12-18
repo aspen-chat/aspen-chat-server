@@ -37,6 +37,10 @@ pub struct Shipped {
     pub gpui: &'static str,
     /// Every package the build ships, packed ([`aspen_attributions::Attributions::pack`]).
     pub attributions: &'static [u8],
+    /// Where Chromium's notices ship, from the directory of the app's executable
+    /// ([`aspen_attributions::chromium_notices_from_executable`]); `None` for a build that ships
+    /// no Chromium. An absolute path is taken as it is.
+    pub chromium_notices: Option<&'static str>,
 }
 
 struct Installed(&'static Shipped);
@@ -52,6 +56,16 @@ pub fn install(shipped: &'static Shipped, cx: &mut App) {
 /// What the build said of itself, if it said anything.
 pub fn shipped(cx: &App) -> Option<&'static Shipped> {
     cx.try_global::<Installed>().map(|installed| installed.0)
+}
+
+/// Where this copy of the app keeps Chromium's notices, if its build ships Chromium: the path
+/// [`Shipped::chromium_notices`] names, from the directory of the running executable.
+pub fn chromium_notices(shipped: &Shipped) -> Option<std::path::PathBuf> {
+    let from_executable = shipped.chromium_notices?;
+    let executable = std::env::current_exe()
+        .inspect_err(|error| log::error!("the app's executable cannot be found: {error}"))
+        .ok()?;
+    Some(executable.parent()?.join(from_executable))
 }
 
 /// The app's version as the Aspen app row shows it: with the commit and whether it had changes,
@@ -281,6 +295,7 @@ mod tests {
             issues: "https://example.com/aspen/issues",
             gpui: "0.3.0",
             attributions: &[],
+            chromium_notices: None,
         }
     }
 

@@ -23,6 +23,9 @@ const CRATE_DEPTH: usize = 3;
 /// this to).
 const ZYPAK_VERSION: &str = "693a71c5ffa8";
 
+/// The crate that links CEF's library, which is Chromium.
+const CEF_CRATE: &str = "cef-dll-sys";
+
 /// Where the paths below are, from the GPUI workspace.
 struct Places {
     /// `client/gpui`.
@@ -128,6 +131,8 @@ pub fn list(
     // A crate two helpers are built from is listed once.
     desktop.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     desktop.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
+    // A helper that links CEF ships Chromium, whose notices ship beside the app.
+    let chromium = desktop.iter().any(|found| found.name == CEF_CRATE);
     if !desktop.is_empty() {
         parts.push((PartKind::Desktop, desktop));
     }
@@ -138,6 +143,9 @@ pub fn list(
                 .into_iter()
                 .map(|found| attribute(found, &places, &mut texts))
                 .collect::<Result<Vec<_>, _>>()?;
+            if kind == PartKind::Desktop && chromium {
+                packages.push(chromium_package());
+            }
             packages.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
             Ok(Part { kind, packages })
         })
@@ -398,6 +406,22 @@ fn assets(places: &Places, sounds: bool, read: &mut Vec<PathBuf>) -> Result<Vec<
     Ok(found)
 }
 
+/// Chromium, as the Electron app's attributions list it (`client/packages/app/attributions/
+/// plugin.ts`): with no version of its own, since it is whichever CEF's release carries, and no
+/// texts, since its notices are megabytes and ship beside the app
+/// ([`crate::CHROMIUM_NOTICES`]).
+fn chromium_package() -> Package {
+    Package {
+        name: "Chromium".to_owned(),
+        version: None,
+        license: "BSD-3-Clause AND others".to_owned(),
+        url: Some("https://www.chromium.org".to_owned()),
+        texts: Vec::new(),
+        standard_text: false,
+        chromium: true,
+    }
+}
+
 /// zypak, with its licence as the Electron app's attributions keep it.
 fn zypak(places: &Places, read: &mut Vec<PathBuf>) -> Found {
     let dir = places
@@ -590,6 +614,7 @@ fn attribute(found: Found, places: &Places, texts: &mut Texts) -> Result<Package
         url: found.url,
         texts: kept,
         standard_text,
+        chromium: false,
     })
 }
 

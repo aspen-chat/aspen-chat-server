@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checks the packages `package.py` made hold what they should: the desktop entry's claim on
 `aspen://` and its `Exec`, the helpers and CEF beside the executable, the fonts, AppStream
-metadata that validates, an executable that starts (`--version`) and whose attributions list every
-crate each helper beside it is built from (`--attributions`), and, for the `.deb` and `.rpm`,
+metadata that validates, an executable that starts (`--version`), whose attributions list every
+crate each helper beside it is built from and Chromium (`--attributions`), and which finds
+Chromium's notices where it looks for them (`--chromium-notices`), and, for the `.deb` and `.rpm`,
 dependencies that name nothing the package carries itself.
 
     python3 client/gpui/desktop/linux/check.py [--out DIR] [STEP ...]
@@ -12,11 +13,12 @@ The steps, all of them when none is named:
     deb      the `.deb`, unpacked in the build image, which has dpkg
     rpm      the `.rpm`, unpacked in the build image, which has rpm
     install  each installed in throwaway containers of the oldest releases the build is for and
-             newer ones (`INSTALL_IMAGES`), where it must start and every library it links resolve
+             newer ones (`INSTALL_IMAGES`), where it must start, find Chromium's notices, and
+             every library it links resolve
     flatpak  the bundle, installed for this user (`FLATPAK_USER_DIR` chooses the installation),
              and run with no display, no session bus, no sound, no PipeWire, and no network:
-             `--version`, `--attributions`, each binary's libraries resolving in the runtime, and
-             the capture helper answering
+             `--version`, `--attributions`, `--chromium-notices`, each binary's libraries
+             resolving in the runtime, and the capture helper answering
 
 Nothing it runs opens a window or reaches the desktop session it is run from.
 """
@@ -113,6 +115,28 @@ def check_attributions(findings: Findings, listed: dict) -> None:
     findings.expect(
         any(name == "zypak" for name, _ in desktop), "the attributions do not name the Flatpak's zypak"
     )
+    findings.expect(
+        any(
+            entry["name"] == "Chromium" and entry.get("chromium") is True
+            for part in listed["parts"]
+            if part["kind"] == "desktop"
+            for entry in part["packages"]
+        ),
+        "the attributions do not name Chromium with its notices",
+    )
+
+
+def check_notices(findings: Findings, answered: subprocess.CompletedProcess, exists) -> None:
+    """The file the app's `--chromium-notices` answered with, which `exists` says is there."""
+    findings.expect(answered.returncode == 0, f"--chromium-notices failed: {answered.stderr}")
+    if answered.returncode != 0:
+        return
+    path = answered.stdout.strip()
+    findings.expect(
+        Path(path).name == package.CHROMIUM_NOTICES,
+        f"the app looks for Chromium's notices at {path}, not as {package.CHROMIUM_NOTICES}",
+    )
+    findings.expect(exists(path), f"Chromium's notices are not at {path}, where the app looks for them")
 
 
 def check_version(findings: Findings, output: str) -> None:
@@ -211,6 +235,8 @@ def check_installed_tree(findings: Findings, root: Path) -> None:
     check_version(findings, version.stdout)
     listed = json.loads(run([executable, "--attributions"], capture_output=True, check=True).stdout)
     check_attributions(findings, listed)
+    notices = run([executable, "--chromium-notices"], capture_output=True, text=True)
+    check_notices(findings, notices, lambda path: Path(path).resolve().is_relative_to(app.resolve()) and Path(path).is_file())
     check_beside(findings, app, listed, with_sandbox=True)
     findings.expect((app / "apparmor-profile").is_file(), "the browser helper's AppArmor profile is missing")
 
@@ -271,6 +297,8 @@ def check_install(out: Path) -> None:
         for image in images:
             script = (
                 "set -e; " + install[kind].format(file=files[kind].name) + f"; {package.NAME} --version; "
+                f'notices="$({package.NAME} --chromium-notices)"; '
+                '[ -f "$notices" ] || { echo "Chromium\'s notices are not at $notices"; exit 1; }; '
                 f'unresolved="$(ldd {resolve} | grep "not found" || true)"; '
                 '[ -z "$unresolved" ] || { echo "unresolved libraries: $unresolved"; exit 1; }'
             )
@@ -337,6 +365,8 @@ def check_flatpak(out: Path) -> None:
     findings.expect(listed.returncode == 0, f"--attributions failed: {listed.stderr}")
     if listed.returncode == 0:
         check_attributions(findings, json.loads(listed.stdout))
+    notices = inside(f"{app}/{package.NAME}", "--chromium-notices")
+    check_notices(findings, notices, lambda path: inside("test", "-f", path).returncode == 0)
     binaries = [package.NAME, *(h["executable"] for h in package.linux_helpers()), *package.SHIPPED_LIBRARIES]
     for binary in binaries:
         linked = inside("ldd", f"{app}/{binary}")

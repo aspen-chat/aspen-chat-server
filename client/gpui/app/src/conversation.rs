@@ -31,6 +31,7 @@ use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
+use crate::scroll_diagnostics;
 use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
 use crate::waiting;
@@ -192,6 +193,8 @@ pub struct Conversation {
     linked: Option<MessageId>,
     /// Set when the scrollbar moves the list, which only the reader does (`SteeredList`).
     steered_by_bar: Rc<Cell<bool>>,
+    /// The record of what the list does with its offset, in a debug build that keeps one.
+    scroll_watch: scroll_diagnostics::Watch,
     /// When each message that arrived while the reader was here began rising into place
     /// (`arriving_since`), kept for the messages in the window.
     arriving: RefCell<HashMap<MessageId, Instant>>,
@@ -496,6 +499,7 @@ impl Conversation {
             navigate,
             linked: None,
             steered_by_bar: Rc::default(),
+            scroll_watch: scroll_diagnostics::Watch::new(cx),
             head: None,
             from_top: matches!(alignment, ListAlignment::Top),
             arriving: RefCell::default(),
@@ -1459,7 +1463,8 @@ impl Conversation {
     /// where the list had to scroll for it.
     fn reveal_by_key(&mut self, at: usize, cx: &mut Context<Self>) {
         let before = self.list.scroll_px_offset_for_scrollbar();
-        self.list.scroll_to_reveal_item(at);
+        self.scroll_watch
+            .moving("key", &self.list, || self.list.scroll_to_reveal_item(at));
         if self.list.scroll_px_offset_for_scrollbar() != before {
             self.steered(cx);
         }
@@ -1469,9 +1474,11 @@ impl Conversation {
     /// scrolling, ask.
     fn scroll_page(&mut self, way: Heading, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.list.viewport_bounds().size.height - px(paging::PAGE_OVERLAP_PX);
-        self.list.scroll_by(match way {
-            Heading::Older => -page,
-            Heading::Newer => page,
+        self.scroll_watch.moving("page", &self.list, || {
+            self.list.scroll_by(match way {
+                Heading::Older => -page,
+                Heading::Newer => page,
+            })
         });
         self.heading = Some(way);
         self.steered(cx);
@@ -2845,6 +2852,7 @@ impl Conversation {
 struct SteeredList {
     list: ListState,
     steered: Rc<Cell<bool>>,
+    watch: scroll_diagnostics::Watch,
 }
 
 impl ScrollbarHandle for SteeredList {
@@ -2858,7 +2866,9 @@ impl ScrollbarHandle for SteeredList {
 
     fn set_offset(&self, offset: Point<Pixels>) {
         self.steered.set(true);
-        ScrollbarHandle::set_offset(&self.list, offset);
+        self.watch.moving("scrollbar", &self.list, || {
+            ScrollbarHandle::set_offset(&self.list, offset)
+        });
     }
 
     fn content_size(&self) -> Size<Pixels> {
@@ -3254,17 +3264,24 @@ impl Render for Conversation {
                                 .children(self.no_replies(cx)),
                         )
                     })
+                    .children(self.scroll_watch.before_list(&self.list))
                     .child(messages)
+                    .children(
+                        self.scroll_watch
+                            .after_list(&self.list, &self.ids, cx.entity_id()),
+                    )
                     .child(Scrollbar::vertical(&SteeredList {
                         list: self.list.clone(),
                         steered: self.steered_by_bar.clone(),
+                        watch: self.scroll_watch.clone(),
                     }))
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx)))
                     // Toasts drop in over the top of a channel's messages (`Toasts` in
                     // `ChannelScreen`); a thread beside it leaves them to the channel.
                     .when(self.head.is_none(), |list| {
                         list.child(gpui_kit::component::notification::ToastRegion::new())
-                    }),
+                    })
+                    .children(self.scroll_watch.panel(cx)),
             )
             // With no message to draw them under, unsent messages are drawn under the list.
             .when(self.ids.is_empty(), |conversation| {

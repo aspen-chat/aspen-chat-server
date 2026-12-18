@@ -1,6 +1,15 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { ClientMessage, ServerMessage } from "./generated/voiceSignal";
-import { type FileSink, FileTransfers, routeOf, type TransferState } from "./transfers";
+import type { ClientMessage, ServerMessage, TransferEnd } from "./generated/voiceSignal";
+import {
+  type FileSink,
+  FileTransfers,
+  routeOf,
+  type TransferMode,
+  type TransferRoute,
+  type TransferState,
+  type TransferStatus,
+} from "./transfers";
 
 /** A data channel whose other end is another fake's, delivering in order on the next tick. */
 class FakeChannel {
@@ -16,6 +25,8 @@ class FakeChannel {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onbufferedamountlow: (() => void) | null = null;
   sent = 0;
+  /** What was sent, message by message. */
+  readonly messages: (ArrayBuffer | string)[] = [];
 
   open(): void {
     this.readyState = "open";
@@ -25,6 +36,7 @@ class FakeChannel {
   send(data: ArrayBuffer | string): void {
     const size = typeof data === "string" ? data.length : data.byteLength;
     this.sent += size;
+    this.messages.push(data);
     if (FakeChannel.stalled) {
       this.bufferedAmount += size;
       return;
@@ -64,6 +76,7 @@ class FakePeerConnection {
   onconnectionstatechange: (() => void) | null = null;
   ondatachannel: ((event: { channel: FakeChannel }) => void) | null = null;
   channel: FakeChannel | null = null;
+  channelLabel: string | null = null;
   partner: FakePeerConnection | null = null;
   closed = false;
 
@@ -72,7 +85,8 @@ class FakePeerConnection {
     FakePeerConnection.made.push(this);
   }
 
-  createDataChannel(): FakeChannel {
+  createDataChannel(label: string): FakeChannel {
+    this.channelLabel = label;
     this.channel = new FakeChannel();
     return this.channel;
   }
@@ -565,5 +579,241 @@ describe("FileTransfers", () => {
     await settle();
     expect(sink.aborted).toBe(true);
     expect(sink.closed).toBe(false);
+  });
+});
+
+/**
+ * The shared vectors in `spec/file_transfer_vectors.json`, which the call engine's
+ * `voice_client/tests/file_transfer_vectors.rs` runs too, so a phone or the GPUI desktop and a
+ * browser decide each transfer between them alike.
+ */
+const vectors = JSON.parse(
+  readFileSync(new URL("../../../../spec/file_transfer_vectors.json", import.meta.url), "utf8"),
+) as {
+  offerSeconds: { asked: number; sent: number }[];
+  starting: { label: string; policies: { mode: TransferMode; policy: RTCIceTransportPolicy }[] };
+  sending: { size: number; chunks: number[] }[];
+  pacing: { lowBytes: number; cases: { buffered: number; sends: boolean }[] };
+  receiving: {
+    name: string;
+    offered: number;
+    arriving: number[];
+    status: TransferStatus;
+    done: boolean;
+    ended: TransferEnd | null;
+  }[];
+  senderHears: { text: string; completes: boolean }[];
+  verdict: {
+    graceMs: number;
+    cases: {
+      name: string;
+      role: "sender" | "receiver";
+      ended: { afterMs: number; reason: TransferEnd } | null;
+    }[];
+  };
+  routes: { name: string; stats: ({ id: string } & object)[]; route: TransferRoute | null }[];
+};
+
+/** One device in a call, told frames by the test, with what it sent kept. */
+function alone() {
+  FakePeerConnection.made = [];
+  FakePeerConnection.statsHeld = null;
+  FakeChannel.stalled = false;
+  const sent: ClientMessage[] = [];
+  const device = new FileTransfers({
+    send: (frame) => {
+      sent.push(frame);
+    },
+    onChange: () => undefined,
+    createPeerConnection: (configuration) =>
+      new FakePeerConnection(configuration) as unknown as RTCPeerConnection,
+    randomId: () => OFFER,
+  });
+  device.reset({
+    type: "ready",
+    session: "00000000-0000-0000-0000-000000000005",
+    user: SENDER,
+    audioSlots: 16,
+    maxWatchedVideo: 25,
+    resume: "secret",
+    participants: [],
+    offers: [],
+    links: [],
+    transfers: { relayMbps: 50 },
+  });
+  const starting = (
+    role: "sender" | "receiver",
+    size: number,
+    mode: TransferMode = "directPreferred",
+  ): FakePeerConnection => {
+    device.handle({
+      type: "transferStarting",
+      offer: OFFER,
+      peer: RECEIVER,
+      role,
+      mode,
+      name: "file.bin",
+      size,
+      iceServers: [],
+    });
+    const pc = FakePeerConnection.made.at(-1);
+    if (pc === undefined) {
+      throw new Error("no peer connection");
+    }
+    return pc;
+  };
+  /** This device offering `bytes`, its transfer started and its channel made. */
+  const sending = (
+    bytes: number,
+    mode: TransferMode = "directPreferred",
+  ): { pc: FakePeerConnection; channel: FakeChannel } => {
+    device.offer(new Blob([new Uint8Array(bytes)]), "file.bin", true, 60);
+    const pc = starting("sender", bytes, mode);
+    if (pc.channel === null) {
+      throw new Error("the sender made no channel");
+    }
+    return { pc, channel: pc.channel };
+  };
+  /** This device receiving `size` bytes, the sender's channel arrived and open. */
+  const receiving = (size: number): FakeChannel => {
+    const pc = starting("receiver", size);
+    const channel = new FakeChannel();
+    pc.ondatachannel?.({ channel });
+    channel.open();
+    return channel;
+  };
+  return { device, sent, starting, sending, receiving };
+}
+
+function endedWith(sent: ClientMessage[]): TransferEnd | null {
+  const frame = sent.find((frame) => frame.type === "endTransfer");
+  return frame?.type === "endTransfer" ? frame.reason : null;
+}
+
+describe("file transfer vectors", () => {
+  it.each(vectors.offerSeconds)("an offer asked for $asked s stands $sent s", ({ asked, sent }) => {
+    const { device, sent: frames } = alone();
+    device.offer(new Blob(["x"]), "a.txt", true, asked);
+    expect(frames).toMatchObject([{ type: "offerFile", validForSeconds: sent }]);
+  });
+
+  it.each(vectors.starting.policies)("connects in $mode with $policy", ({ mode, policy }) => {
+    const sender = alone().sending(1, mode).pc;
+    expect(sender.configuration.iceTransportPolicy).toBe(policy);
+    expect(sender.channelLabel).toBe(vectors.starting.label);
+    const receiver = alone().starting("receiver", 1, mode);
+    expect(receiver.configuration.iceTransportPolicy).toBe(policy);
+  });
+
+  it.each(vectors.sending)("sends $size bytes as $chunks", async ({ size, chunks }) => {
+    const { channel } = alone().sending(size);
+    channel.open();
+    await settle();
+    expect(
+      channel.messages.map((message) =>
+        typeof message === "string" ? message : message.byteLength,
+      ),
+    ).toEqual(chunks);
+  });
+
+  it.each(vectors.pacing.cases)(
+    "with $buffered bytes waiting, sends: $sends",
+    async ({ buffered, sends }) => {
+      const size = 3 * 65536;
+      const { channel } = alone().sending(size);
+      expect(channel.bufferedAmountLowThreshold).toBe(vectors.pacing.lowBytes);
+      channel.bufferedAmount = buffered;
+      channel.open();
+      await settle();
+      if (sends) {
+        expect(channel.sent).toBe(size);
+      } else {
+        expect(channel.sent).toBe(0);
+        channel.bufferedAmount = vectors.pacing.lowBytes;
+        channel.onbufferedamountlow?.();
+        await settle();
+        expect(channel.sent).toBe(size);
+      }
+    },
+  );
+
+  it.each(vectors.receiving)("$name", async ({ offered, arriving, status, done, ended }) => {
+    const { device, sent, receiving } = alone();
+    const channel = receiving(offered);
+    await settle();
+    for (const size of arriving) {
+      channel.onmessage?.({ data: new ArrayBuffer(size) } as MessageEvent);
+      await settle();
+    }
+    expect(transferOf(device.state)?.status).toBe(status);
+    expect(channel.messages.includes("done")).toBe(done);
+    expect(endedWith(sent)).toBe(ended);
+  });
+
+  it.each(vectors.senderHears)("the sender hears $text", async ({ text, completes }) => {
+    const { device, sending } = alone();
+    const { channel } = sending(10);
+    channel.open();
+    await settle();
+    channel.onmessage?.({ data: text } as MessageEvent);
+    await settle();
+    expect(transferOf(device.state)).toMatchObject(
+      completes ? { status: "completed", endedBy: "peer" } : { status: "moving" },
+    );
+  });
+
+  it.each(vectors.verdict.cases)("$name", async ({ role, ended }) => {
+    vi.useFakeTimers();
+    // Runs what is due on the fake clock, a millisecond at a time, for `ms`.
+    const pass = async (ms: number): Promise<void> => {
+      for (let i = 0; i < ms; i++) {
+        await vi.advanceTimersByTimeAsync(1);
+      }
+    };
+    try {
+      const { device, sent, sending, receiving } = alone();
+      let channel: FakeChannel;
+      if (role === "sender") {
+        channel = sending(10).channel;
+        channel.open();
+        await pass(10);
+        expect(channel.sent).toBe(10);
+      } else {
+        channel = receiving(10);
+        channel.onmessage?.({ data: new ArrayBuffer(4) } as MessageEvent);
+        await pass(10);
+      }
+      expect(transferOf(device.state)?.status).toBe("moving");
+      // The other side closes its end.
+      channel.readyState = "closed";
+      channel.onclose?.();
+      if (ended === null) {
+        await vi.advanceTimersByTimeAsync(vectors.verdict.graceMs - 1);
+        expect(transferOf(device.state)?.status).toBe("moving");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(transferOf(device.state)).toMatchObject({ status: "failed", endedBy: "self" });
+        expect(endedWith(sent)).toBe("failed");
+      } else {
+        await vi.advanceTimersByTimeAsync(ended.afterMs);
+        device.handle({
+          type: "transferEnded",
+          offer: OFFER,
+          peer: RECEIVER,
+          reason: ended.reason,
+        });
+        await vi.advanceTimersByTimeAsync(vectors.verdict.graceMs);
+        expect(transferOf(device.state)).toMatchObject({ status: ended.reason, endedBy: "peer" });
+        expect(endedWith(sent)).toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(vectors.routes)("$name", async ({ stats, route }) => {
+    const pc = {
+      getStats: () => Promise.resolve(new Map(stats.map((report) => [report.id, report]))),
+    } as unknown as RTCPeerConnection;
+    expect(await routeOf(pc)).toBe(route);
   });
 });

@@ -104,7 +104,6 @@ fn part_name(kind: PartKind) -> String {
     }
 }
 
-/// Opens the licence texts of `package` in a dialog of their own.
 /// What the page says in place of its list.
 fn said(text: String, cx: &App) -> impl IntoElement + use<> {
     hint(text.clone(), cx)
@@ -113,6 +112,7 @@ fn said(text: String, cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
+/// Opens the licence texts of `package` in a dialog of their own.
 fn open_texts(
     list: Rc<Attributions>,
     part: usize,
@@ -159,6 +159,37 @@ fn open_texts(
                                 .child(list.texts[file.text].clone()),
                         )
                 })),
+        )
+    });
+}
+
+/// Opens Chromium's notices, which ship beside the app, in the system's browser; where this copy
+/// of the app lacks them, a dialog titled `name`, the package's, says what they are and that they
+/// are missing.
+fn open_chromium_notices(name: String, window: &mut Window, cx: &mut App) {
+    let found = about::shipped(cx)
+        .and_then(about::chromium_notices)
+        .filter(|path| path.is_file());
+    if let Some(path) = found {
+        cx.open_with_system(&path);
+        return;
+    }
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
+        let tokens = cx.tokens();
+        dialog.w(px(480.)).title(name.clone()).child(
+            v_flex()
+                .gap_3()
+                .child(hint(tr::about::chromium_notices(), cx))
+                .child(
+                    div()
+                        .id("chromium-notices-missing")
+                        .role(Role::Alert)
+                        .aria_label(tr::about::chromium_notices_missing())
+                        .text_sm()
+                        .text_color(tokens.danger)
+                        .child(tr::about::chromium_notices_missing())
+                        .test_support(),
+                ),
         )
     });
 }
@@ -244,15 +275,27 @@ impl AttributionsPage {
                             .label(tr::about::website())
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
-                    .child(
+                    .child(if held.chromium {
+                        // Its notices are too long for a dialog, and ship beside the app.
+                        let name = held.name.clone();
+                        Button::new(("attribution-texts", at))
+                            .outline()
+                            .small()
+                            .label(tr::about::open_chromium_notices())
+                            .tooltip(tr::about::chromium_notices())
+                            .accessibility_description(tr::about::chromium_notices())
+                            .on_click(move |_, window, cx| {
+                                open_chromium_notices(name.clone(), window, cx)
+                            })
+                    } else {
                         Button::new(("attribution-texts", at))
                             .outline()
                             .small()
                             .label(tr::about::show_license())
                             .on_click(move |_, window, cx| {
                                 open_texts(texts.clone(), part, package, window, cx)
-                            }),
-                    )
+                            })
+                    })
                     .test_support()
                     .into_any_element()
             }
@@ -324,6 +367,7 @@ mod tests {
             url: None,
             texts: Vec::new(),
             standard_text: false,
+            chromium: false,
         }
     }
 
@@ -366,6 +410,19 @@ mod tests {
                     package: 0
                 },
             ]
+        );
+    }
+
+    /// The catalogue's words for where the notices are, shared with the Electron app, name the
+    /// file the packages ship them as.
+    #[::core::prelude::v1::test]
+    fn the_notices_are_named_as_they_ship() {
+        aspen_client_core::i18n::show(aspen_client_core::i18n::resolve("en", &[]));
+        assert!(
+            tr::about::chromium_notices().contains(aspen_attributions::CHROMIUM_NOTICES),
+            "{:?} does not name {}",
+            tr::about::chromium_notices(),
+            aspen_attributions::CHROMIUM_NOTICES
         );
     }
 

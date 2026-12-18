@@ -84,6 +84,7 @@ mod replies;
 mod root;
 mod saved;
 mod schedule_form;
+pub mod scroll_diagnostics;
 mod search;
 mod security;
 mod selectable;

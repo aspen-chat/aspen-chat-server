@@ -127,9 +127,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
-  - `HeadlessAppContext::opened_url` answers the page the app last opened in the system browser, as
-    the test platform records it, so a driver sees where a link led. 0.3.0 keeps the record on a
-    platform the headless context does not hand out.
+  - `HeadlessAppContext::opened_url` and `opened_path` answer the page the app last opened in the
+    system browser and the file it last opened with the system's application for it, as the test
+    platform records them, so a driver sees where a link or a button led. 0.3.0 keeps the records on
+    a platform the headless context does not hand out.
   - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
     app is waiting on the system's file picker and answer it as the reader choosing files would, so
     the client's `editor` driver adds a custom emoji from a picture on disk and its `fonts` driver a

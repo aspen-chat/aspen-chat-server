@@ -29,6 +29,10 @@ page, are in `Contents/Resources/fonts`, where the app looks for them in a bundl
 signature seals them as resources (`../fallback_fonts.py`). Once the bundle is signed its app is
 asked to read them (`--fonts`), and a face it would load that the bundle lacks fails the build.
 
+Chromium's notices, the distribution's `CREDITS.html`, which the attributions page opens, are
+among the app's resources as `Contents/Resources/LICENSES.chromium.html`; the bundled app's
+`--chromium-notices` names where it looks for them, and the script fails unless they are there.
+
 Runs on macOS alone, which has the `sips` and `iconutil` it draws the icon with. `--runtime-shaders`
 builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
 """
@@ -63,6 +67,10 @@ BROWSER = "aspen-browser"
 # CEF's framework, and the helper apps its macOS layout names, each `<browser> <variant>.app`.
 FRAMEWORK = "Chromium Embedded Framework.framework"
 HELPERS = ("Helper", "Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)")
+# Chromium's notices in CEF's distribution, and the name the app looks for them by among its
+# resources (`aspen_attributions::CHROMIUM_NOTICES`).
+CEF_NOTICES = "CREDITS.html"
+CHROMIUM_NOTICES = "LICENSES.chromium.html"
 # The oldest macOS the app runs on: Monterey, the Electron app's floor. The build targets it
 # (`MACOSX_DEPLOYMENT_TARGET`) and the bundle says so (`LSMinimumSystemVersion`).
 MINIMUM_MACOS = "12.0"
@@ -253,6 +261,16 @@ def icon(out: Path) -> None:
         subprocess.run(["iconutil", "-c", "icns", iconset, "-o", out], check=True)
 
 
+def check_notices(executable: Path, bundle: Path) -> None:
+    """Fails unless the bundled app finds Chromium's notices inside the bundle, where it looks."""
+    answered = subprocess.run(
+        [executable, "--chromium-notices"], stdout=subprocess.PIPE, text=True, check=True
+    )
+    path = Path(answered.stdout.strip())
+    if not (path.is_file() and path.resolve().is_relative_to(bundle.resolve())):
+        sys.exit(f"the app looks for Chromium's notices at {path}, which the bundle does not hold")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="store_true")
@@ -275,9 +293,11 @@ def main() -> None:
     icon(contents / "Resources/AppIcon.icns")
     fonts = contents / "Resources/fonts"
     fallback_fonts.copy(executable, fonts)
+    shutil.copy2(built.cef / CEF_NOTICES, contents / "Resources" / CHROMIUM_NOTICES)
     browser(contents / "Frameworks", built)
     sign(bundle)
     faces = fallback_fonts.check(executable, fonts)
+    check_notices(executable, bundle)
     print(f"{bundle} ({faces} fallback faces)")
 
 

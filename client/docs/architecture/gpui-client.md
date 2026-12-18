@@ -208,54 +208,55 @@ the other's files or both run the same vectors.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client                                                                          | The TypeScript client                                                                                                             |
-  | ----------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                                                            | `packages/protocol/test/storeVectors.test.ts`                                                                                     |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/markupVectors.test.ts`                                                                        |
-  | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/links.test.ts` (and the server's `message_link`)                                              |
-  | `spec/message_link_vectors.json`                | none: the server's `message_link` reads them                                             | none                                                                                                                              |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`)                             |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                                                                | `packages/app/src/features/messages/replyPreview.test.ts`                                                                         |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                                                                   | `packages/app/src/api/ageGate.test.ts`                                                                                            |
-  | `spec/device_puzzle_range_vectors.json`         | `core/src/net/tests.rs`                                                                  | `packages/protocol/test/device.test.ts`                                                                                           |
-  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                                                            | `packages/app/src/features/messages/typingSentence.test.ts`                                                                       |
-  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                                                          | `packages/app/src/features/emoji/emoticons.test.ts`                                                                               |
-  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                                                                | `packages/app/src/features/messages/mediaVectors.test.ts`                                                                         |
-  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`                                                                       | `packages/app/src/features/communities/railOrder.test.ts`                                                                         |
-  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`                                                                    | `packages/app/src/features/layout/reorder.test.ts`                                                                                |
-  | `spec/initials_vectors.json`                    | `core/src/initials.rs`                                                                   | `packages/app/src/features/communities/initials.test.ts`                                                                          |
-  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs`                                                         | `packages/app/src/features/channels/landing.test.ts`                                                                              |
-  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                                                                | `packages/app/src/features/layout/preferenceVectors.test.ts`                                                                      |
-  | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs`                                      | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                                                  |
-  | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                                                          | `packages/app/src/features/messages/scheduleTimes.test.ts`                                                                        |
-  | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                                                         | `packages/protocol/test/permissions.test.ts`                                                                                      |
-  | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                                                                | `packages/app/src/theme/nameColors.test.ts`                                                                                       |
-  | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                                                                 | `packages/app/src/features/messages/callLength.test.ts`                                                                           |
-  | `spec/user_code_vectors.json`                   | `core/src/device_link.rs`                                                                | `packages/app/src/features/auth/userCode.test.ts`                                                                                 |
-  | `spec/device_name_vectors.json`                 | `core/src/device_link.rs`                                                                | `packages/app/src/features/auth/deviceName.test.ts`                                                                               |
-  | `spec/activity_vectors.json`                    | `core/src/activity.rs`                                                                   | `packages/app/src/features/activity/activityVectors.test.ts`                                                                      |
-  | `spec/search_vectors.json`                      | `core/src/search.rs`                                                                     | `packages/app/src/features/search/searchVectors.test.ts`                                                                          |
-  | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                                                            | `packages/app/src/features/settings-search/match.test.ts`                                                                         |
-  | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                                                                   | `packages/protocol/test/accountsVectors.test.ts`                                                                                  |
-  | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                                                                   | `packages/protocol/test/protocolVectors.test.ts`                                                                                  |
-  | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                                                                   | `packages/protocol/test/blockedIdentityVectors.test.ts`                                                                           |
-  | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                                                        | `packages/app/src/features/dms/mergeDms.test.ts`                                                                                  |
-  | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                                                      | `packages/app/src/i18n/messages.test.ts`                                                                                          |
-  | `spec/font_file_vectors.json`                   | `core/src/font_file.rs`                                                                  | `packages/app/src/theme/fontFile.test.ts`                                                                                         |
-  | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                                                      | `packages/app/src/features/admin/chartScale.test.ts`                                                                              |
-  | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                                                          | `packages/app/src/features/commands/pattern.test.ts`                                                                              |
-  | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                                                          | `packages/app/src/features/commands/commandLine.test.ts`                                                                          |
-  | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                 | `packages/app/src/features/voice/files.test.ts`                                                                                   |
-  | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                      | `packages/app/attributions/plugin.test.ts`                                                                                        |
-  | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                               | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
-  | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                | `packages/protocol/test/plugins.test.ts`                                                                                          |
-  | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                           | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
-  | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                        | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
-  | `spec/blocked_run_vectors.json`                 | `core/src/blocked_runs.rs`                                                               | `packages/app/src/features/messages/blocked.test.ts`                                                                              |
-  | `spec/member_group_vectors.json`                | `core/src/member_groups.rs`                                                              | `packages/app/src/features/members/memberGroups.test.ts`                                                                          |
-  | `spec/code_highlight_vectors.json`              | `core/src/code_highlight/tests.rs`                                                       | `packages/app/src/features/messages/codeHighlightVectors.test.ts`                                                                 |
-  | `spec/send_refusal_vectors.json`                | the call engine's `voice_client/tests/send_refusal_vectors.rs`, at the repository's root | `packages/protocol/test/sendRefusalVectors.test.ts`                                                                               |
-  | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                         | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
+  | Vectors                                         | The GPUI client                                                                           | The TypeScript client                                                                                                             |
+  | ----------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                                                             | `packages/protocol/test/storeVectors.test.ts`                                                                                     |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/markupVectors.test.ts`                                                                        |
+  | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/links.test.ts` (and the server's `message_link`)                                              |
+  | `spec/message_link_vectors.json`                | none: the server's `message_link` reads them                                              | none                                                                                                                              |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`)                             |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/replyPreview.test.ts`                                                                         |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                                                                    | `packages/app/src/api/ageGate.test.ts`                                                                                            |
+  | `spec/device_puzzle_range_vectors.json`         | `core/src/net/tests.rs`                                                                   | `packages/protocol/test/device.test.ts`                                                                                           |
+  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                                                             | `packages/app/src/features/messages/typingSentence.test.ts`                                                                       |
+  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                                                           | `packages/app/src/features/emoji/emoticons.test.ts`                                                                               |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                                                                 | `packages/app/src/features/messages/mediaVectors.test.ts`                                                                         |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`                                                                        | `packages/app/src/features/communities/railOrder.test.ts`                                                                         |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`                                                                     | `packages/app/src/features/layout/reorder.test.ts`                                                                                |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`                                                                    | `packages/app/src/features/communities/initials.test.ts`                                                                          |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs`                                                          | `packages/app/src/features/channels/landing.test.ts`                                                                              |
+  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                                                                 | `packages/app/src/features/layout/preferenceVectors.test.ts`                                                                      |
+  | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs`                                       | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                                                  |
+  | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                                                           | `packages/app/src/features/messages/scheduleTimes.test.ts`                                                                        |
+  | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                                                          | `packages/protocol/test/permissions.test.ts`                                                                                      |
+  | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                                                                 | `packages/app/src/theme/nameColors.test.ts`                                                                                       |
+  | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/messages/callLength.test.ts`                                                                           |
+  | `spec/user_code_vectors.json`                   | `core/src/device_link.rs`                                                                 | `packages/app/src/features/auth/userCode.test.ts`                                                                                 |
+  | `spec/device_name_vectors.json`                 | `core/src/device_link.rs`                                                                 | `packages/app/src/features/auth/deviceName.test.ts`                                                                               |
+  | `spec/activity_vectors.json`                    | `core/src/activity.rs`                                                                    | `packages/app/src/features/activity/activityVectors.test.ts`                                                                      |
+  | `spec/search_vectors.json`                      | `core/src/search.rs`                                                                      | `packages/app/src/features/search/searchVectors.test.ts`                                                                          |
+  | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                                                             | `packages/app/src/features/settings-search/match.test.ts`                                                                         |
+  | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                                                                    | `packages/protocol/test/accountsVectors.test.ts`                                                                                  |
+  | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                                                                    | `packages/protocol/test/protocolVectors.test.ts`                                                                                  |
+  | `spec/blocked_identity_vectors.json`            | `core/src/identity.rs`                                                                    | `packages/protocol/test/blockedIdentityVectors.test.ts`                                                                           |
+  | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                                                         | `packages/app/src/features/dms/mergeDms.test.ts`                                                                                  |
+  | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                                                       | `packages/app/src/i18n/messages.test.ts`                                                                                          |
+  | `spec/font_file_vectors.json`                   | `core/src/font_file.rs`                                                                   | `packages/app/src/theme/fontFile.test.ts`                                                                                         |
+  | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                                                       | `packages/app/src/features/admin/chartScale.test.ts`                                                                              |
+  | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/pattern.test.ts`                                                                              |
+  | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/commandLine.test.ts`                                                                          |
+  | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/voice/files.test.ts`                                                                                   |
+  | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                       | `packages/app/attributions/plugin.test.ts`                                                                                        |
+  | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                                | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
+  | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                 | `packages/protocol/test/plugins.test.ts`                                                                                          |
+  | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                            | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
+  | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                         | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
+  | `spec/blocked_run_vectors.json`                 | `core/src/blocked_runs.rs`                                                                | `packages/app/src/features/messages/blocked.test.ts`                                                                              |
+  | `spec/member_group_vectors.json`                | `core/src/member_groups.rs`                                                               | `packages/app/src/features/members/memberGroups.test.ts`                                                                          |
+  | `spec/code_highlight_vectors.json`              | `core/src/code_highlight/tests.rs`                                                        | `packages/app/src/features/messages/codeHighlightVectors.test.ts`                                                                 |
+  | `spec/send_refusal_vectors.json`                | the call engine's `voice_client/tests/send_refusal_vectors.rs`, at the repository's root  | `packages/protocol/test/sendRefusalVectors.test.ts`                                                                               |
+  | `spec/file_transfer_vectors.json`               | the call engine's `voice_client/tests/file_transfer_vectors.rs`, at the repository's root | `packages/protocol/src/transfers.test.ts`                                                                                         |
+  | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                          | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
 
 ## Text
 
@@ -579,6 +580,20 @@ What differs from the TypeScript client:
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
   of fixed height (`app::foot`).
 
+**Scroll diagnostics** (`app::scroll_diagnostics`) record what the list does with its offset, as
+`scrollDiagnostics.ts` does in a `VITE_SCROLL_DEBUG=1` build: in a debug build run with
+`ASPEN_SCROLL_DEBUG=1`, or one a driver turns them on in (`scroll_diagnostics::enable`), the
+conversation tells the record of each move it makes on purpose (the wheel, bracketed around the
+list's own listener by an element before it; the scrollbar; Page Up and Down; a row the keyboard
+brings into view), and an element after the list samples the first row in view once the list is laid
+out, before it is painted, counting as a jump a frame in which that row moved by other than what was
+meant, by more than 2 pixels. The moves the list makes at layout on purpose are excused and noted
+rather than measured: following its end, holding a linked message centred, and keeping its bottom
+edge as the view's height changes. The count is drawn over the list (`scroll-diagnostics jumps N`),
+with the 40 entries before the first jump and the 10 after out of sight (`scroll-jump-log`) and a
+Copy log button copying the last 400. A release build compiles none of the record, and its
+conversation holds and draws nothing for it.
+
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
 again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, the
 message text size and spacing written from another device, reading back by gentle strokes through
@@ -587,10 +602,12 @@ list, nothing moves while the reader rests, and nothing newer is read, which it 
 `Io::watched`), a text file's card growing from its skeleton as its lines arrive (held back through
 `Io::holding_media` until the skeleton is seen), keeping the list at its end at the latest and the
 row at the top of the view in place when the card lies above it, and the rows right to left under
-`ar-XB`. `app/examples/rows.rs` drives the runs: a block from another device collapsing two runs and
-breaking the groups around them, the Tab stop and Up and Down across them, a run growing at the foot
-and read to its newest, a link into a run opening it, Hide and Show, and a blocked starter at the
-head of its thread.
+`ar-XB`; in a debug build it keeps the scroll diagnostics, which must count no jump through reading
+back and down, the jump to an original, and the growing draft, and must have recorded the wheel, the
+pages, the centred original, and the view's height changing. `app/examples/rows.rs` drives the runs:
+a block from another device collapsing two runs and breaking the groups around them, the Tab stop
+and Up and Down across them, a run growing at the foot and read to its newest, a link into a run
+opening it, Hide and Show, and a blocked starter at the head of its thread.
 
 ## What a message shows besides its text
 
@@ -1931,7 +1948,11 @@ a new message started on the home chosen over the one shown, app links under `/a
 the other's channel and DM, a save made on each joining the open saved page and going to the
 other's, a search of all servers finding both and going to the other's, and the feed's All tab
 listing both newest first, taking in a message said there while it is open, and going to the
-other's.
+other's. `app/examples/unread_abroad.rs` drives, against the same pair, a message arriving in the
+other deployment's open channel: it leaves the community unread on the rail while the window is not
+looked at (the conversation marks read only in an active window, as `useReadMarking` only in a
+focused page), and is read, on the rail and there, once it is and as it arrives after. A headless
+window is not active until a driver activates it.
 
 ## The shell around the app
 
@@ -1969,11 +1990,19 @@ other's.
   `cargo fetch --locked` there first). A test of `aspen-desktop`
   (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
   is missing from the list. A package it cannot attribute fails the build. The list is packed with
-  deflate and included in the binary, unpacked only when the page opens. The libraries the call
-  engine links (WebRTC) and CEF's own Chromium notices are not crates and are not listed yet; CEF's
-  `CREDITS.html` ships beside `libcef.so`. Started with `--attributions` alone, the desktop app
-  prints the list as JSON and exits, and with `--version` alone its id, version, commit, and GPUI's
-  version, opening no window and needing no display, which the packages' checks run.
+  deflate and included in the binary, unpacked only when the page opens. A build whose helpers link
+  CEF (`cef-dll-sys`) lists Chromium among them as the Electron app lists it, with no version or
+  texts: its notices are CEF's `CREDITS.html`, too long for the page, which the packages lay out as
+  `LICENSES.chromium.html` (`aspen_attributions::CHROMIUM_NOTICES`, the name the catalogue's
+  `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
+  resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
+  entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
+  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
+  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
+  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
+  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
+  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
+  and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2566,26 +2595,28 @@ its tests, and when it can be dropped.
 `desktop/linux/package.py` builds `aspen-desktop` and its helpers in release in a Debian 12
 container (`desktop/linux/Dockerfile`, which CI uses too) and makes a `.deb`, an `.rpm`, and a
 Flatpak bundle of them, which [Distribution](../../../docs/development/distribution.md) describes:
-`/opt/aspen-gpui` holds the executable as `aspen-gpui`, the browser helper with CEF's files, the
-capture helper, and `fonts/`, the faces the build's own `--attributions` lists, so what ships is
-what the attributions page names. The desktop entry and the AppStream metadata are made from the
-Electron app's (`packages/desktop/flatpak/`), and the icons are its exported PNGs and SVG
-(`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER` names a script that starts the browser
-helper through zypak, as the Electron app's Flatpak starts Electron.
-`scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's (`APP_ID`,
-the profile's directory, the background portal's id), its Flatpak runtime and base app to the
-Electron app's manifest, and the zypak version the attributions name to the one the Electron app
+`/opt/aspen-gpui` holds the executable as `aspen-gpui`, the browser helper with CEF's files and
+Chromium's notices (`LICENSES.chromium.html`), the capture helper, and `fonts/`, the faces the
+build's own `--attributions` lists, so what ships is what the attributions page names. The desktop
+entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
+the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
+names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
+Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+(`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
+the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
 
 `desktop/linux/check.py` checks what was built: each package's desktop entry (`MimeType` claims
 `aspen://`, `Exec` runs the installed executable with `%U`), validated with `desktop-file-validate`
 and `appstreamcli`; the helpers, CEF's files, and the fonts beside the executable; the attributions
-the installed binary prints, which must hold every crate of each helper (`cargo tree`) and zypak;
-then installs the `.deb` and `.rpm` in throwaway containers, where the app's `--version` must run
-and `ldd` must find every library; and installs the Flatpak bundle in the user's installation and
-runs it with no display, sound, session bus, or network (`flatpak run --command=`), where the app's
-`--version` and `--attributions` run, `ldd` finds every library, zypak is on the path, and the
-capture helper answers. Nothing there opens a window: what a desktop must show is checked by hand.
+the installed binary prints, which must hold every crate of each helper (`cargo tree`), zypak, and
+Chromium; Chromium's notices at the path the binary's `--chromium-notices` answers, in the unpacked
+packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in throwaway
+containers, where the app's `--version` must run and `ldd` must find every library; and installs the
+Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
+network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
+finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+window: what a desktop must show is checked by hand.
 
 ## macOS
 
@@ -2615,7 +2646,8 @@ notifications, which it posts only from a process with a bundle identifier, as
   hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
 - **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
   CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
-  floor.
+  floor. Chromium's notices are `Contents/Resources/LICENSES.chromium.html`, and `bundle.py` fails
+  unless the bundled app's `--chromium-notices` names a file the bundle holds.
 - **The fallback faces** (see The fonts), in `Contents/Resources/fonts`, which the bundle's
   signature seals as resources; `bundle.py` fails when the app inside cannot read every one of them
   from there.
