@@ -61,10 +61,11 @@ pub enum Audio {
 #[cfg(target_os = "linux")]
 pub type H264Library = aspen_client_media::openh264::Current;
 
-/// macOS's calls encode and decode H.264 through VideoToolbox, which needs no library.
+/// macOS's calls encode and decode H.264 through VideoToolbox, which needs no library. Its one
+/// field is private, so callers make it with `default()`, as they do Linux's.
 #[cfg(not(target_os = "linux"))]
 #[derive(Clone, Debug, Default)]
-pub struct H264Library;
+pub struct H264Library(());
 
 /// Which video codecs a factory's connections offer.
 #[derive(Clone, Debug)]
