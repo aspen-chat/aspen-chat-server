@@ -4,8 +4,8 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, the title bar Linux's window draws (held out of the tree), a
-//! message's menu, a dialog, community settings' tabs, Settings and its search, Sign-in and
-//! security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
+//! misspelled word and its menu, a message's menu, a dialog, community settings' tabs, Settings and
+//! its search, Sign-in and security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
 //! search, a sound's player where this build plays sounds, a person's menu, a voice channel's call
 //! and the dialog offering a file in it where this build has WebRTC (failing without it where
 //! `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages, the question a dialog asks
@@ -21,8 +21,9 @@
 //! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs and search
 //! too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
-//! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
-//! `gi.repository.Atspi`. AT-SPI is Linux's, so elsewhere it only says so.
+//! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), Python's
+//! `gi.repository.Atspi`, and Hunspell for a misspelled word and its menu. AT-SPI is Linux's, so
+//! elsewhere it only says so.
 #![cfg_attr(
     not(target_os = "linux"),
     allow(
@@ -56,8 +57,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
-    shows_box, type_into,
+    BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, press, reveal,
+    save, settle, shows_box, type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -371,8 +372,19 @@ fn main() {
             cues: std::sync::Arc::new(|_| {}),
         }));
     });
+    let storage = Rc::new(MemoryStorage::default());
+    // This machine's Hunspell, with a few words of English.
+    let spelling = aspen_gpui::spelling::Setup {
+        folders: vec![
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../spelling/tests/fixtures/dictionaries"),
+        ],
+        enchant: Vec::new(),
+        ..aspen_gpui::spelling::Setup::of_the_system(directory.join("learned-words.txt"))
+    };
+    cx.update(|cx| aspen_gpui::spelling::install(spelling, false, storage.clone(), cx));
     let profile = Profile {
-        storage: Rc::new(MemoryStorage::default()),
+        storage,
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };
@@ -662,6 +674,31 @@ fn main() {
         "arrival",
         &[tr::notifications::announced(&other, arriving)],
     );
+
+    // A misspelled word in the message box is said to be one, and its menu is named by it, opened
+    // by the keyboard.
+    type_into_box(&mut cx, window, BoxOf::Channel("general"), "gardne hello ");
+    linger(&mut cx, window, Duration::from_secs(1));
+    let misspelled = json!({ "misspelled": ["gardne"] });
+    audit(&mut cx, &mut auditor, "misspelled", misspelled);
+    for key in ["home", "right", "shift-f10"] {
+        press(&mut cx, window, key);
+    }
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::spelling::learn()).is_some()
+    });
+    audit(
+        &mut cx,
+        &mut auditor,
+        "misspelled-menu",
+        json!({
+            "misspelled": ["gardne"],
+            "named": [{ "role": "menu", "name": tr::spelling::misspelled("gardne") }],
+        }),
+    );
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+    clear_box(&mut cx, window, BoxOf::Channel("general"));
 
     // A table is a table, its head's cells column headers; a code block too long for the line
     // scrolls, a tab stop then, unnamed as the web client's `pre` is, and its code is read.

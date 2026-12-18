@@ -65,6 +65,12 @@ fn justification(node: &Node) -> Option<String> {
     })
 }
 
+/// Aspen fork: `invalid`, as ARIA's `aria-invalid` and Chromium and Firefox give a misspelled word,
+/// which Orca says "misspelled" of.
+fn invalid(node: &Node) -> Option<String> {
+    node.data().is_spelling_error().then(|| "spelling".into())
+}
+
 pub(crate) const ATTRIBUTE_GETTERS: phf::Map<&'static str, fn(&Node) -> Option<String>> = phf_map! {
     "family-name" => family_name,
     "size" => size,
@@ -76,4 +82,5 @@ pub(crate) const ATTRIBUTE_GETTERS: phf::Map<&'static str, fn(&Node) -> Option<S
     "fg-color" => fg_color,
     "language" => language,
     "justification" => justification,
+    "invalid" => invalid,
 };

@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::menu::{PopupMenu, PopupMenuItem};
 
-use super::NativeMenuItem;
+use super::{NativeMenu, NativeMenuItem};
 
 /// Overlay held by [`crate::Root`] that renders the active fallback popup menu, if any.
 pub(crate) struct FallbackMenuOverlay {
@@ -30,20 +30,31 @@ impl FallbackMenuOverlay {
         Self { active: None }
     }
 
-    /// Build a [`PopupMenu`] from `items` and show it anchored at `position`.
+    /// Build a [`PopupMenu`] from `menu` and show it anchored at `position`.
     ///
     /// `action_context` is the focus handle the selected action is dispatched
     /// to, matching the native backends (which dispatch to the window's focus).
     #[allow(dead_code)] // Only used where the native menu falls back (e.g. Linux).
     fn show(
         &mut self,
-        items: Vec<NativeMenuItem>,
+        menu: NativeMenu,
         position: Point<Pixels>,
         action_context: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let NativeMenu {
+            items,
+            accessibility_label,
+            from_keyboard,
+        } = menu;
         let menu = build_popup(items, action_context, window, cx);
+        menu.update(cx, |menu, cx| {
+            menu.set_accessibility_label(accessibility_label);
+            if from_keyboard {
+                menu.select_first_item(cx);
+            }
+        });
 
         let subscription = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.active = None;
@@ -136,7 +147,7 @@ impl Render for FallbackMenuOverlay {
 /// Show the fallback popup menu through [`crate::Root`]'s overlay.
 #[allow(dead_code)] // Only called where the native menu falls back (e.g. Linux).
 pub(super) fn show(
-    items: Vec<NativeMenuItem>,
+    menu: NativeMenu,
     position: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -146,6 +157,6 @@ pub(super) fn show(
         return;
     };
     overlay.update(cx, |overlay, cx| {
-        overlay.show(items, position, action_context, window, cx);
+        overlay.show(menu, position, action_context, window, cx);
     });
 }

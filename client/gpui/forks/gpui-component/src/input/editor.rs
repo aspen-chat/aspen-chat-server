@@ -192,7 +192,8 @@ impl RenderOnce for Editor {
 mod tests {
     use super::*;
     use crate::input::{
-        EditorState, GutterColumn, InputHit, InputHitArea, SelectAll, default_context_menu,
+        EditorState, GutterColumn, InputHit, InputHitArea, SelectAll, TextMenuWords,
+        default_context_menu,
     };
     use gpui::{
         AppContext as _, Context, InteractiveElement as _, ParentElement as _, Pixels, Render,
@@ -887,7 +888,11 @@ mod tests {
                             .separator(),
                         _ => menu,
                     };
-                    let menu = default_context_menu(menu, state.context_menu_capabilities());
+                    let menu = default_context_menu(
+                        menu,
+                        state.context_menu_capabilities(),
+                        &TextMenuWords::default(),
+                    );
                     opened.borrow_mut().push(menu.labels());
                     NativeMenu::new()
                 }))
@@ -935,6 +940,7 @@ mod tests {
         let defaults = default_context_menu(
             NativeMenu::new(),
             cx.read(|cx| editor.read(cx).context_menu_capabilities()),
+            &TextMenuWords::default(),
         )
         .labels();
         assert!(defaults.contains(&Some("Copy".into())), "{defaults:?}");

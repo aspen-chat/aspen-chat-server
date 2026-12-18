@@ -307,7 +307,7 @@ impl EmailPanel {
     }
 
     fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address = cx.new(|cx| InputState::new(window, cx));
+        let address = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         address.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(
             &address,

@@ -591,6 +591,22 @@ rm Cargo.lock
     the app's layout direction is right to left, so in a left-to-right app Right moves backwards
     through a right-to-left paragraph's drawing.
 
+  And in the input's spelling (`src/input/base/spelling.rs`), which upstream checks only in an input
+  given a checker, at once:
+  - `set_default_spell_checker` gives every input one, as a browser checks every text field, but for
+    a field marked `spell_check(false)`, a password (revealed or not), a code editor, and a field
+    that cannot be edited;
+  - a checker answers with what it knows and changes its `revision` when it knows more, so drawing
+    never waits on it, and its `guesses` are a `Task`, which the context menu waits for;
+  - the word being written is left unmarked as Chromium leaves it: the one the caret is in or at the
+    end of since it was last typed at, and what an input method is composing. Upstream leaves
+    unmarked any word the caret stands at the end of, a finished one gone back to included. A line
+    of text is marked only while it is focused;
+  - `open_context_menu_from_keyboard` opens the field's menu at the caret, and
+    `context_menu_from_keyboard` tells its handler so;
+  - an underlined word is a text run of its own, marked as a spelling error, so assistive technology
+    can say so.
+
   And outside the input, in the window's text selection (`src/text_selection.rs`), which the
   client's messages take part in:
   - a run's selection is the text between the carets its two ends place, in logical order
@@ -812,6 +828,8 @@ cargo test
   - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
     nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
     button as one it can press.
+  - A misspelled word's text has the attribute `invalid` with the value `spelling`, as Firefox and
+    Chromium give it, from AccessKit's spelling error flag, which 0.19.1 drops.
   - A node inside a live region says so, as a browser says an ARIA live region to AT-SPI: its
     `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
     announces a live region's changes but says nothing of it otherwise, so a reader browsing the
@@ -879,6 +897,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - A text field's menu is worded by `set_text_menu_words`, the touch edit menu and the menu over a
+    selection too, which the client calls beside `set_close_label`; it is named by the misspelled
+    word it was opened on or by its field (`NativeMenu::accessibility_label`), and Shift+F10 and the
+    Menu key open it at the caret, on its first item (`NativeMenu::from_keyboard`). 1.0.0 words it
+    in the kit's own locale, names none, and opens it by the pointer alone.
   - A context menu opens on the side of the point with room, turning up or to the left near the
     window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
     only shifts a menu that would overflow, so it covers the point it was opened at.

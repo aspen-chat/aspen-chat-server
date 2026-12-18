@@ -45,7 +45,7 @@ struct Email {
 impl Email {
     fn new(window: &mut Window, cx: &mut App) -> Email {
         Email {
-            address: cx.new(|cx| InputState::new(window, cx)),
+            address: cx.new(|cx| InputState::new(window, cx).spell_check(false)),
             policy: None,
             newsletter: false,
         }
@@ -213,7 +213,7 @@ impl Register {
         cx: &mut Context<Self>,
     ) -> Self {
         let invited = invite.is_some();
-        let invite_input = cx.new(|cx| InputState::new(window, cx));
+        let invite_input = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         if let Some(code) = &invite {
             invite_input.update(cx, |input, cx| input.set_value(code.clone(), window, cx));
         }
@@ -476,8 +476,8 @@ impl ProviderAccount {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let invite = cx.new(|cx| InputState::new(window, cx));
-        let username = cx.new(|cx| InputState::new(window, cx));
+        let invite = cx.new(|cx| InputState::new(window, cx).spell_check(false));
+        let username = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         if let Some(suggested) = offer.suggested_name.clone() {
             username.update(cx, |input, cx| input.set_value(suggested, window, cx));
         }

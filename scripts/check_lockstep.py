@@ -1048,6 +1048,8 @@ class GpuiOnly:
 GPUI_ONLY_SETTINGS: dict[str, str] = {
     # OpenH264 on Linux: Chromium and WebKit play H.264 themselves.
     "user.audio.h264": GpuiOnly.BROWSER_PROVIDES,
+    # The spell checker on Linux: Chromium and Electron check spelling themselves.
+    "user.language.spelling": GpuiOnly.BROWSER_PROVIDES,
 }
 
 

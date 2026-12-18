@@ -204,6 +204,18 @@ STATES = {
 }
 
 
+def misspelled(accessible):
+    """The words of a field a screen reader is told are misspelled, by the attribute browsers give
+    them."""
+    words, offset, length = [], 0, Atspi.Text.get_character_count(accessible)
+    while offset < length:
+        attributes, start, end = Atspi.Text.get_attribute_run(accessible, offset, False)
+        if (attributes or {}).get("invalid") == "spelling":
+            words.append(Atspi.Text.get_text(accessible, start, end))
+        offset = max(end, offset + 1)
+    return words
+
+
 def read_node(accessible, depth=0):
     """The node and its subtree as plain data, read afresh from the app."""
     role = accessible.get_role_name()
@@ -225,6 +237,8 @@ def read_node(accessible, depth=0):
         node["text"] = Atspi.Text.get_text(
             accessible, 0, Atspi.Text.get_character_count(accessible)
         )
+        if role in ENTRIES:
+            node["misspelled"] = misspelled(accessible)
     if accessible.get_value_iface() is not None:
         node["value"] = Atspi.Value.get_current_value(accessible)
     labelled_by = []
@@ -450,6 +464,9 @@ def audit(tree, expect):
         ]
         if not found:
             problems.append(f"expected: no {check} in the tree")
+    said = [word for n, _ in walk(tree) for word in n.get("misspelled", [])]
+    if said != expect.get("misspelled", []):
+        problems.append(f"misspelled: {said} are said to be, not {expect.get('misspelled', [])}")
     for name in expect.get("absent", []):
         if any(n["name"] == name for n, _ in walk(tree)):
             problems.append(f"absent: {name!r} is in the tree")

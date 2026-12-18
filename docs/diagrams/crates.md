@@ -214,6 +214,7 @@ flowchart TB
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
     gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
     gpui_media["aspen_client_media<br/>client/gpui/media: sounds and videos<br/>read by range, played in step"]
+    gpui_spelling["aspen_client_spelling<br/>client/gpui/spelling: the system's spell<br/>checker, on a thread of its own"]
     libwebrtc[/"libwebrtc<br/>Google's, built from source by<br/>scripts/webrtc_build.py"/]
 
     subgraph gpui_browser["Pages inside the app: players, plugins' views"]
@@ -256,7 +257,8 @@ flowchart TB
     gpui_pictures --> gpui_core
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
     gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client & gpui_media
-    gpui_app --> gpui_attributions
+    gpui_app --> gpui_attributions & gpui_spelling
+    gpui_spelling --> gpui_core
     gpui_desktop -- "build script and run time" --> gpui_attributions
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell

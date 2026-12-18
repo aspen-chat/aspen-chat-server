@@ -25,6 +25,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
+| `spelling` (`aspen_client_spelling`)             | The desktops' spell checkers, the system's own, on a thread of their own: Enchant or Hunspell loaded at run time on Linux, `NSSpellChecker` on macOS. Empty elsewhere.                                       |
 | `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
 | `pictures` (`aspen_client_pictures`)             | Decodes pictures into the frames GPUI draws, fitted to how they are drawn, for a background thread or the web build's worker.                                                                                |
 | `worker` (`aspen-worker`)                        | The module the web build's workers run, which does the page's long work off its one thread (see The web build).                                                                                              |
@@ -868,6 +869,56 @@ browser's own `<audio>` and `<video>`; the phones play neither.
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
   label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
+
+## Spelling
+
+Misspelled words in the app's text fields are underlined and corrected from the field's menu by the
+computer's own spell checker, as a browser's engine does for the TypeScript client. Nothing is
+linked or shipped: the `spelling` crate loads the checker at run time, on a thread of its own that
+alone calls it, since a checker may be slow and its libraries keep state for the whole process.
+
+- **What is checked** is `core::spelling`'s: words by Unicode's word boundaries, of the prose a
+  message renders (`markup::prose`, so never code, a link's address, or an emoji's name), leaving
+  out what was picked (people, roles, custom emoji), a bot command's name, numbers, initials, and
+  words with a digit. A word is checked by the dictionaries written in its scripts, and is
+  misspelled when none of them has it; one of a script no dictionary writes, as Japanese beside
+  English, is never marked.
+- **Which fields**: all but passwords, code, read-only fields, and those whose text is no prose
+  (`InputState::spell_check`), which are the TypeScript client's `spellCheck={false}` fields; a test
+  holds the two lists together (`app/tests/rules.rs`). A field of one line shows its underlines
+  while it is focused, as a browser's `<input>` does. The word being typed is left alone until the
+  caret leaves it, by Chromium's rule.
+- **Drawing never waits.** A field asks its checker (`SpellChecker` in the `gpui-base` fork,
+  `app::spelling`) while it is drawn, and is answered with what is known. What is not known is asked
+  of the thread once, remembered (`Verdicts`, bounded), and the windows are drawn again when an
+  answer marks something otherwise. The menu waits for guesses for a second at most. Finding the
+  words of a message takes under a millisecond, and of a document of 100 KB about 20 ms.
+- **The languages** are the one the app shows and the system's, each by the dictionary of its region
+  where there is one (`core::spelling::dictionaries`); choosing another language in Settings opens
+  the checker again.
+- **On Linux** (`spelling::linux`) the checker is Enchant 2, which reads the reader's desktop's
+  dictionaries and settings, where it has a dictionary for the languages; else Hunspell, with the
+  dictionaries in `DICPATH` and the XDG data directories. A word learned goes to Enchant's own list,
+  or for Hunspell, which keeps none, to `learned-words.txt` in the app's data directory.
+- **On macOS** (`spelling::macos`) it is `NSSpellChecker`, which tells each sentence's language
+  itself, so a word is asked again as its line changes, and learns into the person's own dictionary.
+- **Settings' Language section**, on Linux, says which checker is used, where its library is, and
+  which languages it checks, or what to install (`app::spelling::card`). The reader may choose a
+  library, or a folder of Hunspell's dictionaries, in the file dialog; it is used at once and kept
+  on this device (`SPELL_CHECKER`), never synced. What is no spell checker is refused, saying why,
+  and the one in use stays. A choice that no longer works in a later run says so while the system's
+  is used. Nothing else is ever loaded.
+- **In the Flatpak** the checker is its runtime's: Hunspell, with the dictionaries in the runtime's
+  language packs, of which Flatpak installs those of the system's languages (`flatpak config`'s
+  `languages`). The host's libraries cannot be loaded there, so the entry says so and offers only a
+  folder, which the file dialog's portal makes readable.
+
+The web build has none, since a browser tells a page nothing of its spell checker, and neither has
+Windows, whose `ISpellChecker` is not used yet.
+
+`app/examples/spelling.rs` drives it against a deployment, over Hunspell and a few words of
+dictionaries (`spelling/tests/fixtures`): the underline as drawn, corrections by the pointer and the
+keyboard, learning, a tag left alone, and each state of the Settings entry.
 
 ## The sidebar
 
@@ -2599,13 +2650,19 @@ client's axe audit holds by construction where it can:
 - **Where a menu opens, and which** (the `gpui-component` fork's `ContextMenu`, as `wantsNativeMenu`
   decides for the web client): at the point, by its top start corner, turned to whichever side of
   the point has room on each axis, and snapped inside the window only when neither has. A right
-  click with Shift held opens none of the app's; one in a text field opens the field's own (cut,
-  copy, paste, spelling), which claims the press (`GlobalState::claim_context_menu` in the
-  `gpui-base` fork); one over text selected within what was clicked opens a menu that copies it
-  (`TextSelection::selected_within`), and a press in any menu keeps the selection. A right click on
-  an open menu does nothing, and one behind it closes it and opens the next at once. A player has no
-  menu of the platform's to keep, as a browser's playing video does: GPUI draws the player.
-  `--example menus` drives each against a deployment.
+  click with Shift held opens none of the app's; one in a text field opens the field's own (guesses
+  at a misspelled word and learning it, then cut, copy, and paste), which claims the press
+  (`GlobalState::claim_context_menu` in the `gpui-base` fork); one over text selected within what
+  was clicked opens a menu that copies it (`TextSelection::selected_within`), and a press in any
+  menu keeps the selection. A right click on an open menu does nothing, and one behind it closes it
+  and opens the next at once. A player has no menu of the platform's to keep, as a browser's playing
+  video does: GPUI draws the player. `--example menus` drives each against a deployment.
+- **A misspelled word** underlined in a text field is a run of the field's text marked as a spelling
+  error, which AT-SPI says as browsers do (`invalid: spelling`, the `accesskit_atspi_common` fork);
+  AccessKit's macOS adapter says nothing of it, so VoiceOver hears it only by the word's menu. The
+  Menu key and Shift+F10 open the field's menu at the caret on its first item, and the menu is named
+  by the word and that it is misspelled (`TextMenuWords` in the `gpui-component` fork, which
+  `language.rs` gives the app's words), or else by the field.
 - **The kit's Close buttons** are named in the app's language (`language.rs`, through the
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone

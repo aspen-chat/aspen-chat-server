@@ -29,6 +29,9 @@ icu_decimal = "2"
 # the release made with ICU4X 2.4, the version of the crates beside it, and moves with them.
 icu_experimental = "0.7"
 icu_list = "2"
+# Which dictionary is of a reader's language, and which script a language is written in, however
+# either is named (Unicode-3.0).
+icu_locale = "2"
 icu_locale_core = "2"
 # Lower-cases by a language's rules for the settings search, as `toLocaleLowerCase` does
 # (Unicode-3.0).
@@ -38,6 +41,9 @@ icu_normalizer = "2"
 icu_plurals = "2"
 # Which characters are marks, which the settings search takes off as `\p{M}` does (Unicode-3.0).
 icu_properties = "2"
+# The words of a text being written, Thai's and Khmer's among them, whose spelling is checked; GPUI
+# wraps lines with the same crate (Unicode-3.0).
+icu_segmenter = "2"
 icu_time = "2"
 # Ordered maps and sets, where the store lets go of what was put longest ago.
 indexmap = "2"

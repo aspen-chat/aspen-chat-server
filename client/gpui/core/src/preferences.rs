@@ -445,6 +445,15 @@ pub const OPENH264_QUESTION: DevicePreference<crate::media::h264::Question> = Pr
     scope: PhantomData,
 };
 
+/// The spell checker the reader chose on this device, or the system's (`spelling`). Never synced:
+/// it names files of this computer's.
+pub const SPELL_CHECKER: DevicePreference<crate::spelling::Chosen> = Preference {
+    key: Cow::Borrowed("spelling.checker"),
+    fallback: || crate::spelling::Chosen::System,
+    parse: crate::spelling::Chosen::parse,
+    scope: PhantomData,
+};
+
 /// How loud this user's microphone is sent: a gain over what it captures, 1 as captured.
 pub const INPUT_VOLUME: DevicePreference<f64> = Preference {
     key: Cow::Borrowed("audio.inputVolume"),

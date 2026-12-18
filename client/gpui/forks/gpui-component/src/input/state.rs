@@ -41,6 +41,14 @@ pub(crate) enum TextInputState {
     Editor(Entity<EditorState>),
 }
 
+/// Aspen fork: how a context menu was opened ([`TextInputState::context_menu_opened`]).
+#[derive(Default)]
+pub(crate) struct ContextMenuOpened {
+    /// The misspelled word it was opened on, if one.
+    pub(crate) misspelling: Option<gpui_base::input::Misspelling>,
+    pub(crate) from_keyboard: bool,
+}
+
 /// Runs `$body` against whichever concrete state this is.
 macro_rules! dispatch {
     ($self:expr, |$state:ident| $body:expr) => {
@@ -77,16 +85,28 @@ impl TextInputState {
             .install_token_hover_presentation(hover_listener)))
     }
 
-    /// Reads the misspelled word the context menu was opened on. It holds the
-    /// state weakly, so a handler the state keeps can own it without keeping
-    /// the state alive.
-    pub(crate) fn context_menu_misspelling(
-        &self,
-    ) -> Rc<dyn Fn(&App) -> Option<gpui_base::input::Misspelling>> {
+    /// Reads how the context menu was opened. It holds the state weakly, so a
+    /// handler the state keeps can own it without keeping the state alive.
+    pub(crate) fn context_menu_opened(&self) -> Rc<dyn Fn(&App) -> ContextMenuOpened> {
         dispatch!(self, |state| {
             let state = state.downgrade();
-            Rc::new(move |cx: &App| state.upgrade()?.read(cx).context_menu_misspelling(cx))
+            Rc::new(move |cx: &App| {
+                let Some(state) = state.upgrade() else {
+                    return ContextMenuOpened::default();
+                };
+                let state = state.read(cx);
+                ContextMenuOpened {
+                    misspelling: state.context_menu_misspelling().cloned(),
+                    from_keyboard: state.context_menu_from_keyboard(),
+                }
+            })
         })
+    }
+
+    /// Open the context menu at the caret; whether there is one to open.
+    pub(crate) fn open_context_menu_from_keyboard(&self, window: &mut Window, cx: &mut App) -> bool {
+        dispatch!(self, |state| state.update(cx, |state, cx| state
+            .open_context_menu_from_keyboard(window, cx)))
     }
 
     pub(crate) fn entity_id(&self) -> gpui::EntityId {
