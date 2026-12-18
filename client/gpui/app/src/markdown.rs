@@ -18,6 +18,7 @@ use crate::profile_card::Place;
 use crate::selectable::SelectableLine;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::route::{link_dm, link_names};
@@ -243,29 +244,26 @@ pub fn after_line(
         .gap_x_1()
         .text_xs()
         .text_color(faint)
-        .children(after.iter().enumerate().map(|(at, mark)| match mark {
-            AfterMark::Words { text, tip } => {
-                let shown = SharedString::from(tip.clone());
-                div()
+        .children(after.iter().enumerate().map(|(at, mark)| {
+            match mark {
+                AfterMark::Words { text, tip } => div()
                     .id(("after-mark", at))
                     .aria_label(text.clone())
-                    .aria_description(tip.clone())
                     .child(text.clone())
-                    .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
-                    .into_any_element()
+                    .described_tip(tip.clone())
+                    .into_any_element(),
+                AfterMark::Saved => crate::message_actions::saved_mark(
+                    ElementId::Name(format!("saved-{}", message.0).into()),
+                    cx,
+                ),
+                AfterMark::Time(time) => time_mark(("after-time", at), time, cx),
             }
-            AfterMark::Saved => crate::message_actions::saved_mark(
-                ElementId::Name(format!("saved-{}", message.0).into()),
-                cx,
-            ),
-            AfterMark::Time(time) => time_mark(("after-time", at), time, cx),
         }))
 }
 
 /// A grouped message's time ([`AfterMark::Time`]) drawn on its own, after a block. Unseen, it
 /// keeps its room but draws nothing and offers no tooltip.
 pub fn time_mark(id: impl Into<ElementId>, time: &GroupTime, cx: &App) -> AnyElement {
-    let full = SharedString::from(time.full.clone());
     div()
         .id(id)
         .test_support()
@@ -274,7 +272,7 @@ pub fn time_mark(id: impl Into<ElementId>, time: &GroupTime, cx: &App) -> AnyEle
         .whitespace_nowrap()
         .when(!time.visible, |time| time.invisible())
         .child(time.shown.clone())
-        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .described_tip(time.full.clone())
         .into_any_element()
 }
 

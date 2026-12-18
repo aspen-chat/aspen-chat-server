@@ -43,8 +43,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 
 # Checking that the socket's directory is the user's own, and `mallopt`, which `allocator` sets
-# glibc's allocator up with.
+# glibc's allocator up with. SIGTERM, heard as a stream (`terminated`).
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+async-signal = "0.2"
 libc = "0.2"
 
 # Reading whose a pipe is, naming it for its user, and the release of Windows the log names.

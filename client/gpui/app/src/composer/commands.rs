@@ -235,7 +235,11 @@ impl Field {
         offered: &[aspen_client_core::composer::commands::Offered<'a>],
     ) -> Option<(&'a Command, ParameterAt)> {
         let text = &self.written.text;
-        let username_of = |bot: UserId| store.user(bot).map(|user| user.name.clone());
+        let username_of = |bot: UserId| {
+            store
+                .user(bot)
+                .map(|user| aspen_client_core::identity::username(user).to_owned())
+        };
         match read_command_line(text, offered, username_of)? {
             CommandLine::Command {
                 command,
@@ -380,7 +384,7 @@ impl Field {
                         .to_owned();
                     offer(
                         user.id.0.to_string(),
-                        format!("@{}", user.name),
+                        format!("@{}", aspen_client_core::identity::username(user)),
                         called.clone(),
                         Some(handle_of(user)),
                         Leading::Picture {
@@ -615,7 +619,11 @@ impl Composer {
         let store = self.sync.store();
         let lists = store.commands(self.channel).unwrap_or_default();
         let offered = offered_commands(lists);
-        let username_of = |bot: UserId| store.user(bot).map(|user| user.name.clone());
+        let username_of = |bot: UserId| {
+            store
+                .user(bot)
+                .map(|user| aspen_client_core::identity::username(user).to_owned())
+        };
         let refusal = match prepare(&line, &offered, username_of) {
             Prepared::Message => return Sending::Message,
             Prepared::Refused(reason) => reason,
@@ -664,7 +672,7 @@ fn commands_named(
             let bot = store.user(o.bot);
             let tag = match (shared, bot) {
                 (1, _) => String::new(),
-                (_, Some(bot)) => format!(" @{}", bot.name),
+                (_, Some(bot)) => format!(" @{}", aspen_client_core::identity::username(bot)),
                 (_, None) => format!(" <@{}>", o.bot.0),
             };
             let called = bot.map_or_else(tr::unknown_user, |bot| shown_name(bot).to_owned());

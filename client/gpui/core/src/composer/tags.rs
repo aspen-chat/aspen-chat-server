@@ -3,7 +3,7 @@
 //! where the box is.
 
 use super::picks::{PickKind, PickTarget};
-use crate::identity::{handle_of, shown_name};
+use crate::identity::{handle_of, shown_name, username};
 use aspen_wire::UserId;
 use aspen_wire::message_enum::{Role, User};
 use aspen_wire::permissions::Permissions;
@@ -62,12 +62,12 @@ pub fn tag_suggestions(query: &str, place: &TagPlace) -> Vec<TagSuggestion> {
                 continue;
             }
             let nickname = (place.nickname)(user.id);
-            let matches = user.name.to_lowercase().contains(&query)
+            let matches = username(user).to_lowercase().contains(&query)
                 || shown_name(user).to_lowercase().contains(&query)
                 || nickname.is_some_and(|nickname| nickname.to_lowercase().contains(&query));
             if matches {
                 suggestions.push(TagSuggestion {
-                    text: format!("@{}", user.name),
+                    text: format!("@{}", username(user)),
                     target: Some(PickTarget {
                         kind: PickKind::User,
                         id: user.id.0.to_string(),

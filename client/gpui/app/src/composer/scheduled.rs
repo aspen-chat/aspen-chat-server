@@ -487,7 +487,7 @@ pub(crate) fn line_of(
             uuid::Uuid::parse_str(id)
                 .ok()
                 .and_then(|id| store.user(UserId::from(id)))
-                .map(|user| user.name.clone())
+                .map(|user| aspen_client_core::identity::username(user).to_owned())
         },
         |id| {
             uuid::Uuid::parse_str(id)

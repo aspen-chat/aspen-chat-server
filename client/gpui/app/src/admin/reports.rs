@@ -787,7 +787,7 @@ impl Reports {
             .rev()
             .find_map(|report| report.profile.clone());
         let now = named.user(case.subject).map(|user| ProfileSnapshot {
-            name: user.name.clone(),
+            name: aspen_client_core::identity::username(user).to_owned(),
             display_name: user.display_name.clone(),
             icon: user.icon,
             status: user.status.clone(),

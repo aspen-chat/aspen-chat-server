@@ -11,6 +11,8 @@ mod file_log;
 mod instance;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod terminated;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod tray;
 mod shipped {
@@ -44,10 +46,12 @@ fn app_id() -> String {
 /// What reaches the window from outside it: a link to open, or `None` to come to the front.
 type Handed = Option<String>;
 
-/// What the window is asked from outside it: by another launch, or by the tray.
+/// What the window is asked from outside it: by another launch, by the tray, or by the system's
+/// SIGTERM.
 enum Arrival {
     Handed(Handed),
     Tray(TrayAction),
+    Terminated,
 }
 
 fn main() {
@@ -111,6 +115,11 @@ fn main() {
     let shell = background::DesktopShell::new(data_dir.as_deref().ok(), tray_actions);
     #[cfg(target_os = "ios")]
     drop(tray_actions);
+    // Listened for before the app starts, so a SIGTERM while it does is not missed.
+    #[cfg(all(unix, not(target_os = "ios")))]
+    let terminations = terminated::listen();
+    #[cfg(not(all(unix, not(target_os = "ios"))))]
+    let terminations = futures::stream::empty::<()>();
     let app = application().with_assets(aspen_gpui::icons::Assets::default());
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({
@@ -171,8 +180,11 @@ fn main() {
         cx.spawn(async move |cx| -> Result<()> {
             let (window, root) = opening.await?;
             let mut arrivals = futures::stream::select(
-                arriving.map(Arrival::Handed),
-                tray_asked.map(Arrival::Tray),
+                futures::stream::select(
+                    arriving.map(Arrival::Handed),
+                    tray_asked.map(Arrival::Tray),
+                ),
+                terminations.map(|()| Arrival::Terminated),
             );
             while let Some(arrival) = arrivals.next().await {
                 cx.update_window(window, |_, window, cx| match arrival {
@@ -183,6 +195,7 @@ fn main() {
                         }
                     }
                     Arrival::Tray(action) => aspen_gpui::background::act(action, window, cx),
+                    Arrival::Terminated => aspen_gpui::background::terminated(cx),
                 })?;
             }
             Ok(())

@@ -5,7 +5,7 @@ use super::topic::{Missing, Topic, Touched};
 use super::{
     MEMBERS_SAMPLED_MAX, MEMBERSHIPS_KEPT_MAX, RecordStore, USERS_KEPT_AFTER_TRIM, USERS_KEPT_MAX,
 };
-use crate::identity::identity_of;
+use crate::identity::{identity_of, username};
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::{Message, User, UserCommunity};
 use aspen_wire::{ChannelId, CommunityId, RoleId, UserId};
@@ -36,11 +36,11 @@ impl RecordStore {
                 .values()
                 .filter(|user| user.home_domain.is_none())
         };
-        if let Some(user) = local().find(|user| user.name == name) {
+        if let Some(user) = local().find(|user| username(user) == name) {
             return Some(user);
         }
         let wanted = name.to_lowercase();
-        let mut folded = local().filter(|user| user.name.to_lowercase() == wanted);
+        let mut folded = local().filter(|user| username(user).to_lowercase() == wanted);
         let found = folded.next()?;
         folded.next().is_none().then_some(found)
     }

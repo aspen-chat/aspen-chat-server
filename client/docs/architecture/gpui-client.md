@@ -844,16 +844,17 @@ browser's own `<audio>` and `<video>`; the phones play neither.
   communities with their pictures and deployments with a globe, each remembered as a pick (a
   deployment's by its domain); the box's `Field` holds the home's `Deployments` for this, passed
   down from `Home` through each `Conversation`, `ThreadPanel`, and `Personal` to its `Composer`, and
-  the editor, where no command is written, holds none. Sending reads the line again with its files
-  (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
-  it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
-  it, the answer installing nothing; one held waits above the box. A command's and a parameter's
-  description is the reader's language's (`describe`), which `spec/command_description_vectors.json`
-  holds to the TypeScript client's choice. A `regex` parameter's pattern is compiled as the server
-  compiles a published one (`compile_pattern`), with the same engine, so the client never rewrites
-  it; which patterns may be published is the server's to decide, and the vectors' refused patterns
-  are its alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names
-  no description.
+  the editor, where no command is written, holds none. The box follows them, so the deployments
+  offered change while the list is open. Sending reads the line again with its files (`invocation`)
+  and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends it as a message.
+  A command posted at once arrives by its event, as the TypeScript client leaves it, the answer
+  installing nothing; one held waits above the box. A command's and a parameter's description is the
+  reader's language's (`describe`), which `spec/command_description_vectors.json` holds to the
+  TypeScript client's choice. A `regex` parameter's pattern is compiled as the server compiles a
+  published one (`compile_pattern`), with the same engine, so the client never rewrites it; which
+  patterns may be published is the server's to decide, and the vectors' refused patterns are its
+  alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names no
+  description.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -868,8 +869,10 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   the same on every device and in both clients. A drag or Alt+Up and Alt+Down moves a community or a
   folder (`rail::move_in_rail`, `rail::step_in_rail`); a move between the user's own communities
   also writes the deployment's order of them (`reorderCommunities`), as the TypeScript client does.
-  A folder's menu renames, tints, and ungroups it. Until the preferences answer, the rail shows the
-  move it asked for, so a drop does not spring back while it is written.
+  A folder's menu renames, tints, and ungroups it. Each row's drag handle, there for screen readers,
+  picks it up for the arrows, and Enter puts it down (`--example sidebar` presses one). Until the
+  preferences answer, the rail shows the move it asked for, so a drop does not spring back while it
+  is written.
 - **Community pictures** are read and kept by `app::media`, the cache a message's pictures use, with
   a skeleton while one is on its way and the community's initials when it has none.
 - **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
@@ -950,10 +953,12 @@ checks every request itself.
   through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
   `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
   beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
-  allowed. Channel mana, on a text channel for a holder of Manage channels, sets how much mana the
-  channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty to
-  follow the deployment's, which each field's placeholder names and is also the most it may be
-  (`core::mana::channel_setting`).
+  allowed. Opened from a row's options button, it hangs below the button at its start, and on one
+  pane, where the row spans the window, below it at its end, as `ChannelMenu` places it there
+  (`--example sidebar` checks both). Channel mana, on a text channel for a holder of Manage
+  channels, sets how much mana the channel earns back a second and holds (`manage::mana`,
+  `ChannelManaDialog`), each left empty to follow the deployment's, which each field's placeholder
+  names and is also the most it may be (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
   and picture, the reader's notification level for the community, their own nickname there, leaving,
@@ -1318,14 +1323,16 @@ state.
 The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,
 `Destination::Activity` and `Destination::Saved`): the activity feed and their saved messages, shown
 in place of the channels and the conversation until something else opens. The sidebar becomes the
-page's rail, its heading, the links between the two pages, the feed's filters on the activity page,
-and the user bar at its foot; the page scrolls only downwards, in a column of at most 48rem. Both
-list messages out of their channels through `app/src/listed.rs`, whose row shows the author, the
-time, where it was said (`aspen_client_core::place`), a way to it, the row's own actions, and the
-message drawn as its channel draws it, its text, poll, files, and link cards (`Bodies`, which keeps
-what the reader revealed and the gallery they opened). Right-clicking a row offers the same by name,
-with copying its text and its link. A message by someone the reader blocked is not quoted, and one
-the deployment says is gone or not theirs leaves its list.
+page's rail, its heading, the links between the two pages, the feed's filters on the activity page
+(open as the page opens beside the feed, folded away on one pane, where the rail runs above it, as
+`ActivityFilters.tsx` opens them), and the user bar at its foot; the page scrolls only downwards, in
+a column of at most 48rem. Both list messages out of their channels through `app/src/listed.rs`,
+whose row shows the author, the time, where it was said (`aspen_client_core::place`), a way to it,
+the row's own actions, and the message drawn as its channel draws it, its text, poll, files, and
+link cards (`Bodies`, which keeps what the reader revealed and the gallery they opened).
+Right-clicking a row offers the same by name, with copying its text and its link. A message by
+someone the reader blocked is not quoted, and one the deployment says is gone or not theirs leaves
+its list.
 
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
@@ -1364,11 +1371,11 @@ channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins
 through the same rows, with Unpin for those who may pin there; going to one closes the list. The
 list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
 store lacks drops every held list, and the list shown reads its own again as it is drawn.
-`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
-mark and where it stands after a message's words and picture, the mark on a saved message in the
-feed, the saved page, and the pins, and none on an unsaved pin, the pins list with Unpin and going
-to a pin, and a thread's starter heading its replies, checking what the deployment holds after each;
-`--example a11y` audits the pins, the feed, and the saved page.
+`--example personal` drives the feed's tabs, its filters (folded on one pane), Mark all read, the
+saved page, the saved mark and where it stands after a message's words and picture, the mark on a
+saved message in the feed, the saved page, and the pins, and none on an unsaved pin, the pins list
+with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
+deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
 
 ## Message search
 
@@ -1489,15 +1496,16 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
-in); every other link is held until a deployment is signed in to, an invite naming its deployment
-saying it opens once signed in, as `SignedOut` says for any `?at=`. Then `Home::open_app_link` opens
-it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
-link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
-TypeScript client gives a bare path; a sign-in code opens on a screen of its own in the channel's
-place, whose leaving goes home (`device_link::LinkPage`, as `DeviceLinkRoute` is a route of its
-own); another deployment's link, an invite among them, opens on that deployment, signing in there
-first as a route there does; and a link naming no route of the app says there is nothing there, with
-a way home, as `NotFound` does.
+in); every other link is held until a deployment is signed in to, as the TypeScript client's router
+keeps its path behind the sign-in screen (`--example links` checks a channel's), an invite naming
+its deployment saying it opens once signed in, as `SignedOut` says for any `?at=`. Then
+`Home::open_app_link` opens it: a channel, DM, invite, or registration link of the home opens its
+screen, as does a bot's add link (`core::route::app_bot_add_destination`), which this client shares
+under the scheme where the TypeScript client gives a bare path; a sign-in code opens on a screen of
+its own in the channel's place, whose leaving goes home (`device_link::LinkPage`, as
+`DeviceLinkRoute` is a route of its own); another deployment's link, an invite among them, opens on
+that deployment, signing in there first as a route there does; and a link naming no route of the app
+says there is nothing there, with a way home, as `NotFound` does.
 
 Registering the scheme with the system is packaging's. The macOS bundle claims it in its
 `Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
@@ -1670,8 +1678,11 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   nickname), a file's description, a folder's name, a channel's or category's name, community
   settings (the Overview's name and nickname, the role being edited, and an emoji being renamed),
   and a channel's or category's access (a preset or roles not applied, Advanced's settings not
-  saved). `--example personal` types in the profile editor, closes it, keeps it, and discards it;
-  `--example a11y` audits the question.
+  saved). Community settings keeps only the tab shown, as the web client's tabs unmount the panels
+  not shown, so a form put away with its tab withdraws, its draft gone, and is not asked about.
+  `--example personal` types in the profile editor, closes it, keeps it, and discards it;
+  `--example profiles` closes community settings on a nickname typed in the Overview, then on one
+  put away with its tab; `--example a11y` audits the question.
 - **Enter in a dialog** does what the web client's form submission does there, and never closes a
   dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and
   `app/clippy.toml` refuses gpui-kit's `open_dialog` and `Dialog::on_ok` everywhere else, so none
@@ -1691,9 +1702,12 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
   language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
   animation speed, name colours), messages, accessibility, privacy, the people blocked, and
-  developer mode, with About and Sign out at its foot. Each is kept where `preferences.md` keeps it:
-  the palette, scheme, and contrast on the install (`theme::Choices`), the device's preferences with
-  the device, and the account's with the account. Contrast: System follows the system's contrast
+  developer mode, with About and Sign out at its foot. Each section is a raised plane, and the
+  planes stand in balanced columns as `PlaneColumns` lays them out (`app::plane_columns`): two from
+  42rem of room, three from 64rem, in order down each column, the dialog as wide as 72rem within the
+  window, as `columnPlanesModalClass` is. Each is kept where `preferences.md` keeps it: the palette,
+  scheme, and contrast on the install (`theme::Choices`), the device's preferences with the device,
+  and the account's with the account. Contrast: System follows the system's contrast
   (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
   `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
   that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
@@ -2051,9 +2065,13 @@ window is not active until a driver activates it.
   by gpui-kit's `TitleBar`, which places the window's buttons and drags the window. Windows and
   macOS always draw it; on Linux the reader may keep the desktop's title bar instead
   (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
-  gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
-  `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
-  and never under 28 on screen. Settings' Appearance offers the choice on Linux.
+  gets the strip whatever the choice, as Chromium draws a frame of its own for the Electron app
+  there. The strip is hidden from assistive technology, window buttons and all (see Accessibility).
+  The kit's overlays start below it (the `gpui-component` fork's `set_title_bar_height`), so a
+  dialog leaves it undimmed, and a menu drawn over it takes a press there, which moves no window;
+  `--example shell` checks both, and each choice with the desktop drawing its decorations or none.
+  It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings' Appearance offers
+  the choice on Linux.
 - **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
   whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
   `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
@@ -2089,7 +2107,10 @@ window is not active until a driver activates it.
   Mute microphone during a call under any account, on any deployment (ticked while muted, greyed
   where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
-  deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
+  deployment, waits for files still uploading, and choosing to keep uploading ends the quit.
+  SIGTERM, which the session's end and a shutdown send on Linux and macOS, quits the app at once
+  without asking (`desktop/src/terminated.rs`, `background::terminated`), as Chromium quits on it,
+  and a close after it closes rather than hides; logind's `PrepareForShutdown` is not followed. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
@@ -2554,7 +2575,18 @@ client's axe audit holds by construction where it can:
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
   as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
   differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
-  button's is.
+  button's is. Everything else with a tooltip gives it through `tip::Tip`: `named_tip` names an
+  element that draws no words of its own (a mark, a tile) by its tooltip's text, and `described_tip`
+  makes a tooltip that adds to an element's own words its description, as a browser reads a `title`.
+  `app/clippy.toml` refuses GPUI's own `tooltip` elsewhere; the rail's DMs entry is the one
+  exception, its name adding the marks drawn on it to its tooltip, as the TypeScript client's
+  `placeLabel` does.
+- **A person is called by the display-name rule** (`core::identity::shown_name`, `displayNameOf`)
+  and handled by `identity::handle_of`. The username itself, where it is meant (matching what is
+  typed, writing a tag, a page told of a person), is read through `identity::username`;
+  `clippy.toml` in `app` and `core` refuses `User::name` anywhere else, and the client's protocol
+  range is `core::protocol::client_protocol`, never the server's `Protocol::ours`, which About Aspen
+  shows beside the deployment's.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are (a code block's only while it scrolls,
   `reached_while_scrolling`), and which a pointer scrolls along the axis its gesture moves on, so a
@@ -2598,10 +2630,14 @@ screen may expect more: a named node of a role, a landmark's kind, or a heading'
 a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
 level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
 AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
-reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
-same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
-contrast. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
-the reason, and the run fails when one is no longer found.
+reader's own is not, and that nothing is heard while the setting is off. It checks the
+conversation's tree, and that of community settings' Emoji tab, is the same in every palette,
+scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar
+Linux's window draws where the app decorates it, it audits the conversation again and checks nothing
+of the strip, its window buttons included, is in the tree: the strip is hidden from assistive
+technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is,
+since the window's title says what it shows. A violation the kit causes and this client does not
+fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
 
 ## Forks
 

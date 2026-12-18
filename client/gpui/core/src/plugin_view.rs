@@ -9,6 +9,7 @@
 //! to the page carries `aspen: 1`, as every message from it must.
 
 use crate::i18n::{self, Direction};
+use crate::identity::username;
 use crate::net::{Error, PluginAnswer, PluginRouteCall};
 use crate::sync::{PluginEvent, Sync};
 use aspen_client_api::{PluginChannelType, PluginInfo};
@@ -154,7 +155,7 @@ pub fn context(
 
 /// A person as a view is told of them.
 fn person(user: &User) -> Value {
-    json!({ "id": user.id, "name": user.name, "displayName": user.display_name })
+    json!({ "id": user.id, "name": username(user), "displayName": user.display_name })
 }
 
 /// What a view's page may ask the app.

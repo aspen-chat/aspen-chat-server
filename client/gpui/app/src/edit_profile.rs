@@ -50,7 +50,7 @@ fn open_on(sync: &Sync, io: &Io, bot: Option<UserId>, window: &mut Window, cx: &
             io.clone(),
             bot,
             ProfileForm::of(&user),
-            &user.name,
+            aspen_client_core::identity::username(&user),
             window,
             cx,
         )
@@ -381,7 +381,7 @@ impl Render for EditProfile {
             let typed = self.display_name.read(cx).value().trim().to_owned();
             if typed.is_empty() {
                 edited(&self.sync, self.bot)
-                    .map(|user| user.name)
+                    .map(|user| aspen_client_core::identity::username(&user).to_owned())
                     .unwrap_or_default()
             } else {
                 typed

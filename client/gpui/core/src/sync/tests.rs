@@ -374,7 +374,7 @@ fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() 
     h.run();
     assert_eq!(h.asked("/api/v1/users/@me"), 2);
     assert_eq!(
-        h.sync.store().me().map(|me| me.name.as_str()),
+        h.sync.store().me().map(crate::identity::username),
         Some("renamed")
     );
     assert!(h.sync.store().community(community_id()).is_some());
@@ -2633,7 +2633,7 @@ fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
         .unwrap();
     let names: Vec<Option<String>> = found
         .into_iter()
-        .map(|user| user.map(|user| user.name))
+        .map(|user| user.map(|user| crate::identity::username(&user).to_owned()))
         .collect();
     assert_eq!(
         names,

@@ -104,6 +104,15 @@ pub fn sign_in_over(
     sign_in_into(cx, io, origin, name, profile, window_size)
 }
 
+/// A fresh install's profile, holding nothing, in memory.
+pub fn fresh_profile() -> Profile {
+    Profile {
+        storage: Rc::new(MemoryStorage::default()),
+        vault: Some(Rc::new(Kept::default())),
+        page_origin: None,
+    }
+}
+
 /// [`sign_in_at`] on a device that keeps what `profile` holds, which the driver may open the app
 /// over again afterwards, as a restart would.
 pub fn sign_in_into(

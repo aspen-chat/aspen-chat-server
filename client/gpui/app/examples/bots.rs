@@ -144,7 +144,7 @@ fn clear_leftovers(io: &Io, origin: &str, admin: &Person) {
             .expect("reading a leftover owner's bots")
             .data
             .into_iter()
-            .filter(|bot| bot.name.starts_with(BOT_PREFIX))
+            .filter(|bot| aspen_client_core::identity::username(bot).starts_with(BOT_PREFIX))
         {
             block_on(client.call(operations::delete_bot(&bot.id)))
                 .expect("deleting a leftover bot");
@@ -340,10 +340,13 @@ fn main() {
         window,
         "the bot made",
         || bots_of(&owner),
-        |bots| bots.iter().any(|bot| bot.name == bot_name),
+        |bots| {
+            bots.iter()
+                .any(|bot| aspen_client_core::identity::username(bot) == bot_name)
+        },
     )
     .into_iter()
-    .find(|bot| bot.name == bot_name)
+    .find(|bot| aspen_client_core::identity::username(bot) == bot_name)
     .unwrap();
     assert_eq!(made.display_name.as_deref(), Some(shown_name.as_str()));
     assert!(!made.bot_public, "a bot is made private");

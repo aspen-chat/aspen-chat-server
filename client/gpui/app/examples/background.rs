@@ -8,9 +8,10 @@
 //! turns both choices, reading each back. While a message waits for its file to upload, a close
 //! that hides asks nothing, the tray's Quit asks, staying ends the quit so the next close hides,
 //! the system's quit (macOS's Quit from the Dock, logging out) asks and is held until staying ends
-//! it, and with hiding off a close asks and leaving closes the window. The app's HTTP goes through a
-//! proxy the driver runs, which passes an upload's bytes on slowly, so the message waits for its
-//! file for as long as the driver asks about it (`slow_uploads`). The calls speak a tone
+//! it, the system's SIGTERM quits at once without asking, after which a close asks rather than
+//! hides, and with hiding off a close asks and leaving closes the window. The app's HTTP goes
+//! through a proxy the driver runs, which passes an upload's bytes on slowly, so the message waits
+//! for its file for as long as the driver asks about it (`slow_uploads`). The calls speak a tone
 //! (`CallAudio`), so the machine's microphone is never opened. The deployment must allow
 //! registration without an invite. A development build only, since the address is plain HTTP at
 //! this machine, and one with WebRTC.
@@ -500,6 +501,28 @@ fn main() {
     gone(&mut cx, window, &tr::pending::leave_question());
     assert!(!cx.quit_is_held(), "staying ended the system's quit");
     assert_eq!(cx.quit_count(), 0, "staying quit nothing");
+
+    // The system's SIGTERM (the session ending, the machine shutting down) waits for no answer:
+    // the app quits at once, though a message still sends, and a close after it closes.
+    cx.update(background::terminated);
+    assert_eq!(cx.quit_count(), 1, "SIGTERM quit the app");
+    linger(&mut cx, window, Duration::from_millis(300));
+    assert!(
+        !has(&mut cx, window, &tr::pending::leave_question()),
+        "SIGTERM asked nothing"
+    );
+    act(&mut cx, window, TrayAction::Activate);
+    assert!(
+        !close(&mut cx, window),
+        "a close while quitting asks the sending guard"
+    );
+    assert!(
+        shown(&mut cx, window),
+        "a close while quitting does not hide"
+    );
+    shows(&mut cx, window, &tr::pending::leave_question());
+    click_label(&mut cx, window, &tr::pending::leave_stay());
+    gone(&mut cx, window, &tr::pending::leave_question());
     act(&mut cx, window, TrayAction::Activate);
 
     // With hiding turned off, a close asks, and leaving closes the window.
