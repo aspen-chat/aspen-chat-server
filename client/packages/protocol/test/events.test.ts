@@ -412,6 +412,38 @@ describe("EventStream", () => {
     expect(sockets).toHaveLength(3);
   });
 
+  it("returns to a server going away as after a drop, with the same session, and resumes", async () => {
+    const { stream, timers, log, sockets, authCalls } = harness(undefined, () => 0.5);
+    stream.start();
+    await flush();
+    sockets[0]?.onopen?.();
+    sockets[0]?.ready(false);
+    sockets[0]?.event(10);
+    // A server stopping closes with 1001 (Going Away), and no `error` frame before it.
+    sockets[0]?.onclose?.({ code: 1001, reason: "" });
+    expect(stream.status).toBe("reconnecting");
+    // The first wait after a drop, spread over its second.
+    timers.advance(499);
+    await flush();
+    expect(sockets).toHaveLength(1);
+    timers.advance(1);
+    await flush();
+    expect(sockets).toHaveLength(2);
+    expect(authCalls).toEqual([false, false]);
+    sockets[1]?.onopen?.();
+    expect(sockets[1]?.sent).toEqual([
+      { type: "identify", sessionToken: "token-2", resumeAfter: 10 },
+    ]);
+    sockets[1]?.ready(true);
+    expect(log).toEqual([
+      "ready:false",
+      "event:message",
+      "lost:connection closed (1001)",
+      "ready:true",
+    ]);
+    stream.stop();
+  });
+
   it("asks for a fresh token after the server rejects the current one", async () => {
     const { stream, timers, sockets, authCalls } = harness();
     stream.start();
