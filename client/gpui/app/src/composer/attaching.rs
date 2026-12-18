@@ -20,6 +20,7 @@ use crate::gallery::Gallery;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Media, Seen};
 use crate::motion::Appear;
+use crate::tip::Tip as _;
 use aspen_client_api::AttachmentUpdateRequest;
 use aspen_client_core::composer::transferred::{carried_name, names_only};
 use aspen_client_core::i18n::tr;
@@ -900,14 +901,9 @@ impl Composer {
                     div()
                         .id(key("upload-failed"))
                         .text_xs()
-                        .aria_label(format!("{} {reason}", tr::upload_failed()))
-                        .tooltip({
-                            let reason = reason.clone();
-                            move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(reason.clone())
-                                    .build(window, cx)
-                            }
-                        })
+                        .role(Role::Label)
+                        .aria_label(tr::upload_failed())
+                        .described_tip(reason.clone())
                         .child(tr::upload_failed())
                         .into_any_element(),
                 ),

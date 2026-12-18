@@ -929,7 +929,7 @@ pub(super) fn round_entry(
     let tooltip: SharedString = tooltip.into();
     let on_press = std::rc::Rc::new(on_press);
     let keyed = on_press.clone();
-    div()
+    let entry = div()
         .id(id)
         .relative()
         .flex()
@@ -940,9 +940,16 @@ pub(super) fn round_entry(
         .track_focus(&focus)
         .test_support()
         .role(Role::Link)
+        .aria_selected(current);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the DMs' name adds the marks drawn on the entry, which its tooltip leaves to the \
+                  eye, as the TypeScript client's `placeLabel` does"
+    )]
+    let entry = entry
         .aria_label(label)
-        .aria_selected(current)
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+    entry
         .on_click(move |_: &ClickEvent, window, cx| on_press(&(), window, cx))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {

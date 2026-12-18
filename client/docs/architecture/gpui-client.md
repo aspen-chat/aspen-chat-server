@@ -2517,7 +2517,12 @@ client's axe audit holds by construction where it can:
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
   as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
   differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
-  button's is.
+  button's is. Everything else with a tooltip gives it through `tip::Tip`: `named_tip` names an
+  element that draws no words of its own (a mark, a tile) by its tooltip's text, and `described_tip`
+  makes a tooltip that adds to an element's own words its description, as a browser reads a `title`.
+  `app/clippy.toml` refuses GPUI's own `tooltip` elsewhere; the rail's DMs entry is the one
+  exception, its name adding the marks drawn on it to its tooltip, as the TypeScript client's
+  `placeLabel` does.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are (a code block's only while it scrolls,
   `reached_while_scrolling`), and which a pointer scrolls along the axis its gesture moves on, so a
@@ -2561,14 +2566,14 @@ screen may expect more: a named node of a role, a landmark's kind, or a heading'
 a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
 level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
 AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
-reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
-same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
-contrast. With the title bar Linux's window draws where the app decorates it, it audits the
-conversation again and checks nothing of the strip, its window buttons included, is in the tree: the
-strip is hidden from assistive technology (`title_bar::strip`, through the `gpui` fork's
-`aria_hidden`), as the web client's is, since the window's title says what it shows. A violation the
-kit causes and this client does not fork is listed in its `KNOWN`, with the reason, and the run
-fails when one is no longer found.
+reader's own is not, and that nothing is heard while the setting is off. It checks the
+conversation's tree, and that of community settings' Emoji tab, is the same in every palette,
+scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar
+Linux's window draws where the app decorates it, it audits the conversation again and checks nothing
+of the strip, its window buttons included, is in the tree: the strip is hidden from assistive
+technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is,
+since the window's title says what it shows. A violation the kit causes and this client does not
+fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
 
 ## Forks
 

@@ -22,6 +22,7 @@ use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use crate::waiting;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::Picture;
@@ -38,7 +39,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -489,12 +489,11 @@ pub fn unread_mark(cx: &App) -> AnyElement {
     div()
         .id("unread-mark")
         .role(Role::Image)
-        .aria_label(label.clone())
+        .named_tip(label)
         .flex_none()
         .size(px(8.))
         .rounded_full()
         .bg(cx.tokens().accent)
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .into_any_element()
 }
 

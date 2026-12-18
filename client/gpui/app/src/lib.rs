@@ -103,6 +103,7 @@ mod system_contrast;
 pub mod system_text_size;
 pub mod theme;
 mod threads;
+mod tip;
 pub mod title_bar;
 mod unread;
 mod unsaved;

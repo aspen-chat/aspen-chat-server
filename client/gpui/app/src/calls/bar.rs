@@ -11,13 +11,13 @@ use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, 
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::ChannelId;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -503,8 +503,7 @@ fn mark(icon: Icon, label: String, color: Rgba) -> AnyElement {
         .py_2()
         .test_support()
         .role(Role::Image)
-        .aria_label(label.clone())
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .named_tip(label)
         .child(KitIcon::new(icon).size(px(18.)).text_color(color))
         .into_any_element()
 }

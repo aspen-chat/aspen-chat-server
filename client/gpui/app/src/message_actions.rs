@@ -11,6 +11,7 @@ use crate::markdown::{Clicked, OnClick, PointedLink};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::reactions::{open_reactions, pick_reaction, quick_row};
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::message_actions::MessageActions;
 use aspen_client_core::sync::{Echoed, Sync};
@@ -21,7 +22,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex,
 };
@@ -527,11 +527,10 @@ pub fn saved_mark(id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .id(id)
         .test_support()
         .role(Role::Image)
-        .aria_label(label.clone())
+        .named_tip(label)
         .flex_none()
         .text_color(cx.tokens().ink_faint)
         .child(save_glyph(true).size(px(12.)))
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .into_any_element()
 }
 

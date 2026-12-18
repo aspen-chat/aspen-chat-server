@@ -4,7 +4,7 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, the title bar Linux's window draws (held out of the tree), a
-//! message's menu, a dialog, Settings and its search, Sign-in and
+//! message's menu, a dialog, community settings' tabs, Settings and its search, Sign-in and
 //! security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
 //! search, a sound's player where this build plays sounds, a person's menu, a voice channel's call
 //! and the dialog offering a file in it where this build has WebRTC (failing without it where
@@ -12,9 +12,9 @@
 //! before losing what was typed, several accounts (Settings listing them, adding one, and the
 //! switcher's menu), and a community's channels and a DM, each alone in a window too narrow for two
 //! panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture
-//! of it. The tree is checked to be the same in every palette, scheme, and contrast, so the rules
-//! hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero,
-//! listing them, on any violation.
+//! of it. The conversation's tree and the Emoji tab's are checked to be the same in every palette,
+//! scheme, and contrast, so the rules hold in each; the colours are held to WCAG's contrast by
+//! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports, manage their categories, and ban users with `admin allow`, and audits the
@@ -215,6 +215,73 @@ fn dashboard(
     }
 }
 
+/// Checks the tree of `screen`, `default` as drawn in the default appearance, is the same in every
+/// palette, scheme, and contrast, so what the rules found of it holds in each. What a screen shows
+/// can change on its own meanwhile (someone's presence going away), so a tree that differs is
+/// compared again with the default's drawn afresh, and only a difference that the appearance alone
+/// makes is a violation. Leaves the default appearance drawn.
+#[cfg(target_os = "linux")]
+fn same_in_every_appearance(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    directory: &std::path::Path,
+    screen: &str,
+    default: Value,
+) {
+    let mut default = default;
+    for palette in Palette::ALL {
+        for scheme in [SchemeChoice::Light, SchemeChoice::Dark] {
+            for contrast in [ContrastChoice::Standard, ContrastChoice::More] {
+                let choices = Choices {
+                    palette,
+                    scheme,
+                    contrast,
+                };
+                let mut drawn = |cx: &mut HeadlessAppContext, choices: Choices| {
+                    cx.update(|cx| {
+                        aspen_gpui::theme::apply(choices, WindowAppearance::Light, cx);
+                        cx.refresh_windows();
+                    });
+                    settle(cx, window, |_| true);
+                    auditor.dump()
+                };
+                let appearance = format!(
+                    "{screen}-{}-{}-{}",
+                    palette.name(),
+                    scheme.name(),
+                    contrast.name()
+                );
+                let mut tree = drawn(cx, choices);
+                if tree != default {
+                    default = drawn(cx, Choices::default());
+                    tree = drawn(cx, choices);
+                }
+                if tree != default {
+                    // Kept beside the default's (`{screen}.json`) so the two can be compared.
+                    for (name, kept) in [
+                        (appearance.clone(), &tree),
+                        (format!("{appearance}-default"), &default),
+                    ] {
+                        std::fs::write(
+                            directory.join(format!("{name}.json")),
+                            serde_json::to_string_pretty(kept).unwrap(),
+                        )
+                        .unwrap();
+                    }
+                    auditor
+                        .violations
+                        .push(format!("{appearance}: the tree differs from the default's"));
+                }
+            }
+        }
+    }
+    cx.update(|cx| {
+        aspen_gpui::theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        cx.refresh_windows();
+    });
+}
+
 #[cfg(not(target_os = "linux"))]
 fn main() {
     eprintln!("the a11y example reads the app's tree through AT-SPI, which is Linux's");
@@ -263,6 +330,14 @@ fn main() {
         reader.call(aspen_client_api::operations::save_message(&seeded.newest)),
     )
     .expect("saving");
+    // An emoji of the community's own, so its Emoji tab lists one.
+    support::custom_emoji(
+        &reader,
+        &io,
+        seeded.community,
+        "audited",
+        support::picture(64, 64, image::ImageFormat::Png, [40, 120, 200]),
+    );
     // A thread on it too, with a reply, so its panel shows the thread and its Follow button.
     futures::executor::block_on(
         reader.call(aspen_client_api::operations::open_thread(&seeded.newest)),
@@ -397,61 +472,14 @@ fn main() {
         json!({ "named": [{ "role": "landmark", "kind": "main", "name": "" }] }),
     );
 
-    // The tree is the same in every appearance, so what the rules found of it holds in each. What
-    // the conversation shows can change on its own meanwhile (someone's presence going away), so
-    // a tree that differs is compared again with the default's drawn afresh, and only a
-    // difference that the appearance alone makes is a violation.
-    let mut home = home;
-    for palette in Palette::ALL {
-        for scheme in [SchemeChoice::Light, SchemeChoice::Dark] {
-            for contrast in [ContrastChoice::Standard, ContrastChoice::More] {
-                let choices = Choices {
-                    palette,
-                    scheme,
-                    contrast,
-                };
-                let mut drawn = |cx: &mut HeadlessAppContext, choices: Choices| {
-                    cx.update(|cx| {
-                        aspen_gpui::theme::apply(choices, WindowAppearance::Light, cx);
-                        cx.refresh_windows();
-                    });
-                    settle(cx, window, |_| true);
-                    auditor.dump()
-                };
-                let screen = format!(
-                    "conversation-{}-{}-{}",
-                    palette.name(),
-                    scheme.name(),
-                    contrast.name()
-                );
-                let mut tree = drawn(&mut cx, choices);
-                if tree != home {
-                    home = drawn(&mut cx, Choices::default());
-                    tree = drawn(&mut cx, choices);
-                }
-                if tree != home {
-                    // Kept beside the default's (`conversation.json`) so the two can be compared.
-                    for (name, kept) in [
-                        (screen.clone(), &tree),
-                        (format!("{screen}-default"), &home),
-                    ] {
-                        std::fs::write(
-                            directory.join(format!("{name}.json")),
-                            serde_json::to_string_pretty(kept).unwrap(),
-                        )
-                        .unwrap();
-                    }
-                    auditor
-                        .violations
-                        .push(format!("{screen}: the tree differs from the default's"));
-                }
-            }
-        }
-    }
-    cx.update(|cx| {
-        aspen_gpui::theme::apply(Choices::default(), WindowAppearance::Light, cx);
-        cx.refresh_windows();
-    });
+    same_in_every_appearance(
+        &mut cx,
+        window,
+        &mut auditor,
+        &directory,
+        "conversation",
+        home,
+    );
 
     // Contrast: System, the default, follows the desktop portal's contrast as it changes.
     for (high, drawn) in [(true, Contrast::More), (false, Contrast::Standard)] {
@@ -810,6 +838,7 @@ fn main() {
         (tr::community_settings::roles_tab(), "community-roles"),
         (tr::community_settings::members_tab(), "community-members"),
         (tr::plugins::tab(), "community-plugins"),
+        (tr::community_settings::emoji_tab(), "community-emoji"),
     ] {
         settle(&mut cx, window, |window| {
             window
@@ -823,7 +852,11 @@ fn main() {
         })
         .unwrap();
         linger(&mut cx, window, Duration::from_secs(1));
-        audit(&mut cx, &mut auditor, screen, json!({}));
+        let tree = audit(&mut cx, &mut auditor, screen, json!({}));
+        // The Emoji tab, whose emoji are pictures with names and controls, in each appearance.
+        if screen == "community-emoji" {
+            same_in_every_appearance(&mut cx, window, &mut auditor, &directory, screen, tree);
+        }
     }
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
