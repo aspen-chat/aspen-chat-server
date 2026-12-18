@@ -1,0 +1,45 @@
+[package]
+name = "aspen_client_spelling"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The computer's own spell checker, on a thread of its own: Enchant or Hunspell, loaded at run time, on Linux, and NSSpellChecker on macOS."
+
+# Nothing here links a spell checker or ships a dictionary: Linux's libraries are opened where the
+# system has them, and macOS's is the system's.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+aspen_client_core = { path = "../core" }
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+log = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Hunspell's dictionaries are read in the encoding each says it is written in (MIT or Apache-2.0,
+# with the WHATWG's data under BSD-3-Clause).
+encoding_rs = "0.8"
+# A word is asked of a dictionary composed, as dictionaries are written (Unicode-3.0).
+icu_normalizer = "2"
+# Where a library was loaded from, for Settings to say (MIT or Apache-2.0).
+libc = "0.2"
+# Opens the libraries at run time (ISC).
+libloading = "0.9"
+# Reads the `file:` URL a chosen library or folder is kept as (MIT or Apache-2.0).
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSSpellChecker"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSOrthography",
+    "NSRange",
+    "NSString",
+    "NSTextCheckingResult",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -9,6 +9,7 @@ members = [
     "web",
     "android",
     "markup",
+    "spelling",
     "media",
     "browser",
     "browser_protocol",
