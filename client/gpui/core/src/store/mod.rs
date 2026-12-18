@@ -54,6 +54,7 @@ use aspen_client_api::{
 use aspen_wire::bulk_ban::BulkBan;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::held::ScheduledMessage;
+use aspen_wire::message_enum::server_event::ServerEvent;
 use aspen_wire::message_enum::{
     Attachment, Category, CategoryOverride, Channel, ChannelOverride, Community, CommunityBan,
     CommunityPlugin, CustomEmoji, Invite, Message, Poll, Role, User, UserAnnotation, VoiceMute,
@@ -132,6 +133,9 @@ pub const TOUCH_MEMORY_MS: i64 = 120_000;
 /// early, so a deployment busier than this costs memory bounded here rather than its event rate
 /// times two minutes.
 pub const TOUCHES_MAX: usize = 20_000;
+/// The most updates kept of one record the store lacks, for a read under way to take: the
+/// newest, since each carries its fields' values whole.
+const UNAPPLIED_UPDATES_MAX: usize = 32;
 /// How many of an emoji's reactors a summary names, as the server's `SUMMARY_USERS`.
 pub const REACTION_SUMMARY_USERS: usize = 4;
 /// How many arrivals `arrived_at`, and departures `departed_at`, remember.
@@ -320,7 +324,7 @@ pub struct RecordStore {
     removed_channels: IndexSet<ChannelId>,
     /// When an event last changed each record, by the store's clock, oldest first, for judging
     /// reads (`fresh`); forgotten after `TOUCH_MEMORY_MS` or past `TOUCHES_MAX`.
-    touched_at: Recency<Touched, i64>,
+    touched_at: Recency<Touched, Touch>,
     /// When an event deleted each message, kept as `touched_at` is, so no read brings one back.
     tombstones: Recency<MessageId, i64>,
     /// How many subscribe to each topic shown.
@@ -500,8 +504,78 @@ impl RecordStore {
 
     /// Notes that an event changed the record `key` names now, for `fresh`.
     fn touch_record(&mut self, key: Touched) {
+        self.note_touch(key, false, Vec::new());
+    }
+
+    /// Notes that an event took the record `key` names away, so that no read sent before
+    /// brings it back.
+    fn touch_removed(&mut self, key: Touched) {
+        self.note_touch(key, true, Vec::new());
+    }
+
+    /// Notes that `event` updated the record `key` names, which the store lacks. A read under
+    /// way may bring the record as it stood before or after the update, so the update is kept
+    /// to be applied over it (`install`).
+    fn touch_unheld(&mut self, key: Touched, event: ServerEvent) {
         let now = (self.now)();
-        remember(&mut self.touched_at, key, now);
+        let mut unapplied = self
+            .touched_at
+            .remove(&key)
+            .map(|touch| touch.unapplied)
+            .unwrap_or_default();
+        unapplied.retain(|(at, _)| *at >= now - TOUCH_MEMORY_MS);
+        if unapplied.len() == UNAPPLIED_UPDATES_MAX {
+            unapplied.remove(0);
+        }
+        unapplied.push((now, event));
+        self.note_touch(key, false, unapplied);
+    }
+
+    /// Whether `install` would install the record `key` names from a read sent at `since`.
+    fn takes(&self, key: Touched, since: Option<i64>, held: bool) -> bool {
+        self.fresh(key, since)
+            || !held && self.touched_at.get(&key).is_none_or(|touch| !touch.removed)
+    }
+
+    fn note_touch(&mut self, key: Touched, removed: bool, unapplied: Vec<(i64, ServerEvent)>) {
+        let now = (self.now)();
+        let touch = Touch {
+            at: now,
+            removed,
+            unapplied,
+        };
+        remember(&mut self.touched_at, key, touch, now, |touch| touch.at);
+    }
+
+    /// Installs a record a read sent at `since` brought, with `put`, unless the store holds one
+    /// the stream changed since, or the stream took it away since. One the store lacks
+    /// (`held` false) is installed though the stream updated it since the read began, and the
+    /// updates it told of meanwhile are applied over it: they carry the values as they came to
+    /// be, so the record ends right whether or not the read already had them.
+    fn install(
+        &mut self,
+        key: Touched,
+        since: Option<i64>,
+        held: bool,
+        put: impl FnOnce(&mut Self),
+    ) {
+        if !self.takes(key, since, held) {
+            return;
+        }
+        let fresh = self.fresh(key, since);
+        let unapplied = self
+            .touched_at
+            .get_mut(&key)
+            .map(|touch| std::mem::take(&mut touch.unapplied))
+            .unwrap_or_default();
+        put(self);
+        // A read sent after the updates has them.
+        if fresh {
+            return;
+        }
+        for (_, event) in unapplied {
+            self.apply(event);
+        }
     }
 
     /// Whether a read sent at `since` may install the record `key` names: when no event changed
@@ -519,7 +593,7 @@ impl RecordStore {
         };
         self.touched_at
             .get(&key)
-            .is_none_or(|touched| *touched < since)
+            .is_none_or(|touch| touch.at < since)
     }
 
     /// Whether an event deleted message `id` at or after `since`, so that a read sent then may
@@ -1038,12 +1112,29 @@ impl RecordStore {
     }
 }
 
-/// Records `key` in `times` as of `now`, newest last, forgetting what is older than
+/// What an event last did to a record, as `RecordStore::touched_at` remembers it.
+#[derive(Debug, Clone)]
+struct Touch {
+    /// When, by the store's clock.
+    at: i64,
+    /// Whether it took the record away.
+    removed: bool,
+    /// The updates told of the record while the store lacked it, each with when, oldest first.
+    unapplied: Vec<(i64, ServerEvent)>,
+}
+
+/// Records `key` in `times` as of `now`, newest last, forgetting what `at` says is older than
 /// `TOUCH_MEMORY_MS` and the oldest past `TOUCHES_MAX`.
-fn remember<K: std::hash::Hash + Eq + Clone>(times: &mut Recency<K, i64>, key: K, now: i64) {
-    times.put_last(key, now);
-    while let Some((_, at)) = times.oldest() {
-        if *at >= now - TOUCH_MEMORY_MS && times.len() <= TOUCHES_MAX {
+fn remember<K: std::hash::Hash + Eq + Clone, V>(
+    times: &mut Recency<K, V>,
+    key: K,
+    value: V,
+    now: i64,
+    at: impl Fn(&V) -> i64,
+) {
+    times.put_last(key, value);
+    while let Some((_, oldest)) = times.oldest() {
+        if at(oldest) >= now - TOUCH_MEMORY_MS && times.len() <= TOUCHES_MAX {
             break;
         }
         times.pop_oldest();

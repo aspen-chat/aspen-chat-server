@@ -508,7 +508,7 @@ impl Sync {
 
     /// Ends once the change an event just told of has had time to be committed
     /// ([`COMMIT_ALLOWANCE`]). A read made because of an event waits for this first.
-    pub(super) fn committed(&self) -> LocalBoxFuture<'static, ()> {
+    pub fn committed(&self) -> LocalBoxFuture<'static, ()> {
         self.0.runtime.sleep(COMMIT_ALLOWANCE)
     }
 

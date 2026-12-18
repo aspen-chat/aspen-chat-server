@@ -413,7 +413,7 @@ impl RecordStore {
         self.held_target_removed(id);
         self.link_deleted(id);
         let now = (self.now)();
-        remember(&mut self.tombstones, id, now);
+        remember(&mut self.tombstones, id, now, now, |at| *at);
         let Some(message) = self.messages.remove(&id) else {
             return;
         };

@@ -35,6 +35,11 @@ impl<K: Hash + Eq + Clone, V> Recency<K, V> {
         self.entries.get(key).map(|(value, _)| value)
     }
 
+    /// The value of `key`, to change where it stands.
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries.get_mut(key).map(|(value, _)| value)
+    }
+
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.entries.contains_key(key)
     }
