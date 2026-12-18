@@ -117,6 +117,13 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
+  - `contained` draws an element so that a panic in its `render`, layout, prepaint, or paint, in a
+    size measured for it, or in what it defers takes nothing else of the window down: the window's
+    stacks are lowered to where they stood, what was prepainted is taken back, another element
+    stands in its place, and the caller is told (`src/window/contain.rs`). With it, an entity, a
+    window, or a global whose update panics is given back, the layout engine too, and
+    `App::update`'s count of pending updates lowered. 0.3.0 loses each of them to a panic that is
+    caught, and carries out no effect afterwards.
   - `List::unseen_items` tells assistive technology of the items a list has not laid out, each by a
     node its caller makes (`UnseenItem`: a node and the nodes within it), in order around those it
     has, with no height, along the edge of the list they lie past; a request to focus or scroll to

@@ -26,6 +26,7 @@ mod telling;
 mod user_bar;
 
 use crate::admin::Dashboard;
+use crate::contained::{self, Boundary, Kept};
 use crate::conversation::{Conversation, LeftLinked, OpenThread};
 use crate::failure::failure_text;
 use crate::icons::Icon;
@@ -131,6 +132,52 @@ impl SyncListener for Notes {
     }
 }
 
+/// Where the reader is, as far as what failed to draw there is concerned ([`Home::place`]).
+#[derive(Clone, PartialEq)]
+struct Place {
+    /// The other deployment shown, by its domain.
+    deployment: Option<String>,
+    /// The community whose channels the sidebar lists.
+    community: Option<CommunityId>,
+    destination: Option<Destination>,
+    /// The screen a link opened in place of a channel, which has no destination of its own.
+    screen: Option<EntityId>,
+    /// The dashboard's tab.
+    tab: Option<AdminTab>,
+}
+
+/// What the sidebar lists, of a [`Place`]: it fails and is drawn again by that alone, whichever
+/// channel is open beside it.
+#[derive(Clone, PartialEq)]
+enum Listed {
+    /// A community's channels, or a deployment's DMs where no community is named.
+    Channels(Option<String>, Option<CommunityId>),
+    Activity,
+    Saved,
+    Admin,
+}
+
+impl Place {
+    fn sidebar(&self) -> Listed {
+        match &self.destination {
+            Some(Destination::Activity) => Listed::Activity,
+            Some(Destination::Saved) => Listed::Saved,
+            Some(Destination::Admin(_)) => Listed::Admin,
+            _ => Listed::Channels(self.deployment.clone(), self.community),
+        }
+    }
+}
+
+/// Where [`Home`] keeps whether its screen, or its sidebar, failed to draw.
+const SCREEN: Kept<Home, Place> = Kept {
+    what: "the screen beside the sidebar",
+    of: |home| &mut home.screen_boundary,
+};
+const SIDEBAR: Kept<Home, Listed> = Kept {
+    what: "the sidebar",
+    of: |home| &mut home.sidebar_boundary,
+};
+
 pub struct Home {
     /// The deployment shown: the home's sync, or another deployment's while one of its
     /// communities is shown.
@@ -225,6 +272,9 @@ pub struct Home {
     older_dms_failed: bool,
     /// The channel list's width.
     pane: Pane,
+    /// Whether the screen beside the sidebar failed to draw, and whether the sidebar did.
+    screen_boundary: Boundary<Place>,
+    sidebar_boundary: Boundary<Listed>,
     /// Opens a channel just made from a dialog of `manage`.
     opened: Opened,
     _notes: Task<()>,
@@ -419,6 +469,8 @@ impl Home {
             older_dms: None,
             older_dms_failed: false,
             pane: Pane::new(CHANNEL_LIST, Edge::End, cx),
+            screen_boundary: Boundary::default(),
+            sidebar_boundary: Boundary::default(),
             thread_pane: Pane::new(THREAD_PANEL, Edge::Start, cx),
             members: None,
             members_open: true,
@@ -1107,6 +1159,182 @@ impl Home {
         bootstrapped(&self.sync) && self.sync.store().communities().is_empty()
     }
 
+    /// What fills the window beside the rail and the sidebar: a channel or DM under its header, or
+    /// the screen in its place. `bar_below` is the call bar of a call that is the screen's.
+    fn main_screen(
+        &mut self,
+        bar_below: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let column = v_flex().size_full().min_h_0();
+        if let Some(admin) = self.admin.as_ref().map(|(admin, _)| admin.clone()) {
+            let content = admin.update(cx, |admin, cx| admin.content(window, cx));
+            return column
+                .children(self.status_line(cx))
+                .child(content)
+                .into_any_element();
+        }
+        let header = match self.channel {
+            _ if self.personal.is_some() => None,
+            Some(channel) if self.dms => self.dm_header(channel, window, cx),
+            _ => self.channel_header(window, cx),
+        };
+        let main = match (&self.conversation, &self.missing, &self.invite) {
+            _ if let Some(personal) = &self.personal => personal.clone().into_any_element(),
+            (_, _, Some(invite)) => invite.clone().into_any_element(),
+            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
+            (Some(conversation), None, None) => {
+                let call = self.channel.filter(|_| self.dms).and_then(|channel| {
+                    crate::calls::screen::dm_call(
+                        &self.sync,
+                        channel,
+                        #[cfg(calls)]
+                        &self.calls,
+                        bar_below,
+                        window,
+                        cx,
+                    )
+                });
+                // Above a DM, the plugins that read DMs (`DmPluginNotice`).
+                let notice = self
+                    .channel
+                    .filter(|_| self.dms)
+                    .filter(|channel| self.sync.store().channel(*channel).is_some_and(is_dm))
+                    .and_then(|_| crate::plugins::drawn::dm_notice(&self.sync.store(), cx));
+                if call.is_none() && notice.is_none() {
+                    conversation.clone().into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .children(call)
+                        .children(notice)
+                        .child(conversation.clone())
+                        .into_any_element()
+                }
+            }
+            (None, None, None) if self.dms => self.dms_index(cx),
+            (None, None, None) if self.belongs_nowhere() => {
+                let join = self.join_form(window, cx);
+                let hatches = self.shown.is_none().then(|| self.escape_hatches());
+                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
+            }
+            (None, None, None) => match (&self.plugin, self.voice_channel()) {
+                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
+                (None, Some(channel)) => crate::calls::screen::screen(
+                    &self.sync,
+                    channel,
+                    #[cfg(calls)]
+                    &self.calls,
+                    bar_below,
+                    window,
+                    cx,
+                ),
+                (None, None) => div().flex_1().into_any_element(),
+            },
+        };
+        column
+            .children(header)
+            .children(self.status_line(cx))
+            .child(main)
+            .into_any_element()
+    }
+
+    /// The sidebar's own content: its title over the channels, the DMs, or another screen's tabs,
+    /// the call bar, and the user, with the edge it is resized by where `resizes`.
+    fn sidebar(
+        &mut self,
+        call_bar: Option<AnyElement>,
+        resizes: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (header, list) =
+            if let Some(admin) = self.admin.as_ref().map(|(admin, _)| admin.clone()) {
+                let rail = admin.update(cx, |admin, cx| admin.rail(window, cx));
+                (div().into_any_element(), rail)
+            } else if let Some(personal) = self.personal.clone() {
+                (
+                    crate::personal::heading(self.personal_page, window, cx),
+                    personal.update(cx, |personal, cx| personal.rail(cx)),
+                )
+            } else if self.dms {
+                (self.dms_header(window, cx), self.dms_list(window, cx))
+            } else {
+                (
+                    self.sidebar_header(window, cx),
+                    self.channel_list(window, cx),
+                )
+            };
+        let edge = resizes.then(|| {
+            if self.admin.is_some() {
+                self.admin_pane.edge(
+                    tr::admin::tabs(),
+                    &self.home_sync,
+                    |home: &mut Home| &mut home.admin_pane,
+                    window,
+                    cx,
+                )
+            } else {
+                self.pane.edge(
+                    tr::layout::channel_list(),
+                    &self.sync,
+                    |home: &mut Home| &mut home.pane,
+                    window,
+                    cx,
+                )
+            }
+        });
+        v_flex()
+            .size_full()
+            .child(header)
+            .child(list)
+            .children(call_bar)
+            .child(self.footer(window, cx))
+            .children(edge)
+            .into_any_element()
+    }
+
+    /// Where the reader is, for a screen that failed to draw: it stays failed until they go
+    /// elsewhere or ask for it again.
+    fn place(&self, cx: &App) -> Place {
+        let destination = match self.shown_destination(cx) {
+            Some(Destination::Channel {
+                community, channel, ..
+            }) => Some(Destination::Channel {
+                community,
+                channel,
+                message: None,
+                thread: self
+                    .thread
+                    .as_ref()
+                    .and_then(|thread| thread.read(cx).thread()),
+            }),
+            destination => destination,
+        };
+        Place {
+            deployment: self.shown.clone(),
+            community: self.community.filter(|_| !self.dms),
+            destination,
+            screen: self.invite.as_ref().map(|invite| invite.entity_id()),
+            tab: self
+                .admin
+                .as_ref()
+                .and_then(|(admin, _)| admin.read(cx).shown_tab()),
+        }
+    }
+
+    /// What shows in place of what `kept` says failed: a way to try again, and the way home.
+    fn route_error<P: PartialEq + 'static>(
+        kept: Kept<Home, P>,
+        cx: &Context<Self>,
+    ) -> impl Fn(&App) -> AnyElement + 'static + use<P> {
+        let again = crate::route_error::again(cx.weak_entity(), kept);
+        let home = Self::going_to(Destination::Home, cx);
+        move |cx| crate::route_error::route_error(again.clone(), home.clone(), cx)
+    }
+
     /// The empty home's join form, made the first time it shows and kept while it does.
     fn join_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<JoinForm> {
         if let Some(join) = &self.join {
@@ -1244,27 +1472,6 @@ impl Render for Home {
         }
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
-        let personal = self.personal.clone();
-        let (sidebar_header, channel_list) = if let Some(personal) = &personal {
-            (
-                crate::personal::heading(self.personal_page, window, cx),
-                personal.update(cx, |personal, cx| personal.rail(cx)),
-            )
-        } else if self.dms {
-            (self.dms_header(window, cx), self.dms_list(window, cx))
-        } else {
-            (
-                self.sidebar_header(window, cx),
-                self.channel_list(window, cx),
-            )
-        };
-        let footer = self.footer(window, cx);
-        let status = self.status_line(cx);
-        let header = match self.channel {
-            _ if personal.is_some() => None,
-            Some(channel) if self.dms => self.dm_header(channel, window, cx),
-            _ => self.channel_header(window, cx),
-        };
         if !self.belongs_nowhere() {
             self.join = None;
         }
@@ -1311,8 +1518,9 @@ impl Render for Home {
         // On a window too narrow for a list and a channel side by side, one of them is shown:
         // the list at a community's index or among the DMs with none open, otherwise what is
         // open, the whole width, the rail included (`useOnePane`).
-        let one_pane =
-            !crate::layout::medium_window(window) && self.admin.is_none() && personal.is_none();
+        let one_pane = !crate::layout::medium_window(window)
+            && self.admin.is_none()
+            && self.personal.is_none();
         // There the sidebar holding the call bar is not beside the channel open, so the bar of
         // its call, from the moment Join is pressed, shows under the call instead.
         #[cfg(calls)]
@@ -1327,95 +1535,18 @@ impl Render for Home {
         };
         #[cfg(not(calls))]
         let bar_below: Option<AnyElement> = None;
-        let main = match (&self.conversation, &self.missing, &self.invite) {
-            _ if let Some(personal) = &personal => personal.clone().into_any_element(),
-            (_, _, Some(invite)) => invite.clone().into_any_element(),
-            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
-            (Some(conversation), None, None) => {
-                let call = self.channel.filter(|_| self.dms).and_then(|channel| {
-                    crate::calls::screen::dm_call(
-                        &self.sync,
-                        channel,
-                        #[cfg(calls)]
-                        &self.calls,
-                        bar_below,
-                        window,
-                        cx,
-                    )
-                });
-                // Above a DM, the plugins that read DMs (`DmPluginNotice`).
-                let notice = self
-                    .channel
-                    .filter(|_| self.dms)
-                    .filter(|channel| self.sync.store().channel(*channel).is_some_and(is_dm))
-                    .and_then(|_| crate::plugins::drawn::dm_notice(&self.sync.store(), cx));
-                if call.is_none() && notice.is_none() {
-                    conversation.clone().into_any_element()
-                } else {
-                    v_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .children(call)
-                        .children(notice)
-                        .child(conversation.clone())
-                        .into_any_element()
-                }
-            }
-            (None, None, None) if self.dms => self.dms_index(cx),
-            (None, None, None) if self.belongs_nowhere() => {
-                let join = self.join_form(window, cx);
-                let hatches = self.shown.is_none().then(|| self.escape_hatches());
-                empty_home(&self.sync, &self.navigate, &join, hatches, cx)
-            }
-            (None, None, None) => match (&self.plugin, self.voice_channel()) {
-                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
-                (None, Some(channel)) => crate::calls::screen::screen(
-                    &self.sync,
-                    channel,
-                    #[cfg(calls)]
-                    &self.calls,
-                    bar_below,
-                    window,
-                    cx,
-                ),
-                (None, None) => div().flex_1().into_any_element(),
-            },
-        };
-        let admin = self.admin.as_ref().map(|(admin, _)| admin.clone());
-        let (sidebar_header, channel_list, header, main, width, edge) = match admin {
-            Some(admin) => {
-                let (rail, content) = admin.update(cx, |admin, cx| {
-                    (admin.rail(window, cx), admin.content(window, cx))
-                });
-                let edge = self.admin_pane.edge(
-                    tr::admin::tabs(),
-                    &self.home_sync,
-                    |home: &mut Home| &mut home.admin_pane,
-                    window,
-                    cx,
-                );
-                let width = self.admin_pane.width(&self.home_sync);
-                (div().into_any_element(), rail, None, content, width, edge)
-            }
-            None => {
-                let edge = self.pane.edge(
-                    tr::layout::channel_list(),
-                    &self.sync,
-                    |home: &mut Home| &mut home.pane,
-                    window,
-                    cx,
-                );
-                let width = self.pane.width(&self.sync);
-                (sidebar_header, channel_list, header, main, width, edge)
-            }
-        };
+        let place = self.place(cx);
+        // A screen that fails to draw takes what is beside its channel with it, and a sidebar the
+        // screen beside it, as a route's error takes the place of all the route draws.
+        let sidebar_failed = self.sidebar_boundary.failed_at(place.sidebar());
+        let screen_failed = sidebar_failed || self.screen_boundary.failed_at(place.clone());
         // On one pane an open thread's panel is the page in its channel's place, the whole width
         // with no edge to drag (`ThreadPanel`); beside its channel it is complementary.
-        let thread_alone = one_pane && self.thread.is_some();
+        let thread_alone = one_pane && self.thread.is_some() && !screen_failed;
         let thread = self
             .thread
             .clone()
-            .filter(|_| self.admin.is_none())
+            .filter(|_| self.admin.is_none() && !screen_failed)
             .map(|thread| {
                 let pane = div()
                     .id("thread-pane")
@@ -1439,14 +1570,18 @@ impl Render for Home {
                         .child(edge)
                 };
                 // The panel slides in from the inline end as it opens (`ThreadPanel`).
-                crate::motion::appear(
+                let pane = crate::motion::appear(
                     "thread-pane-appearing",
                     crate::motion::Appear::FromEnd,
                     pane,
                     cx,
-                )
+                );
+                contained::part(pane, SCREEN, place.clone(), cx)
             });
-        let members = self.members_pane(window, cx);
+        let members = (!screen_failed)
+            .then(|| self.members_pane(window, cx))
+            .flatten()
+            .map(|members| contained::part(members, SCREEN, place.clone(), cx));
         self.settle_members_drawer(window, cx);
         let at_index = self.channel.is_none()
             && self.missing.is_none()
@@ -1461,9 +1596,42 @@ impl Render for Home {
         // an invite, or a missing place still reaches the DMs, the activity, and other communities.
         let show_rail = !one_pane || self.channel.is_none();
         // Widened at a community's index, the window opens where the community lands.
-        if !one_pane && at_index && !self.dms && personal.is_none() && self.lands() {
+        if !one_pane && at_index && !self.dms && self.personal.is_none() && self.lands() {
             cx.defer_in(window, |home, window, cx| home.settle(window, cx));
         }
+        let width = match &self.admin {
+            Some(_) => self.admin_pane.width(&self.home_sync),
+            None => self.pane.width(&self.sync),
+        };
+        let sidebar = (show_list && !sidebar_failed).then(|| {
+            contained::screen(
+                self,
+                SIDEBAR,
+                place.sidebar(),
+                |home, window, cx| home.sidebar(call_bar, show_main, window, cx),
+                // What takes its place is the error beside it, from the next frame.
+                |_| Empty.into_any_element(),
+                window,
+                cx,
+            )
+        });
+        // A sidebar alone that failed has its error for the page.
+        let show_main = show_main || sidebar_failed;
+        let main = (show_main && !thread_alone).then(|| {
+            if sidebar_failed {
+                return Self::route_error(SIDEBAR, cx)(cx);
+            }
+            let error = Self::route_error(SCREEN, cx);
+            contained::screen(
+                self,
+                SCREEN,
+                place,
+                |home, window, cx| home.main_screen(bar_below, window, cx),
+                error,
+                window,
+                cx,
+            )
+        });
         div()
             .relative()
             .flex_row_dir(cx)
@@ -1487,7 +1655,7 @@ impl Render for Home {
             }))
             .child(crate::activity::listener(&self.everywhere))
             .when(show_rail, |row| row.child(rail))
-            .when(show_list, |row| {
+            .when_some(sidebar, |row, content| {
                 row.child(
                     v_flex()
                         .id("sidebar")
@@ -1507,14 +1675,10 @@ impl Render for Home {
                         .when(show_main, |sidebar| {
                             sidebar.border_e(px(1.), cx).border_color(tokens.line)
                         })
-                        .child(sidebar_header)
-                        .child(channel_list)
-                        .children(call_bar)
-                        .child(footer)
-                        .when(show_main, |sidebar| sidebar.child(edge)),
+                        .child(content),
                 )
             })
-            .when(show_main && !thread_alone, |row| {
+            .when_some(main, |row, content| {
                 row.child(
                     v_flex()
                         .id("main")
@@ -1522,9 +1686,7 @@ impl Render for Home {
                         .flex_1()
                         .h_full()
                         .min_w_0()
-                        .children(header)
-                        .children(status)
-                        .child(main),
+                        .child(content),
                 )
             })
             .when(show_main, |row| row.children(thread))

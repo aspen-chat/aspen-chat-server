@@ -448,10 +448,9 @@ it (see `message-rendering/markdown.md`):
 - **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
   every address, Markdown or bare, is text.
 - **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
-  whose drawing panics is shown as it was written, and a message row whose drawing panics shows its
-  text alone, so one message cannot take the list down. What is contained is the building of the
-  elements; a panic in GPUI's layout or paint, or in a view's `render`, is not, nor is a route's
-  screen, which is a view of its own.
+  whose building panics is shown as it was written, and a message row that panics as it is built,
+  laid out, or painted shows its text alone until the message changes, so one message cannot take
+  the list down. A screen's failure is contained too (see A screen that fails to draw).
 - **A line of a message outside its body** (a reply's quoted line, a notification, a search result)
   is written by `markup::mask_spoilers`, and the links a body hides in spoilers by
   `spoilered_links`; each keeps its answers for the last 256 bodies parsed, as `maskSpoilers.ts` and
@@ -2164,6 +2163,33 @@ that kept one, Settings' menu, the keys, and Ctrl with the wheel. `app/examples/
 drives running in the background through a shell of its own: closing, the first hide's notice, the
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
+
+### A screen that fails to draw
+
+A panic while a screen is built, rendered, laid out, or painted shows, in its place, what the
+TypeScript client's `RouteError` does (`app::route_error`): that it could not be shown, Retry, and
+the way back to the communities. The rest of the window goes on as it was. Three places give way so,
+each holding a `contained::Boundary` that remembers the failure until the reader tries again or goes
+elsewhere, as a route's error is reset:
+
+- The screen beside the sidebar, with a thread's panel and the member list, of the place it was at
+  (`Home::place`): the rail and the sidebar stay, and lead on.
+- The sidebar, with the screen beside it, as the route of a community or the DMs draws both: the
+  rail stays.
+- What the window shows as a whole (`Root`'s): the rail, the sign-in screen, or a page of the app's
+  own.
+
+`contained::screen` draws each through the `gpui` fork's `contained`, which takes in what the screen
+defers (menus, popovers) and what is measured as the window is laid out; a panic in paint leaves
+what was painted until the next frame, and any other is answered in the same one. Dialogs are drawn
+by gpui-kit's root over all of these, outside every boundary, so a panic in a dialog's own drawing
+ends the app, as one in an event's handler or a task does. The web build, whose stable Rust cannot
+unwind, contains none: its panic hook replaces the page.
+
+`app/examples/route_error.rs` breaks each of these on purpose as it is prepainted and as it is
+painted (`contained::breaking`, a debug build's alone), and checks what stands around it stays and
+works, that trying again in vain shows the error again, and that each comes back once it is well; it
+breaks every message's row too, which show as they were written until they change.
 
 ## Notifications and sounds
 

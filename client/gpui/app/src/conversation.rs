@@ -13,7 +13,7 @@ use crate::announce::Arrivals;
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
 use crate::composer::editor::{Done as EditorDone, MessageEditor};
-use crate::contained::contained;
+use crate::contained::{self, contained};
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
@@ -82,6 +82,9 @@ const BESIDE_COLUMN: Rems = rems(4.);
 const AVATAR: Rems = rems(2.25);
 /// What a row keeps clear at its end, after the column its body is drawn in.
 const ROW_END: Rems = rems(1.);
+
+/// What a message's row is called where it fails to draw.
+const A_MESSAGE: &str = "a message";
 /// How long after a message arrives its row, drawn for the first time, rises into place
 /// (`MessageItem`'s `ARRIVING_MS`): long enough for the frame after the arrival, so history
 /// read in later is never taken for an arrival.
@@ -214,6 +217,8 @@ pub struct Conversation {
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
     /// What assistive technology is told of the messages out of view.
     hearing: Hearing,
+    /// The messages whose rows failed to draw, shown as they were written until they change.
+    plain: HashSet<MessageId>,
     revealed: HashSet<SpoilerKey>,
     on_click: OnClick,
     /// Where the pointer is, which decides whose actions show at its corner.
@@ -516,6 +521,7 @@ impl Conversation {
             heights: Rc::default(),
             documents: RefCell::default(),
             hearing: Hearing::default(),
+            plain: HashSet::new(),
             revealed: HashSet::new(),
             on_click,
             pointer: Pointer::default(),
@@ -585,6 +591,9 @@ impl Conversation {
             regroup = true;
         }
         for topic in topics {
+            if let Topic::Message(id) = topic {
+                self.plain.remove(id);
+            }
             if let Topic::Message(id) | Topic::Reactions(id) | Topic::Annotations(id) = topic
                 && let Some(at) = self.ids.iter().position(|held| held == id)
             {
@@ -823,6 +832,7 @@ impl Conversation {
         };
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.hearing.retain(&held);
+        self.plain.retain(|id| held.contains(id));
         self.arriving.get_mut().retain(|id, _| held.contains(id));
         self.heights.borrow_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
@@ -2227,29 +2237,53 @@ impl Conversation {
     }
 
     /// The row of message `id`; `starter` when it is drawn as the head of its thread's panel
-    /// ([`Conversation::starter_row`]). A message whose row fails to draw shows its text alone,
-    /// as it was written, rather than taking the list down with it (`MessageBody`'s boundary).
+    /// ([`Conversation::starter_row`]). A message whose row fails to draw, as it is built or as it
+    /// is laid out and painted, shows its text alone, as it was written, rather than taking the
+    /// list down with it (`MessageBody`'s boundary), until it changes.
     fn message_row_of(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
-        contained(
-            "a message",
+        if self.plain.contains(&id) {
+            return self.plain_row(id, starter, cx);
+        }
+        let row = contained(
+            A_MESSAGE,
             || self.drawn_message_row(id, starter, cx),
-            || {
-                let content = self
-                    .sync
-                    .store()
-                    .message(id)
-                    .map(|message| message.content.clone())
-                    .unwrap_or_default();
-                self.row_frame(id, starter, cx)
-                    .w_full()
-                    .ps(BESIDE_COLUMN, cx)
-                    .pe(ROW_END, cx)
-                    .py_1p5()
-                    .text_size(message_text::BODY)
-                    .child(content)
-                    .into_any_element()
+            || self.plain_row(id, starter, cx),
+        );
+        let plain = self.this.clone();
+        let failed = self.this.clone();
+        contained::drawn(
+            A_MESSAGE,
+            row,
+            move |cx| match plain.upgrade() {
+                Some(conversation) => conversation.read(cx).plain_row(id, starter, cx),
+                None => div().into_any_element(),
+            },
+            move |cx| {
+                let _ = failed.update(cx, |conversation, cx| {
+                    conversation.plain.insert(id);
+                    conversation.list.remeasure();
+                    cx.notify();
+                });
             },
         )
+    }
+
+    /// Message `id`'s text as it was written.
+    fn plain_row(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
+        let content = self
+            .sync
+            .store()
+            .message(id)
+            .map(|message| message.content.clone())
+            .unwrap_or_default();
+        self.row_frame(id, starter, cx)
+            .w_full()
+            .ps(BESIDE_COLUMN, cx)
+            .pe(ROW_END, cx)
+            .py_1p5()
+            .text_size(message_text::BODY)
+            .child(content)
+            .into_any_element()
     }
 
     fn drawn_message_row(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {

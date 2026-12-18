@@ -532,6 +532,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   message list says how it measures). An unoptimised build is several times slower and is refused.
   Run it with nothing else busy: it leaves out the time the processor was taken from it, but not
   what sharing the caches costs.
+- **The screens that fail driver.**
+  `cargo run -p aspen_gpui --example route_error -- <origin> <directory>` breaks each of the app's
+  screens on purpose and checks the rest of the window goes on (the GPUI client's A screen that
+  fails to draw).
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does
