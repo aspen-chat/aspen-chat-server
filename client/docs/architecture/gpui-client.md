@@ -2529,6 +2529,12 @@ client's axe audit holds by construction where it can:
   `app/clippy.toml` refuses GPUI's own `tooltip` elsewhere; the rail's DMs entry is the one
   exception, its name adding the marks drawn on it to its tooltip, as the TypeScript client's
   `placeLabel` does.
+- **A person is called by the display-name rule** (`core::identity::shown_name`, `displayNameOf`)
+  and handled by `identity::handle_of`. The username itself, where it is meant (matching what is
+  typed, writing a tag, a page told of a person), is read through `identity::username`;
+  `clippy.toml` in `app` and `core` refuses `User::name` anywhere else, and the client's protocol
+  range is `core::protocol::client_protocol`, never the server's `Protocol::ours`, which About Aspen
+  shows beside the deployment's.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are (a code block's only while it scrolls,
   `reached_while_scrolling`), and which a pointer scrolls along the axis its gesture moves on, so a

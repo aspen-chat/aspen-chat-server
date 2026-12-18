@@ -251,6 +251,10 @@ fn loose_messages_past_their_cap_go_but_none_shown() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_fields,
+    reason = "the test gives its people the usernames it looks up"
+)]
 fn a_username_shared_but_for_case_finds_whoever_wrote_it_so_and_no_one_else() {
     let (mut store, _) = store();
     let named = |n: usize, name: &str| {

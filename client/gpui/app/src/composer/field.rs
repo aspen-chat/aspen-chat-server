@@ -467,7 +467,7 @@ impl PickNames for StoreNames<'_> {
         let id = uuid::Uuid::parse_str(id).ok()?;
         self.store
             .user(UserId::from(id))
-            .map(|user| user.name.clone())
+            .map(|user| aspen_client_core::identity::username(user).to_owned())
     }
 
     fn role_name_of(&self, id: &str) -> Option<String> {

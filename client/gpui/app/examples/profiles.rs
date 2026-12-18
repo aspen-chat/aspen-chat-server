@@ -702,7 +702,7 @@ fn system_card(
     let system = block_on(me.client.call(operations::get_user(&system.0.to_string())))
         .expect("reading the system account");
     assert!(system.system, "the notice is the system account's");
-    let name = system.display_name.clone().unwrap_or(system.name.clone());
+    let name = aspen_client_core::identity::shown_name(&system).to_owned();
     open_dms(cx, window);
     cx.update_window(window, |_, window, cx| {
         let row = window

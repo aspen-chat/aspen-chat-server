@@ -224,7 +224,7 @@ fn preview(message: &Message, community: Option<CommunityId>, store: &RecordStor
                 let name = uuid::Uuid::parse_str(id)
                     .ok()
                     .and_then(|id| store.user(UserId::from(id)))
-                    .map(|user| user.name.clone());
+                    .map(|user| aspen_client_core::identity::username(user).to_owned());
                 Some(name.unwrap_or_else(|| "…".to_owned()))
             },
             |id| {
