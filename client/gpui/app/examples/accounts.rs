@@ -234,7 +234,9 @@ fn main() {
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "joined-abroad");
 
-    // The host's message, reported before the account posts, which leaves nothing there unread.
+    // The host's message, reported before the account posts, whose own message reads the channel:
+    // the window is never activated, so the app marks nothing read on its own, as a page without
+    // focus does not (`unread_abroad` drives that).
     reporting_abroad(
         &mut cx,
         window,

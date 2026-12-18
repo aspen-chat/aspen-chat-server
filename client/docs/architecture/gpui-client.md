@@ -1906,7 +1906,11 @@ a new message started on the home chosen over the one shown, app links under `/a
 the other's channel and DM, a save made on each joining the open saved page and going to the
 other's, a search of all servers finding both and going to the other's, and the feed's All tab
 listing both newest first, taking in a message said there while it is open, and going to the
-other's.
+other's. `app/examples/unread_abroad.rs` drives, against the same pair, a message arriving in the
+other deployment's open channel: it leaves the community unread on the rail while the window is not
+looked at (the conversation marks read only in an active window, as `useReadMarking` only in a
+focused page), and is read, on the rail and there, once it is and as it arrives after. A headless
+window is not active until a driver activates it.
 
 ## The shell around the app
 
