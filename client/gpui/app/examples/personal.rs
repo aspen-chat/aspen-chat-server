@@ -824,6 +824,16 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     settle(cx, window, "settings", |window| {
         shows(window, &tr::sign_out())
     });
+    // Settings' sections in one column, as a narrow window lays them out, so the setting looked
+    // for lies below the fold: in columns it may not.
+    cx.simulate_window_resize(window, size(px(600.), px(720.)));
+    settle(cx, window, "settings in one column", |window| {
+        let lefts: std::collections::BTreeSet<i32> = (0..)
+            .map_while(|at| window.try_find(SharedString::from(format!("plane-{at}"))))
+            .map(|plane| f32::from(plane.bounds().left()).round() as i32)
+            .collect();
+        lefts.len() == 1
+    });
     let announce = tr::settings::announce_messages();
     let below = cx
         .update_window(window, |_, window, _| {
@@ -941,6 +951,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     settle(cx, window, "settings closed", |window| {
         !shows(window, &tr::sign_out())
     });
+    cx.simulate_window_resize(window, support::drive::WINDOW);
 }
 
 /// Community settings' search, as the community's owner: what an owner cannot do (leave) is

@@ -209,6 +209,12 @@ impl HeadlessAppContext {
         test_window(&self.app, window).simulate_scale_factor_change(scale_factor);
     }
 
+    /// Aspen fork: simulates the platform resizing the window to `size`, as
+    /// `TestAppContext::simulate_window_resize` does.
+    pub fn simulate_window_resize(&mut self, window: AnyWindowHandle, size: Size<Pixels>) {
+        test_window(&self.app, window).simulate_resize(size);
+    }
+
     /// Advances the simulated clock.
     pub fn advance_clock(&self, duration: Duration) {
         self.dispatcher.advance_clock(duration);

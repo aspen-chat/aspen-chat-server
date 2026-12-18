@@ -1633,8 +1633,11 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   nickname), a file's description, a folder's name, a channel's or category's name, community
   settings (the Overview's name and nickname, the role being edited, and an emoji being renamed),
   and a channel's or category's access (a preset or roles not applied, Advanced's settings not
-  saved). `--example personal` types in the profile editor, closes it, keeps it, and discards it;
-  `--example a11y` audits the question.
+  saved). Community settings keeps only the tab shown, as the web client's tabs unmount the panels
+  not shown, so a form put away with its tab withdraws, its draft gone, and is not asked about.
+  `--example personal` types in the profile editor, closes it, keeps it, and discards it;
+  `--example profiles` closes community settings on a nickname typed in the Overview, then on one
+  put away with its tab; `--example a11y` audits the question.
 - **Enter in a dialog** does what the web client's form submission does there, and never closes a
   dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and
   `app/clippy.toml` refuses gpui-kit's `open_dialog` and `Dialog::on_ok` everywhere else, so none
@@ -1654,9 +1657,12 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
   language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
   animation speed, name colours), messages, accessibility, privacy, the people blocked, and
-  developer mode, with About and Sign out at its foot. Each is kept where `preferences.md` keeps it:
-  the palette, scheme, and contrast on the install (`theme::Choices`), the device's preferences with
-  the device, and the account's with the account. Contrast: System follows the system's contrast
+  developer mode, with About and Sign out at its foot. Each section is a raised plane, and the
+  planes stand in balanced columns as `PlaneColumns` lays them out (`app::plane_columns`): two from
+  42rem of room, three from 64rem, in order down each column, the dialog as wide as 72rem within the
+  window, as `columnPlanesModalClass` is. Each is kept where `preferences.md` keeps it: the palette,
+  scheme, and contrast on the install (`theme::Choices`), the device's preferences with the device,
+  and the account's with the account. Contrast: System follows the system's contrast
   (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
   `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
   that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so

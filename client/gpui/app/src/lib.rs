@@ -70,6 +70,7 @@ mod person_chip;
 mod person_menu;
 mod personal;
 mod pins;
+mod plane_columns;
 #[cfg(calls)]
 mod players;
 pub mod plugin_channel;

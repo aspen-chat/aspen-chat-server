@@ -131,6 +131,7 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     system browser and the file it last opened with the system's application for it, as the test
     platform records them, so a driver sees where a link or a button led. 0.3.0 keeps the records on
     a platform the headless context does not hand out.
+  - `HeadlessAppContext::simulate_window_resize` resizes a window, as `TestAppContext` already can.
   - `HeadlessAppContext::did_prompt_for_paths` and `simulate_path_prompt_response` say whether the
     app is waiting on the system's file picker and answer it as the reader choosing files would, so
     the client's `editor` driver adds a custom emoji from a picture on disk and its `fonts` driver a

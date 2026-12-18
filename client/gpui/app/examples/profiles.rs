@@ -659,9 +659,15 @@ fn community_overview(
         || me.nickname_in(me, community),
         Option::is_none,
     );
+    // Typed and put away with its tab, it is not asked about, as the TypeScript client's tabs
+    // unmount the form: the settings close at once.
+    type_into(cx, window, &field, "Mate");
+    support::drive::click_community_tab(cx, window, &tr::community_settings::members_tab());
+    linger(cx, window, Duration::from_millis(300));
     press(cx, window, "escape");
-    settle(cx, window, "the settings closed", |window| {
-        !shows(window, &tr::notifications::notify_me())
+    settle(cx, window, "the settings closed unasked", |window| {
+        support::drive::community_tab(window, &tr::community_settings::members_tab()).is_none()
+            && !shows(window, &tr::unsaved::discard())
     });
 }
 
