@@ -21,6 +21,10 @@ pub const EMOJI_FAMILY: &str = "Aspen Noto Color Emoji";
 /// client's `EMOJI_UNSCALED_FAMILY`.
 pub const EMOJI_UNSCALED_FAMILY: &str = "Aspen Noto Color Emoji Unscaled";
 
+/// What a Fontsource family's registered name has before Fontsource's own name for it, so that a
+/// system's face of that name is never taken for it.
+pub const REGISTERED: &str = "Aspen ";
+
 /// The package Noto Sans's slices are in, whose upright and italic faces are both read.
 pub const NOTO_SANS: &str = "@fontsource-variable/noto-sans";
 
@@ -78,6 +82,9 @@ pub struct Face {
     /// The name its family is registered under.
     pub family: String,
     pub italic: bool,
+    /// The lightest and heaviest weight it draws. The app reads them from the file itself.
+    #[serde(skip)]
+    pub weights: [u16; 2],
     pub ranges: Vec<RangeInclusive<u32>>,
     /// How many times the text's size it is drawn at.
     pub size_adjust: f32,
@@ -143,9 +150,9 @@ impl Package {
         Ok(Self { slices })
     }
 
-    /// The family its slices are registered under: `Aspen` and the family Fontsource names.
+    /// The family its slices are registered under.
     fn family(&self) -> String {
-        format!("Aspen {}", self.slices[0].0.family)
+        format!("{REGISTERED}{}", self.slices[0].0.family)
     }
 }
 
@@ -167,8 +174,36 @@ fn subset_of<'a>(id: &str, file: &'a Path) -> Option<&'a str> {
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 /// What `scripts/noto_emoji.py` writes beside the emoji faces.
 #[derive(Deserialize)]
-struct EmojiManifest {
-    colrv1: String,
+pub struct EmojiManifest {
+    pub colrv1: String,
+    /// The same glyphs as pictures, for the browsers that draw no COLRv1.
+    #[allow(dead_code, reason = "only the stylesheet `build.rs` writes names it")]
+    pub sbix: String,
+    #[allow(dead_code, reason = "only the stylesheet `build.rs` writes has them")]
+    pub metrics: EmojiMetrics,
+}
+
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+/// Both emoji faces' vertical metrics, as fractions of the em.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code, reason = "only the stylesheet `build.rs` writes has them")]
+pub struct EmojiMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+}
+
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+impl EmojiManifest {
+    /// The manifest in `emoji`, the directory of the faces.
+    pub fn read(emoji: &Path) -> Result<Self, String> {
+        let path = emoji.join("manifest.json");
+        std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+            .map_err(|error| format!("{}: {error}", path.display()))
+    }
 }
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
@@ -184,6 +219,7 @@ pub fn read(fontsource: &Path, emoji: &Path) -> Result<Shipped, String> {
             faces.push(Face {
                 family: family.clone(),
                 italic: slice.italic,
+                weights: slice.weights,
                 ranges: slice.ranges.clone(),
                 size_adjust: 1.,
                 file: file.clone(),
@@ -200,17 +236,13 @@ pub fn read(fontsource: &Path, emoji: &Path) -> Result<Shipped, String> {
     register(&noto_sans);
     let mut before_han = vec![noto_sans.family(), EMOJI_FAMILY.to_owned()];
 
-    let manifest_path = emoji.join("manifest.json");
-    let manifest: EmojiManifest = std::fs::read_to_string(&manifest_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
-    let emoji_file = emoji.join(manifest.colrv1);
+    let emoji_file = emoji.join(EmojiManifest::read(emoji)?.colrv1);
     // One face with no `unicode-range`, as the TypeScript client's: WebKit draws a sequence (a
     // family, a skin tone, a flag) apart when its characters come from different slices.
     let emoji_face = Face {
         family: EMOJI_FAMILY.to_owned(),
         italic: false,
+        weights: [400, 400],
         ranges: vec![fontsource::EVERY_CODE_POINT],
         size_adjust: fonts.emoji_scale,
         file: emoji_file,

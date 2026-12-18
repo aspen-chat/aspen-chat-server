@@ -1,5 +1,5 @@
 //! Reads a Fontsource stylesheet's `@font-face` rules, as `fallbackFonts.ts` reads them for the
-//! TypeScript client's stylesheets: each slice's family, slant, file, and Unicode ranges.
+//! TypeScript client's stylesheets: each slice's family, slant, weights, file, and Unicode ranges.
 
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
@@ -15,6 +15,8 @@ pub const EVERY_CODE_POINT: RangeInclusive<u32> = 0..=0x10FFFF;
 pub struct Slice {
     pub family: String,
     pub italic: bool,
+    /// The lightest and heaviest weight it draws, which a static face draws alike.
+    pub weights: [u16; 2],
     /// Its first `src` URL, relative to the stylesheet.
     pub url: String,
     /// The code points it is used for: its `unicode-range`, or every one where it has none.
@@ -60,10 +62,12 @@ impl<'i> AtRuleParser<'i> for Rules {
     ) -> Result<Slice, ParseError<'i, String>> {
         let mut descriptors = Descriptors;
         let (mut family, mut italic, mut url, mut ranges) = (None, false, None, None);
+        let mut weights = [400, 400];
         for descriptor in RuleBodyParser::new(input, &mut descriptors) {
             match descriptor.map_err(|(error, _)| error)? {
                 Descriptor::Family(name) => family = Some(name),
                 Descriptor::Italic(slant) => italic = slant,
+                Descriptor::Weights(read) => weights = read,
                 Descriptor::Url(src) => url = Some(src),
                 Descriptor::Ranges(read) => ranges = Some(read),
                 Descriptor::Other => {}
@@ -73,6 +77,7 @@ impl<'i> AtRuleParser<'i> for Rules {
             (Some(family), Some(url)) => Ok(Slice {
                 family,
                 italic,
+                weights,
                 url,
                 ranges: ranges.unwrap_or_else(|| vec![EVERY_CODE_POINT]),
             }),
@@ -93,12 +98,18 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
 enum Descriptor {
     Family(String),
     Italic(bool),
+    Weights([u16; 2]),
     Url(String),
     Ranges(Vec<RangeInclusive<u32>>),
     Other,
 }
 
 struct Descriptors;
+
+fn weight<'i>(input: &mut Parser<'i, '_>) -> Result<u16, ParseError<'i, String>> {
+    let weight = input.expect_integer()?;
+    u16::try_from(weight).map_err(|_| input.new_custom_error(format!("a weight of {weight}")))
+}
 
 impl<'i> DeclarationParser<'i> for Descriptors {
     type Declaration = Descriptor;
@@ -116,6 +127,15 @@ impl<'i> DeclarationParser<'i> for Descriptors {
                 let style = input.expect_ident()?.to_ascii_lowercase();
                 Descriptor::Italic(style == "italic" || style == "oblique")
             }
+            "font-weight" => {
+                let lightest = weight(input)?;
+                let heaviest = if input.is_exhausted() {
+                    lightest
+                } else {
+                    weight(input)?
+                };
+                Descriptor::Weights([lightest, heaviest])
+            }
             // The first source; a Fontsource rule names one, in WOFF2.
             "src" => Descriptor::Url(input.expect_url()?.to_string()),
             "unicode-range" => Descriptor::Ranges(input.parse_comma_separated(|input| {
@@ -125,7 +145,7 @@ impl<'i> DeclarationParser<'i> for Descriptors {
             })?),
             _ => Descriptor::Other,
         };
-        // What follows is read past: the source's `format()`, a variable face's weight range.
+        // What follows is read past: the source's `format()`.
         while input.next().is_ok() {}
         Ok(descriptor)
     }
@@ -171,6 +191,7 @@ mod tests {
 @font-face {
   font-family: 'Noto Sans Variable';
   font-style: italic;
+  font-weight: 400;
   src: url(./files/noto-sans-latin-wght-italic.woff2) format('woff2-variations');
   unicode-range: U+00??, U+2122;
 }
@@ -184,6 +205,7 @@ mod tests {
                 Slice {
                     family: "Noto Sans Arabic Variable".into(),
                     italic: false,
+                    weights: [100, 900],
                     url: "./files/noto-sans-arabic-arabic-wght-normal.woff2".into(),
                     ranges: vec![
                         0x600..=0x6FF,
@@ -195,12 +217,14 @@ mod tests {
                 Slice {
                     family: "Noto Sans Variable".into(),
                     italic: true,
+                    weights: [400, 400],
                     url: "./files/noto-sans-latin-wght-italic.woff2".into(),
                     ranges: vec![0..=0xFF, 0x2122..=0x2122],
                 },
                 Slice {
                     family: "Whole".into(),
                     italic: false,
+                    weights: [400, 400],
                     url: "./files/whole.woff2".into(),
                     ranges: vec![EVERY_CODE_POINT],
                 },
@@ -213,6 +237,10 @@ mod tests {
         assert!(slices("body { color: red }").is_err());
         assert!(slices("@media print { }").is_err());
         assert!(slices("@font-face { font-family: 'No source'; }").is_err());
+        assert!(
+            slices("@font-face { font-family: 'W'; font-weight: 100 bold; src: url(a.woff2); }")
+                .is_err()
+        );
         assert!(slices("@font-face { src: url(a.woff2); unicode-range: nonsense; }").is_err());
     }
 }

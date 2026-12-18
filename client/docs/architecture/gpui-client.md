@@ -2726,6 +2726,13 @@ out what a deployment serves in place of the TypeScript client (see
   leaves text whose `@font-face` it is fetching, and lines keep their places. What no face of the
   stack has, and what a slice that cannot be fetched would have drawn, the browser's own fonts draw
   (the `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
+- **`view-fonts.css`.** A deployment hands every plugin's view the address of a stylesheet naming
+  the app's fonts, whichever client it serves and whichever asks (`spec/plugin_view_bridge.json`).
+  The same build script writes it (`build/view_fonts.rs`) from the listing of the faces above, and
+  of those `faces.css` imports, so its families, weights, and ranges are the TypeScript build's and
+  its files are the app's own. It names Aspen's two families in Fontsource's slices, which the app
+  draws from the module instead, and the emoji face in both of its builds, since a view may be drawn
+  by a browser the app is not.
 - **What the browser says of the device.** The reader's text size, more contrast, the system it runs
   on, and whether its one pointer is a finger (`layout::touch_only`, by the TypeScript client's
   media query) are the browser's to say, each followed as it changes (`web_page::MediaQuery`).

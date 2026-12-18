@@ -1,6 +1,6 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
 //! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), lists the fonts the web
-//! build fetches (see `build/web_fonts.rs`), sets `calls` on the
+//! build fetches and plugins' views may (see `build/web_fonts.rs`), sets `calls` on the
 //! builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and WebRTC (a
 //! build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
 //! version, which every package of `client/` carries in its `package.json` and
@@ -18,6 +18,8 @@ mod served;
 #[path = "src/fonts/shipped.rs"]
 #[allow(dead_code, reason = "the order of the families is the app's alone")]
 mod shipped;
+#[path = "build/view_fonts.rs"]
+mod view_fonts;
 #[path = "build/web_fonts.rs"]
 mod web_fonts;
 
@@ -63,6 +65,16 @@ fn main() {
 
     if web {
         let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app");
-        web_fonts::write(&app, &out).unwrap_or_else(|error| panic!("{error}"));
+        let bridge =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/plugin_view_bridge.json");
+        println!("cargo::rerun-if-changed={}", bridge.display());
+        let bridge: serde_json::Value = std::fs::read_to_string(&bridge)
+            .map_err(|error| error.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+            .unwrap_or_else(|error| panic!("{}: {error}", bridge.display()));
+        let stylesheet = bridge["viewFonts"]
+            .as_str()
+            .expect("plugin_view_bridge.json names where the view fonts are served");
+        web_fonts::write(&app, stylesheet, &out).unwrap_or_else(|error| panic!("{error}"));
     }
 }

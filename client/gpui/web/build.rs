@@ -4,6 +4,7 @@
 //! that cannot list everything fails.
 
 #[path = "../app/build/served.rs"]
+#[allow(dead_code, reason = "the app's fonts alone are served from the root")]
 mod served;
 
 use aspen_attributions::collect::{self, Shipped};
