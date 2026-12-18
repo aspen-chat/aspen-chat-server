@@ -8,7 +8,8 @@ use aspen_wire::MessageId;
 use gpui_kit::SharedString;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long one frame reads texts not read yet, so a page of long messages landing holds up no
 /// input; the rest are read by the frames after.
