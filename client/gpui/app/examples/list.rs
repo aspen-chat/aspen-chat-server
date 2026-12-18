@@ -4,8 +4,9 @@
 //! keeping its bottom edge as the message box grows, moving through the rows by keyboard, a
 //! message being edited offering no menu, the rows following the reader's message text size
 //! and spacing, reading back through short lines a little longer than the store's window, a
-//! text file's card growing as its lines arrive, and the rows mirrored right to left. Saves a
-//! screen of each state:
+//! text file's card growing as its lines arrive, and the rows mirrored right to left. In a debug
+//! build the scroll diagnostics are kept, and must count no jump through reading back and down,
+//! the jump to an original, and the message box growing. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example list -- http://127.0.0.1:19500 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -40,7 +41,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_box, in_scope, linger, press, save, settle, shows_box, sign_in, sign_in_at,
+    click, click_box, click_label, in_scope, linger, press, save, settle, shows_box, sign_in,
+    sign_in_at,
 };
 use url::Url;
 
@@ -65,6 +67,7 @@ fn main() {
     let history = seed_history(&io, &origin, &name, seeded.channel);
 
     let mut cx = support::drive::app();
+    cx.update(aspen_gpui::scroll_diagnostics::enable);
     let window = sign_in(&mut cx, &io, &origin, &name);
     settle(&mut cx, window, |window| shows_box(window, "general"));
     awaited(
@@ -201,6 +204,7 @@ fn main() {
     })
     .unwrap();
     shot(&mut cx, window, &directory, "draft-grew");
+    no_jumps_recorded(&mut cx, window);
 
     // Shift+Tab back from the message box reaches the newest row drawn at the last of its
     // actions, though they were not drawn, through the button standing in for them; on back
@@ -1379,6 +1383,39 @@ fn awaited(
     if !ready {
         shot(cx, window, directory, "stuck");
         panic!("{what} never came");
+    }
+}
+
+/// The scroll diagnostics, kept in a debug build, saw the list do nothing but what was meant
+/// through reading back and down, the pages and pictures arriving, the jump to an original,
+/// and the message box growing; and the record they copy tells of the wheel and the pages.
+fn no_jumps_recorded(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    cx.update_window(window, |_, window, _| {
+        let log = window
+            .find_all(SharedString::from("scroll-jump-log"))
+            .first()
+            .and_then(|log| log.label().map(str::to_string));
+        assert!(
+            window
+                .try_find_by_label("scroll-diagnostics jumps 0")
+                .is_some(),
+            "the scroll diagnostics count no jump; the first: {log:?}"
+        );
+    })
+    .unwrap();
+    click_label(cx, window, "Copy log");
+    let record = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|copied| copied.text())
+        .expect("the record was copied");
+    for told in ["wheel moved", "rows ", "holding row", "viewport "] {
+        assert!(
+            record.contains(told),
+            "the record tells of {told:?}:\n{record}"
+        );
     }
 }
 

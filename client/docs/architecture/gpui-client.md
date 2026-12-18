@@ -555,6 +555,20 @@ What differs from the TypeScript client:
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
   of fixed height (`app::foot`).
 
+**Scroll diagnostics** (`app::scroll_diagnostics`) record what the list does with its offset, as
+`scrollDiagnostics.ts` does in a `VITE_SCROLL_DEBUG=1` build: in a debug build run with
+`ASPEN_SCROLL_DEBUG=1`, or one a driver turns them on in (`scroll_diagnostics::enable`), the
+conversation tells the record of each move it makes on purpose (the wheel, bracketed around the
+list's own listener by an element before it; the scrollbar; Page Up and Down; a row the keyboard
+brings into view), and an element after the list samples the first row in view once the list is laid
+out, before it is painted, counting as a jump a frame in which that row moved by other than what was
+meant, by more than 2 pixels. The moves the list makes at layout on purpose are excused and noted
+rather than measured: following its end, holding a linked message centred, and keeping its bottom
+edge as the view's height changes. The count is drawn over the list (`scroll-diagnostics jumps N`),
+with the 40 entries before the first jump and the 10 after out of sight (`scroll-jump-log`) and a
+Copy log button copying the last 400. A release build compiles none of the record, and its
+conversation holds and draws nothing for it.
+
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
 again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, the
 message text size and spacing written from another device, reading back by gentle strokes through
@@ -563,10 +577,12 @@ list, nothing moves while the reader rests, and nothing newer is read, which it 
 `Io::watched`), a text file's card growing from its skeleton as its lines arrive (held back through
 `Io::holding_media` until the skeleton is seen), keeping the list at its end at the latest and the
 row at the top of the view in place when the card lies above it, and the rows right to left under
-`ar-XB`. `app/examples/rows.rs` drives the runs: a block from another device collapsing two runs and
-breaking the groups around them, the Tab stop and Up and Down across them, a run growing at the foot
-and read to its newest, a link into a run opening it, Hide and Show, and a blocked starter at the
-head of its thread.
+`ar-XB`; in a debug build it keeps the scroll diagnostics, which must count no jump through reading
+back and down, the jump to an original, and the growing draft, and must have recorded the wheel, the
+pages, the centred original, and the view's height changing. `app/examples/rows.rs` drives the runs:
+a block from another device collapsing two runs and breaking the groups around them, the Tab stop
+and Up and Down across them, a run growing at the foot and read to its newest, a link into a run
+opening it, Hide and Show, and a blocked starter at the head of its thread.
 
 ## What a message shows besides its text
 
