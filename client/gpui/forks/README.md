@@ -1059,6 +1059,11 @@ it was.
     has, as they do for a page of HTML: letters under marks no one font has together, emoji asked
     for as text, a script whose font could not be fetched. 0.3.0 offers it for emoji and Han, kana,
     and hangul alone. Each such grapheme is drawn by itself, so letters that join stand apart.
+  - It reports the text size the browser's reader chose (`Platform::text_scale_factor`), read from
+    the page's root font size and followed as it changes (`root_font.rs`). 0.3.0 reports none.
+  - Text copied where the Clipboard API is missing or refuses is copied with the browser's copy
+    command (`clipboard.rs`). 0.3.0 calls a method of `undefined` on a page that is not secure,
+    which aborts the app, and drops a refusal.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

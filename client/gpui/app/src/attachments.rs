@@ -1014,7 +1014,9 @@ impl PictureMenu {
         };
         let (on_view, pictures, at) = (self.on_media.clone(), self.pictures.clone(), self.at);
         let (io, src, name) = (self.io.clone(), picture.src.clone(), picture.name.clone());
-        let (shown, address) = (picture.shown().to_owned(), picture.src.clone());
+        let copying = files::can_copy_pictures(&self.io)
+            .then(|| (self.io.clone(), picture.shown().to_owned()));
+        let address = picture.src.clone();
         let popup = popup
             .item(
                 PopupMenuItem::new(tr::context_menu::view_image())
@@ -1037,11 +1039,15 @@ impl PictureMenu {
                         files::save_from(&io, src.clone(), name.clone(), window, cx)
                     }),
             )
-            .item(
-                PopupMenuItem::new(tr::context_menu::copy_picture())
-                    .icon(Icon::Copy)
-                    .on_click(move |_, window, cx| files::copy_picture(shown.clone(), window, cx)),
-            )
+            .when_some(copying, |popup, (io, shown)| {
+                popup.item(
+                    PopupMenuItem::new(tr::context_menu::copy_picture())
+                        .icon(Icon::Copy)
+                        .on_click(move |_, window, cx| {
+                            files::copy_picture(&io, shown.clone(), window, cx)
+                        }),
+                )
+            })
             .item(
                 PopupMenuItem::new(tr::context_menu::copy_file_address())
                     .icon(Icon::Link)

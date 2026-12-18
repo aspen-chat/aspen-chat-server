@@ -10,6 +10,8 @@ pub use canvas_fallback::CanvasFontFallback;
 #[cfg(target_family = "wasm")]
 mod canvas_text;
 #[cfg(target_family = "wasm")]
+mod clipboard;
+#[cfg(target_family = "wasm")]
 mod dispatcher;
 #[cfg(target_family = "wasm")]
 mod display;
@@ -27,6 +29,8 @@ mod keyboard;
 mod logging;
 #[cfg(target_family = "wasm")]
 mod platform;
+#[cfg(target_family = "wasm")]
+mod root_font;
 #[cfg(any(target_family = "wasm", test))]
 mod run_replacements;
 #[cfg(target_family = "wasm")]

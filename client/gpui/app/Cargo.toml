@@ -69,14 +69,31 @@ web-sys = { version = "0.3", features = [
     "AudioBuffer",
     "AudioBufferSourceNode",
     "AudioContext",
+    "AudioContextOptions",
     "AudioContextState",
     "AudioDestinationNode",
     "AudioNode",
     "AudioScheduledSourceNode",
     "BaseAudioContext",
+    "DomException",
+    "EventTarget",
+    "HtmlAudioElement",
+    "HtmlMediaElement",
+    "MediaDeviceInfo",
+    "MediaDeviceKind",
+    "MediaDevices",
+    "MediaQueryList",
+    "MediaStream",
+    "MediaStreamAudioDestinationNode",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "Navigator",
     "Notification",
     "NotificationOptions",
     "NotificationPermission",
+    "PermissionState",
+    "PermissionStatus",
+    "Permissions",
     "Window",
 ] }
 wuff = "0.2.10"
@@ -172,3 +189,7 @@ gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 # version GPUI's own Linux platform takes.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 accesskit_unix = "=0.22.1"
+
+# The types `clippy.toml` disallows are for the web build alone, which `src/lib.rs` turns on.
+[lints.clippy]
+disallowed_types = "allow"

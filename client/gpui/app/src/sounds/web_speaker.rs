@@ -1,15 +1,20 @@
-//! Sounds through Web Audio (`speakers.ts`): one context, to the system's default speaker, woken
-//! for the first sound and closed once nothing has played for `KEEP_AWAKE`. A sound starts
+//! Sounds through Web Audio (`speakers.ts`): a context for each speaker played to, woken for its
+//! first sound and closed once nothing has played there for `KEEP_AWAKE`. Where the context can be
+//! sent to a chosen device itself (Chromium), it is; where only an element can (Firefox), an
+//! element plays the context's stream there; Safari can do neither, and plays every sound through
+//! the system's default, as a device that is gone does everywhere. A sound starts
 //! `WAKE` after the context wakes, so a speaker that slept does not drop its start; one whose
 //! context does not start within `START_LIMIT` is not heard; and one that has not ended
 //! `END_GRACE` past its length counts as ended. At most `MAX_PLAYING_PER_SOUND` of one sound
 //! play at once.
 
+use super::web_speakers;
 use super::{Sound, samples};
 use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, MAX_PLAYING_PER_SOUND, START_LIMIT, WAKE};
 use futures::FutureExt as _;
 use gpui_kit::App;
+use js_sys::Reflect;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,13 +22,22 @@ use std::time::Duration;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AudioBuffer, AudioContext, AudioContextState, AudioScheduledSourceNode};
+use web_sys::{
+    AudioBuffer, AudioContext, AudioContextOptions, AudioContextState, AudioNode,
+    AudioScheduledSourceNode, HtmlAudioElement,
+};
 
 const RATE: f32 = super::RATE as f32;
 
-/// The context sounds play through, while one is open.
+/// One device's output, while it is open.
 struct Speaker {
+    /// The id of its device, empty for the system's default.
+    device: String,
     context: AudioContext,
+    /// What sounds connect to: the context's own destination, or the stream `element` plays.
+    input: AudioNode,
+    /// Where only an element can choose the device.
+    element: Option<Element>,
     /// The context's time before which nothing starts, as the device wakes.
     awake_at: Cell<f64>,
     /// Sounds started on it and not yet ended.
@@ -33,22 +47,65 @@ struct Speaker {
     buffers: RefCell<HashMap<Sound, AudioBuffer>>,
 }
 
+/// The element playing a context's output through the device chosen for it.
+struct Element {
+    element: HtmlAudioElement,
+    /// Settles once the device is chosen, or refused, when the default plays instead.
+    routed: js_sys::Promise,
+}
+
 thread_local! {
-    static SPEAKER: RefCell<Option<Rc<Speaker>>> = const { RefCell::new(None) };
+    /// The speakers open, by device.
+    static SPEAKERS: RefCell<HashMap<String, Rc<Speaker>>> = RefCell::new(HashMap::new());
     static PLACES: RefCell<HashMap<Sound, usize>> = RefCell::new(HashMap::new());
 }
 
-/// The device is the system's default: a browser's choice of speaker for a context is not
-/// read here.
-pub fn play(sound: Sound, _: &DeviceChoice, _: &mut App) {
+/// Plays `sound` through `output`, or the system's default where that cannot be chosen or is
+/// gone.
+pub fn play(sound: Sound, output: &DeviceChoice, _: &mut App) {
     let Some(place) = Place::take(sound) else {
         return;
     };
+    let output = output.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = start(sound, place).await {
+        if let Err(error) = start(sound, &output, place).await {
             log::warn!("the {sound:?} sound was not heard: {error:?}");
         }
     });
+}
+
+/// Whether sounds can be sent to a chosen speaker: not in Safari.
+pub(super) fn can_choose_device() -> bool {
+    context_chooses_device() || element_chooses_device()
+}
+
+fn context_chooses_device() -> bool {
+    sets_sink("AudioContext")
+}
+
+fn element_chooses_device() -> bool {
+    sets_sink("HTMLMediaElement")
+}
+
+/// Whether the browser's `interface` has `setSinkId`, which `web-sys` does not name as stable.
+fn sets_sink(interface: &str) -> bool {
+    let sets = || {
+        let class = Reflect::get(&js_sys::global(), &interface.into()).ok()?;
+        let prototype = Reflect::get(&class, &"prototype".into()).ok()?;
+        Reflect::has(&prototype, &"setSinkId".into()).ok()
+    };
+    sets().unwrap_or(false)
+}
+
+/// The id of the device `output` means now, empty for the system's default.
+async fn device_of(output: &DeviceChoice) -> Result<String, JsValue> {
+    match output {
+        DeviceChoice::Default => Ok(String::new()),
+        DeviceChoice::Named { .. } if !can_choose_device() => Ok(String::new()),
+        DeviceChoice::Named { .. } => {
+            Ok(web_speakers::resolve(output, &web_speakers::listed().await?).unwrap_or_default())
+        }
+    }
 }
 
 /// One of a sound's [`MAX_PLAYING_PER_SOUND`] places, given back when dropped.
@@ -76,15 +133,15 @@ impl Drop for Place {
     }
 }
 
-/// Starts `sound` on the speaker once it is awake, holding `place` and a count on the speaker
-/// until it ends.
-async fn start(sound: Sound, place: Place) -> Result<(), JsValue> {
-    let speaker = wake().await?;
+/// Starts `sound` on the speaker `output` means once it is awake, holding `place` and a count on
+/// the speaker until it ends.
+async fn start(sound: Sound, output: &DeviceChoice, place: Place) -> Result<(), JsValue> {
+    let speaker = wake(device_of(output).await?).await?;
     let started = (|| {
         let buffer = speaker.buffer(sound)?;
         let source = speaker.context.create_buffer_source()?;
         source.set_buffer(Some(&buffer));
-        source.connect_with_audio_node(&speaker.context.destination())?;
+        source.connect_with_audio_node(&speaker.input)?;
         let start_at = speaker.context.current_time().max(speaker.awake_at.get());
         Ok::<_, JsValue>((source, buffer.duration(), start_at))
     })();
@@ -121,6 +178,56 @@ async fn start(sound: Sound, place: Place) -> Result<(), JsValue> {
 }
 
 impl Speaker {
+    /// A speaker for `device`, not yet awake.
+    fn open(device: String) -> Result<Speaker, JsValue> {
+        let context = context_for(&device)?;
+        let (input, element): (AudioNode, _) = if device.is_empty() || context_chooses_device() {
+            (context.destination().into(), None)
+        } else {
+            let stream = context.create_media_stream_destination()?;
+            let element = HtmlAudioElement::new()?;
+            element.set_src_object(Some(&stream.stream()));
+            let set: js_sys::Function =
+                Reflect::get(&element, &"setSinkId".into())?.unchecked_into();
+            let routed = set.call1(&element, &device.as_str().into())?;
+            let element = Element {
+                element,
+                routed: routed.unchecked_into(),
+            };
+            (stream.into(), Some(element))
+        };
+        Ok(Speaker {
+            device,
+            awake_at: Cell::new(context.current_time()),
+            context,
+            input,
+            element,
+            playing: Cell::new(0),
+            sleep: Cell::new(None),
+            buffers: RefCell::new(HashMap::new()),
+        })
+    }
+
+    /// Starts the context, and what plays it, where they are not running.
+    async fn run(&self) -> Result<(), JsValue> {
+        if self.context.state() != AudioContextState::Running {
+            within_start_limit(self.context.resume()?).await?;
+            let woken = self.context.current_time() + WAKE.as_secs_f64();
+            self.awake_at.set(self.awake_at.get().max(woken));
+        }
+        if let Some(Element { element, routed }) = &self.element
+            && element.paused()
+        {
+            if let Err(error) = JsFuture::from(routed.clone()).await {
+                log::warn!("the speaker chosen refused a sound: {error:?}");
+            }
+            within_start_limit(element.play()?).await?;
+            let woken = self.context.current_time() + WAKE.as_secs_f64();
+            self.awake_at.set(self.awake_at.get().max(woken));
+        }
+        Ok(())
+    }
+
     /// `sound` as a buffer of this context, made the first time it plays here.
     fn buffer(&self, sound: Sound) -> Result<AudioBuffer, JsValue> {
         if let Some(buffer) = self.buffers.borrow().get(&sound) {
@@ -152,11 +259,17 @@ impl Speaker {
                 if speaker.playing.get() > 0 {
                     return;
                 }
-                SPEAKER.with_borrow_mut(|held| {
-                    if held.as_ref().is_some_and(|held| Rc::ptr_eq(held, &speaker)) {
-                        *held = None;
+                SPEAKERS.with_borrow_mut(|open| {
+                    if open
+                        .get(&speaker.device)
+                        .is_some_and(|held| Rc::ptr_eq(held, &speaker))
+                    {
+                        open.remove(&speaker.device);
                     }
                 });
+                if let Some(Element { element, .. }) = &speaker.element {
+                    let _ = element.pause();
+                }
                 let _ = speaker.context.close();
             }),
         );
@@ -164,21 +277,27 @@ impl Speaker {
     }
 }
 
-/// The speaker, open and running, with one more sound counted on it.
-async fn wake() -> Result<Rc<Speaker>, JsValue> {
-    let held = SPEAKER.with_borrow(Clone::clone);
+/// A context playing to `device`, or to the system's default where it cannot be chosen.
+fn context_for(device: &str) -> Result<AudioContext, JsValue> {
+    if !device.is_empty() && context_chooses_device() {
+        let options = AudioContextOptions::new();
+        Reflect::set(&options, &"sinkId".into(), &device.into())?;
+        // A device gone since it was listed is refused; the default plays instead.
+        if let Ok(context) = AudioContext::new_with_context_options(&options) {
+            return Ok(context);
+        }
+    }
+    AudioContext::new()
+}
+
+/// The speaker for `device`, open and running, with one more sound counted on it.
+async fn wake(device: String) -> Result<Rc<Speaker>, JsValue> {
+    let held = SPEAKERS.with_borrow(|open| open.get(&device).cloned());
     let speaker = match held.filter(|held| held.context.state() != AudioContextState::Closed) {
         Some(speaker) => speaker,
         None => {
-            let context = AudioContext::new()?;
-            let speaker = Rc::new(Speaker {
-                awake_at: Cell::new(context.current_time()),
-                context,
-                playing: Cell::new(0),
-                sleep: Cell::new(None),
-                buffers: RefCell::new(HashMap::new()),
-            });
-            SPEAKER.with_borrow_mut(|held| *held = Some(speaker.clone()));
+            let speaker = Rc::new(Speaker::open(device)?);
+            SPEAKERS.with_borrow_mut(|open| open.insert(speaker.device.clone(), speaker.clone()));
             speaker
         }
     };
@@ -188,17 +307,9 @@ async fn wake() -> Result<Rc<Speaker>, JsValue> {
         window.clear_timeout_with_handle(timer);
     }
     speaker.playing.set(speaker.playing.get() + 1);
-    if speaker.context.state() != AudioContextState::Running {
-        let resumed = match speaker.context.resume() {
-            Ok(resuming) => within_start_limit(resuming).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = resumed {
-            speaker.ended();
-            return Err(error);
-        }
-        let woken = speaker.context.current_time() + WAKE.as_secs_f64();
-        speaker.awake_at.set(speaker.awake_at.get().max(woken));
+    if let Err(error) = speaker.run().await {
+        speaker.ended();
+        return Err(error);
     }
     Ok(speaker)
 }

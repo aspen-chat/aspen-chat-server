@@ -168,6 +168,8 @@ features = [
     "File",
     "FocusOptions",
     "HtmlCanvasElement",
+    # Aspen fork: copying the older way (`clipboard`).
+    "HtmlDocument",
     "HtmlElement",
     "HtmlTextAreaElement",
     "IdleDeadline",

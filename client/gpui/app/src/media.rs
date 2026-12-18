@@ -295,6 +295,7 @@ impl Media {
     }
 
     /// What files are read from storage through.
+    #[cfg(not(target_family = "wasm"))]
     pub fn reader(&self) -> Rc<dyn MediaReader> {
         self.reader.clone()
     }

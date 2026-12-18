@@ -478,10 +478,12 @@ and holds the view by the row at its top and an offset into it. It does what the
 - **Past its ends.** What scrolling past an end does is decided once, by system, in
   `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
   finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
-  springs back when the gesture ends; on Linux, FreeBSD, Windows, Android, and the web build it
-  stops (`Overscroll::Stops`). Android's own stretch, which scales what is near the end, is not
-  drawn. The stretch moves only where rows are drawn, never the anchor that holds them, so nothing
-  that holds the view still sees it.
+  springs back when the gesture ends; on Linux, FreeBSD, Windows, and Android it stops
+  (`Overscroll::Stops`). The web build does what browsers on its system do, the system being the one
+  the browser says it runs on. Browsers give a wheel's notches in pixels on a Mac, as they give a
+  trackpad's travel, so a mouse's wheel stretches the list there too. Android's own stretch, which
+  scales what is near the end, is not drawn. The stretch moves only where rows are drawn, never the
+  anchor that holds them, so nothing that holds the view still sees it.
 - **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
   the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
   `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
@@ -565,9 +567,10 @@ and holds the view by the row at its top and an offset into it. It does what the
   factor and its changes: on Linux under Wayland, the XDG desktop portal's
   `org.gnome.desktop.interface` `text-scaling-factor`, which GNOME's Large Text and text scaling set
   and KDE Plasma writes through `kde-gtk-config`; under X11 desktops fold it into `Xft.dpi`, which
-  GPUI draws the whole window at, so the factor stays 1. macOS, Windows, and the web report none.
-  Controls of a fixed height in pixels (gpui-kit's buttons and fields) do not grow with it, so at
-  large factors their labels are cut.
+  GPUI draws the whole window at, so the factor stays 1. In a browser it is the text size its reader
+  chose, read from the page's root font size (the `gpui_platform_web` fork's `RootFont`), which the
+  page sets nothing of. macOS and Windows report none. Controls of a fixed height in pixels
+  (gpui-kit's buttons and fields) do not grow with it, so at large factors their labels are cut.
 
 What differs from the TypeScript client:
 
@@ -1654,28 +1657,29 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, audio and video (on the builds with calls; see Calls), notifications, the
-  language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
-  animation speed, name colours), messages, accessibility, privacy, the people blocked, and
-  developer mode, with About and Sign out at its foot. Each is kept where `preferences.md` keeps it:
-  the palette, scheme, and contrast on the install (`theme::Choices`), the device's preferences with
-  the device, and the account's with the account. Contrast: System follows the system's contrast
-  (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
-  `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
-  that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
-  System draws Standard there. Text follows the system's text size where the platform reports one
-  (see The message list). Fonts, after accessibility, is Linux's and FreeBSD's (see The fonts).
-  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
-  searched by name or handle without regard to case or accents (`core::profile::finds`). The zoom,
-  the message text size, the line spacing, and the animation speed are sliders (`app::step_slider`,
-  as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
-  uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
-  what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
-  as a share of the normal, as the TypeScript client's is. Each is chosen when its thumb is let go,
-  or with each key press, one write at a time, the value chosen while one is unanswered going after
-  it, so a key held down leaves the last value it reached and each press steps from the one before;
-  the slider shows the value chosen until it is written, and what is kept otherwise, which a change
-  from another device moves.
+  order: the account, audio and video (on the builds with calls; see Calls; on the web, the speaker
+  for notification sounds alone), notifications, the language, appearance (palette, colour scheme,
+  contrast, zoom, message text size, line spacing, animation speed, name colours), messages,
+  accessibility, privacy, the people blocked, and developer mode, with About and Sign out at its
+  foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and contrast on the
+  install (`theme::Choices`), the device's preferences with the device, and the account's with the
+  account. Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG
+  desktop portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed
+  as it changes, a desktop with no portal or one that refuses the read drawing Standard; in a
+  browser `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no
+  contrast setting, so System draws Standard there. Text follows the system's text size where the
+  platform reports one (see The message list). Fonts, after accessibility, is Linux's and FreeBSD's
+  (see The fonts). Blocked users open in a dialog of their own, drawn a row at a time as the list
+  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+  The zoom, the message text size, the line spacing, and the animation speed are sliders
+  (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the
+  sizes', and the spacings' uneven steps, the slider's value is the step's position and its words
+  (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
+  `Slider::accessibility_value_text`); the speed is read out as a share of the normal, as the
+  TypeScript client's is. Each is chosen when its thumb is let go, or with each key press, one write
+  at a time, the value chosen while one is unanswered going after it, so a key held down leaves the
+  last value it reached and each press steps from the one before; the slider shows the value chosen
+  until it is written, and what is kept otherwise, which a change from another device moves.
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
   stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,
@@ -2125,8 +2129,12 @@ the waits, budgets, and sounds to the TypeScript client's.
   sounds chooses (`NOTIFICATION_OUTPUT`, the voice chat's unless another is chosen): on the desktops
   through the joined call's WebRTC while it plays to that speaker, so its echo canceller hears them,
   and otherwise through a factory kept for them alone, whose playout runs only while they play; on
-  the web through Web Audio to the default speaker, waking and sleeping as `speakers.ts` does. The
-  phones' builds play none yet.
+  the web through Web Audio (`sounds::web_speaker`), waking and sleeping as `speakers.ts` does: the
+  context is sent to the speaker where a context can be (Chromium), an element plays its stream
+  there where only an element can (Firefox), and Safari, which can do neither, plays to the default
+  and says so in Settings. The browser names speakers only once the page may use the microphone,
+  which Settings asks for when the user presses its button (`sounds::web_speakers`). The phones'
+  builds play none yet.
 
 `--example notify` drives this against a deployment, the notifications recorded by the test platform
 and the sounds measured from a tone (`CallAudio`), with the app reaching the deployment through a
@@ -2718,6 +2726,16 @@ out what a deployment serves in place of the TypeScript client (see
   leaves text whose `@font-face` it is fetching, and lines keep their places. What no face of the
   stack has, and what a slice that cannot be fetched would have drawn, the browser's own fonts draw
   (the `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
+- **What the browser says of the device.** The reader's text size, more contrast, the system it runs
+  on, and whether its one pointer is a finger (`layout::touch_only`, by the TypeScript client's
+  media query) are the browser's to say, each followed as it changes (`web_page::MediaQuery`).
+- **The clipboard.** Text goes through the Clipboard API, and where a page has none (one served over
+  plain HTTP) or it refuses, through the copy command and a selected field, as `copyText` does (the
+  `gpui_platform_web` fork's `clipboard`). A picture is written as a promise of a PNG the browser
+  itself reads, decodes, and encodes (`Io::copy_picture`), within the press that asked, which Safari
+  requires; Copy picture is offered only where the Clipboard API can take one.
+- **Saving a file** is a download, which the browser files, or asks where to, as its reader set it
+  to.
 - **What else is beside the module.** The attributions, fetched when their page opens. Like the
   fonts, they are listed by a build script (`app/build/served.rs`) and copied under `/assets/`, each
   named for its contents, which browsers keep for good. The icons are all in the module, gpui-kit's

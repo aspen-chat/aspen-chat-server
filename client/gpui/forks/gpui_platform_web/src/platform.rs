@@ -4,6 +4,7 @@ use crate::display::WebDisplay;
 use crate::events::EventListenerHandle;
 use crate::http_client::FetchHttpClient;
 use crate::keyboard::WebKeyboardLayout;
+use crate::root_font::RootFont;
 use crate::text_system::WebTextSystem;
 use crate::window::WebWindow;
 use anyhow::Result;
@@ -47,6 +48,8 @@ pub struct WebPlatform {
     cursor_visible: Rc<Cell<bool>>,
     last_cursor_css: Rc<Cell<&'static str>>,
     gestures: Rc<WebGestures>,
+    /// Aspen fork: the text size the browser's reader chose; `None` where the page cannot say.
+    root_font: Option<RootFont>,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
 }
 
@@ -195,7 +198,12 @@ impl WebPlatform {
             &browser_window.navigator().user_agent().unwrap_or_default(),
         ));
 
+        let root_font = RootFont::watch(&browser_window)
+            .inspect_err(|error| log::warn!("the page's text size is not followed: {error:?}"))
+            .ok();
+
         Self {
+            root_font,
             browser_window,
             platform_info,
             background_executor,
@@ -476,6 +484,17 @@ impl Platform for WebPlatform {
         }
     }
 
+    // Aspen fork: the text size the browser's reader chose.
+    fn text_scale_factor(&self) -> f32 {
+        self.root_font.as_ref().map_or(1., RootFont::factor)
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        if let Some(root_font) = &self.root_font {
+            root_font.on_change(callback);
+        }
+    }
+
     fn open_url(&self, url: &str) {
         if let Err(error) = self.browser_window.open_with_url(url) {
             log::warn!("Failed to open URL '{url}': {error:?}");
@@ -694,12 +713,9 @@ impl Platform for WebPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        if let Some(text) = item.text()
-            && let Some(window) = web_sys::window()
-        {
-            // Fire-and-forget; called synchronously inside the user's input
-            // event, which satisfies the browser's user-activation requirement.
-            drop(window.navigator().clipboard().write_text(&text));
+        // Aspen fork: copied the older way where the Clipboard API is missing or refuses.
+        if let Some(text) = item.text() {
+            crate::clipboard::write_text(&self.browser_window, text);
         }
     }
 

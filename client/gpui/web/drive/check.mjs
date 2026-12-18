@@ -60,12 +60,14 @@ for (const scenario of asked.length > 0 ? asked : known) {
   const at = join(resolve(directory), scenario);
   // Only what an earlier run of this scenario saved.
   rmSync(at, { recursive: true, force: true });
-  const open = async (context) => {
-    const app = await App.open(browser, origin, at, context);
+  const open = async (context, within = browser) => {
+    const app = await App.open(within, origin, at, context);
     opened.push(app);
     return app;
   };
-  const signed_in = async (path = "/", context = {}) => {
+  // A page at `path`, or not yet loaded where that is `null`, in a browser of the scenario's own
+  // where it needs one.
+  const signed_in = async (path = "/", context = {}, within = browser) => {
     if (!storage) {
       const first = await App.open(browser, origin, at);
       await first.sign_in(name);
@@ -73,8 +75,10 @@ for (const scenario of asked.length > 0 ? asked : known) {
       storage = await first.context.storageState();
       await first.close();
     }
-    const app = await open({ storageState: storage, ...context });
-    await app.goto(path);
+    const app = await open({ storageState: storage, ...context }, within);
+    if (path !== null) {
+      await app.goto(path);
+    }
     return app;
   };
   const start = Date.now();

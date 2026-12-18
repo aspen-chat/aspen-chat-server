@@ -1,7 +1,8 @@
 //! The system's contrast preference, which Contrast: System follows (`theme::Choices::contrast`),
 //! as the web client follows `prefers-contrast: more`. Each platform's `read` tells the contrast
 //! asked for, the current one first and then each change, until told to stop. Linux reads the XDG
-//! desktop portal's `org.freedesktop.appearance` `contrast`; macOS, Windows, and the rest read
+//! desktop portal's `org.freedesktop.appearance` `contrast`, and the web build asks the browser,
+//! which says what its system asks for (`prefers-contrast`); macOS, Windows, and the rest read
 //! nothing yet (GPUI reports no contrast setting), so System draws Standard there.
 
 use crate::theme::{self, Contrast, Look};
@@ -71,7 +72,27 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_family = "wasm")]
+mod platform {
+    use super::*;
+    use crate::web_page::MediaQuery;
+    use futures::StreamExt as _;
+
+    pub async fn read(mut told: impl FnMut(Contrast) -> bool) {
+        let Some(more) = MediaQuery::new("(prefers-contrast: more)") else {
+            return;
+        };
+        let mut changes = more.changes();
+        while told(if more.matches() {
+            Contrast::More
+        } else {
+            Contrast::Standard
+        }) && changes.next().await.is_some()
+        {}
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 mod platform {
     use super::*;
 

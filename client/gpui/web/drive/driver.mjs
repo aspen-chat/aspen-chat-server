@@ -18,9 +18,9 @@ const SETTLE_MS = 60_000;
 export const PASSWORD = "correct horse battery staple";
 
 /** Opens a browser drawing WebGL on the processor, so it needs no GPU and no display. */
-export function launch(options = {}) {
+export function launch({ args = [], ...options } = {}) {
   return chromium.launch({
-    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", ...args],
     ...options,
   });
 }
@@ -74,7 +74,9 @@ class Tree {
 
 /** The app in one page, its screenshots saved in `directory`. */
 export class App {
-  static async open(browser, origin, directory, context = {}) {
+  /** Opens a page in a context of its own; `init`, a function or several, runs in it before the
+   *  page's own scripts. */
+  static async open(browser, origin, directory, { init, ...context } = {}) {
     mkdirSync(directory, { recursive: true });
     const opened = await browser.newContext({
       viewport: { width: 1100, height: 720 },
@@ -83,6 +85,9 @@ export class App {
       locale: "en-US",
       ...context,
     });
+    for (const script of [init].flat().filter(Boolean)) {
+      await opened.addInitScript(script);
+    }
     const app = new App(opened, await opened.newPage(), origin, directory);
     return app;
   }

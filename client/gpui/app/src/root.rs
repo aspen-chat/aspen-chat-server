@@ -60,6 +60,8 @@ pub struct Root {
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
     _system_contrast: Task<()>,
+    #[cfg(target_family = "wasm")]
+    _pointer: Task<()>,
     /// The window's title as last set, which the system shows and assistive technology reads.
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
@@ -202,6 +204,8 @@ impl Root {
             gate_focus: cx.focus_handle(),
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
+            #[cfg(target_family = "wasm")]
+            _pointer: crate::layout::follow_pointer(cx),
             title: String::new(),
             page: None,
         };
