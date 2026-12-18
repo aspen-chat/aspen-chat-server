@@ -174,6 +174,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
     system that does not read faces so answers false, and the platform's own faces are used as
     before. 0.3.0 loads every face it is given at once.
+  - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
+    `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
+    its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
+    the border in, so a bordered box stops the border's width short of the content's end.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.

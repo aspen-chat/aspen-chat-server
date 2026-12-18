@@ -1695,12 +1695,11 @@ fn check_code(
             "code-end"
         },
     );
-    // The far end sits inside the block's padding (12 pixels, inside a rule of 1). GPUI's limit
-    // to scrolling counts the block's rules as room the content may take, so the end comes the
-    // two rules' width further than a browser's would.
+    // The far end sits flush inside the block's padding (12 pixels, inside a rule of 1), as a
+    // browser scrolls a `pre` to its end.
     let inner = block.right() - px(13.);
     assert!(
-        text.right() >= inner - px(0.5) && text.right() <= inner + px(2.5),
+        (text.right() - inner).abs() <= px(0.5),
         "End shows the lines' far end inside the block's padding: {text:?} in {block:?}"
     );
     press(cx, window, "home");
