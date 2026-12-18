@@ -126,6 +126,7 @@ fn main() {
     moving_a_channel_by_keyboard(&mut cx, window, &owner, &seeds);
     carrying_a_channel_by_its_handle(&mut cx, window, &owner, &seeds);
     arranging_the_rail(&mut cx, window, &owner, &seeds, &directory);
+    carrying_a_community_by_its_handle(&mut cx, window, &owner, &seeds, &directory);
     resizing_the_pane(&mut cx, window, &directory);
     one_pane_channel_menu(&mut cx, window, &directory);
 }
@@ -782,6 +783,62 @@ fn arranging_the_rail(
             .is_none()
     });
     save(cx, window, directory, "rail-arranged");
+}
+
+/// Presses a community's drag handle on the rail, as a screen reader does, moves the community a
+/// place with an arrow, puts it down with Enter, after which an arrow moves focus and not the
+/// community, each followed to the account's rail order.
+fn carrying_a_community_by_its_handle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    directory: &Path,
+) {
+    let order = rail_order(owner);
+    let games = folder_key(GAMES);
+    // A community beside another on the rail, so a step moves it past that one rather than into
+    // a folder.
+    let (name, at, step) = [
+        (seeds.main_name.as_str(), rail_key(seeds.main)),
+        ("Delta", rail_key(seeds.delta)),
+    ]
+    .into_iter()
+    .find_map(|(name, key)| {
+        let at = order.iter().position(|held| *held == key)?;
+        let community_at = |to: usize| order.get(to).is_some_and(|held| *held != games);
+        if at > 0 && community_at(at - 1) {
+            Some((name, at, "up"))
+        } else if community_at(at + 1) {
+            Some((name, at, "down"))
+        } else {
+            None
+        }
+    })
+    .unwrap_or_else(|| panic!("two communities side by side on the rail in {order:?}"));
+    let mut expected = order.clone();
+    expected.swap(at, if step == "up" { at - 1 } else { at + 1 });
+
+    click_label(cx, window, &tr::drag_community(name));
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, step);
+    until_held(
+        cx,
+        window,
+        "the community carried a place",
+        || rail_order(owner),
+        |held| held == &expected,
+    );
+    save(cx, window, directory, "rail-carried");
+    press(cx, window, "enter");
+    linger(cx, window, Duration::from_millis(300));
+    press(cx, window, if step == "up" { "down" } else { "up" });
+    linger(cx, window, Duration::from_millis(500));
+    assert_eq!(
+        rail_order(owner),
+        expected,
+        "an arrow after Enter moves focus, not the community"
+    );
 }
 
 /// The channel list's edge widens and narrows from the keyboard, its arrows following the

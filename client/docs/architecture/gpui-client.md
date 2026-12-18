@@ -831,8 +831,10 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   the same on every device and in both clients. A drag or Alt+Up and Alt+Down moves a community or a
   folder (`rail::move_in_rail`, `rail::step_in_rail`); a move between the user's own communities
   also writes the deployment's order of them (`reorderCommunities`), as the TypeScript client does.
-  A folder's menu renames, tints, and ungroups it. Until the preferences answer, the rail shows the
-  move it asked for, so a drop does not spring back while it is written.
+  A folder's menu renames, tints, and ungroups it. Each row's drag handle, there for screen readers,
+  picks it up for the arrows, and Enter puts it down (`--example sidebar` presses one). Until the
+  preferences answer, the rail shows the move it asked for, so a drop does not spring back while it
+  is written.
 - **Community pictures** are read and kept by `app::media`, the cache a message's pictures use, with
   a skeleton while one is on its way and the community's initials when it has none.
 - **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
