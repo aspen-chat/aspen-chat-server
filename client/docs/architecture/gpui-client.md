@@ -403,13 +403,31 @@ it (see `message-rendering/markdown.md`):
   the cap, and the colours of each case's tokens to what the TypeScript client's highlight.js and
   styles give them. Highlighting runs off the UI thread, and the last 256 blocks' runs are kept
   (`app::code_colours`), the block drawn plainly until its runs come.
-- **Tables** draw only the cells a row was written with, each with its own border laid a pixel over
-  its neighbours', as the TypeScript client's collapsed borders are drawn. A table fills the line,
-  its columns sharing it equally, where the TypeScript client's is as wide as what its columns hold.
-- **A code block that ends a message** is as wide as what it holds, as the TypeScript client's is in
-  its `.message-after-row`, and what follows the text (the edited mark, a grouped message's time)
-  sits beside it, level with its foot, or under it where the line has no room
-  (`markdown::Block::AfterRow`); after a table, which fills the line, it is under the table.
+- **Tables** are laid out as a browser lays out the TypeScript client's `<table>`
+  (`app::auto_table`): each column as wide as its widest cell's text unwrapped, and the table as
+  wide as its columns, at the line's start. Where the line is narrower, every column narrows from
+  that width towards the narrowest its text wraps to, each by the same share of the difference (CSS
+  Tables 3's interpolation between the max-content and min-content guesses), and the text wraps in
+  its cells; taffy does the arithmetic, each row a flex row whose cells start at their column's
+  widest and shrink in proportion to that difference. The narrowest is measured by the line wrapper
+  that draws the text, which `overflow-wrap: anywhere` stands for in the browser. Rows draw only the
+  cells they were written with, each with its own border laid a pixel over its neighbours', as the
+  collapsed borders are drawn. The head's cells are centred where their column names no side, as a
+  browser centres a `th`, other cells start where their text reads from, and a cell's text sits in
+  the middle of its row's height. A table is a table to assistive technology, its rows rows and its
+  cells column headers and cells.
+- **A code block's lines never wrap**: one longer than the block scrolls it sideways, as the `pre`'s
+  `overflow-x: auto` does, by a touch pad's sideways swipe, a wheel turned with Shift, and, while it
+  scrolls, from the keyboard: it is then a tab stop the arrow keys, Home, and End scroll
+  (`Sideways::reached_while_scrolling`), as Chromium makes a scroller with nothing focusable in it
+  one, and a block that fits is passed over. A swipe up or down over it scrolls the list. Its lines
+  start at the left whichever way the app reads, as code reads left to right. It is unnamed, as the
+  `pre` is, a scroll view to assistive technology, and its code is read as text.
+- **A code block or a table that ends a message** is as wide as what it holds, as the TypeScript
+  client's is in its `.message-after-row`, and what follows the text (the edited mark, a grouped
+  message's time) sits beside it, level with its foot, or under it where the line has no room
+  (`markdown::Block::AfterRow`); a block wider than the line is narrowed to it, the code scrolling
+  and the table's text wrapping.
 - **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
   every address, Markdown or bare, is text.
 - **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
@@ -424,7 +442,11 @@ it (see `message-rendering/markdown.md`):
 
 `app/examples/rows.rs` drives a fence of Rust highlighted, a table with short rows, a covered Rust
 file whose ID is copied over its cover, and a chip's menu opened by a right click and by a long
-press, copying the link.
+press, copying the link. It then lays out, left to right and right to left, a table narrower than
+the line, with a head, each alignment, inline code, a link, CJK, and Hebrew in its cells, and one
+wider than the line whose text wraps in its columns, checking where each column and each cell's text
+lies; and a code block too long for the line, reached by Tab while a short one is passed over,
+scrolled by the arrow keys, Home and End, and a sideways swipe, which an upright one leaves alone.
 
 ## The message list
 
@@ -489,16 +511,16 @@ and holds the view by the row at its top and an offset into it. It does what the
   drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
   saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
   block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
-  beside the code block that ends it, level with its foot, or under the block or a table (see How a
+  beside the code block or table that ends it, level with its foot, or under the block (see How a
   message's text is drawn). Where it would reach under the actions it is drawn just below them,
   measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
   where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
   hovering a grouped poll, its time beside the card under the actions and then under the card, moves
-  neither its row nor the row above, and its time beside a short code block and under a long one and
-  a table. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that
-  Enter, Space, or a click reveals, and its words are not read out until then. The list is a scroll
-  view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling, move it a
-  screen at a time.
+  neither its row nor the row above, and its time beside a short code block and a short table and
+  under a long code block. A concealed spoiler is a button over its words
+  (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals, and its words are not
+  read out until then. The list is a scroll view with a scroll bar; Page Up and Page Down, and
+  assistive technology's scrolling, move it a screen at a time.
 - **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
@@ -2445,8 +2467,11 @@ client's axe audit holds by construction where it can:
   differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
   button's is.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
-  scroll, as a text attachment's lines are; `app/clippy.toml` refuses `overflow_x_scroll` and
-  `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches itself, marked `#[expect]`.
+  scroll, as a text attachment's lines are (a code block's only while it scrolls,
+  `reached_while_scrolling`), and which a pointer scrolls along the axis its gesture moves on, so a
+  swipe or a wheel's turn up or down scrolls what holds it; `app/clippy.toml` refuses
+  `overflow_x_scroll` and `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches
+  itself, marked `#[expect]`.
 - **A refused field is corrected in place**: every form that shows why a submission was refused
   clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
 - **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:

@@ -23,11 +23,12 @@ mod support;
 use aspen_client_api::UserPreferencesPatch;
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
-use aspen_client_core::i18n::tr;
-use aspen_client_core::preferences::{AccountValue, DEVELOPER_MODE, PreferenceStore};
+use aspen_client_core::i18n::{MIRRORED, tr};
+use aspen_client_core::preferences::{AccountValue, DEVELOPER_MODE, LANGUAGE, PreferenceStore};
 use aspen_client_io::Io;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
 use futures::executor::block_on;
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
@@ -222,7 +223,8 @@ fn main() {
     let tagged = member_list(&mut cx, window, &cast);
     member_list_narrower(&mut cx, &io, &cast, tagged);
     rendering(&mut cx, &io, window, &cast);
-    continuation_times(&mut cx, &io, &cast);
+    let wide = continuation_times(&mut cx, &io, &cast);
+    tables_and_code(&mut cx, &io, wide, &cast);
     println!(
         "rows: every step passed; screens in {}",
         directory.display()
@@ -1000,7 +1002,8 @@ fn rendering(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast
 /// top, or, where that would reach under the message's actions, just below their bottom edge, or
 /// under the card where the line has no room beside it. Its room is kept, unseen, while the
 /// pointer is elsewhere, so the pointer coming moves nothing: neither the row nor the one above.
-fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
+/// Returns the widest window it opens, where `third` is signed in.
+fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) -> AnyWindowHandle {
     let Cast {
         origin,
         me,
@@ -1205,9 +1208,9 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
     );
     assert_unmoved(cx, narrowest, polled, words, still);
 
-    // After a code block, the time sits beside it where the two fit on the line and goes under
-    // it where they do not, as `.message-after-row` wraps, the block as wide as what it holds
-    // until the line is too narrow for it; a table fills the line, so the time is under it.
+    // After a code block or a table, the time sits beside it where the two fit on the line and
+    // goes under it where they do not, as `.message-after-row` wraps, the block as wide as what
+    // it holds until the line is too narrow for it.
     // A group of their own after `third`'s word, short enough to stay one group within its
     // share of the list.
     post(third, *channel, "Blocks next.");
@@ -1241,29 +1244,562 @@ fn continuation_times(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast) {
         })
         .unwrap();
     shot(cx, wide, "time-after-blocks");
-    let (block, time, row) = placed[0];
-    assert!(
-        block.size.width < row.size.width / 2.,
-        "the short code block is as wide as what it holds: {block:?} in {row:?}"
-    );
-    assert!(
-        time.left() >= block.right(),
-        "the time is beside the short code: {time:?} after {block:?}"
-    );
-    assert!(
-        (time.bottom() - block.bottom()).abs() <= px(1.),
-        "the time is level with the short code's foot: {time:?} beside {block:?}"
-    );
-    for (what, (block, time, _)) in [("long code", placed[1]), ("table", placed[2])] {
+    for (what, (block, time, row)) in [("short code", placed[0]), ("short table", placed[2])] {
         assert!(
-            time.top() >= block.bottom(),
-            "the time goes under the {what}, too wide for it beside: {time:?} under {block:?}"
+            block.size.width < row.size.width / 2.,
+            "the {what} is as wide as what it holds: {block:?} in {row:?}"
         );
         assert!(
-            (time.left() - block.left()).abs() <= px(1.),
-            "the time starts where the {what} does: {time:?} under {block:?}"
+            time.left() >= block.right(),
+            "the time is beside the {what}: {time:?} after {block:?}"
+        );
+        assert!(
+            (time.bottom() - block.bottom()).abs() <= px(1.),
+            "the time is level with the {what}'s foot: {time:?} beside {block:?}"
         );
     }
+    let (block, time, _) = placed[1];
+    assert!(
+        time.top() >= block.bottom(),
+        "the time goes under the long code, too wide for it beside: {time:?} under {block:?}"
+    );
+    assert!(
+        (time.left() - block.left()).abs() <= px(1.),
+        "the time starts where the long code does: {time:?} under {block:?}"
+    );
+    wide
+}
+
+/// A table whose head names its columns' alignment, with inline code, a link, CJK, and Hebrew in
+/// its cells, is as wide as what its columns hold, each column as wide as its widest cell, the
+/// head's cells centred and the rest aligned as written; a table whose text is wider than the
+/// message fills the line, its text wrapping in its cells and its columns still lined up; and a
+/// code block whose lines are longer than the message scrolls sideways rather than wrapping,
+/// reached by Tab only then (a short one is passed over), and scrolled by the arrow keys, Home and
+/// End, and a touch pad's sideways swipe, which an upright swipe over it does not do; a text
+/// file's line wider than its card scrolls it too. Then the tables and the code right to left, in
+/// the mirrored pseudo-locale, written from another device.
+fn tables_and_code(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast: &Cast) {
+    let Cast {
+        me, third, channel, ..
+    } = cast;
+    post(third, *channel, "Tables and code next.");
+    let aligned = post(
+        me,
+        *channel,
+        "Aligned as written:\n\n\
+         | Name | Left | Centre | Right | 名前 | שם |\n\
+         | --- | :-- | :-: | --: | --- | --- |\n\
+         | `inline code` | a | b | 7 | 東京 | ירושלים |\n\
+         | [a link](https://example.com/) | several words here | centred text | 1,234 | 大阪市 | תל אביב |\n\
+         | short |",
+    );
+    let sentence = "Every column narrows by the same share of its slack, and its text wraps where the line runs out";
+    let wide_table = post(
+        me,
+        *channel,
+        &format!(
+            "Wider than the line:\n\n| English | 日本語 | עברית |\n| --- | --- | --- |\n\
+             | {sentence}. | {cjk} | {hebrew} |\n| {sentence}, again. | 短い | קצר |",
+            cjk = "表は行が尽きるところで折り返し、各列はその余裕の同じ割合だけ狭くなります。表は行が尽きるところで折り返します。",
+            hebrew = "כל עמודה מצטמצמת באותו חלק מהמרווח שלה, והטקסט שלה נשבר במקום שבו השורה נגמרת, שוב ושוב",
+        ),
+    );
+    let long_line = format!(
+        "let long = \"{}\"; // 一行がとても長いコードは横にスクロールする",
+        "a line of code far wider than the message ".repeat(3)
+    );
+    let long_code = post(
+        me,
+        *channel,
+        &format!("```rust\nfn main() {{\n    {long_line}\n}}\n```\n\nText after the code."),
+    );
+    let short_code = post(me, *channel, "```\nshort code\n```");
+    settle(cx, window, "the tables and the code", |window| {
+        [aligned, wide_table, long_code, short_code]
+            .iter()
+            .all(|&message| row_of(window, message).is_some())
+            && cell_of(window, aligned, 2, 5).is_some()
+            && code_of(window, long_code).is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    check_tables(cx, window, aligned, wide_table, false);
+    shot(cx, window, "tables");
+    check_code(cx, window, long_code, short_code, false);
+    text_file_scrolls(cx, io, window, cast);
+
+    // Right to left: the tables start at the line's right, their columns from the right, and
+    // the code still scrolls.
+    block_on(third.client.call(operations::update_preferences(
+        &"@me".to_owned(),
+        &UserPreferencesPatch(PreferenceStore::patch(&[AccountValue::new(
+            &LANGUAGE,
+            &MIRRORED.to_owned(),
+        )])),
+    )))
+    .expect("writing the language");
+    settle(cx, window, "the layout turned right to left", |_| true);
+    let started = std::time::Instant::now();
+    while !cx.update(|cx| LayoutDirection::global(cx).is_rtl()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the layout never turned right to left"
+        );
+        linger(cx, window, Duration::from_millis(50));
+    }
+    settle(cx, window, "the tables right to left", |window| {
+        cell_of(window, aligned, 2, 5).is_some() && code_of(window, long_code).is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    check_tables(cx, window, aligned, wide_table, true);
+    shot(cx, window, "tables-rtl");
+    check_code(cx, window, long_code, short_code, true);
+}
+
+/// Checks the tables `tables_and_code` posts: `aligned`, narrower than the line, and `wide`,
+/// filling it.
+fn check_tables(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    aligned: MessageId,
+    wide: MessageId,
+    right_to_left: bool,
+) {
+    let image = cx.capture_screenshot(window).unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let scale = image.width() as f32 / f32::from(window.viewport_size().width);
+        for (message, filling) in [(aligned, false), (wide, true)] {
+            let line = line_of(window, message).expect("the text the table is in");
+            let table = table_of(window, message).expect("the table");
+            let start = |bounds: Bounds<Pixels>| {
+                if right_to_left {
+                    bounds.right()
+                } else {
+                    bounds.left()
+                }
+            };
+            assert!(
+                (start(table) - start(line)).abs() <= px(1.),
+                "the table starts where the line does: {table:?} in {line:?}"
+            );
+            if filling {
+                assert!(
+                    (table.size.width - line.size.width).abs() <= px(1.),
+                    "a table wider than its line fills it: {table:?} in {line:?}"
+                );
+            } else {
+                assert!(
+                    table.size.width < line.size.width - px(200.),
+                    "the table is as wide as its columns hold: {table:?} in {line:?}"
+                );
+            }
+            // Every row's cells line up with the head's, and sit in reading order.
+            let rows = if filling { 3 } else { 4 };
+            let heads: Vec<Bounds<Pixels>> = (0..)
+                .map_while(|column| cell_of(window, message, 0, column))
+                .map(|cell| cell.bounds())
+                .collect();
+            for pair in heads.windows(2) {
+                let (first, next) = (pair[0], pair[1]);
+                if right_to_left {
+                    assert!(next.right() <= first.left() + px(1.), "{heads:?}");
+                } else {
+                    assert!(next.left() >= first.right() - px(1.), "{heads:?}");
+                }
+            }
+            for row in 1..rows {
+                for (column, head) in heads.iter().enumerate() {
+                    let Some(cell) = cell_of(window, message, row, column) else {
+                        break;
+                    };
+                    let cell = cell.bounds();
+                    assert_eq!(
+                        (cell.left(), cell.right()),
+                        (head.left(), head.right()),
+                        "row {row}'s cell {column} lines up with its head"
+                    );
+                }
+            }
+            if filling {
+                let tall = cell_of(window, message, 1, 0).unwrap().bounds();
+                assert!(
+                    tall.size.height > heads[0].size.height * 2.,
+                    "the long text wraps in its cell: {tall:?} under {:?}",
+                    heads[0]
+                );
+                for column in 1..3 {
+                    let beside = cell_of(window, message, 1, column).unwrap().bounds();
+                    assert_eq!(
+                        beside.size.height, tall.size.height,
+                        "a row's cells are as tall as its tallest"
+                    );
+                }
+            }
+        }
+        // The short row ends where its cell does.
+        assert!(
+            cell_of(window, aligned, 3, 1).is_none(),
+            "nothing is drawn past a short row"
+        );
+        // Each cell's text is where its column puts it: the head's centred, and the rest as
+        // the alignment row writes, or at the reading direction's start.
+        let placed = |row: usize, column: usize| {
+            let cell = cell_of(window, aligned, row, column).unwrap().bounds();
+            let inner = Bounds::from_corners(
+                cell.origin + point(px(3.), px(3.)),
+                cell.bottom_right() - point(px(3.), px(3.)),
+            );
+            let xs: Vec<f32> = ink(&image, inner, scale, |_, _| true)
+                .map(|(x, _)| x)
+                .collect();
+            let left = xs.iter().copied().fold(f32::MAX, f32::min);
+            let right = xs.iter().copied().fold(f32::MIN, f32::max);
+            assert!(left <= right, "row {row}'s cell {column} draws its text");
+            (
+                left - f32::from(cell.left()),
+                f32::from(cell.right()) - right,
+            )
+        };
+        let centred = |(before, after): (f32, f32)| (before - after).abs() <= 3.;
+        let at_left = |(before, after): (f32, f32)| before < 12. && after > 12.;
+        let at_right = |(before, after): (f32, f32)| after < 12. && before > 12.;
+        assert!(
+            centred(placed(0, 0)),
+            "a head's cell is centred: {:?}",
+            placed(0, 0)
+        );
+        assert!(
+            at_left(placed(1, 1)),
+            "a column aligned left: {:?}",
+            placed(1, 1)
+        );
+        assert!(
+            centred(placed(1, 2)),
+            "a column centred: {:?}",
+            placed(1, 2)
+        );
+        assert!(
+            at_right(placed(1, 3)),
+            "a column aligned right: {:?}",
+            placed(1, 3)
+        );
+        // With no alignment written, a cell starts at the reading direction's start, but for
+        // text that reads right to left, which is set right as a paragraph of it is.
+        let at_start = if right_to_left { at_right } else { at_left };
+        assert!(
+            at_start(placed(1, 4)),
+            "CJK at the start: {:?}",
+            placed(1, 4)
+        );
+        assert!(
+            at_right(placed(1, 5)),
+            "Hebrew at the right: {:?}",
+            placed(1, 5)
+        );
+    })
+    .unwrap();
+}
+
+/// Checks the code blocks `tables_and_code` posts: `long`, whose lines are wider than the
+/// message, and `short`, which fits.
+fn check_code(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    long: MessageId,
+    short: MessageId,
+    right_to_left: bool,
+) {
+    let (block, line, text) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                code_of(window, long).unwrap().bounds(),
+                line_of(window, long).unwrap(),
+                code_text_of(window, long).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        (block.size.width - line.size.width).abs() <= px(1.),
+        "the code block is as wide as the line: {block:?} over {line:?}"
+    );
+    assert!(
+        text.size.width > block.size.width + px(100.),
+        "the code's lines do not wrap: {text:?} in {block:?}"
+    );
+    assert!(
+        text.size.height < px(80.),
+        "three lines of code stay three lines: {text:?}"
+    );
+    // The first line, short, starts at the block's left, where the scroll starts.
+    let image = cx.capture_screenshot(window).unwrap();
+    let scale = image.width() as f32
+        / f32::from(
+            cx.update_window(window, |_, window, _| window.viewport_size().width)
+                .unwrap(),
+        );
+    let first = Bounds::from_corners(
+        point(block.left() + px(3.), text.top()),
+        point(block.left() + px(120.), text.top() + text.size.height / 3.),
+    );
+    assert!(
+        ink(&image, first, scale, |_, _| true).count() > 20,
+        "the first line shows at the block's left: {first:?}"
+    );
+    // Reached by Tab, back from the message box: the long block, never the short one.
+    click_box(cx, window, "general");
+    let mut presses = 0;
+    loop {
+        press(cx, window, "shift-tab");
+        settle(cx, window, "a key's effect", |_| true);
+        let (on_long, on_short) = cx
+            .update_window(window, |_, window, _| {
+                let focused = |message| {
+                    code_of(window, message).and_then(|code| code.try_focused().ok().flatten())
+                        == Some(true)
+                };
+                (focused(long), focused(short))
+            })
+            .unwrap();
+        assert!(!on_short, "a code block that fits is no Tab stop");
+        if on_long {
+            break;
+        }
+        presses += 1;
+        assert!(presses < 60, "Shift+Tab never reached the long code block");
+    }
+    shot(
+        cx,
+        window,
+        if right_to_left {
+            "code-focused-rtl"
+        } else {
+            "code-focused"
+        },
+    );
+    let left_of_text = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            code_text_of(window, long).unwrap().bounds().left()
+        })
+        .unwrap()
+    };
+    let start = left_of_text(cx);
+    press(cx, window, "right");
+    settle(cx, window, "Right scrolling the code", |_| true);
+    let moved = start - left_of_text(cx);
+    assert_eq!(moved, px(48.), "Right scrolls the code a step");
+    press(cx, window, "end");
+    settle(cx, window, "End scrolling the code", |_| true);
+    let (block, text) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                code_of(window, long).unwrap().bounds(),
+                code_text_of(window, long).unwrap().bounds(),
+            )
+        })
+        .unwrap();
+    shot(
+        cx,
+        window,
+        if right_to_left {
+            "code-end-rtl"
+        } else {
+            "code-end"
+        },
+    );
+    // The far end sits inside the block's padding (12 pixels, inside a rule of 1). GPUI's limit
+    // to scrolling counts the block's rules as room the content may take, so the end comes the
+    // two rules' width further than a browser's would.
+    let inner = block.right() - px(13.);
+    assert!(
+        text.right() >= inner - px(0.5) && text.right() <= inner + px(2.5),
+        "End shows the lines' far end inside the block's padding: {text:?} in {block:?}"
+    );
+    press(cx, window, "home");
+    settle(cx, window, "Home scrolling the code back", |_| true);
+    assert_eq!(left_of_text(cx), start, "Home scrolls back to the start");
+
+    // A touch pad's sideways swipe over the block scrolls it, and the list not at all; an
+    // upright swipe over it scrolls the list, not the block.
+    let row_top = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            row_of(window, long).unwrap().bounds().top()
+        })
+        .unwrap()
+    };
+    let top = row_top(cx);
+    swipe(cx, window, long, point(px(-90.), px(0.)));
+    assert_eq!(
+        start - left_of_text(cx),
+        px(90.),
+        "the swipe scrolls the code"
+    );
+    assert_eq!(
+        row_top(cx),
+        top,
+        "a sideways swipe leaves the list where it is"
+    );
+    swipe(cx, window, long, point(px(0.), px(40.)));
+    assert_eq!(
+        start - left_of_text(cx),
+        px(90.),
+        "an upright swipe leaves the code"
+    );
+    assert_ne!(row_top(cx), top, "an upright swipe scrolls the list");
+    shot(
+        cx,
+        window,
+        if right_to_left {
+            "code-swiped-rtl"
+        } else {
+            "code-swiped"
+        },
+    );
+    // Back to the newest, as the next step expects.
+    swipe(cx, window, long, point(px(0.), px(-4000.)));
+    press(cx, window, "home");
+}
+
+/// A text file whose line is wider than its card scrolls the card sideways: End, once the card
+/// is focused, moves what it shows.
+fn text_file_scrolls(cx: &mut HeadlessAppContext, io: &Io, window: AnyWindowHandle, cast: &Cast) {
+    let Cast { me, channel, .. } = cast;
+    let file = support::upload(
+        &me.client,
+        io,
+        format!(
+            "{}\n",
+            "a text file's line far wider than its card ".repeat(8)
+        )
+        .into_bytes(),
+        "wide.txt",
+        "text/plain",
+        json!({}),
+    );
+    let filed = post_files(me, *channel, "a wide text file", &[file]);
+    let label = tr::text_attachment_label("wide.txt");
+    settle(cx, window, "the wide text file's lines", |window| {
+        in_row(window, filed, &label).is_some()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    click_in_row(cx, window, filed, &label);
+    settle(cx, window, "the card focused", |window| {
+        in_row(window, filed, &label)
+            .is_some_and(|card| card.try_focused().ok().flatten() == Some(true))
+    });
+    let card = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            in_row(window, filed, &label).unwrap().bounds()
+        })
+        .unwrap();
+    let before = cx.capture_screenshot(window).unwrap();
+    press(cx, window, "end");
+    settle(cx, window, "End's effect", |_| true);
+    let after = cx.capture_screenshot(window).unwrap();
+    let scale = cx
+        .update_window(window, |_, window, _| window.scale_factor())
+        .unwrap();
+    let moved = ink(&before, card, scale, |_, _| true)
+        .filter(|(x, y)| differs(&before, &after, *x, *y, scale))
+        .count();
+    shot(cx, window, "text-file-scrolled");
+    assert!(
+        moved > 50,
+        "End scrolls the text file's card: {moved} points changed"
+    );
+}
+
+/// A touch pad's swipe by `delta` over `message`'s code block, as one gesture.
+fn swipe(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    message: MessageId,
+    delta: Point<Pixels>,
+) {
+    let at = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            code_of(window, message).unwrap().bounds().center()
+        })
+        .unwrap();
+    for (phase, delta) in [
+        (TouchPhase::Started, point(px(0.), px(0.))),
+        (TouchPhase::Moved, delta),
+        (TouchPhase::Ended, point(px(0.), px(0.))),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(delta),
+                    modifiers: Modifiers::default(),
+                    touch_phase: phase,
+                    source: ScrollSource::Pointer,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    settle(cx, window, "the swipe's effect", |_| true);
+}
+
+/// The element of `message`'s row whose path ends with `suffix`.
+fn in_message(
+    window: &Window,
+    message: MessageId,
+    suffix: &[ElementId],
+) -> Option<ElementSnapshot> {
+    let row = row_id(message);
+    window
+        .elements()
+        .into_iter()
+        .find(|element| element.path().contains(&row) && element.path().ends_with(suffix))
+}
+
+/// The cell at `row` and `column` of `message`'s first table.
+fn cell_of(
+    window: &Window,
+    message: MessageId,
+    row: usize,
+    column: usize,
+) -> Option<ElementSnapshot> {
+    in_message(
+        window,
+        message,
+        &[("table-row", row).into(), ("table-cell", column).into()],
+    )
+}
+
+/// `message`'s first table.
+fn table_of(window: &Window, message: MessageId) -> Option<Bounds<Pixels>> {
+    in_message(window, message, &[("table", 0usize).into()]).map(|table| table.bounds())
+}
+
+/// `message`'s first code block.
+fn code_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    in_message(window, message, &[("code", 0usize).into()])
+}
+
+/// The code `message`'s first code block holds, as wide as its longest line.
+fn code_text_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    in_message(
+        window,
+        message,
+        &[("code", 0usize).into(), "code-text".into()],
+    )
+}
+
+/// `message`'s text, which spans the message's line.
+fn line_of(window: &Window, message: MessageId) -> Option<Bounds<Pixels>> {
+    in_message(window, message, &["message-body".into()]).map(|body| body.bounds())
 }
 
 /// The block a grouped `message` ends with and its time beside or under it, seen or keeping its

@@ -596,6 +596,33 @@ fn main() {
         &[tr::notifications::announced(&other, arriving)],
     );
 
+    // A table is a table, its head's cells column headers; a code block too long for the line
+    // scrolls, a tab stop then, unnamed as the web client's `pre` is, and its code is read.
+    let code = format!(
+        "let line = \"{}\";",
+        "longer than the window is wide ".repeat(8)
+    );
+    support::post(
+        &io,
+        &origin,
+        &name,
+        &seeded.channel,
+        &format!("| Name | Year |\n| --- | --: |\n| Ada | 1843 |\n\n```\n{code}\n```"),
+    );
+    linger(&mut cx, window, Duration::from_secs(2));
+    audit(
+        &mut cx,
+        &mut auditor,
+        "table-and-code",
+        json!({ "named": [
+            { "role": "table", "name": "" },
+            { "role": "column header", "name": "" },
+            { "role": "table cell", "name": "" },
+            { "role": "panel", "name": "" },
+            { "role": "label", "name": code },
+        ] }),
+    );
+
     // The thread, opened from its summary under its starter.
     let summary = cx
         .update_window(window, |_, window, _| {

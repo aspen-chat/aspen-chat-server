@@ -8,6 +8,7 @@ mod age_gate;
 mod announce;
 mod attachments;
 mod attributions;
+mod auto_table;
 #[cfg(feature = "automation")]
 pub mod automation;
 mod avatar;
