@@ -213,6 +213,38 @@ fn a_busy_deployment_is_given_the_time_it_asks_for() {
 }
 
 #[test]
+fn a_server_going_away_is_returned_to_as_after_a_drop_and_resumed() {
+    let run = run(
+        vec![
+            vec![
+                ready(false),
+                event(5, "a", false),
+                closed(GOING_AWAY_CLOSE_CODE),
+            ],
+            vec![ready(true), closed(1000)],
+        ],
+        2,
+    );
+    // The session stands: the token is not refreshed, and nothing is asked of the account.
+    assert_eq!(*run.refreshes.borrow(), vec![false, false, false]);
+    assert_eq!(identify(&run, 1)["resumeAfter"], 5);
+    // The wait is the one a dropped connection's first takes: anywhere in its window, here at
+    // its end, as the test runtime's chance is.
+    assert_eq!(run.runtime.slept.borrow()[0], reconnect_delay(0, 1.0));
+    assert_eq!(
+        *run.heard.0.borrow(),
+        vec![
+            "ready false".to_owned(),
+            "event community".into(),
+            "lost connection closed (1001)".into(),
+            "ready true".into(),
+            "lost connection closed (1000)".into(),
+            "lost no session".into(),
+        ]
+    );
+}
+
+#[test]
 fn requirements_the_deployment_closes_with_are_told() {
     let run = run(vec![vec![closed(4403)], vec![closed(4428)]], 2);
     let heard = run.heard.0.borrow();

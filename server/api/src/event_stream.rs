@@ -26,6 +26,9 @@
 //! says what its user is typing, and whose presence it shows, on the same connection, and its
 //! closing ends both.
 //!
+//! When the server stops, every stream it holds is closed with [`GOING_AWAY_CLOSE_CODE`],
+//! wherever it is, and the listener waits while they close ([`Stopping`], [`upgrade`]).
+//!
 //! Errors are written in the language `?locale=` names on the upgrade URL, which the client
 //! sets from its own language setting as it would `Accept-Language` (which a browser does not
 //! let it set on a WebSocket), or else the one the upgrade's `Accept-Language` negotiates
@@ -50,8 +53,8 @@ use aspen_app::typing::{EphemeralEvent, Typist};
 use aspen_app::user::UserPg;
 use aspen_app::{ChannelId, UserId};
 pub use aspen_wire::event_stream::{
-    ACTIVITY_INTERVAL, ClientMessage, EventStreamErrorCode, EventStreamProtocol, Payload,
-    ServerMessage,
+    ACTIVITY_INTERVAL, ClientMessage, EventStreamErrorCode, EventStreamProtocol,
+    GOING_AWAY_CLOSE_CODE, Payload, ServerMessage,
 };
 use axum::Extension;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -59,6 +62,7 @@ use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
 use bytes::Bytes;
 use futures_util::SinkExt;
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -91,6 +95,86 @@ const VIEWING_EVERY: Duration = Duration::from_secs(1);
 
 /// Frames arriving a little early still count, so a client's timer jitter never costs one.
 const ACTIVITY_GRACE: Duration = Duration::from_secs(5);
+
+/// How long a stream closed because its server is stopping waits for its client's answering
+/// close before letting go of the socket. A client that has gone without a word never answers,
+/// and one is always among a busy server's, so this, not `[connections] shutdown_seconds`, is
+/// what a stop usually waits.
+const GOING_AWAY_ANSWER_WAIT: Duration = Duration::from_secs(2);
+
+/// Whether this server is stopping, which every event stream it holds follows from its upgrade
+/// on: once told, each closes with [`GOING_AWAY_CLOSE_CODE`] wherever it is, identified or not,
+/// and [`stop`](Self::stop) waits while they do. Clones share one state.
+#[derive(Clone)]
+pub struct Stopping(Arc<watch::Sender<bool>>);
+
+impl Default for Stopping {
+    fn default() -> Self {
+        Stopping(Arc::new(watch::Sender::new(false)))
+    }
+}
+
+impl Stopping {
+    /// Tells every stream the server is stopping, and waits until each has closed and let go of
+    /// its socket, for at most `within`. Whether every one did.
+    pub async fn stop(&self, within: Duration) -> bool {
+        self.0.send_replace(true);
+        // Each stream holds a receiver until it has let go of its socket.
+        tokio::time::timeout(within, self.0.closed()).await.is_ok()
+    }
+}
+
+/// Upgrades to a WebSocket that runs `session` until it ends of its own accord, or until the
+/// server stops (`stopping`), when `session` is dropped at whatever it awaits, as a task is,
+/// and the socket closed with [`GOING_AWAY_CLOSE_CODE`]. The stream follows `stopping` from
+/// here, before the upgrade completes, so a stop that comes meanwhile waits for it too.
+pub fn upgrade(
+    ws: WebSocketUpgrade,
+    stopping: &Stopping,
+    session: impl for<'a> FnOnce(&'a mut WebSocket) -> BoxFuture<'a, ()> + Send + 'static,
+) -> Response {
+    let mut stop = stopping.0.subscribe();
+    ws.on_upgrade(move |mut socket| async move {
+        let stopped = tokio::select! {
+            () = session(&mut socket) => false,
+            // The sender gone is the server gone.
+            _ = stop.wait_for(|stopping| *stopping) => true,
+        };
+        if stopped {
+            go_away(&mut socket).await;
+        }
+        // The socket goes before the receiver, so the server waits until its connection is
+        // closed.
+        drop(socket);
+        drop(stop);
+    })
+}
+
+/// Closes `socket` with [`GOING_AWAY_CLOSE_CODE`] and waits, for at most
+/// [`GOING_AWAY_ANSWER_WAIT`], for the client's answering close, which completes the closing
+/// handshake so the client reads the code before the connection ends.
+async fn go_away(socket: &mut WebSocket) {
+    let closing = async {
+        socket
+            .send(Message::Close(Some(CloseFrame {
+                code: GOING_AWAY_CLOSE_CODE,
+                reason: "".into(),
+            })))
+            .await?;
+        // What the client sent before it read the close is passed over.
+        while let Some(message) = socket.recv().await {
+            if let Message::Close(_) = message? {
+                break;
+            }
+        }
+        Ok::<(), axum::Error>(())
+    };
+    match tokio::time::timeout(GOING_AWAY_ANSWER_WAIT, closing).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => log_send_error(&e),
+        Err(_) => debug!("an event stream's client did not answer its close"),
+    }
+}
 
 /// The `error` frame's prose for `code`, in the stream's language.
 fn detail(code: EventStreamErrorCode) -> Cow<'static, str> {
@@ -125,6 +209,7 @@ pub async fn event_stream(
     State(state): State<GlobalServerContext>,
     client: Option<Extension<ClientIp>>,
     connection: Option<Extension<Connection>>,
+    Extension(stopping): Extension<Stopping>,
     Query(query): Query<EventStreamQuery>,
 ) -> Response {
     let ip = client.and_then(|Extension(ClientIp(ip))| ip);
@@ -142,30 +227,30 @@ pub async fn event_stream(
     // Client frames are small (`identify`, `activity`, `typing`), and events are written a few at a
     // time, so the buffers are a small fraction of tungstenite's defaults, which are sized for
     // bulk transfer and would otherwise dominate each connection's memory.
-    ws.read_buffer_size(READ_BUFFER_BYTES)
+    let ws = ws
+        .read_buffer_size(READ_BUFFER_BYTES)
         .write_buffer_size(WRITE_BUFFER_BYTES)
         .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
         .max_message_size(MAX_CLIENT_MESSAGE_BYTES)
-        .max_frame_size(MAX_CLIENT_MESSAGE_BYTES)
-        .on_upgrade(move |socket| {
-            app::locale::scope(locale, async move {
-                let mut socket = socket;
-                let address = match address {
-                    Some(None) => {
-                        count_connect("rejected");
-                        reject(&mut socket, EventStreamErrorCode::TooManyStreamsFromAddress).await;
-                        return;
-                    }
-                    held => held.flatten(),
-                };
-                let unidentified = Unidentified {
-                    ip,
-                    address,
-                    connection,
-                };
-                handle_socket_conn(socket, state, unidentified).await;
-            })
-        })
+        .max_frame_size(MAX_CLIENT_MESSAGE_BYTES);
+    upgrade(ws, &stopping, move |socket| {
+        Box::pin(app::locale::scope(locale, async move {
+            let address = match address {
+                Some(None) => {
+                    count_connect("rejected");
+                    reject(socket, EventStreamErrorCode::TooManyStreamsFromAddress).await;
+                    return;
+                }
+                held => held.flatten(),
+            };
+            let unidentified = Unidentified {
+                ip,
+                address,
+                connection,
+            };
+            handle_socket_conn(socket, state, unidentified).await;
+        }))
+    })
 }
 
 /// Where a stream comes from, and what it holds there until it identifies.
@@ -254,13 +339,13 @@ fn count_connect(outcome: &'static str) {
 }
 
 async fn handle_socket_conn(
-    mut socket: WebSocket,
+    socket: &mut WebSocket,
     state: GlobalServerContext,
     unidentified: Unidentified,
 ) {
     // Taken before `identify` checks the settings, so a change after that check is seen.
     let settings = state.settings.subscribe();
-    let (session, identifying) = match identify(&mut socket, &state, unidentified.ip).await {
+    let (session, identifying) = match identify(socket, &state, unidentified.ip).await {
         Ok(identified) => identified,
         Err(rejection) => {
             count_connect(if rejection.code == EventStreamErrorCode::ServerBusy {
@@ -268,13 +353,13 @@ async fn handle_socket_conn(
             } else {
                 "rejected"
             });
-            reject(&mut socket, rejection).await;
+            reject(socket, rejection).await;
             return;
         }
     };
     let Some(_held) = state.event_feed.caps.hold_user(session.user.id) else {
         count_connect("rejected");
-        reject(&mut socket, EventStreamErrorCode::TooManyStreams).await;
+        reject(socket, EventStreamErrorCode::TooManyStreams).await;
         return;
     };
     unidentified.identified(session.user.id);
@@ -288,7 +373,7 @@ async fn handle_socket_conn(
     {
         Ok(subscription) => subscription,
         Err(refused) => {
-            reject(&mut socket, Rejection::from(refused)).await;
+            reject(socket, Rejection::from(refused)).await;
             return;
         }
     };
@@ -308,7 +393,7 @@ async fn handle_socket_conn(
         web_client_build: crate::web_client::build(&state.config).await,
         server_time: chrono::Utc::now(),
     };
-    if let Err(e) = send_json(&mut socket, &ready).await {
+    if let Err(e) = send_json(socket, &ready).await {
         log_send_error(&e);
         return;
     }
@@ -554,7 +639,7 @@ async fn owes_verified_email(
 /// since they may change their address while the stream is open. The stream closes as
 /// unauthorized at `expires`, when the sign-in it belongs to runs out.
 async fn pump_events(
-    mut socket: WebSocket,
+    socket: &mut WebSocket,
     mut subscription: Subscription,
     state: &GlobalServerContext,
     user_row: &UserPg,
@@ -594,13 +679,13 @@ async fn pump_events(
                 }
             },
             Some(level) = mana_levels.recv() => {
-                if let Err(e) = send_presence(&mut socket, &level).await {
+                if let Err(e) = send_presence(socket, &level).await {
                     log_send_error(&e);
                     return;
                 }
             },
             Some(count) = online.next() => {
-                if let Err(e) = send_presence(&mut socket, &count).await {
+                if let Err(e) = send_presence(socket, &count).await {
                     log_send_error(&e);
                     return;
                 }
@@ -612,7 +697,7 @@ async fn pump_events(
                     debug!("the event feed dropped a connection");
                     return;
                 };
-                let Fed { mut written, mut ends, mut email_unverified } = match feed_delivery(&mut socket, delivery).await {
+                let Fed { mut written, mut ends, mut email_unverified } = match feed_delivery(socket, delivery).await {
                     Ok(fed) => fed,
                     Err(e) => {
                         log_send_error(&e);
@@ -623,7 +708,7 @@ async fn pump_events(
                     let Ok(delivery) = subscription.deliveries.try_recv() else {
                         break;
                     };
-                    match feed_delivery(&mut socket, delivery).await {
+                    match feed_delivery(socket, delivery).await {
                         Ok(more) => {
                             written += more.written;
                             ends = more.ends;
@@ -641,17 +726,17 @@ async fn pump_events(
                 }
                 metrics::counter!(aspen_metrics::api::EVENTS_DELIVERED).increment(written as u64);
                 if let Some(end) = ends {
-                    reject(&mut socket, ended(end)).await;
+                    reject(socket, ended(end)).await;
                     return;
                 }
                 let required = settings.borrow().settings.email_verification_required;
                 if required && email_unverified == Some(true) {
-                    reject(&mut socket, EventStreamErrorCode::EmailVerificationRequired).await;
+                    reject(socket, EventStreamErrorCode::EmailVerificationRequired).await;
                     return;
                 }
             },
             Some(told) = presence.next() => {
-                if let Err(e) = send_presence(&mut socket, &told).await {
+                if let Err(e) = send_presence(socket, &told).await {
                     log_send_error(&e);
                     return;
                 }
@@ -662,7 +747,7 @@ async fn pump_events(
                     None => std::future::pending().await,
                 }
             } => {
-                reject(&mut socket, EventStreamErrorCode::Unauthorized).await;
+                reject(socket, EventStreamErrorCode::Unauthorized).await;
                 return;
             },
             changed = settings.changed() => {
@@ -672,11 +757,11 @@ async fn pump_events(
                 }
                 let settings = settings.borrow_and_update().settings.clone();
                 if caller.enrollment_required(&settings) {
-                    reject(&mut socket, EventStreamErrorCode::TwoFactorEnrollmentRequired).await;
+                    reject(socket, EventStreamErrorCode::TwoFactorEnrollmentRequired).await;
                     return;
                 }
                 if owes_verified_email(state, user, &settings).await {
-                    reject(&mut socket, EventStreamErrorCode::EmailVerificationRequired).await;
+                    reject(socket, EventStreamErrorCode::EmailVerificationRequired).await;
                     return;
                 }
             },

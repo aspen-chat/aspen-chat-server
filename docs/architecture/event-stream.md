@@ -24,10 +24,27 @@ language of those details (see Localization in `AGENTS.md`).
 | 4428 | The deployment requires a verified email address its account does not have                                                                                |
 | 4429 | One more stream than `[limits] max_event_streams_per_user` or `max_event_streams_per_address` allow on that server, or one past its account's rate limits |
 | 1013 | The server is too busy to take it on (`serverBusy`)                                                                                                       |
+| 1001 | Its server is stopping (Going Away; no `error` frame before it), identified or not                                                                        |
 
 The `error` frames before 4429 and 1013 carry `retryAfterSeconds` (`null` on the others), which the
 client waits at least, spreading every retry over a growing window (see
 [Catch-up and connection limits](event-routing/catch-up.md)).
+
+### When the server stops
+
+An API server told to stop (SIGTERM or SIGINT, to `aspen-chat-server` or `aspen-ul`) stops
+listening, then closes every event stream it holds with 1001 (`GOING_AWAY_CLOSE_CODE` in
+`aspen_wire::event_stream`), wherever the stream is: waiting for `identify`, being set up, or
+streaming. Each stream follows `event_stream::Stopping` from its upgrade (`event_stream::upgrade`),
+and is dropped at whatever it awaits when the stop comes, as its task would be. It waits up to two
+seconds (`GOING_AWAY_ANSWER_WAIT`) for its client's answering close, and the server waits for every
+stream to let go of its socket, for at most `[connections] shutdown_seconds`, before it returns and
+the process ends. Other connections, and the requests in flight on them, end with the process.
+
+The client treats 1001 as a dropped connection: its session stands, and it reconnects after the
+spread wait a drop takes and resumes from the last event it processed, on this server once it is
+back or on another, so a restart does not bring every client back at once. Why 1001, and why the
+wait for each client is short: [Design notes](event-routing/design-notes.md#reconnect-storms).
 
 ## What the client sends
 

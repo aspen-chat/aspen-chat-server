@@ -4,8 +4,8 @@ The app keeps a WebSocket open to `/api/v1/events`.
 
 ## Close codes
 
-When the server closes the connection on purpose, it sends a message saying why, then closes with
-one of these codes:
+When the server closes the connection on purpose, it sends a message saying why (except before
+1001), then closes with one of these codes:
 
 | Close code | Why                                                                                                                                                                                                              |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -16,6 +16,7 @@ one of these codes:
 | 4410       | The account was banned from this deployment. The app signs out and says why.                                                                                                                                     |
 | 4429       | Too many live connections to this API server, or an account reconnecting too often. See [4429](#4429).                                                                                                           |
 | 1013       | The API server is busy taking on many connections at once. See [1013](#1013).                                                                                                                                    |
+| 1001       | The API server is stopping, for a restart or for good. No message comes before it. The app reconnects by itself and picks up where it left off.                                                                  |
 
 ### 4429
 
