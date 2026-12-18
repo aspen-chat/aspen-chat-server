@@ -655,10 +655,6 @@ fn unplayable(
             .text_sm()
             .child(text)
     });
-    let h264 = video
-        .unplayable
-        .iter()
-        .any(|&(_, _, codec)| codec == VideoCodec::H264);
     Some(
         v_flex()
             .id("voice-unplayable")
@@ -670,9 +666,27 @@ fn unplayable(
             .border_color(tokens.line)
             .bg(tokens.surface_sunken)
             .children(lines)
-            .children(h264.then(|| crate::h264::Entry::in_call(cx)).flatten())
+            .children(h264_offer(video, cx))
             .into_any_element(),
     )
+}
+
+/// The offer of OpenH264 where the call cannot play an H.264 video, on the builds that look for
+/// it: macOS plays H.264 through VideoToolbox.
+#[cfg(calls)]
+fn h264_offer(video: &Video, cx: &App) -> Option<impl IntoElement + use<>> {
+    #[cfg(target_os = "linux")]
+    return video
+        .unplayable
+        .iter()
+        .any(|&(_, _, codec)| codec == VideoCodec::H264)
+        .then(|| crate::h264::Entry::in_call(cx))
+        .flatten();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (video, cx);
+        None::<AnyElement>
+    }
 }
 
 /// A codec as people who know video name it, which no language translates.
