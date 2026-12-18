@@ -845,7 +845,7 @@ describe("file transfer vectors", () => {
         await vi.advanceTimersByTimeAsync(afterMs);
         channel.onmessage?.({ data: new ArrayBuffer(bytes) } as MessageEvent);
         await vi.advanceTimersByTimeAsync(0);
-        expect(transferOf(device.state)?.bytes, `arrival ${index}`).toBe(shows);
+        expect(transferOf(device.state)?.bytes, `arrival ${String(index)}`).toBe(shows);
       }
     } finally {
       vi.useRealTimers();
