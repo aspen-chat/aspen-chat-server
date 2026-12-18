@@ -1458,15 +1458,16 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
-in); every other link is held until a deployment is signed in to, an invite naming its deployment
-saying it opens once signed in, as `SignedOut` says for any `?at=`. Then `Home::open_app_link` opens
-it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
-link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
-TypeScript client gives a bare path; a sign-in code opens on a screen of its own in the channel's
-place, whose leaving goes home (`device_link::LinkPage`, as `DeviceLinkRoute` is a route of its
-own); another deployment's link, an invite among them, opens on that deployment, signing in there
-first as a route there does; and a link naming no route of the app says there is nothing there, with
-a way home, as `NotFound` does.
+in); every other link is held until a deployment is signed in to, as the TypeScript client's router
+keeps its path behind the sign-in screen (`--example links` checks a channel's), an invite naming
+its deployment saying it opens once signed in, as `SignedOut` says for any `?at=`. Then
+`Home::open_app_link` opens it: a channel, DM, invite, or registration link of the home opens its
+screen, as does a bot's add link (`core::route::app_bot_add_destination`), which this client shares
+under the scheme where the TypeScript client gives a bare path; a sign-in code opens on a screen of
+its own in the channel's place, whose leaving goes home (`device_link::LinkPage`, as
+`DeviceLinkRoute` is a route of its own); another deployment's link, an invite among them, opens on
+that deployment, signing in there first as a route there does; and a link naming no route of the app
+says there is nothing there, with a way home, as `NotFound` does.
 
 Registering the scheme with the system is packaging's. The macOS bundle claims it in its
 `Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
