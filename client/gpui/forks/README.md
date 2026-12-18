@@ -117,6 +117,14 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
+  - `List::unseen_items` tells assistive technology of the items a list has not laid out, each by a
+    node its caller makes (`UnseenItem`: a node and the nodes within it), in order around those it
+    has, with no height, along the edge of the list they lie past; a request to focus or scroll to
+    one is given back to the caller with its index. 0.3.0's tree holds only the items laid out, so a
+    screen reader finds the list ending at the edge of the view.
+  - `Window::transact` takes back the accessibility nodes written by a layout it gives up
+    (`A11y::checkpoint`, `A11y::restore`), as it takes back hitboxes and the rest. 0.3.0 leaves
+    them, so a list that lays its items out twice in a frame writes each item's node twice.
   - `HeadlessAppContext::shown_system_notifications`, `delivered_system_notifications`, and
     `simulate_system_notification_response` read the system notifications an app has shown and those
     still showing, and answer one as a click would, as `TestAppContext` already can, so the client's
@@ -184,13 +192,19 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
-    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A platform text
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one; the bytes
+    (`FontBytes`) may be shared, so one face standing in two families is held once. A platform text
     system that does not read faces so answers false, and the platform's own faces are used as
     before. 0.3.0 loads every face it is given at once.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
     the border in, so a bordered box stops the border's width short of the content's end.
+  - `HeadlessAppContext::turn` runs one turn of a platform's loop on the main thread and says how
+    long its tasks, its input, and its frame each held the thread (`Turn`), with windows drawn only
+    when a frame is asked of them (`HeadlessAppContext::draw_on_frames`), so the client's `budget`
+    driver measures how long input waits. 0.3.0's headless context draws a window as soon as
+    anything in it changes and runs tasks until none is left.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -496,6 +510,12 @@ rm Cargo.lock
   common, and any-face fallbacks of `FontFallbackIter`), so it is drawn only where text names its
   family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
   excludes the lazy faces it reads, each of which draws only the characters of its ranges.
+
+  Whether a face varies to the weight asked for is looked at once its family is the one wanted, and
+  kept per face (`FontSystem::varies_to`). Upstream opens the file of every face installed to learn
+  it (`FontMatchKey::variable_weight_match`) the first time text of each family, weight, and style
+  is shaped, and again after any change to the font database: 130 to 250 ms in one frame with 2,400
+  faces installed, each time a message brought a new style or script into view.
 
   iOS falls back through the faces cosmic-text names for macOS (`src/font/fallback/macos.rs`), the
   faces of Apple's systems, rather than the Linux faces of `unix.rs`, which upstream selects for

@@ -124,11 +124,14 @@ the other's files or both run the same vectors.
   under an `Aspen …` family of its own, for the characters of its `unicode-range`, decompressed from
   WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
   browser fetches it (see `gpui_renderer_wgpu` and `gpui_platform_apple` in
-  `client/gpui/forks/README.md`). A slice draws only what its range holds, a family's last slice is
-  tried first, and cosmic-text's own fallback never draws from one, so each script is drawn in the
-  face the TypeScript client draws it in. A grapheme no face of the stack draws is left to
-  cosmic-text's fallback through the system's faces: on macOS, Apple's, which it reads through
-  fontdb and orders as Apple's systems do (see Text). Core Text paints the COLRv1 build itself (the
+  `client/gpui/forks/README.md`). The emoji face is 5 MB, has no range of its own, and stands before
+  the scripts', so the first character Noto Sans lacks asks for it; it is decompressed on a thread
+  of its own as the app starts (`woff2_ahead`), since doing it as text needs it held up a frame for
+  40 milliseconds. A slice draws only what its range holds, a family's last slice is tried first,
+  and cosmic-text's own fallback never draws from one, so each script is drawn in the face the
+  TypeScript client draws it in. A grapheme no face of the stack draws is left to cosmic-text's
+  fallback through the system's faces: on macOS, Apple's, which it reads through fontdb and orders
+  as Apple's systems do (see Text). Core Text paints the COLRv1 build itself (the
   `gpui_platform_apple` fork's `tests/colr.rs`), so macOS draws the same file as Linux, where the
   TypeScript client gives WebKit the `sbix` build. The emoji picker's cells and a reaction's emoji
   take `Aspen Noto Color Emoji Unscaled`, the same face at the text's size
@@ -495,7 +498,22 @@ and holds the view by the row at its top and an offset into it. It does what the
   drop rows on screen, or within two screens of it, waits. The list measures only the rows it has
   laid out, so how far an end lies counts each of the others as one line of text, the least a row
   takes, and a page is read no later than it would be knowing every height. `paging`'s tests hold
-  these distances, and the Page keys' overlap, to the TypeScript client's.
+  these distances, and the Page keys' overlap, to the TypeScript client's. While a page is on its
+  way its end of the list says so (`Conversation::loading_edge`, as `LoadingEdge` does): to
+  assistive technology wherever the view is, and by a skeleton where that end is on screen, drawn
+  over the list's edge rather than in a row, so its coming and going moves and redraws no row.
+- **Input never waits past 50 milliseconds**, the TypeScript client's bar for a long task, while a
+  channel opens, a page lands, the line saying one is on its way comes and goes, or focus moves from
+  row to row. `app/examples/budget.rs` holds it in an optimised build, through short lines and
+  through long Markdown, code, tables, pictures, and several scripts, with a screen reader listening
+  and without: it runs the app's loop a turn at a time as Linux's does (the `gpui` fork's
+  `HeadlessAppContext::turn`), input arriving as each turn has just looked at its events, and counts
+  from there to the end of the frame that handles it. What keeps to it: a row's text is parsed as
+  the row is first drawn, never a page's as it lands (`Conversation::naming` passes over a message
+  not yet read); pictures are decoded off the main thread; a font's file is opened only for a family
+  text asks for (the `cosmic-text` fork's `FontSystem::varies_to`), and the one face too large to
+  decompress within a frame is decompressed ahead (`fonts::bundled`). It holds memory too: 300 short
+  messages add no more than its `ROWS_MEMORY` to an empty channel's.
 - **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
@@ -516,9 +534,15 @@ and holds the view by the row at its top and an offset into it. It does what the
   so focus can be handed to a button before it is drawn, and a dialog one of them opened gives focus
   back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so
   Add reaction and View reactions take it as they are pressed. A message being edited offers none,
-  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article,
-  and a row continuing its author's group is labelled with the author and time it does not show. On
-  a computer that time shows while the pointer is over the row or focus is in it, after what the
+  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article
+  named by who wrote it and when (`conversation::heard_as`), whether or not it shows them. Every
+  message the window holds is told to assistive technology, drawn or not: a message out of view is
+  an article of the same name with its text within it, made from the store as the tree is written
+  (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
+  no height, along the edge of the list it lies past. Focusing one, or asking for it to be scrolled
+  to, brings its row into view as a row key does (`Conversation::reach_row`), and it is drawn from
+  then on; a closed blocked run is told as the one line it draws. On a computer, the time a grouped
+  message does not show appears while the pointer is over the row or focus is in it, after what the
   message ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
   (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
   faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
@@ -578,8 +602,10 @@ and holds the view by the row at its top and an offset into it. It does what the
 
 What differs from the TypeScript client:
 
-- **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
-  and Tab reaches the list only at a row on screen.
+- **Rows far from the view are not drawn.** Assistive technology is told of them all the same, by
+  who wrote each, when, and its text, as Keyboard and assistive technology says; the controls within
+  one (its actions, its reactions, a link) are there once it is in view, and Tab reaches the list
+  only at a row on screen.
 - **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
   the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
@@ -618,6 +644,11 @@ pages, the centred original, and the view's height changing. `app/examples/rows.
 a block from another device collapsing two runs and breaking the groups around them, the Tab stop
 and Up and Down across them, a run growing at the foot and read to its newest, a link into a run
 opening it, Hide and Show, and a blocked starter at the head of its thread.
+`app/examples/read_aloud.rs` reads a long channel through AT-SPI as the `a11y` driver does its
+screens, hearing every message the window holds, in order, with its author, time, and text, as the
+channel opens, while a page is on its way and as it lands, and at both ends of a full window; it
+moves through them by focus and by scrolling to one, and checks the message reached is shown and
+does not move as a page lands.
 
 ## What a message shows besides its text
 

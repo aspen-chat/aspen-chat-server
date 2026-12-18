@@ -13,7 +13,7 @@ use aspen_client_core::net::{
     ThreadSolver, Transport, UnrecordedSession,
 };
 use aspen_client_io::Io;
-use aspen_wire::message_enum::Community;
+use aspen_wire::message_enum::{Community, Message};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, CustomEmojiId, MessageId};
 use futures::executor::block_on;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
@@ -161,6 +161,12 @@ pub fn shared_community(owner: &Client, other: &Client) -> Community {
         json!({ "name": name }),
     ))))
     .expect("making the community");
+    join(owner, other, &community);
+    community
+}
+
+/// Brings `other` into `community` by an invite of `owner`'s.
+pub fn join(owner: &Client, other: &Client, community: &Community) {
     let invite = block_on(owner.call(operations::create_invite(
         &community.id,
         &request(json!({})),
@@ -171,7 +177,6 @@ pub fn shared_community(owner: &Client, other: &Client) -> Community {
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");
-    community
 }
 
 /// The text channel a community just made starts with, where joins are announced. It is known
@@ -205,11 +210,7 @@ pub fn read_position(io: &Io, origin: &str, name: &str, channel: ChannelId) -> M
 }
 
 /// The newest messages of `channel`, newest first, as the deployment holds them for `reader`.
-pub fn newest_messages(
-    reader: &Client,
-    channel: ChannelId,
-    count: i32,
-) -> Vec<aspen_wire::message_enum::Message> {
+pub fn newest_messages(reader: &Client, channel: ChannelId, count: i32) -> Vec<Message> {
     let query = operations::ListChannelMessagesQuery {
         limit: Some(count),
         ..Default::default()
@@ -327,4 +328,57 @@ pub fn calls_for(step: &str) -> bool {
     );
     println!("{step}: not run, since this build has no WebRTC library");
     false
+}
+
+/// What [`posting`] posted to a channel, oldest first.
+pub struct Posted {
+    pub channel: ChannelId,
+    pub messages: Vec<Message>,
+}
+
+impl Posted {
+    pub fn first(&self) -> MessageId {
+        self.messages[0].id
+    }
+
+    pub fn newest(&self) -> MessageId {
+        self.messages[self.messages.len() - 1].id
+    }
+}
+
+/// Makes a text channel named `name` in `community`, which `owner` may.
+pub fn new_channel(owner: &Client, community: CommunityId, name: &str) -> ChannelId {
+    block_on(owner.call(operations::create_channel(&request(json!({
+        "community": community, "name": name, "sortIndex": 1, "ty": "text",
+    })))))
+    .expect("making a channel")
+    .id
+}
+
+/// Posts `count` messages to `channel` as `name` on a thread of its own, each as `message` has
+/// it, within the deployment's ten a second for one person in one channel.
+pub fn posting(
+    origin: &str,
+    name: &str,
+    channel: ChannelId,
+    count: usize,
+    message: fn(usize, &Client, &Io) -> serde_json::Value,
+) -> std::thread::JoinHandle<Posted> {
+    let (origin, name) = (origin.to_owned(), name.to_owned());
+    std::thread::spawn(move || {
+        let io = Io::new().unwrap();
+        let author = signed_in(&io, &origin, &name);
+        let messages = (0..count)
+            .map(|n| {
+                let request = request(message(n, &author, &io));
+                let answer = block_on(author.call(operations::create_message(&channel, &request)));
+                std::thread::sleep(std::time::Duration::from_millis(110));
+                match answer.expect("posting") {
+                    CreateMessageAnswer::Status201(message) => message,
+                    CreateMessageAnswer::Status202(_) => panic!("message {n} was held"),
+                }
+            })
+            .collect();
+        Posted { channel, messages }
+    })
 }

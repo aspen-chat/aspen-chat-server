@@ -10,10 +10,10 @@
 
 use super::fontsource::{self, Slice};
 use super::{FALLBACK_FONTS, Han};
-use gpui_kit::{LazyFont, SharedString};
+use gpui_kit::{FontBytes, LazyFont, SharedString};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// The environment variable naming a directory laid out as [`Roots::find`] says, which is looked
 /// in first.
@@ -213,14 +213,38 @@ fn subset_of<'a>(id: &str, file: &'a Path) -> Option<&'a str> {
     Some(subset)
 }
 
+/// Reads a face ([`LazyFont::load`]).
+type Load = Arc<dyn Fn() -> anyhow::Result<FontBytes> + Send + Sync>;
+
 /// A face read from a WOFF2 file, decompressed, once text needs it.
-fn woff2(path: PathBuf) -> Arc<dyn Fn() -> anyhow::Result<Vec<u8>> + Send + Sync> {
-    Arc::new(move || {
-        let bytes =
-            std::fs::read(&path).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
-        wuff::decompress_woff2(&bytes)
-            .map_err(|error| anyhow::anyhow!("{}: {error:?}", path.display()))
+fn woff2(path: PathBuf) -> Load {
+    Arc::new(move || decompressed(&path))
+}
+
+/// [`woff2`] for a face too large to decompress as text first needs it, without holding up the
+/// frame: it is decompressed on a thread of its own from now on, and one needing it sooner waits
+/// for what is left. The families sharing the face share its bytes.
+fn woff2_ahead(path: PathBuf) -> Load {
+    let face = Arc::new(LazyLock::new(move || decompressed(&path)));
+    let ahead = face.clone();
+    // Where no thread can be had, the first text needing the face decompresses it.
+    let _ = std::thread::Builder::new()
+        .name("emoji face".into())
+        .spawn(move || {
+            LazyLock::force(&ahead);
+        });
+    Arc::new(move || match &**face {
+        Ok(bytes) => Ok(bytes.clone()),
+        Err(error) => Err(anyhow::anyhow!("{error:#}")),
     })
+}
+
+fn decompressed(path: &Path) -> anyhow::Result<FontBytes> {
+    let bytes =
+        std::fs::read(path).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
+    let face = wuff::decompress_woff2(&bytes)
+        .map_err(|error| anyhow::anyhow!("{}: {error:?}", path.display()))?;
+    Ok(Arc::new(face))
 }
 
 /// What `scripts/noto_emoji.py` writes beside the emoji faces.
@@ -259,16 +283,6 @@ pub fn read(roots: &Roots) -> Result<(Bundle, Vec<LazyFont>), String> {
         .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
         .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
     let emoji = roots.emoji.join(manifest.colrv1);
-    // One face with no `unicode-range`, as the TypeScript client's: WebKit draws a sequence (a
-    // family, a skin tone, a flag) apart when its characters come from different slices.
-    let emoji_face = LazyFont {
-        family: EMOJI_FAMILY.into(),
-        italic: false,
-        ranges: vec![fontsource::EVERY_CODE_POINT],
-        size_adjust: fonts.emoji_scale,
-        load: woff2(emoji.clone()),
-    };
-
     let scripts = fonts
         .variable
         .iter()
@@ -301,13 +315,7 @@ pub fn read(roots: &Roots) -> Result<(Bundle, Vec<LazyFont>), String> {
         register(&package, 1.);
         han.insert(*region, package.family());
     }
-    lazy.push(LazyFont {
-        family: EMOJI_UNSCALED_FAMILY.into(),
-        size_adjust: 1.,
-        ..emoji_face.clone()
-    });
-    lazy.push(emoji_face);
-    files.push(emoji);
+    files.push(emoji.clone());
 
     let missing: Vec<String> = files
         .iter()
@@ -326,6 +334,23 @@ pub fn read(roots: &Roots) -> Result<(Bundle, Vec<LazyFont>), String> {
                 .join(", ")
         ));
     }
+    // One face with no `unicode-range`, as the TypeScript client's: WebKit draws a sequence (a
+    // family, a skin tone, a flag) apart when its characters come from different slices. So any
+    // character Noto Sans lacks asks for it, a letter of another script among them, and its 5 MB
+    // take tens of milliseconds to decompress.
+    let emoji_face = LazyFont {
+        family: EMOJI_FAMILY.into(),
+        italic: false,
+        ranges: vec![fontsource::EVERY_CODE_POINT],
+        size_adjust: fonts.emoji_scale,
+        load: woff2_ahead(emoji),
+    };
+    lazy.push(LazyFont {
+        family: EMOJI_UNSCALED_FAMILY.into(),
+        size_adjust: 1.,
+        ..emoji_face.clone()
+    });
+    lazy.push(emoji_face);
     Ok((Bundle { before_han, han }, lazy))
 }
 
@@ -469,6 +494,15 @@ mod tests {
                     .any(|range| range.contains(&u32::from('A')))
             );
         }
+        let emoji: Vec<_> = faces
+            .iter()
+            .filter(|face| [EMOJI_FAMILY, EMOJI_UNSCALED_FAMILY].contains(&&*face.family))
+            .map(|face| (face.load)().expect("the emoji face is read"))
+            .collect();
+        assert!(
+            emoji.len() == 2 && Arc::ptr_eq(&emoji[0], &emoji[1]),
+            "the two sizes of emoji share one face's bytes"
+        );
         let noto_sans_italic = faces
             .iter()
             .filter(|face| face.family == "Aspen Noto Sans Variable" && face.italic)

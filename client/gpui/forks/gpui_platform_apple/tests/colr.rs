@@ -201,7 +201,9 @@ fn the_bundled_colrv1_emoji_face_is_painted() {
                     path.display()
                 )
             })?;
-            wuff::decompress_woff2(&woff2).map_err(|error| anyhow::anyhow!("{error:?}"))
+            let face =
+                wuff::decompress_woff2(&woff2).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            Ok(Arc::new(face))
         }),
     }]));
     let text_font = system

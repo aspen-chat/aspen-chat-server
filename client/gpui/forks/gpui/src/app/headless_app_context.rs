@@ -11,9 +11,9 @@
 use crate::{
     AnyView, AnyWindowHandle, App, AppCell, AppContext, AssetSource, BackgroundExecutor, Bounds,
     Context, Entity, EntityId, ForegroundExecutor, Global, Pixels, PlatformHeadlessRenderer,
-    PlatformTextSystem, Render, Reservation, Size, SystemNotification, SystemNotificationResponse,
-    Task, TestDispatcher, TestPlatform, TextSystem, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    PlatformInput, PlatformTextSystem, Render, Reservation, Size, SystemNotification,
+    SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TextSystem, Window,
+    WindowBounds, WindowHandle, WindowOptions,
     app::{GpuiBorrow, GpuiMode, test_context::test_window},
 };
 use anyhow::Result;
@@ -195,6 +195,50 @@ impl HeadlessAppContext {
         )
     }
 
+    /// Aspen fork: from now on windows are drawn only when a frame is asked of them
+    /// ([`HeadlessAppContext::turn`]), as a platform's are, rather than as soon as anything in
+    /// them changes, as a test's are.
+    pub fn draw_on_frames(&mut self) {
+        self.app.borrow_mut().mode = GpuiMode::Production;
+    }
+
+    /// Aspen fork: one turn of a platform's loop on the main thread: the tasks ready to run, in a
+    /// row, as Linux's loop runs them before it looks at its events again; then `input`; then the
+    /// frame `window` asked for, if it did, drawn and submitted. The executor's clock moves
+    /// `elapsed` on first. Background tasks run before and between the main thread's, unmeasured:
+    /// in the app they have threads of their own. Windows are to draw on frames
+    /// ([`HeadlessAppContext::draw_on_frames`]), and `window` to be active, since an inactive
+    /// one's frames are spaced out.
+    ///
+    /// `clock` reads the time spent so far by whatever the caller counts.
+    pub fn turn(
+        &mut self,
+        window: AnyWindowHandle,
+        elapsed: Duration,
+        input: Vec<PlatformInput>,
+        clock: impl Fn() -> Duration,
+    ) -> Result<Turn> {
+        let mut turn = Turn::default();
+        self.dispatcher.scheduler().clock().advance(elapsed);
+        loop {
+            while self.dispatcher.tick(true) {}
+            let started = clock();
+            if !self.dispatcher.tick(false) {
+                break;
+            }
+            turn.tasks += clock().saturating_sub(started);
+        }
+        let started = clock();
+        for event in input {
+            self.update_window(window, |_, window, cx| window.dispatch_event(event, cx))?;
+        }
+        turn.input = clock().saturating_sub(started);
+        let started = clock();
+        test_window(&self.app, window).simulate_scheduled_frame();
+        turn.frame = clock().saturating_sub(started);
+        Ok(turn)
+    }
+
     /// Runs all pending tasks until parked.
     pub fn run_until_parked(&self) {
         self.dispatcher.run_until_parked();
@@ -286,6 +330,18 @@ impl HeadlessAppContext {
     pub fn foreground_executor(&self) -> &ForegroundExecutor {
         &self.foreground_executor
     }
+}
+
+/// Aspen fork: how long each part of a turn of the main thread's loop held it
+/// ([`HeadlessAppContext::turn`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Turn {
+    /// The tasks that were ready, all of them.
+    pub tasks: Duration,
+    /// Handling the input.
+    pub input: Duration,
+    /// Drawing and submitting the frame.
+    pub frame: Duration,
 }
 
 impl Drop for HeadlessAppContext {

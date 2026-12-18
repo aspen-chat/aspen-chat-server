@@ -250,10 +250,14 @@ pub struct LazyFont {
     /// How much larger than the text around it the face is drawn, as CSS's `size-adjust`: its
     /// glyphs and advances grow, and the line's height does not.
     pub size_adjust: f32,
-    /// Reads the face's bytes: an OpenType or TrueType file of one face. An error is logged
-    /// with the family and not asked again, and the characters it was read for fall back past it.
-    pub load: Arc<dyn Fn() -> Result<Vec<u8>> + Send + Sync>,
+    /// Reads the face's bytes: an OpenType or TrueType file of one face, which families drawn
+    /// from one file may share. Called as a frame is laid out. An error is logged with the family
+    /// and not asked again, and the characters it was read for fall back past it.
+    pub load: Arc<dyn Fn() -> Result<FontBytes> + Send + Sync>,
 }
+
+/// Aspen fork: the bytes of a [`LazyFont`]'s file.
+pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 impl fmt::Debug for LazyFont {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

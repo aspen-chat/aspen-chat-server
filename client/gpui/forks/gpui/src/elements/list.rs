@@ -8,10 +8,10 @@
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
 use crate::{
-    Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
-    Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    TouchPhase, Window, point, px, size,
+    A11ySubtreeBuilder, Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask,
+    DispatchPhase, Edges, Element, ElementId, EntityId, FocusHandle, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size,
+    Style, StyleRefinement, Styled, TouchPhase, Window, point, px, size,
 };
 use gpui_scheduler::Instant;
 use refineable::Refineable as _;
@@ -29,6 +29,7 @@ pub fn list(
     List {
         state,
         render_item: Box::new(render_item),
+        unseen: None,
         style: StyleRefinement::default(),
         sizing_behavior: ListSizingBehavior::default(),
     }
@@ -38,11 +39,122 @@ pub fn list(
 pub struct List {
     state: ListState,
     render_item: Box<RenderItemFn>,
+    /// Aspen fork: what assistive technology is told of the items not drawn
+    /// ([`List::unseen_items`]).
+    unseen: Option<UnseenItems>,
     style: StyleRefinement,
     sizing_behavior: ListSizingBehavior,
 }
 
+/// Aspen fork: an item of a list that is not drawn, as assistive technology reads it
+/// ([`List::unseen_items`]).
+pub struct UnseenItem {
+    /// The id of the element the item is drawn as, which must lie in the list inside nothing else
+    /// with an id: the item then keeps its node as it is drawn and put away again, and what was
+    /// reading it stays on it.
+    pub id: ElementId,
+    /// The item itself.
+    pub node: accesskit::Node,
+    /// What lies in it, in order, each one's id told apart from the others' by its place.
+    pub children: Vec<accesskit::Node>,
+}
+
+type DescribeItemFn = dyn Fn(usize, &mut App) -> Vec<UnseenItem>;
+type ReachItemFn = dyn Fn(usize, accesskit::Action, &mut Window, &mut App);
+
+struct UnseenItems {
+    describe: Box<DescribeItemFn>,
+    reach: Rc<ReachItemFn>,
+}
+
+/// Which side of its list an item out of view lies past.
+#[derive(Clone, Copy)]
+enum Edge {
+    Above,
+    Below,
+}
+
+impl UnseenItems {
+    /// Writes the items of `range` into the frame's accessibility tree, under the node being
+    /// written, in order. Each lies along `edge`, the side of the list in `bounds` it would come
+    /// into view from, without height: AccessKit's adapters take a node that lies nowhere for one
+    /// that cannot be scrolled to or given focus.
+    fn write(
+        &self,
+        range: Range<usize>,
+        bounds: Bounds<Pixels>,
+        edge: Edge,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let y = match edge {
+            Edge::Above => bounds.top(),
+            Edge::Below => bounds.bottom(),
+        };
+        let scale = f64::from(window.scale_factor());
+        let along = accesskit::Rect {
+            x0: f64::from(bounds.left()) * scale,
+            y0: f64::from(y) * scale,
+            x1: f64::from(bounds.right()) * scale,
+            y1: f64::from(y) * scale,
+        };
+        let told = range.flat_map(|at| {
+            (self.describe)(at, cx)
+                .into_iter()
+                .map(move |item| (at, item))
+        });
+        for (
+            at,
+            UnseenItem {
+                id,
+                mut node,
+                children,
+            },
+        ) in told
+        {
+            window.with_global_id(id, |id, window| {
+                let id = id.accesskit_node_id();
+                node.set_bounds(along);
+                for action in [accesskit::Action::Focus, accesskit::Action::ScrollIntoView] {
+                    node.add_action(action);
+                    let reach = self.reach.clone();
+                    window.on_a11y_action(id, action, move |_, window, cx| {
+                        reach(at, action, window, cx)
+                    });
+                }
+                if !window.a11y.nodes.push(id, node) {
+                    return;
+                }
+                let mut within = A11ySubtreeBuilder::new(id, &mut window.a11y.nodes);
+                for (place, child) in children.into_iter().enumerate() {
+                    within.push_child(within.synthetic_node_id(place), child);
+                }
+                window.a11y.nodes.pop();
+            });
+        }
+    }
+}
+
 impl List {
+    /// Aspen fork: tells assistive technology of the items not drawn, which the list otherwise
+    /// leaves out of the accessibility tree: each as `describe` has it (nothing for an item that
+    /// is nothing to read, and several for one drawn as several), in its place among the items
+    /// drawn. Asked to focus one or to bring it into view, the list calls `reach` with it.
+    /// `describe` runs for every item out of view
+    /// in every frame drawn while assistive technology is listening, so it answers from what is
+    /// at hand; with nothing listening it never runs.
+    pub fn unseen_items(
+        mut self,
+        describe: impl Fn(usize, &mut App) -> Vec<UnseenItem> + 'static,
+        reach: impl Fn(usize, accesskit::Action, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.unseen = Some(UnseenItems {
+            describe: Box::new(describe),
+            reach: Rc::new(reach),
+        });
+        self
+    }
+
     /// Set the sizing behavior for the list.
     pub fn with_sizing_behavior(mut self, behavior: ListSizingBehavior) -> Self {
         self.sizing_behavior = behavior;
@@ -1645,6 +1757,7 @@ impl StateInner {
         padding: Edges<Pixels>,
         autoscroll: bool,
         render_item: &mut RenderItemFn,
+        unseen: Option<&UnseenItems>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<LayoutItemsResponse, ListOffset> {
@@ -1675,10 +1788,39 @@ impl StateInner {
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
                 // Aspen fork: drawn displaced by the stretch past an end.
                 item_origin.y += self.drawn_stretch;
+                // Aspen fork: the items not drawn are told of where they stand among those that
+                // are. The item focus is in is laid out last when it is out of view; where it
+                // stands before the rest, its place is kept for it.
+                let mut told = 0;
+                let mut kept_place = None;
+                let mut edge = Edge::Above;
+                let before = layout_response
+                    .item_layouts
+                    .front()
+                    .zip(layout_response.item_layouts.back())
+                    .filter(|(first, last)| last.index < first.index)
+                    .map(|(_, focused)| focused.index);
+                if let Some((unseen, before)) = unseen.zip(before) {
+                    unseen.write(0..before, bounds, edge, window, cx);
+                    kept_place = Some(window.a11y.nodes.child_count());
+                    told = before + 1;
+                }
                 for item in &mut layout_response.item_layouts {
+                    let first_child = window.a11y.nodes.child_count();
+                    let returns = item.index < told;
+                    if let Some(unseen) = unseen
+                        && !returns
+                    {
+                        unseen.write(told..item.index, bounds, edge, window, cx);
+                        told = item.index + 1;
+                        edge = Edge::Below;
+                    }
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
                     });
+                    if returns && let Some(place) = kept_place.take() {
+                        window.a11y.nodes.move_children(first_child, place);
+                    }
 
                     if let Some(autoscroll_bounds) = window.take_autoscroll()
                         && autoscroll
@@ -1749,6 +1891,10 @@ impl StateInner {
                     }
 
                     item_origin.y += item.size.height;
+                }
+                if let Some(unseen) = unseen {
+                    let after = told..self.items.summary().count;
+                    unseen.write(after, bounds, Edge::Below, window, cx);
                 }
             } else {
                 layout_response.item_layouts.clear();
@@ -2011,6 +2157,7 @@ impl Element for List {
                 padding,
                 autoscroll,
                 &mut self.render_item,
+                self.unseen.as_ref().filter(|_| window.is_a11y_active()),
                 window,
                 cx,
             ) {
@@ -2164,10 +2311,10 @@ mod test {
     use std::rc::Rc;
 
     use crate::{
-        self as gpui, AnyElement, AppContext, Bounds, Context, Element, FollowMode,
-        InteractiveElement, IntoElement, ListOffset, ListSizingBehavior, ListState, ParentElement,
-        Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, canvas, div, list,
-        point, px, size,
+        self as gpui, AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Element,
+        FocusHandle, FollowMode, InteractiveElement, IntoElement, ListOffset, ListSizingBehavior,
+        ListState, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
+        TestAppContext, UnseenItem, VisualTestContext, Window, canvas, div, list, point, px, size,
     };
 
     #[gpui::test]
@@ -4673,6 +4820,218 @@ mod test {
                 })
                 .into_any_element()
             },
+        );
+    }
+
+    struct HeardListView {
+        state: ListState,
+        focus: Vec<FocusHandle>,
+        reached: Rc<RefCell<Vec<(usize, accesskit::Action)>>>,
+        /// The row that asks, once, to be scrolled into view.
+        asking: Rc<Cell<Option<usize>>>,
+    }
+
+    impl Render for HeardListView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let focus = self.focus.clone();
+            let reached = self.reached.clone();
+            let asking = self.asking.clone();
+            div()
+                .id("rows")
+                .role(accesskit::Role::List)
+                .size_full()
+                .child(
+                    list(self.state.clone(), move |at, _, _| {
+                        div()
+                            .id(("row", at))
+                            .role(accesskit::Role::ListItem)
+                            .aria_label(format!("row {at}"))
+                            .track_focus(&focus[at])
+                            .h(px(100.))
+                            .w_full()
+                            .child({
+                                let asking = asking.clone();
+                                canvas(
+                                    move |bounds, window, _| {
+                                        if asking.get() == Some(at) {
+                                            asking.set(None);
+                                            window.request_autoscroll(bounds);
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .size_full()
+                            })
+                            .into_any_element()
+                    })
+                    .unseen_items(
+                        |at, _| {
+                            // One item is nothing to read.
+                            if at == 3 {
+                                return Vec::new();
+                            }
+                            let mut node = accesskit::Node::new(accesskit::Role::ListItem);
+                            node.set_label(format!("row {at}"));
+                            let mut text = accesskit::Node::new(accesskit::Role::Label);
+                            text.set_value(format!("said by {at}"));
+                            vec![UnseenItem {
+                                id: ("row", at).into(),
+                                node,
+                                children: vec![text],
+                            }]
+                        },
+                        move |at, action, _, _| reached.borrow_mut().push((at, action)),
+                    )
+                    .size_full(),
+                )
+        }
+    }
+
+    /// Aspen fork: assistive technology finds every item of a list in order, drawn or not, as one
+    /// node however the list scrolls, and asks an item not drawn to take focus or come into view.
+    #[gpui::test]
+    fn test_aspen_a11y_reads_the_items_out_of_view(cx: &mut TestAppContext) {
+        const ITEMS: usize = 40;
+        let state = ListState::new(0, crate::ListAlignment::Top, px(0.));
+        let reached = Rc::new(RefCell::new(Vec::new()));
+        let asking = Rc::new(Cell::new(None));
+        let window = cx.open_window(size(px(400.), px(650.)), |_, cx| HeardListView {
+            state: state.clone(),
+            focus: (0..ITEMS).map(|_| cx.focus_handle()).collect(),
+            reached: reached.clone(),
+            asking: asking.clone(),
+        });
+        let focus = window.update(cx, |view, _, _| view.focus.clone()).unwrap();
+        state.splice_focusable(0..0, focus.iter().cloned().map(Some));
+        state.scroll_to(list_offset(0, 0.));
+        let window = AnyWindowHandle::from(window);
+        let callbacks = Rc::new(RefCell::new(None));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        cx.update_window(window, |_, window, _| {
+            let (callbacks, updates) = (callbacks.clone(), updates.clone());
+            assert!(window.attach_a11y_adapter(move |given| {
+                *callbacks.borrow_mut() = Some(given);
+                Box::new(move |update| updates.borrow_mut().push(update))
+            }));
+        })
+        .unwrap();
+        assert!((callbacks.borrow().as_ref().unwrap().activation)().is_some());
+        // The rows as read: each one's node and label, and what lies in it.
+        let bounds_of = |id| {
+            let updates = updates.borrow();
+            let (_, node) = updates
+                .last()
+                .unwrap()
+                .nodes
+                .iter()
+                .find(|(node, _)| *node == id)
+                .unwrap();
+            node.bounds().expect("a row lies somewhere")
+        };
+        let read = |cx: &mut TestAppContext| {
+            updates.borrow_mut().clear();
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx)
+            })
+            .unwrap();
+            let updates = updates.borrow();
+            let nodes: std::collections::HashMap<accesskit::NodeId, &accesskit::Node> = updates
+                .last()
+                .expect("a tree was sent")
+                .nodes
+                .iter()
+                .map(|(id, node)| (*id, node))
+                .collect();
+            let rows = nodes
+                .values()
+                .find(|node| node.role() == accesskit::Role::List)
+                .expect("the list is read");
+            rows.children()
+                .iter()
+                .map(|id| {
+                    let row = nodes[id];
+                    let said: Vec<String> = row
+                        .children()
+                        .iter()
+                        .filter_map(|child| nodes[child].value().map(str::to_owned))
+                        .collect();
+                    (*id, row.label().unwrap().to_owned(), said)
+                })
+                .collect::<Vec<_>>()
+        };
+        let labels = |rows: &[(accesskit::NodeId, String, Vec<String>)]| {
+            rows.iter()
+                .map(|(_, label, _)| label.clone())
+                .collect::<Vec<_>>()
+        };
+        let all = (0..ITEMS).map(|at| format!("row {at}"));
+        let without_the_silent: Vec<_> = all.clone().filter(|label| label != "row 3").collect();
+
+        let at_the_top = read(cx);
+        // The silent item is drawn here, and so is read as it is drawn.
+        assert_eq!(labels(&at_the_top), all.clone().collect::<Vec<_>>());
+        assert_eq!(at_the_top[0].2, Vec::<String>::new());
+        assert_eq!(at_the_top[39].2, ["said by 39"]);
+
+        // Laid out again in the same frame, because a row partly in view asked to be in it whole,
+        // each row is written once.
+        asking.set(Some(6));
+        assert_eq!(labels(&read(cx)), all.collect::<Vec<_>>());
+        assert_eq!(state.logical_scroll_top().offset_in_item, px(50.));
+
+        // Scrolled, the rows put away keep their nodes; the row focus is in, out of view above,
+        // stands where it stood.
+        cx.update_window(window, |_, window, cx| focus[1].focus(window, cx))
+            .unwrap();
+        state.scroll_to(list_offset(20, 0.));
+        let scrolled = read(cx);
+        assert_eq!(labels(&scrolled), without_the_silent);
+        let ids = |rows: &[(accesskit::NodeId, String, Vec<String>)]| {
+            rows.iter()
+                .filter(|(_, label, _)| label != "row 3")
+                .map(|(id, ..)| *id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&scrolled), ids(&at_the_top));
+        // A row out of view lies along the side of the list it would come into view from.
+        let scale = f64::from(
+            cx.update_window(window, |_, window, _| window.scale_factor())
+                .unwrap(),
+        );
+        for (at, y) in [(0, 0.), (38, 650.)] {
+            let along = bounds_of(scrolled[at].0);
+            assert_eq!((along.y0, along.y1), (y * scale, y * scale));
+            assert_eq!((along.x0, along.x1), (0., 400. * scale));
+        }
+        assert_eq!(scrolled[0].2, ["said by 0"]);
+        assert_eq!(scrolled[1].2, Vec::<String>::new());
+
+        // And out of view below.
+        cx.update_window(window, |_, window, cx| focus[38].focus(window, cx))
+            .unwrap();
+        assert_eq!(labels(&read(cx)), without_the_silent);
+
+        let ask = |at: usize, action| accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: scrolled[at].0,
+            data: None,
+        };
+        for (at, action) in [
+            (0, accesskit::Action::ScrollIntoView),
+            (35, accesskit::Action::Focus),
+        ] {
+            let request = ask(at, action);
+            (callbacks.borrow().as_ref().unwrap().action)(request);
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            *reached.borrow(),
+            [
+                (0, accesskit::Action::ScrollIntoView),
+                (36, accesskit::Action::Focus)
+            ]
         );
     }
 

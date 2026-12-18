@@ -982,7 +982,7 @@ impl CosmicTextSystemState {
         };
         let db = self.font_system.db_mut();
         let mut ids = SmallVec::new();
-        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(bytes)) {
             let Some(mut info) = db.face(id).cloned() else {
                 continue;
             };
