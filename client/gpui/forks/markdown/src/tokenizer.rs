@@ -242,6 +242,8 @@ pub struct TokenizeState<'a> {
     pub document_exits: Vec<Option<Vec<Event>>>,
     /// Whether the previous flow was a paragraph or a definition.
     pub document_lazy_accepting_before: bool,
+    /// Aspen fork: whether the line being read opens a container ([`LineContainers::pierce`]).
+    pub document_pierce: bool,
     /// Whether this is the first paragraph (potentially after definitions) in
     /// a list item.
     /// Used for GFM task list items.
@@ -399,13 +401,18 @@ pub struct Tokenizer<'a> {
     ///
     /// Used when tokenizing [document content][crate::construct::document].
     pub concrete: bool,
-    /// Whether this row is piercing into the current construct with more
-    /// containers.
-    ///
-    /// Used when tokenizing [document content][crate::construct::document].
-    pub pierce: bool,
-    /// Whether this line is lazy: there are less containers than before.
+    /// Aspen fork: what [document content][crate::construct::document] found of the containers of
+    /// each line, from `first_line` on: [`Tokenizer::lazy`] and [`Tokenizer::pierce`].
+    line_containers: Vec<LineContainers>,
+}
+
+/// Aspen fork: what document content found of a line's containers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LineContainers {
+    /// Whether there are less containers than before.
     pub lazy: bool,
+    /// Whether the line is piercing into the current construct with more containers.
+    pub pierce: bool,
 }
 
 impl<'a> Tokenizer<'a> {
@@ -430,6 +437,7 @@ impl<'a> Tokenizer<'a> {
                 document_exits: vec![],
                 document_continued: 0,
                 document_lazy_accepting_before: false,
+                document_pierce: false,
                 document_data_index: None,
                 document_child_state: None,
                 document_child: None,
@@ -476,9 +484,8 @@ impl<'a> Tokenizer<'a> {
             },
             map: EditMap::new(),
             interrupt: false,
-            pierce: false,
             concrete: false,
-            lazy: false,
+            line_containers: vec![],
             resolvers: vec![],
         }
     }
@@ -517,6 +524,40 @@ impl<'a> Tokenizer<'a> {
         }
 
         self.account_for_potential_skip();
+    }
+
+    /// Aspen fork: say what `line`’s containers are, before it is fed.
+    pub fn define_line_containers(&mut self, line: usize, containers: LineContainers) {
+        let at = line - self.first_line;
+
+        if at >= self.line_containers.len() {
+            self.line_containers
+                .resize(at + 1, LineContainers::default());
+        }
+
+        self.line_containers[at] = containers;
+    }
+
+    /// Whether the current line is lazy: there are less containers than before.
+    ///
+    /// Aspen fork: of the line the tokenizer is at, not of the last one document content found
+    /// the containers of, as a line is read again when what it might have opened turns out, at
+    /// its end or on the next line, not to be there (`<` at the end of the document, as HTML).
+    pub fn lazy(&self) -> bool {
+        self.containers_here().lazy
+    }
+
+    /// Whether the current line is piercing into the current construct with more containers.
+    ///
+    /// Aspen fork: of the line the tokenizer is at, as [`Tokenizer::lazy`] is.
+    pub fn pierce(&self) -> bool {
+        self.containers_here().pierce
+    }
+
+    /// What document content found of the current line’s containers; nothing outside flow content.
+    fn containers_here(&self) -> LineContainers {
+        let at = self.point.line - self.first_line;
+        self.line_containers.get(at).copied().unwrap_or_default()
     }
 
     /// Increment the current positional info if we’re right after a line

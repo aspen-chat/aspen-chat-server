@@ -168,7 +168,7 @@ pub fn eol_after(tokenizer: &mut Tokenizer) -> State {
     // Lazy continuation in a flow expression (or flow tag) is a syntax error.
     if (tokenizer.tokenize_state.token_1 == Name::MdxFlowExpression
         || tokenizer.tokenize_state.token_2 == Name::MdxJsxFlowTag)
-        && tokenizer.lazy
+        && tokenizer.lazy()
     {
         State::Error(
             message::Message {

@@ -789,11 +789,19 @@ cargo test
     `[https://a.example/?to=b@c.example]` holds no email address.
   - `www.b@c.example` is an email address (`begins_email`), where upstream reads `www.b` as an
     address first.
-  - Three texts upstream panics on, or nests wrongly, are read: a list item after one that ends in
+  - Four texts upstream panics on, or nests wrongly, are read: a list item after one that ends in
     code with no closing fence (` - ``` ` and then `- b`, or `1. b`), as `list_item::resolve` finds
     where each item ends by the item's own events; a heading whose paragraph starts with an
-    underline that has nothing over it (`heading_setext::resolve`); and a space before a line's end
-    in a link's title (`resolve_whitespace` leaves content still to be read alone).
+    underline that has nothing over it (`heading_setext::resolve`); a space before a line's end in a
+    link's title (`resolve_whitespace` leaves content still to be read alone); and a list item,
+    quote, or footnote after a table that ends in what may begin HTML (`- <`). A construct that
+    turns out not to be there only once its line has ended is read again from the line's start, and
+    upstream then answers whether the line is lazy, or opens a container, for the line after it or
+    for none. The fork keeps the answer for each line (`Tokenizer::lazy` and `Tokenizer::pierce`),
+    as micromark does.
+  - Text after a container's mark and a tab (`>` and a tab) leaves the tab out (`trim_data`), and
+    what starts in the columns left of a tab is placed after it (`Point::to_unist`), as in
+    micromark.
   - A label keeps the space after its first word (`normalize_identifier`), so `[a b]` is not defined
     by `[ab]: …`.
   - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
@@ -826,7 +834,8 @@ cargo test
 `tests/attention_flanking.rs`, `tests/blocks.rs`, `tests/literal_addresses.rs`, and
 `tests/written_parts.rs` hold the changes, each answer as micromark with micromark-extension-gfm
 gives it; upstream 1.0.0 fails three of the first's five tests. The published unit tests in `src/`
-run too, and `../../markup/tests/growth.rs` holds the time reading takes to the text's length. Like
+run too, and `../../markup/tests/growth.rs` holds the time reading takes to the text's length, and
+`../../markup/tests/any_text.rs` that no text of a few pieces makes it panic. Like
 `gpui_renderer_wgpu`, it is a workspace of its own:
 
 ```sh

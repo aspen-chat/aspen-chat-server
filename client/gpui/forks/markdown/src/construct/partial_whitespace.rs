@@ -188,9 +188,11 @@ fn trim_data(
 
         if index > 0 || slice.before > 0 {
             let enter_point = tokenizer.events[exit_index - 1].point.clone();
-            let mut exit_point = enter_point.clone();
-            exit_point.index += index;
-            exit_point.column += index;
+            // Aspen fork: past the tab whose last columns the slice begins with (`slice.before`).
+            let mut exit_point = enter_point.shift_to(
+                tokenizer.parse_state.bytes,
+                enter_point.index + usize::from(slice.before > 0) + index,
+            );
             exit_point.vs = 0;
 
             tokenizer.map.add(

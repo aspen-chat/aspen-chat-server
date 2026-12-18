@@ -242,7 +242,7 @@ pub(crate) fn parsed_with(
         return (as_plain_text(source), Vec::new());
     }
     prepare(&mut tree);
-    let mut tree = converted(tree, source);
+    let mut tree = converted(tree, source, None);
     split_protocol_emails(&mut tree, source);
     (tree, parts)
 }
@@ -312,20 +312,22 @@ fn extent_of(position: Option<&markdown::unist::Position>) -> Extent {
 /// written around them (`maskSpoilers`) fall where the TypeScript client's do; markdown-rs
 /// starts most blocks before the indentation that precedes them ([`past_indent`]), and a
 /// footnote definition's end after its last line ending ([`before_line_ending`]).
-fn converted(node: mdast::Node, source: &str) -> Node {
+///
+/// `before` is where the node before it, of the same parent, ends.
+fn converted(node: mdast::Node, source: &str, before: Option<usize>) -> Node {
     let extent = extent_of(node.position());
+    let column = node.position().map_or(0, |at| at.start.column - 1);
     let block = past_indent(extent, source, Indent::Any);
     let leaf_at = |extent, kind| Node::new(kind, extent, Vec::new());
     let leaf = |kind| leaf_at(extent, kind);
     let parent_at = |extent, kind, children: Vec<mdast::Node>| {
-        Node::new(
-            kind,
-            extent,
-            children
-                .into_iter()
-                .map(|child| converted(child, source))
-                .collect(),
-        )
+        let mut before = None;
+        let children = children.into_iter().map(|child| {
+            let end = extent_of(child.position()).end;
+            converted(child, source, std::mem::replace(&mut before, end))
+        });
+        let children: Vec<Node> = children.collect();
+        Node::new(kind, around(extent, &children), children)
     };
     let parent = |kind, children| parent_at(extent, kind, children);
     let block_parent = |kind, children| parent_at(block, kind, children);
@@ -357,7 +359,7 @@ fn converted(node: mdast::Node, source: &str) -> Node {
         ),
         // An indented code block starts at its indentation in both; a fenced one at its fence.
         mdast::Node::Code(code) => leaf_at(
-            past_indent(extent, source, Indent::UnderCodeIndent),
+            past_indent(extent, source, Indent::UnderCodeIndent { column }),
             Kind::Code {
                 lang: code.lang.map(without_nul),
                 meta: code.meta.map(without_nul),
@@ -416,7 +418,7 @@ fn converted(node: mdast::Node, source: &str) -> Node {
             let extent = Extent {
                 start: extent
                     .start
-                    .map(|start| escape_start(source, start, &value)),
+                    .map(|start| escape_start(source, start, before, &value)),
                 end: extent.end,
             };
             Node::new(Kind::Text(Text::of(value)), extent, Vec::new())
@@ -463,8 +465,9 @@ fn converted(node: mdast::Node, source: &str) -> Node {
 enum Indent {
     /// Any spaces and tabs: the block cannot start with them.
     Any,
-    /// Fewer columns than make an indented code block, which starts at its indentation.
-    UnderCodeIndent,
+    /// Fewer columns than make an indented code block, which starts at its indentation. `column`
+    /// is how many come before the block on its line, as the parser counts them.
+    UnderCodeIndent { column: usize },
 }
 
 /// Columns of indentation that make a code block of what follows.
@@ -480,10 +483,15 @@ fn past_indent(extent: Extent, source: &str, indent: Indent) -> Extent {
         .unwrap_or(source.len() - start);
     let passes = match indent {
         Indent::Any => true,
-        Indent::UnderCodeIndent => {
-            let line = source[..start].rfind(['\n', '\r']).map_or(0, |at| at + 1);
-            let column = columns(&source[line..start], 0);
-            columns(&source[start..start + run], column) - column < CODE_INDENT
+        Indent::UnderCodeIndent { column } => {
+            // A block within the columns a tab fills starts after the tab, whose other columns
+            // are indentation too.
+            let tab_end = if source[..start].ends_with('\t') {
+                column.next_multiple_of(CODE_INDENT)
+            } else {
+                column
+            };
+            columns(&source[start..start + run], tab_end) - column < CODE_INDENT
         }
     };
     if passes {
@@ -505,6 +513,18 @@ fn columns(text: &str, column: usize) -> usize {
             column + 1
         }
     })
+}
+
+/// `extent` made to hold `children`, which what [`past_indent`] and [`before_line_ending`] pass may
+/// be part of: a paragraph after a check box starts with the white space of its text, and a
+/// footnote definition that ends in HTML ends with the HTML's line ending.
+fn around(extent: Extent, children: &[Node]) -> Extent {
+    let first = children.first().and_then(|child| child.extent.start);
+    let last = children.last().and_then(|child| child.extent.end);
+    Extent {
+        start: extent.start.map(|start| start.min(first.unwrap_or(start))),
+        end: extent.end.map(|end| end.max(last.unwrap_or(end))),
+    }
 }
 
 /// `extent` ended before a line ending at its end.
@@ -537,11 +557,12 @@ fn without_nul(value: String) -> String {
 
 /// Where a text that starts at `start` in `source`, by markdown-rs's account, was written from.
 /// markdown-rs starts a text that begins with a backslash escape after its backslash, where
-/// micromark starts it at the backslash; no other node ends with a backslash that an ASCII
-/// punctuation character the text starts with follows.
-fn escape_start(source: &str, start: usize, value: &str) -> usize {
+/// micromark starts it at the backslash. A backslash that the node `before` the text ends with, as
+/// a literal link's address may, escapes nothing.
+fn escape_start(source: &str, start: usize, before: Option<usize>, value: &str) -> usize {
     let escaped = source[start..].chars().next();
     let escapes = start > 0
+        && before != Some(start)
         && source.as_bytes()[start - 1] == b'\\'
         && escaped.is_some_and(|c| c.is_ascii_punctuation() && value.starts_with(c));
     if escapes { start - 1 } else { start }

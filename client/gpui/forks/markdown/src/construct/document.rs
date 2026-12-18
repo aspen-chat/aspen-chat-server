@@ -13,7 +13,7 @@ use crate::event::{Content, Event, Kind, Link, Name};
 use crate::message;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::divide_events;
-use crate::tokenizer::{Container, ContainerState, Tokenizer};
+use crate::tokenizer::{Container, ContainerState, LineContainers, Tokenizer};
 use crate::util::skip;
 use alloc::{boxed::Box, vec::Vec};
 
@@ -278,12 +278,7 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
     }
 
     // We are “piercing” into the flow with a new container.
-    tokenizer
-        .tokenize_state
-        .document_child
-        .as_mut()
-        .unwrap()
-        .pierce = true;
+    tokenizer.tokenize_state.document_pierce = true;
 
     tokenizer
         .tokenize_state
@@ -305,8 +300,15 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
 pub fn containers_after(tokenizer: &mut Tokenizer) -> State {
     let child = tokenizer.tokenize_state.document_child.as_mut().unwrap();
 
-    child.lazy = tokenizer.tokenize_state.document_continued
-        != tokenizer.tokenize_state.document_container_stack.len();
+    // Aspen fork: told by line, as the flow may go back to the start of one.
+    child.define_line_containers(
+        tokenizer.point.line,
+        LineContainers {
+            lazy: tokenizer.tokenize_state.document_continued
+                != tokenizer.tokenize_state.document_container_stack.len(),
+            pierce: tokenizer.tokenize_state.document_pierce,
+        },
+    );
     child.define_skip(tokenizer.point.clone());
 
     if tokenizer.current.is_none() {
@@ -429,9 +431,11 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
     }
 
     // Reset “piercing”.
-    child.pierce = false;
+    tokenizer.tokenize_state.document_pierce = false;
 
-    if child.lazy
+    // Aspen fork: a line that did not continue every container is lazy.
+    if tokenizer.tokenize_state.document_continued
+        != tokenizer.tokenize_state.document_container_stack.len()
         && tokenizer.tokenize_state.document_lazy_accepting_before
         && document_lazy_continuation_current
     {

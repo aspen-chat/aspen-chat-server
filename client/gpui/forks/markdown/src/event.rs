@@ -3509,11 +3509,14 @@ pub struct Point {
 
 impl Point {
     /// Create a unist point.
+    ///
+    /// Aspen fork: a place within the columns a tab fills is after the tab, as in micromark: a
+    /// container takes a tab's first column, and what it holds starts in those left.
     pub fn to_unist(&self) -> unist::Point {
         unist::Point {
             line: self.line,
             column: self.column,
-            offset: self.index,
+            offset: self.index + usize::from(self.vs > 0),
         }
     }
 

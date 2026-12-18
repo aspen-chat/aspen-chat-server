@@ -1747,7 +1747,7 @@ fn on_exit_resource_title_string(context: &mut CompileContext) {
 
 /// Create a position from an event.
 fn position_from_event(event: &Event) -> Position {
-    let end = Point::new(event.point.line, event.point.column, event.point.index);
+    let end = event.point.to_unist();
     Position {
         start: end.clone(),
         end,

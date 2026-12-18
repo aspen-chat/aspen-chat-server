@@ -21,6 +21,9 @@ fn shape_within(source: &str, max_containers: usize) -> String {
             Node::Heading(_) => "heading",
             Node::Paragraph(_) => "paragraph",
             Node::Link(_) => "link",
+            Node::Table(_) => "table",
+            Node::TableRow(_) => "row",
+            Node::TableCell(_) => "cell",
             Node::Text(text) => &text.value,
             other => panic!("unexpected {:?}", other),
         });
@@ -66,6 +69,39 @@ fn a_heading_whose_first_line_is_an_underline_under_nothing() {
 #[test]
 fn white_space_before_a_line_ending_in_a_title() {
     assert_eq!(shape("[a](b 'c \nd')"), "root(paragraph(link(a)))");
+}
+
+#[test]
+fn a_container_after_a_table_that_may_begin_html_where_the_document_ends() {
+    // Only the end of the document says that `<` begins no HTML, and the line is read again.
+    for (container, shape_of_it) in [
+        ("- <", "list(item(paragraph(<)))"),
+        ("> <!-", "quote(paragraph(<!-))"),
+        ("[^a]: </", "footnote(paragraph(</))"),
+    ] {
+        assert_eq!(
+            shape(&format!("a|b\n-|-\n{container}")),
+            format!("root(table(row(cell(a) cell(b))) {shape_of_it})")
+        );
+        assert_eq!(
+            shape(&format!("a|b\n-|-\nc\n{container}")),
+            format!("root(table(row(cell(a) cell(b)) row(cell(c))) {shape_of_it})")
+        );
+    }
+}
+
+#[test]
+fn what_starts_within_a_tab() {
+    assert_eq!(shape(">\ta\n>\t \tb"), "root(quote(paragraph(a\nb)))");
+    // A container takes the tab's first column, and what it holds starts after the tab.
+    let tree = to_mdast_with_parts(">\t> a", &ParseOptions::gfm(), usize::MAX)
+        .expect("no MDX to refuse")
+        .0;
+    let starts = |node: &Node| node.position().expect("a place").start.offset;
+    let outer = &tree.children().expect("a quote")[0];
+    let inner = &outer.children().expect("a quote in it")[0];
+    let paragraph = &inner.children().expect("a paragraph")[0];
+    assert_eq!([outer, inner, paragraph].map(starts), [0, 2, 4]);
 }
 
 #[test]

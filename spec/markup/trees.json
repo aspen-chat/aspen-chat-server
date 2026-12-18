@@ -8121,6 +8121,192 @@
       ]
     },
     {
+      "name": "a list item of a lone < after a table",
+      "content": "a|b\n-|-\n- <",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "<"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a quote of a comment's first characters after a table's rows",
+      "content": "a|b\n-|-\nc|d\n> <!-",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "c"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "d"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "<!-"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a footnote of a closing tag's first characters after a table",
+      "content": "a|b\n-|-\n[^a]: </",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "</"}
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "text after a quote's mark and a tab",
+      "content": ">\ta\n>\t \tb\n>\n>\t> c",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "a\nb"}
+              ]
+            },
+            {
+              "type": "blockquote",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "c"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "footnotes nested past the limit after a line of text",
       "content": "a\n[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b",
       "tree": [
