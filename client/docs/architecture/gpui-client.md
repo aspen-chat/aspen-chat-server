@@ -510,9 +510,11 @@ and holds the view by the row at its top and an offset into it. It does what the
   from there to the end of the frame that handles it. What keeps to it: a row's text is parsed as
   the row is first drawn, never a page's as it lands (`Conversation::naming` passes over a message
   not yet read); pictures are decoded off the main thread; a font's file is opened only for a family
-  text asks for (the `cosmic-text` fork's `FontSystem::varies_to`), and the one face too large to
-  decompress within a frame is decompressed ahead (`fonts::bundled`). It holds memory too: 300 short
-  messages add no more than its `ROWS_MEMORY` to an empty channel's.
+  text asks for (the `cosmic-text` fork's `FontSystem::varies_to`); what assistive technology is
+  told of the messages out of view is kept as it was read, and no more than 4 milliseconds of it is
+  read in a frame (`conversation::hearing`); and the one face too large to decompress within a frame
+  is decompressed ahead (`fonts::bundled`). It holds memory too: 300 short messages add no more than
+  its `ROWS_MEMORY` to an empty channel's.
 - **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
@@ -2653,7 +2655,14 @@ client's axe audit holds by construction where it can:
   `Skeleton::new`), within such a region or as part of something whose own name says what it waits
   for: a person's picture, a card, a table marked busy. A skeleton pulses, and stands still where
   the device asks for less motion or the reader turned animations off (the `gpui-component` fork's
-  `Skeleton`), as the web client's does.
+  `Skeleton`), as the web client's does. Each is about the size of what it stands for, so little
+  moves when that arrives: rows of people (`waiting::rows`), a panel's sections (`waiting::blocks`),
+  a community's channels (`waiting::channels`) beside a channel's header and history
+  (`conversation::channel_skeleton`) as the app opens, and a picture's own room wherever its message
+  or its preview says its size, in a message, a link's card, and the gallery. A person not yet read
+  shows as a skeleton where their name and picture will be, and as "Unknown user" only once the
+  deployment says it has none (`person_chip::on_the_way`). `app/examples/skeletons.rs` holds reads
+  back (`Io::holding_requests`, `Io::holding_media`) and checks what stands in for each.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
   fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at

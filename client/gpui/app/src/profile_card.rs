@@ -26,6 +26,7 @@ use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::nickname_form::NicknameForm;
 use crate::presence;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{handle_of, shown_name};
@@ -550,7 +551,14 @@ impl ProfileCard {
                 v_flex()
                     .gap_1()
                     .child(heading)
-                    .child(hint(tr::loading(), cx))
+                    .child(
+                        waiting::loading("card-roles-loading")
+                            .flex_row()
+                            .gap_1()
+                            .children([64., 80.].map(|width| {
+                                waiting::skeleton().h(px(20.)).w(px(width)).rounded_full()
+                            })),
+                    )
                     .children(failed("card-roles-failed", self.roles.error.clone(), cx))
                     .into_any_element(),
             );
@@ -679,9 +687,7 @@ impl Render for ProfileCard {
         let tokens = cx.tokens();
         let community = self.place.community;
         let Some(user) = self.sync.store().user(self.user).cloned() else {
-            return v_flex()
-                .gap_2()
-                .child(hint(tr::loading(), cx))
+            return waiting::rows("card-loading", tr::loading(), 1, waiting::LARGE_PICTURE)
                 .into_any_element();
         };
         let (facts, nickname, owner, maker) = {

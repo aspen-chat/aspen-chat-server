@@ -17,12 +17,14 @@ use super::{DragGhost, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::joining::bootstrapped;
 use crate::manage::menus::{self, LevelOf};
 use crate::motion::{self, Appear, Glides, Unfolding};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
 use crate::unread::mark_unread;
+use crate::waiting;
 use aspen_client_core::channel_list::{
     Arranged, ChannelRow, GlyphKind, channel_row, glyph_kind, group_channels, mute_text,
     step_channel, visible_channels,
@@ -508,6 +510,9 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.community.is_none() && !bootstrapped(&self.sync) {
+            return waiting::channels("channels-loading").into_any_element();
+        }
         let groups = match self.community {
             Some(community) => groups(
                 &self.sync.store(),

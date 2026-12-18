@@ -4,6 +4,8 @@
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
+use crate::person_chip::on_the_way;
+use crate::waiting;
 use aspen_client_api::LinkedState;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -108,13 +110,12 @@ pub fn line(
     let shown = match Original::of(original, store) {
         Original::Deleted => faint(tr::replies::deleted()).into_any_element(),
         Original::Unavailable => faint(tr::replies::unavailable()).into_any_element(),
-        Original::Loading => div()
-            .id("reply-loading")
-            .aria_label(tr::replies::loading())
-            .h_4()
-            .w(rems(12.))
-            .rounded_sm()
-            .bg(theme.muted)
+        Original::Loading => waiting::waiting("reply-loading", tr::replies::loading())
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .child(waiting::skeleton().size(px(20.)).flex_none().rounded_full())
+            .child(waiting::skeleton().h_4().w(rems(12.)))
             .into_any_element(),
         Original::Shown(original) => {
             shown_original(reply, original, community, store, sync, on_jump, cx).into_any_element()
@@ -143,7 +144,8 @@ fn shown_original(
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let name = person_name(original.author, community, store);
+    let name = person_name(original.author, community, store)
+        .or_else(|| (!on_the_way(original.author, store)).then(tr::unknown_user));
     let tagged = reply.mentions.users.contains(&original.author);
     let color = crate::manage::colors::name_color(sync, original.author, community, cx);
     let preview = preview(original, community, store);
@@ -185,12 +187,7 @@ fn shown_original(
                 .when_some(color, |name, color| name.text_color(color))
                 .child(if tagged { format!("@{name}") } else { name })
                 .into_any_element(),
-            None => div()
-                .h_4()
-                .w(rems(4.))
-                .rounded_sm()
-                .bg(theme.muted)
-                .into_any_element(),
+            None => waiting::skeleton().h_4().w(rems(4.)).into_any_element(),
         })
         .child(if preview.is_empty() {
             let (icon, said) = if original.kind == MessageKind::Poll {

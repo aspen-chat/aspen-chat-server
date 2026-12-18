@@ -33,6 +33,8 @@ pub struct Io {
     watcher: Option<Arc<RequestWatcher>>,
     /// Asked of each file read from storage whether it waits (`Io::holding_media`).
     media_gate: Option<Arc<MediaGate>>,
+    /// Asked of each request whether it waits (`Io::holding_requests`).
+    request_gate: Option<Arc<RequestGate>>,
 }
 
 /// What a driver is told of each request the app sends ([`Io::watched`]).
@@ -40,6 +42,9 @@ type RequestWatcher = dyn Fn(&Request) + Send + Sync;
 
 /// What a driver answers of each file the app reads from storage ([`Io::holding_media`]).
 type MediaGate = dyn Fn(&str) -> Option<oneshot::Receiver<()>> + Send + Sync;
+
+/// What a driver answers of each request the app sends ([`Io::holding_requests`]).
+type RequestGate = dyn Fn(&Request) -> Option<oneshot::Receiver<()>> + Send + Sync;
 
 impl Io {
     /// A moment as this device's clock shows it, in the time zone it is set to then.
@@ -82,6 +87,7 @@ impl Io {
             tls: Arc::new(tls),
             watcher: None,
             media_gate: None,
+            request_gate: None,
         })
     }
 
@@ -104,6 +110,19 @@ impl Io {
     ) -> Io {
         Io {
             media_gate: Some(Arc::new(gate)),
+            ..self
+        }
+    }
+
+    /// This handle, asking `gate` of each request sent through it (`Transport::send`) whether it
+    /// waits, for a driver to see what stands in for an answer meanwhile: a request `gate`
+    /// answers with a receiver is sent once the receiver is answered or dropped.
+    pub fn holding_requests(
+        self,
+        gate: impl Fn(&Request) -> Option<oneshot::Receiver<()>> + Send + Sync + 'static,
+    ) -> Io {
+        Io {
+            request_gate: Some(Arc::new(gate)),
             ..self
         }
     }
@@ -189,13 +208,20 @@ impl Transport for Io {
         }
         let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
             .expect("an HTTP method's name is a method");
-        let sending = self.run(exchange(
+        let held = self.request_gate.as_ref().and_then(|gate| gate(&request));
+        let sending = exchange(
             self.http.clone(),
             method,
             request.url,
             request.headers,
             request.body,
-        ));
+        );
+        let sending = self.run(async move {
+            if let Some(held) = held {
+                let _ = held.await;
+            }
+            sending.await
+        });
         async move {
             sending.await.unwrap_or_else(|| {
                 Err(Unanswered {

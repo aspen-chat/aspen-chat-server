@@ -20,7 +20,7 @@ use aspen_client_core::font_library;
 use aspen_gpui::fonts::{self, FontRole};
 use corpus::{Case, Feature};
 use gpui_kit::{
-    Font, FontId, LineLayout, PlatformTextSystem, ShapedLine, TextRun, TextSystem,
+    Font, FontBytes, FontId, LineLayout, PlatformTextSystem, ShapedLine, TextRun, TextSystem,
     WindowTextSystem, WrappedLine, black, px,
 };
 use icu_properties::CodePointSetData;
@@ -1223,7 +1223,7 @@ fn holds(family: &str, character: char) -> bool {
 /// sharing nothing with how the text system chooses.
 #[derive(Default)]
 struct Coverage {
-    read: RefCell<BTreeMap<usize, Vec<u8>>>,
+    read: RefCell<BTreeMap<usize, FontBytes>>,
     /// Families read whole, each by its upright face's file and index in it.
     whole: BTreeMap<String, (Vec<u8>, u32)>,
 }
@@ -1286,13 +1286,9 @@ impl Coverage {
                 })
             })
             .any(|(ix, face)| {
-                maps(
-                    self.read
-                        .borrow_mut()
-                        .entry(ix)
-                        .or_insert_with(|| (face.load)().unwrap()),
-                    0,
-                )
+                let mut read = self.read.borrow_mut();
+                let bytes = read.entry(ix).or_insert_with(|| (face.load)().unwrap());
+                maps((**bytes).as_ref(), 0)
             })
     }
 }

@@ -20,6 +20,7 @@ use crate::manage::{failed, hint, labelled};
 use crate::root::AccountsHandle;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     ChangePasswordRequest, IdentityProviderPurpose, LinkedIdentity, OfferedIdentityProvider,
     Passkey, PasskeyId, PasskeyPurpose, PasskeyUpdateRequest, ProblemCode, SecuritySettings,
@@ -1290,14 +1291,14 @@ impl Render for SecurityPanel {
             return v_flex()
                 .id("security")
                 .gap_3()
-                .child(hint(
-                    if self.failed {
-                        tr::security::load_failed()
-                    } else {
-                        tr::security::loading()
-                    },
-                    cx,
-                ))
+                .child(if self.failed {
+                    hint(tr::security::load_failed(), cx).into_any_element()
+                } else {
+                    // About as tall as the password's, second factors', and devices' sections.
+                    let heights = [112., 80., 96.];
+                    waiting::blocks("security-loading", tr::security::loading(), &heights)
+                        .into_any_element()
+                })
                 .into_any_element();
         };
         let foreign = self.foreign();

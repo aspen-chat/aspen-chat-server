@@ -30,6 +30,7 @@ use crate::message_text::{self, MessageText};
 use crate::motion;
 use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
+use crate::person_chip::{name_on_the_way, on_the_way};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::scroll_diagnostics;
@@ -1898,7 +1899,6 @@ impl Conversation {
             Heading::Older => "older-loading",
             Heading::Newer => "newer-loading",
         })
-        .test_support()
         .absolute()
         .left_0()
         .right_0()
@@ -2929,6 +2929,10 @@ impl Conversation {
         cx: &App,
     ) -> AnyElement {
         let held = store.user(message.author);
+        let coming = on_the_way(message.author, store);
+        if coming {
+            self.sync.ensure_user(message.author);
+        }
         let icon = held.and_then(|user| user.icon);
         let (bot, system) = held.map_or((false, false), |user| (user.bot, user.system));
         let command_bot = message
@@ -2969,7 +2973,14 @@ impl Conversation {
                     .w_full()
                     .items_start()
                     .gap_3()
-                    .child(
+                    .child(if coming {
+                        waiting::skeleton()
+                            .size(AVATAR)
+                            .mt_0p5()
+                            .flex_none()
+                            .rounded_full()
+                            .into_any_element()
+                    } else {
                         crate::profile_card::picture_button(
                             ElementId::Name(format!("author-picture-{}", message.id.0).into()),
                             &self.sync,
@@ -2981,8 +2992,9 @@ impl Conversation {
                         )
                         .flex_none()
                         .size(AVATAR)
-                        .mt_0p5(),
-                    )
+                        .mt_0p5()
+                        .into_any_element()
+                    })
                     .child(
                         v_flex()
                             .flex_1()
@@ -2993,7 +3005,11 @@ impl Conversation {
                                     .flex_wrap()
                                     .gap_x_2()
                                     .items_baseline()
-                                    .child(
+                                    .child(if coming {
+                                        name_on_the_way(ElementId::Name(
+                                            format!("author-loading-{}", message.id.0).into(),
+                                        ))
+                                    } else {
                                         crate::profile_card::name_button(
                                             ElementId::Name(
                                                 format!("author-name-{}", message.id.0).into(),
@@ -3013,8 +3029,9 @@ impl Conversation {
                                                 cx,
                                             ),
                                             |name, color| name.text_color(color),
-                                        ),
-                                    )
+                                        )
+                                        .into_any_element()
+                                    })
                                     .when(bot, |line| {
                                         line.child(crate::profile_card::badge(
                                             ElementId::Name(format!("bot-{}", message.id.0).into()),
@@ -3167,7 +3184,7 @@ fn sent_to(
 }
 
 /// The name `message`'s author goes by where it was sent: their nickname in `community`, else
-/// the name they show; empty while the store lacks them.
+/// the name they show; "Unknown user" while the store lacks them.
 fn author_name(
     message: &Message,
     community: Option<CommunityId>,
@@ -3181,7 +3198,7 @@ fn author_name(
                 .unwrap_or_else(|| shown_name(user))
                 .to_owned()
         })
-        .unwrap_or_default()
+        .unwrap_or_else(tr::unknown_user)
         .into()
 }
 
@@ -3349,7 +3366,6 @@ const SKELETON_MESSAGES: usize = 8;
 fn history_skeleton(from_top: bool) -> AnyElement {
     let line = rems(0.875);
     waiting::loading("history-loading")
-        .test_support()
         .absolute()
         .inset_0()
         .overflow_hidden()
@@ -3380,6 +3396,32 @@ fn history_skeleton(from_top: bool) -> AnyElement {
                         ),
                 )
         }))
+        .into_any_element()
+}
+
+/// A channel on its way (`ChannelSkeleton`): its header, then its history.
+pub(crate) fn channel_skeleton(window: &Window, cx: &App) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(
+            h_flex()
+                .flex_none()
+                .h(crate::home::head_height(window))
+                .gap_2()
+                .px_4()
+                .border_b_1()
+                .border_color(cx.tokens().line)
+                .child(waiting::skeleton().size(px(16.)).rounded(px(4.)))
+                .child(waiting::skeleton().h(px(16.)).w(px(144.))),
+        )
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(history_skeleton(false)),
+        )
         .into_any_element()
 }
 

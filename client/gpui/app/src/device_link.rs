@@ -11,6 +11,7 @@ use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     DeviceLink, DeviceLinkAccount, DeviceLinkKind, DeviceLinkProgress, ProblemCode,
 };
@@ -756,12 +757,9 @@ impl Render for CodeShown {
                     _ => v_flex()
                         .gap_1()
                         .items_center()
-                        .child(hint(tr::device_link::making(), cx))
                         .child(
-                            div()
-                                .size(px(CODE_SIZE))
-                                .rounded_md()
-                                .bg(tokens.surface_sunken),
+                            waiting::waiting("device-link-making", tr::device_link::making())
+                                .child(waiting::skeleton().size(px(CODE_SIZE)).rounded_md()),
                         )
                         .into_any_element(),
                 };
@@ -1143,7 +1141,12 @@ impl Taking {
 impl Render for Taking {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.taken {
-            Taken::Reading => hint(tr::device_link::reading(), cx).into_any_element(),
+            Taken::Reading => waiting::waiting("device-link-reading", tr::device_link::reading())
+                .w_full()
+                .gap_3()
+                .child(waiting::skeleton().h(px(20.)).w(relative(0.75)))
+                .child(waiting::skeleton().h(px(64.)).w_full().rounded_md())
+                .into_any_element(),
             Taken::Confirm { device_name, .. } => v_flex()
                 .gap_3()
                 .child(

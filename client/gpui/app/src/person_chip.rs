@@ -5,7 +5,7 @@
 
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
-use aspen_client_core::store::Missing;
+use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::*;
@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::named_menu::NamedContextMenu as _;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 
 /// The name `user` goes by where `community` is (`None` outside a community): their nickname
 /// there, else their display name, else their username; "Unknown user" for someone the
@@ -33,6 +34,20 @@ pub fn name_in(user: UserId, community: Option<CommunityId>, sync: &Sync) -> Str
     }
 }
 
+/// Whether the record of `user` is still on its way: neither held nor refused. What names them
+/// shows a skeleton meanwhile, and "unknown" only once the server says so (`useUserLoading`).
+pub fn on_the_way(user: UserId, store: &RecordStore) -> bool {
+    store.user(user).is_none() && !store.missing(Missing::User(user))
+}
+
+/// What stands where a person's name will, while they are [`on_the_way`] (`PersonName`).
+pub fn name_on_the_way(id: impl Into<ElementId>) -> AnyElement {
+    waiting::loading(id)
+        .flex_none()
+        .child(waiting::skeleton().h(px(14.)).w(px(96.)))
+        .into_any_element()
+}
+
 /// `user` as a chip, `id` unique among what its view draws, named as they are seen at `place`,
 /// where their card opens too.
 pub fn person_chip(
@@ -45,6 +60,9 @@ pub fn person_chip(
     let tokens = cx.tokens();
     let community = place.community;
     let name = name_in(user, community, sync);
+    if on_the_way(user, &sync.store()) {
+        return name_on_the_way(id);
+    }
     let color = crate::manage::colors::name_color(sync, user, community, cx);
     let menu = crate::person_menu::label(sync, user, place);
     let (sync, menu_sync) = (sync.clone(), sync.clone());
@@ -77,4 +95,21 @@ pub fn person_chip(
             crate::person_menu::menu(popup, &menu_sync, user, place, window, cx)
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_the_way;
+    use aspen_client_core::store::{Missing, RecordStore};
+    use aspen_wire::UserId;
+    use std::rc::Rc;
+
+    #[test]
+    fn a_person_is_on_the_way_until_the_server_says_there_is_none() {
+        let mut store = RecordStore::new(Rc::new(|| 0));
+        let user = UserId(uuid::Uuid::nil());
+        assert!(on_the_way(user, &store));
+        store.mark_missing(Missing::User(user));
+        assert!(!on_the_way(user, &store));
+    }
 }

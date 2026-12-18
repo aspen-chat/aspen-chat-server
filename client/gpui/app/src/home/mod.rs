@@ -1231,6 +1231,10 @@ impl Home {
                     window,
                     cx,
                 ),
+                // The server, or what a link leads to, is still being read.
+                (None, None) if self.going.is_some() || !bootstrapped(&self.sync) => {
+                    crate::conversation::channel_skeleton(window, cx)
+                }
                 (None, None) => div().flex_1().into_any_element(),
             },
         };

@@ -16,6 +16,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::settings_form::{OnSave, SettingsForm};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{AdminPlugin, AdminPluginUpdateRequest, Mode, PluginPermission};
 use aspen_client_core::admin::moved;
 use aspen_client_core::i18n::{figures, tr};
@@ -501,7 +502,8 @@ impl Render for Plugins {
         }
         let list = match installed {
             None if self.read.error.is_none() => {
-                Some(note("admin-plugins-loading", tr::plugins::loading(), cx))
+                let loading = tr::plugins::loading();
+                Some(waiting::blocks("admin-plugins-loading", loading, &[128.]).into_any_element())
             }
             None => None,
             Some(installed) if installed.is_empty() => {
