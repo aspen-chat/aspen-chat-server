@@ -794,6 +794,8 @@ cargo test
     where each item ends by the item's own events; a heading whose paragraph starts with an
     underline that has nothing over it (`heading_setext::resolve`); and a space before a line's end
     in a link's title (`resolve_whitespace` leaves content still to be read alone).
+  - A label keeps the space after its first word (`normalize_identifier`), so `[a b]` is not defined
+    by `[ab]: …`.
   - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
     character of two UTF-16 units may begin an address's domain (`https://😀.example`).
   - It reads a text in time that grows with its length, whatever it holds. The client reads messages

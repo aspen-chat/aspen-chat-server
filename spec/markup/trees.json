@@ -3260,6 +3260,51 @@
       ]
     },
     {
+      "name": "a label that differs from a definition's by the space after its first word",
+      "content": "[a *b*]: /b\n\n[a*b*]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a *b*]: /b"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a"},
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "b"}
+              ]
+            },
+            {"type": "text", "value": "]"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a label that differs from a definition's by white space at its ends",
+      "content": "[a *b*]: /b\n\n[ a  *b* ]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a *b*]: /b"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[ a  *b* ]"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a footnote never defined",
       "content": "a[^x]",
       "tree": [
