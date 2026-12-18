@@ -45,6 +45,8 @@ mod to_html;
 mod to_mdast;
 mod tokenizer;
 mod util;
+// Aspen fork: see `to_mdast_with_parts`.
+mod written_parts;
 
 pub mod mdast; // To do: externalize?
 pub mod message; // To do: externalize.
@@ -70,6 +72,9 @@ pub use util::mdx::{
 };
 
 pub use configuration::{CompileOptions, Constructs, Options, ParseOptions};
+
+// Aspen fork: see `to_mdast_with_parts`.
+pub use written_parts::{WrittenPart, WrittenPartKind};
 
 use alloc::string::String;
 
@@ -161,4 +166,20 @@ pub fn to_mdast(value: &str, options: &ParseOptions) -> Result<mdast::Node, mess
     let (events, parse_state) = parser::parse(value, options)?;
     let node = to_mdast::compile(&events, parse_state.bytes)?;
     Ok(node)
+}
+
+/// Aspen fork: turn markdown into a syntax tree, as [`to_mdast()`][] does, and say where the
+/// parts of its links, images, and definitions, and its code spans, were written, which the tree
+/// does not: by where they start, one that holds another before it.
+///
+/// ## Errors
+///
+/// As [`to_mdast()`][].
+pub fn to_mdast_with_parts(
+    value: &str,
+    options: &ParseOptions,
+) -> Result<(mdast::Node, alloc::vec::Vec<WrittenPart>), message::Message> {
+    let (events, parse_state) = parser::parse(value, options)?;
+    let node = to_mdast::compile(&events, parse_state.bytes)?;
+    Ok((node, written_parts::written_parts(&events)))
 }

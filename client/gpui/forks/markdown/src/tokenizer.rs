@@ -226,6 +226,15 @@ pub struct TokenizeState<'a> {
     ///
     /// Used when tokenizing [text content][crate::construct::text].
     pub labels: Vec<Label>,
+    /// Aspen fork: the bytes after a label start with no end yet, as ranges in order.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub unbalanced: Vec<(usize, usize)>,
+    /// Aspen fork: where the last run of the characters an email address's name may have ended,
+    /// and whether an address with it as its name follows.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub atext: (usize, bool),
 
     /// List of defined definition identifiers.
     pub definitions: Vec<String>,
@@ -355,6 +364,8 @@ impl<'a> Tokenizer<'a> {
                 end: 0,
                 label_starts: vec![],
                 label_starts_loose: vec![],
+                unbalanced: vec![],
+                atext: (0, false),
                 marker: 0,
                 marker_b: 0,
                 markers: &[],

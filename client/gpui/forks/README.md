@@ -769,24 +769,41 @@ cargo test
 - **Imported in:** the commit "GPUI client: import markdown 1.0.0 to fork": the published manifest,
   sources, and license, without cargo's `Cargo.toml.orig` and `.cargo_vcs_info.json`, its
   `Cargo.lock`, or the README.
-- **What differs:** `*` and `_` written against each other open and close as CommonMark's flanking
-  rules say. Upstream's `construct::attention::get_sequences` lets either marker open whenever the
-  other follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
-  CommonMark and micromark-core-commonmark 2.0.4 (which `remark-parse` uses) read `x*`, an emphasis,
-  and `*y`. The fork drops those two arms; `~` keeps its exception, as micromark gives it. This is
-  what `aspen_client_markup` needs to read a message as the TypeScript client does, and its vectors
-  (`spec/markup/trees.json`) hold the two together. Its manifest is the published one with a
-  `[workspace]` table and a `[[test]]` added and the dev-dependencies removed (upstream's tests and
-  benches, which used them, are not published), each marked.
+- **What differs:** it reads what Aspen's messages hold as `remark-parse` and `remark-gfm`
+  (micromark-core-commonmark 2.0.4, micromark-extension-gfm-autolink-literal, and
+  mdast-util-gfm-autolink-literal) do, which is what `aspen_client_markup` needs to read a message
+  as the TypeScript client does. Its vectors (`spec/markup/trees.json`) hold the two together. Each
+  change in the sources is marked "Aspen fork".
+  - `*` and `_` written against each other open and close as CommonMark's flanking rules say.
+    Upstream's `construct::attention::get_sequences` lets either marker open whenever the other
+    follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
+    CommonMark and micromark read `x*`, an emphasis, and `*y`. The fork drops those two arms; `~`
+    keeps its exception, as micromark gives it.
+  - `to_mdast_with_parts` (`src/written_parts.rs`) gives the tree `to_mdast` does and, beside it,
+    where the label, destination, title, and reference of each link, image, and definition were
+    written, and each code span. The events hold these and the tree does not. `aspen_client_markup`
+    reads the addresses in each part alone.
+  - No literal address starts after a `[` or `![` with no `]` yet (`after_unbalanced`), so the words
+    of ``[https://a.example/`b`](c)`` are an address and code, not one address.
+  - In such brackets an `@` inside an address is the address's own (`resolve`, `address_end`):
+    `[https://a.example/?to=b@c.example]` holds no email address.
+  - `www.b@c.example` is an email address (`begins_email`), where upstream reads `www.b` as an
+    address first.
+  - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
+    character of two UTF-16 units may begin an address's domain (`https://😀.example`).
+  - Its manifest is the published one with a `[workspace]` table and a `[[test]]` for each of its
+    tests added and the dev-dependencies removed (upstream's tests and benches, which used them, are
+    not published), each marked.
 - **Upstream's own fix:** none yet. Drop this fork when a release of markdown-rs reads these as
-  micromark does: run `tests/attention_flanking.rs` against it, and
+  micromark does and gives where a link's parts were written: run `tests/` against it, and
   `cargo test -p aspen_client_markup` with the `[patch.crates-io]` entry removed.
 
 ### Running its tests
 
-`tests/attention_flanking.rs` holds the change, each answer as micromark with
-micromark-extension-gfm writes it; upstream 1.0.0 fails three of its five tests. The published unit
-tests in `src/` run too. Like `gpui_renderer_wgpu`, it is a workspace of its own:
+`tests/attention_flanking.rs`, `tests/literal_addresses.rs`, and `tests/written_parts.rs` hold the
+changes, each answer as micromark with micromark-extension-gfm gives it; upstream 1.0.0 fails three
+of the first's five tests. The published unit tests in `src/` run too. Like `gpui_renderer_wgpu`, it
+is a workspace of its own:
 
 ```sh
 cd client/gpui/forks/markdown
