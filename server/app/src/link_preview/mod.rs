@@ -9,9 +9,10 @@
 //! metadata.
 //!
 //! 1. [`extract_preview_urls`] walks a markdown body with `pulldown-cmark`,
-//!    collecting explicit link destinations plus bare `http(s)://` autolinks
-//!    from text events (skipping anything inside code spans / code blocks),
-//!    dedupes, and caps at [`MAX_LINK_PREVIEWS_PER_MESSAGE`].
+//!    collecting explicit link destinations plus bare `http(s)://` URLs and
+//!    bare domains from text events, found as both clients link them
+//!    (skipping anything inside code spans / code blocks), dedupes, and caps
+//!    at [`MAX_LINK_PREVIEWS_PER_MESSAGE`].
 //! 2. [`spawn_preview_fetch`] fires off a `tokio::spawn` background task that
 //!    (a) fetches each URL's HTML with `reqwest` under strict byte / time
 //!    limits, (b) parses Open Graph / Twitter Card / `<title>` / `<meta
