@@ -129,7 +129,7 @@ the receiver's word, the verdict's grace, and the route:
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Offering         | `offerFile` under an id the client chose, `validForSeconds` clamped to `MIN_VALID_SECONDS` and `MAX_VALID_SECONDS`; the offer shows once the server's `fileOffered` arrives, `own` when `from` is this user, its expiry stamped on the device's clock from `expiresInMs`                                                                |
 | Starting         | On `transferStarting`, one peer connection with the frame's ICE servers, `iceTransportPolicy` `relay` for `relayOnly` and `all` otherwise; the sender opens an ordered, reliable data channel labelled `file` and offers, the receiver answers; candidates trickle through `transferSignal`, those arriving before the description held |
-| Sending          | 64 KiB chunks, pausing while more than 4 MiB wait in the channel until it drains to 1 MiB (`bufferedamountlow`); progress shown at most every 200 ms and with every other change                                                                                                                                                        |
+| Sending          | 64 KiB chunks, or as large as the receiver's channel takes where that is less, pausing while more than 4 MiB wait in the channel until it drains to 1 MiB (`bufferedamountlow`); progress shown at most every 200 ms and with every other change                                                                                        |
 | Receiving        | Each chunk written as it arrives; more than the offered size fails the transfer; at the last byte the file is kept, `done` sent down the channel ahead of closing it, and `endTransfer completed` sent                                                                                                                                  |
 | The verdict      | The sender completes on the receiver's `done`. A channel that closes, or stops taking chunks as it closes, waits 5 s for its verdict, then fails: with everything sent, for `done`; earlier, for `transferEnded`, since the other side's cancel closes its connection and that close can arrive before the server's word                |
 | The route        | Read from the connection's statistics (the transport's selected pair, or the nominated succeeded pair) on connecting, every 3 s, and once more before a transfer completes if no reading has come back yet, since a small file can finish before the first does and the connection closes as it ends                                    |
@@ -160,6 +160,11 @@ the page:
   standing through a resume can still be served; a browser lets every offered file go on `ready`.
 - A browser's end-of-candidates mark (an empty candidate) is never handed to the platform's WebRTC,
   which refuses it, nor sent.
+- How large a message the receiver's channel takes is read from its answer's `a=max-message-size`
+  (RFC 8841: absent, 64 KiB; `0`, any size; `transfers::chunk_bytes`, through the `sdp` crate),
+  since no platform's WebRTC SDK reports the SCTP transport a browser's `sctp.maxMessageSize` reads.
+  With its own side taking 256 KiB in every native WebRTC, the lesser of that figure and 64 KiB is
+  what a browser sends.
 
 ### Saving the file
 

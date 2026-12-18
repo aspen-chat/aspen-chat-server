@@ -55,9 +55,29 @@ struct Policy {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Sending {
     size: usize,
+    /// The `a=max-message-size` of the receiver's answer; `None` where it has none.
+    max_message_size: Option<u64>,
     chunks: Vec<usize>,
+}
+
+/// The receiver's answer for a data channel, its application section's `a=max-message-size`
+/// saying `largest` where there is one.
+fn answer(largest: Option<u64>) -> String {
+    let mut sdp = vec![
+        "v=0".to_owned(),
+        "o=- 1 2 IN IP4 127.0.0.1".to_owned(),
+        "s=-".to_owned(),
+        "t=0 0".to_owned(),
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel".to_owned(),
+        "c=IN IP4 0.0.0.0".to_owned(),
+        "a=mid:0".to_owned(),
+        "a=sctp-port:5000".to_owned(),
+    ];
+    sdp.extend(largest.map(|largest| format!("a=max-message-size:{largest}")));
+    sdp.join("\r\n") + "\r\n"
 }
 
 #[derive(Deserialize)]
@@ -272,13 +292,23 @@ async fn each_side_connects_as_the_vectors_say() {
 async fn a_file_goes_in_the_messages_the_vectors_say() {
     for case in vectors().sending {
         let (w, server) = in_call(case.size).await;
-        let (_, _, pc) =
+        let (id, peer, pc) =
             sending(&w, &server, case.size as u64, TransferMode::DirectPreferred).await;
+        server.send(&signal(
+            id,
+            peer,
+            description("answer", &answer(case.max_message_size)),
+        ));
+        settle().await;
         let channel = pc.data_channel();
         channel.open();
         settle().await;
         let sizes: Vec<usize> = channel.sent.lock().unwrap().iter().map(Vec::len).collect();
-        assert_eq!(sizes, case.chunks, "a file of {} bytes", case.size);
+        assert_eq!(
+            sizes, case.chunks,
+            "a file of {} bytes, the answer's largest message {:?}",
+            case.size, case.max_message_size
+        );
     }
 }
 

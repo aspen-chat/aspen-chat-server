@@ -54,8 +54,10 @@ use voice_protocol::signal::{
 /// outside them is clamped rather than refused.
 pub const MIN_OFFER_SECONDS: u32 = 10;
 pub const MAX_OFFER_SECONDS: u32 = 60 * 60;
-/// The most bytes sent in one data channel message. Well under the 256 KiB a browser's SCTP
-/// association takes in one message (`maxMessageSize`), so a browser receives each whole.
+/// The most bytes sent in one data channel message: less where the other side's description
+/// says its channel takes less (`chunk_bytes`), as the web client sends the lesser of this and
+/// its channel's `maxMessageSize`. Within what every WebRTC takes when its description says
+/// nothing (RFC 8841's 64 KiB), so a browser receives each whole.
 pub const CHUNK_BYTES: u64 = 64 * 1024;
 /// Sending pauses above this many bytes waiting in the channel, and resumes once the platform
 /// says they have fallen to the low mark.
@@ -235,6 +237,9 @@ struct Live {
     channel: Option<Arc<dyn DataChannel>>,
     /// Whether the other side's description has been applied; candidates before it wait.
     remote_set: bool,
+    /// The most bytes the sender puts in one message, as the other side's description allows
+    /// (`chunk_bytes`); `CHUNK_BYTES` until it arrives.
+    chunk: u64,
     pending: Vec<IceCandidate>,
     /// The sender's: what it reads, and the pump's wake and stop.
     reference: Option<String>,
@@ -859,6 +864,7 @@ impl Transfers {
             pc: pc.clone(),
             channel: None,
             remote_set: false,
+            chunk: CHUNK_BYTES,
             pending: Vec::new(),
             reference,
             low: Arc::new(Notify::new()),
@@ -948,6 +954,7 @@ impl Transfers {
             Signal::Description { description } => {
                 let kind = description.kind;
                 live.remote_set = true;
+                live.chunk = chunk_bytes(&description.sdp);
                 let pending = std::mem::take(&mut live.pending);
                 async {
                     pc.set_remote_description(description).await?;
@@ -1161,10 +1168,14 @@ impl Transfers {
                 else {
                     return;
                 };
-                let (low, stopped, size) =
-                    (live.low.clone(), live.stopped.clone(), live.state.size);
+                let (low, stopped, size, chunk) = (
+                    live.low.clone(),
+                    live.stopped.clone(),
+                    live.state.size,
+                    live.chunk,
+                );
                 tokio::spawn(pump(
-                    id, internal, files, reference, size, channel, low, stopped,
+                    id, internal, files, reference, size, chunk, channel, low, stopped,
                 ));
             }
             TransferRole::Receiver => {
@@ -1331,7 +1342,7 @@ fn unix_millis_now() -> u64 {
         })
 }
 
-/// Reads the offered file and sends it down the channel, `CHUNK_BYTES` at a time, pausing while
+/// Reads the offered file and sends it down the channel, `chunk` bytes at a time, pausing while
 /// more than `BUFFER_HIGH_BYTES` wait in the channel until `low` says they have drained, until
 /// `stopped`. The file must be the `size` it was offered as: one that ends short, or goes on
 /// past it, has changed since it was offered, and the transfer fails rather than deliver a file
@@ -1343,6 +1354,7 @@ async fn pump(
     files: Arc<dyn Files>,
     reference: String,
     size: u64,
+    chunk: u64,
     channel: Arc<dyn DataChannel>,
     low: Arc<Notify>,
     stopped: Arc<AtomicBool>,
@@ -1371,7 +1383,7 @@ async fn pump(
             low.notified().await;
             continue;
         }
-        let want = (size - position).min(CHUNK_BYTES);
+        let want = (size - position).min(chunk);
         if want == 0 {
             // Every byte of the offered size is on its way. The file must end here too.
             match source.read(1).await {
@@ -1469,6 +1481,30 @@ async fn writer(
     }
 }
 
+/// The most bytes to send in one message over the data channel whose other side describes its
+/// connection as `sdp`: `CHUNK_BYTES`, or what its application section's `a=max-message-size`
+/// says where that is less. RFC 8841: absent, the other side takes 64 KiB; `0`, any size. A
+/// description this cannot read, which the platform's WebRTC applied all the same, is taken to
+/// say nothing, as a figure it cannot read is: the web client sends `CHUNK_BYTES` too where its
+/// connection reports no SCTP transport.
+pub fn chunk_bytes(sdp: &str) -> u64 {
+    let Ok(description) =
+        sdp::SessionDescription::unmarshal(&mut std::io::Cursor::new(sdp.as_bytes()))
+    else {
+        return CHUNK_BYTES;
+    };
+    let largest = description
+        .media_descriptions
+        .iter()
+        .find(|media| media.media_name.media == "application")
+        .and_then(|media| media.attribute("max-message-size").flatten())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    match largest {
+        None | Some(0) => CHUNK_BYTES,
+        Some(bytes) => bytes.min(CHUNK_BYTES),
+    }
+}
+
 /// The route of a connection's selected candidate pair, from its statistics as the W3C array
 /// (`PeerConnection::stats`): relayed when either end is a relay candidate. Chromium names the
 /// pair from its transport; Firefox marks it nominated; native WebRTC does the former.
@@ -1528,6 +1564,46 @@ impl From<TransferEnd> for TransferStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A data channel's answer as Chromium writes it, its application section saying `largest`.
+    fn answer(largest: Option<&str>) -> String {
+        let mut sdp = [
+            "v=0",
+            "o=- 4611731400430051336 2 IN IP4 127.0.0.1",
+            "s=-",
+            "t=0 0",
+            "a=group:BUNDLE 0",
+            "a=extmap-allow-mixed",
+            "a=msid-semantic: WMS",
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+            "c=IN IP4 0.0.0.0",
+            "a=ice-ufrag:AbCd",
+            "a=ice-pwd:aaaaaaaaaaaaaaaaaaaaaaaa",
+            "a=ice-options:trickle",
+            "a=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF",
+            "a=setup:active",
+            "a=mid:0",
+            "a=sctp-port:5000",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if let Some(largest) = largest {
+            sdp.push(format!("a=max-message-size:{largest}"));
+        }
+        sdp.join("\r\n") + "\r\n"
+    }
+
+    #[test]
+    fn a_message_is_as_large_as_the_other_sides_description_allows_up_to_64_kib() {
+        assert_eq!(chunk_bytes(&answer(None)), CHUNK_BYTES, "absent: 64 KiB");
+        assert_eq!(chunk_bytes(&answer(Some("0"))), CHUNK_BYTES, "0: any size");
+        assert_eq!(chunk_bytes(&answer(Some("262144"))), CHUNK_BYTES);
+        assert_eq!(chunk_bytes(&answer(Some("65536"))), 65536);
+        assert_eq!(chunk_bytes(&answer(Some("16384"))), 16384);
+        assert_eq!(chunk_bytes(&answer(Some("1"))), 1);
+        assert_eq!(chunk_bytes(&answer(Some("many"))), CHUNK_BYTES);
+        assert_eq!(chunk_bytes("not a description"), CHUNK_BYTES);
+    }
 
     #[test]
     fn the_route_is_read_in_either_browsers_shape() {

@@ -592,7 +592,7 @@ const vectors = JSON.parse(
 ) as {
   offerSeconds: { asked: number; sent: number }[];
   starting: { label: string; policies: { mode: TransferMode; policy: RTCIceTransportPolicy }[] };
-  sending: { size: number; chunks: number[] }[];
+  sending: { size: number; maxMessageSize?: number; chunks: number[] }[];
   pacing: { lowBytes: number; cases: { buffered: number; sends: boolean }[] };
   receiving: {
     name: string;
@@ -685,6 +685,16 @@ function alone() {
   return { device, sent, starting, sending, receiving };
 }
 
+/** What Chromium makes of an answer's `a=max-message-size` (RFC 8841, absent saying 64 KiB and 0
+ * any size) as its `sctp.maxMessageSize`: the lesser of that and its own side's 256 KiB. */
+function browserMaxMessageSize(answered: number | undefined): number {
+  const own = 262144;
+  if (answered === undefined) {
+    return 65536;
+  }
+  return answered === 0 ? own : Math.min(answered, own);
+}
+
 function endedWith(sent: ClientMessage[]): TransferEnd | null {
   const frame = sent.find((frame) => frame.type === "endTransfer");
   return frame?.type === "endTransfer" ? frame.reason : null;
@@ -705,16 +715,20 @@ describe("file transfer vectors", () => {
     expect(receiver.configuration.iceTransportPolicy).toBe(policy);
   });
 
-  it.each(vectors.sending)("sends $size bytes as $chunks", async ({ size, chunks }) => {
-    const { channel } = alone().sending(size);
-    channel.open();
-    await settle();
-    expect(
-      channel.messages.map((message) =>
-        typeof message === "string" ? message : message.byteLength,
-      ),
-    ).toEqual(chunks);
-  });
+  it.each(vectors.sending)(
+    "sends $size bytes as $chunks",
+    async ({ size, maxMessageSize, chunks }) => {
+      const { pc, channel } = alone().sending(size);
+      pc.sctp = { maxMessageSize: browserMaxMessageSize(maxMessageSize) };
+      channel.open();
+      await settle();
+      expect(
+        channel.messages.map((message) =>
+          typeof message === "string" ? message : message.byteLength,
+        ),
+      ).toEqual(chunks);
+    },
+  );
 
   it.each(vectors.pacing.cases)(
     "with $buffered bytes waiting, sends: $sends",
