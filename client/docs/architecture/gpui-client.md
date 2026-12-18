@@ -2163,38 +2163,44 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
   ScreenCast on Linux, ScreenCaptureKit's `SCContentSharingPicker` on macOS 14 and later), and what
   the user picks arrives over PipeWire or ScreenCaptureKit through WebRTC's capturer, up to 60
-  frames a second, marked a screencast so the encoder keeps it sharp, or, for a game
-  (`ScreenContent::Motion`), hinted as motion, so the encoder keeps its frame rate and gives up
-  resolution as the TypeScript client's `contentHint: "motion"` does; the loopback test
+  frames a second, at its own size up to 4K: a larger screen is scaled down with its shape kept to
+  fit within 3840 by 2160 (`ScreenFrames` in `webrtc/shim/shim.cc`, held to the TypeScript client's
+  `SCREEN_QUALITY` by `scripts/check_lockstep.py screen-quality`, its bound checked by
+  `a_shared_screen_is_sent_within_4k`), as a browser fits its capture within those constraints. It
+  is marked a screencast so the encoder keeps it sharp, or, for a game (`ScreenContent::Motion`),
+  hinted as motion, so the encoder keeps its frame rate and gives up resolution as the TypeScript
+  client's `contentHint: "motion"` does; the loopback test
   `a_screen_shared_as_motion_is_encoded_as_video_and_a_screencast_as_one` reads which from the
   sender's statistics. The portal answers over D-Bus, dispatched on a GLib main context the share's
   own thread makes and iterates. `ShareEvents` hears whether the user picked (`Started`), closed the
   picker (`Declined`), or the share failed or was stopped from the system's own control (`Ended`).
-  The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
-  opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
-  its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
-  `unsupported` failure rather than a picker that never comes. A macOS before 14 has no such picker
-  (`screen_picker_available`, WebRTC's own check), so the app opens its own, `calls::source_picker`
-  (the TypeScript client's `SourcePickerDialog`), which `source_picker::choose` picks after the
-  system's and before none: `shareable_sources` lists the screens and windows through WebRTC's
-  capturers that predate ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by
-  CGDisplayCreateImage for its thumbnail and from its display stream while it is shared, the share's
-  thread turning the run loop the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for
-  windows), each with a frame scaled into 320×180 and, for a window, its application's icon
-  (`NSRunningApplication`); a tile shares that source (`ScreenChoice::Source`), and Escape or the
-  dialog's X shares nothing and shows no failure, as declining the system's picker does. The listing
-  opens a capture of each, so it is made only once a share is asked for, and on the background
-  executor. On macOS closing the picker is told by ScreenCaptureKit to its observers alone
-  (`AspenPickerWatch`), so it is taken for `Declined` only while a screen is open.
-  `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a picker on the
-  desktop they run on: `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no
-  service (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
-  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
-  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
-  `CallSources` forces the app's own picker with sources of the driver's, on any desktop, and shares
-  the pattern for the source picked: `--example calls` opens it, requires the screens named by their
-  place and the window by its name, declines it by Escape with nothing shared, and then shares from
-  it.
+  The portal gives no sound, so a share from Linux has none but a game's (below), and a share from
+  macOS has none, as the Electron app's on macOS has none: it takes the system's sound along only on
+  Windows (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture
+  helper, which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the
+  portal whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a
+  desktop whose portal offers neither, or has no portal, gets the `unsupported` failure rather than
+  a picker that never comes. A macOS before 14 has no such picker (`screen_picker_available`,
+  WebRTC's own check), so the app opens its own, `calls::source_picker` (the TypeScript client's
+  `SourcePickerDialog`), which `source_picker::choose` picks after the system's and before none:
+  `shareable_sources` lists the screens and windows through WebRTC's capturers that predate
+  ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its
+  thumbnail and from its display stream while it is shared, the share's thread turning the run loop
+  the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame
+  scaled into 320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile
+  shares that source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows
+  no failure, as declining the system's picker does. The listing opens a capture of each, so it is
+  made only once a share is asked for, and on the background executor. On macOS closing the picker
+  is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
+  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
+  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
+  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
+  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
+  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
+  screen, and nothing shared. `CallSources` forces the app's own picker with sources of the
+  driver's, on any desktop, and shares the pattern for the source picked: `--example calls` opens
+  it, requires the screens named by their place and the window by its name, declines it by Escape
+  with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the

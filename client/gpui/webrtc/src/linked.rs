@@ -293,6 +293,13 @@ mod ffi {
         pub fn awr_factory_pattern(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
         pub fn awr_screen_picker_available() -> i32;
         pub fn awr_own_picker_available() -> i32;
+        #[cfg(test)]
+        pub fn awr_screen_sent_size(
+            width: i32,
+            height: i32,
+            sent_width: *mut i32,
+            sent_height: *mut i32,
+        );
         pub fn awr_list_sources(out: *mut c_void) -> i32;
         pub fn awr_factory_screen(
             factory: *mut AwrFactory,
@@ -2029,5 +2036,45 @@ impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: made by `awr_decoder_create`, destroyed once.
         unsafe { ffi::awr_decoder_destroy(self.raw) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ffi;
+
+    /// A shared screen is sent at its own size up to 4K, and scaled down with its shape kept
+    /// within 3840 by 2160 where it is larger: by the conversion every captured frame takes.
+    #[test]
+    fn a_shared_screen_is_sent_within_4k() {
+        let sent = |width: i32, height: i32| {
+            let (mut sent_width, mut sent_height) = (0, 0);
+            // SAFETY: writes the two sizes it is given and keeps neither.
+            unsafe { ffi::awr_screen_sent_size(width, height, &mut sent_width, &mut sent_height) };
+            (sent_width, sent_height)
+        };
+        for (captured, expected) in [
+            // At or within the bound: as captured, an odd side too.
+            ((1920, 1080), (1920, 1080)),
+            ((1365, 767), (1365, 767)),
+            ((3440, 1440), (3440, 1440)),
+            ((3840, 2160), (3840, 2160)),
+            // A 5K display, 8K, and Apple's 6K, each exactly 16:9.
+            ((5120, 2880), (3840, 2160)),
+            ((7680, 4320), (3840, 2160)),
+            ((6016, 3384), (3840, 2160)),
+            // Wider than 16:9: bound by the width.
+            ((5120, 1440), (3840, 1080)),
+            ((4096, 2160), (3840, 2024)),
+            // Taller: bound by the height, each side rounded down to even.
+            ((2160, 3840), (1214, 2160)),
+            ((3840, 2161), (3838, 2160)),
+        ] {
+            assert_eq!(
+                sent(captured.0, captured.1),
+                expected,
+                "captured at {captured:?}"
+            );
+        }
     }
 }
