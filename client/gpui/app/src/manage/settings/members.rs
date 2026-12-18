@@ -17,6 +17,7 @@ use crate::profile_card::Place;
 use crate::replies::person_name;
 use crate::settings_search::{Setting, anchor};
 use crate::spoken;
+use crate::waiting;
 use aspen_client_core::community_settings::{
     BanChoice, BulkBanFrom, assignable_roles, member_moderation,
 };
@@ -470,7 +471,8 @@ impl Members {
                 .collect::<Vec<_>>()
         });
         let body = match bans {
-            None => hint(tr::loading(), cx).into_any_element(),
+            None => waiting::rows("banned-loading", tr::loading(), 2, waiting::SMALL_PICTURE)
+                .into_any_element(),
             Some(bans) if bans.is_empty() => {
                 hint(tr::members::banned_none(), cx).into_any_element()
             }
@@ -606,14 +608,12 @@ impl Render for Members {
             .filter_map(|(at, user)| self.row(at, *user, cx))
             .collect();
         let empty = rows.is_empty().then(|| {
-            hint(
-                if searching {
-                    tr::loading()
-                } else {
-                    tr::members::none_found()
-                },
-                cx,
-            )
+            if searching {
+                let (id, picture) = ("members-loading", waiting::LARGE_PICTURE);
+                waiting::rows(id, tr::loading(), 4, picture).into_any_element()
+            } else {
+                hint(tr::members::none_found(), cx).into_any_element()
+            }
         });
         let (sync, io, community) = (self.sync.clone(), self.io.clone(), self.community);
         v_flex()

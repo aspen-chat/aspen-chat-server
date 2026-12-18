@@ -6,10 +6,12 @@
 
 use super::Home;
 use crate::icons::Icon;
+use crate::joining::bootstrapped;
 use crate::joining::invites::{offers_invites, open_invites};
 use crate::manage::settings::open_settings;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::channel_list::{GlyphKind, glyph_kind};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::plugins::channel_mark;
@@ -189,7 +191,11 @@ impl Home {
         let bar = sidebar_bar(
             "community-heading",
             name.clone(),
-            div().children(shown),
+            div().children(shown).when(
+                self.community.is_none() && !bootstrapped(&self.sync),
+                // As the list beneath it says what both wait for, this says nothing of its own.
+                |heading| heading.child(waiting::skeleton().h(px(16.)).w(px(128.))),
+            ),
             invite.into_iter().chain(settings),
             window,
             cx,

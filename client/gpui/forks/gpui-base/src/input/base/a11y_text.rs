@@ -13,9 +13,13 @@
 //! never described with another text's geometry; the next frame brings them. A multi-line
 //! editor gets one run per line (a line keeps its line break), without character positions:
 //! its layout covers only the visible, possibly wrapped, lines.
+//!
+//! Aspen fork: a misspelled word that is underlined is a run of its own, marked as a spelling
+//! error and underlined, so a screen reader says so as it reads the word.
 use super::{InputBaseState, kind::InputModeKind};
 use crate::input::{Rope, RopeExt as _};
-use gpui::{Bounds, Pixels, Window, accesskit};
+use gpui::{App, Bounds, Pixels, Window, accesskit};
+use std::ops::Range;
 use sum_tree::Bias;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -46,6 +50,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         &self,
         full_text: Option<&str>,
         window: &Window,
+        cx: &App,
     ) -> Option<A11yTextRuns> {
         let accessibility = self.accessibility.as_ref()?;
         if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
@@ -58,9 +63,10 @@ impl<M: InputModeKind> InputBaseState<M> {
             (range.start, range.end)
         };
         let scale = window.scale_factor();
+        let misspelled = self.misspellings_shown(cx);
         let Some(text) = full_text else {
             let limit = self.accessibility_text_limit()?;
-            return capture_excerpt(&self.text, selection, limit, scale);
+            return capture_excerpt(&self.text, selection, &misspelled, limit, scale);
         };
         // The previous frame's layout describes this text only while its one line has
         // exactly this text's length.
@@ -70,7 +76,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                     && layout.visible_line_byte_offsets.first() == Some(&0)
                     && layout.lines[0].len() == text.len()
             });
-        A11yTextRuns::capture(text, Some(selection), scale, |bytes| {
+        A11yTextRuns::capture_spelled(text, Some(selection), &misspelled, scale, |bytes| {
             has_layout.then(|| self.range_to_bounds(&bytes)).flatten()
         })
     }
@@ -79,6 +85,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 fn capture_excerpt(
     text: &Rope,
     (anchor, focus): (usize, usize),
+    misspelled: &[Range<usize>],
     limit: usize,
     scale: f32,
 ) -> Option<A11yTextRuns> {
@@ -89,7 +96,12 @@ fn capture_excerpt(
     let end = text.clip_offset(focus.saturating_add(budget - before), Bias::Left);
     let selection = (anchor.clamp(start, end) - start, focus - start);
     let excerpt = text.slice(start..end).to_string();
-    A11yTextRuns::capture(&excerpt, Some(selection), scale, |_| None)
+    let misspelled: Vec<_> = misspelled
+        .iter()
+        .filter(|word| start <= word.start && word.end <= end)
+        .map(|word| word.start - start..word.end - start)
+        .collect();
+    A11yTextRuns::capture_spelled(&excerpt, Some(selection), &misspelled, scale, |_| None)
 }
 
 /// AccessKit's per-run lists hold `u8`s, so a run holds at most this many characters.
@@ -105,8 +117,10 @@ struct Run {
     bounds: Option<accesskit::Rect>,
     /// The index of this run's first character in the whole text.
     start: usize,
-    /// Whether the next run continues this run's line (a line longer than one run).
+    /// Whether the next run continues this run's line (a line longer than one run, or with a
+    /// misspelled word in it).
     continues: bool,
+    misspelled: bool,
 }
 
 /// The field's text runs and its selection, as character positions in those runs.
@@ -121,6 +135,7 @@ pub(crate) struct A11yTextRuns {
 pub(crate) struct Grapheme<'a> {
     pub(crate) text: &'a str,
     pub(crate) is_word_start: bool,
+    pub(crate) misspelled: bool,
     pub(crate) bounds: Option<Bounds<Pixels>>,
 }
 
@@ -131,8 +146,21 @@ impl A11yTextRuns {
         text: &str,
         selection: Option<(usize, usize)>,
         scale: f32,
-        bounds_of: impl Fn(std::ops::Range<usize>) -> Option<Bounds<Pixels>>,
+        bounds_of: impl Fn(Range<usize>) -> Option<Bounds<Pixels>>,
     ) -> Option<Self> {
+        Self::capture_spelled(text, selection, &[], scale, bounds_of)
+    }
+
+    /// [`Self::capture`], with the words of `misspelled`, byte ranges in order, in runs of their
+    /// own.
+    fn capture_spelled(
+        text: &str,
+        selection: Option<(usize, usize)>,
+        misspelled: &[Range<usize>],
+        scale: f32,
+        bounds_of: impl Fn(Range<usize>) -> Option<Bounds<Pixels>>,
+    ) -> Option<Self> {
+        let mut misspelled = misspelled.iter().peekable();
         // Stream the text one line at a time: only the current line's graphemes are held, so
         // a large document costs its runs, not a record per grapheme of the whole text.
         let mut runs: Vec<Run> = Vec::new();
@@ -144,13 +172,18 @@ impl A11yTextRuns {
                 return;
             }
             let has_geometry = line.iter().all(|g| g.bounds.is_some());
-            let count = line.len().div_ceil(RUN_CHARACTERS);
-            for (index, chunk) in line.chunks(RUN_CHARACTERS).enumerate() {
+            for chunk in line
+                .chunk_by(|a, b| a.misspelled == b.misspelled)
+                .flat_map(|same| same.chunks(RUN_CHARACTERS))
+            {
                 let mut run = Run::new(chunk, has_geometry, scale);
                 run.start = *start;
-                run.continues = index + 1 < count;
+                run.continues = true;
                 *start += chunk.len();
                 runs.push(run);
+            }
+            if let Some(last) = runs.last_mut() {
+                last.continues = false;
             }
             line.clear();
         };
@@ -165,9 +198,11 @@ impl A11yTextRuns {
             let is_space = grapheme.chars().all(char::is_whitespace);
             let is_word_start = was_space && !is_space && offset != 0;
             was_space = is_space;
+            while misspelled.next_if(|word| word.end <= offset).is_some() {}
             line.push(Grapheme {
                 text: grapheme,
                 is_word_start,
+                misspelled: misspelled.peek().is_some_and(|word| word.start <= offset),
                 bounds: bounds_of(offset..offset + grapheme.len()),
             });
             if is_line_break(grapheme) {
@@ -234,6 +269,20 @@ impl A11yTextRuns {
             if let Some(bounds) = run.bounds {
                 node.set_bounds(bounds);
             }
+            if run.misspelled {
+                node.set_is_spelling_error();
+                // AccessKit's consumers join runs whose attributes are the same, and the spelling
+                // is not one they compare; the underline drawn under the word is.
+                node.set_underline(accesskit::TextDecoration {
+                    style: accesskit::TextDecorationStyle::Wavy,
+                    color: accesskit::Color {
+                        red: 255,
+                        green: 0,
+                        blue: 0,
+                        alpha: 255,
+                    },
+                });
+            }
             builder.push_child(id, node);
         }
         if let Some(selection) = selection {
@@ -274,6 +323,7 @@ impl Run {
             bounds: run_bounds,
             start: 0,
             continues: false,
+            misspelled: chunk.first().is_some_and(|g| g.misspelled),
         }
     }
 
@@ -415,6 +465,32 @@ mod tests {
     }
 
     #[test]
+    fn a_misspelled_word_is_a_run_of_its_own_on_its_line() {
+        let text = "a wurld\nzorp!";
+        let runs =
+            A11yTextRuns::capture_spelled(text, Some((7, 7)), &[2..7, 8..12], 1.0, |_| None)
+                .unwrap();
+        assert_eq!(texts(&runs), ["a ", "wurld", "\n", "zorp", "!"]);
+        let marked: Vec<_> = runs
+            .runs
+            .iter()
+            .map(|run| (run.misspelled, run.continues))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                (false, true),
+                (true, true),
+                (false, false),
+                (true, true),
+                (false, false)
+            ]
+        );
+        assert_eq!(at(&runs, focus(&runs)), (1, 5));
+        assert_eq!(at(&runs, 8), (3, 0));
+    }
+
+    #[test]
     fn text_without_a_selection_has_no_caret() {
         let runs = A11yTextRuns::capture("ab\ncd", None, 1.0, |_| None).unwrap();
         assert_eq!(texts(&runs), ["ab\n", "cd"]);
@@ -451,7 +527,7 @@ mod tests {
         let prefix = "界".repeat(3000);
         let focus = prefix.len();
         let text = Rope::from(format!("{prefix}here{}", "🦀".repeat(3000)));
-        let runs = capture_excerpt(&text, (text.len(), focus), 16 * 1024, 1.).unwrap();
+        let runs = capture_excerpt(&text, (text.len(), focus), &[], 16 * 1024, 1.).unwrap();
         let excerpt = runs.text();
         assert!(excerpt.len() <= MAX_ACCESSIBILITY_EXCERPT_BYTES);
         assert!(excerpt.ends_with('🦀'));

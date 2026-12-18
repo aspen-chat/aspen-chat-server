@@ -5,6 +5,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
+use aspen_wire::{ChannelId, MessageId};
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
@@ -916,4 +917,51 @@ pub fn clear_box<'a>(
     click_box(cx, window, of);
     press(cx, window, "secondary-a");
     press(cx, window, "backspace");
+}
+
+/// The wheel turned over the conversation's messages by `pixels`, up when positive.
+pub fn wheel(window: &Window, pixels: f32) -> PlatformInput {
+    PlatformInput::Scroll(ScrollEvent {
+        position: window
+            .find(SharedString::from("messages"))
+            .bounds()
+            .center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(pixels))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    })
+}
+
+/// The id `channel`'s row in the channel list is drawn as.
+pub fn channel_row(channel: ChannelId) -> SharedString {
+    format!("channel-{}", channel.0).into()
+}
+
+/// Opens `channel` from the channel list, once it is listed.
+pub fn open_channel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: ChannelId) {
+    let row = channel_row(channel);
+    settle_on(cx, window, "the channel list", |window| {
+        !window.find_all(row.clone()).is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = window.find(row);
+        click(window, &row, cx);
+    })
+    .unwrap();
+}
+
+/// The conversation's row of `message`, where one is drawn.
+pub fn message_row(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
+    window
+        .find_all(SharedString::from(format!("message-{message}")))
+        .into_iter()
+        .next()
+}
+
+/// Whether the row of `message` lies in view.
+pub fn in_view(window: &Window, message: MessageId) -> bool {
+    let list = window.try_find(SharedString::from("messages"));
+    list.zip(message_row(window, message))
+        .is_some_and(|(list, row)| row.bounds().intersects(&list.bounds()))
 }

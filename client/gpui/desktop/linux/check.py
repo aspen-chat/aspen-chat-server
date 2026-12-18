@@ -289,6 +289,8 @@ def check_deb(out: Path) -> None:
     findings = Findings(deb.name)
     depends = run(["dpkg-deb", "--field", deb, "Depends"], capture_output=True, text=True, check=True).stdout
     findings.expect("libc6" in depends, f"Depends names no C library: {depends!r}")
+    recommends = run(["dpkg-deb", "--field", deb, "Recommends"], capture_output=True, text=True, check=True).stdout
+    findings.expect(recommends.strip() == package.DEB_RECOMMENDS, f"its Recommends is {recommends.strip()!r}")
     maintainer = run(["dpkg-deb", "--field", deb, "Maintainer"], capture_output=True, text=True, check=True).stdout
     findings.expect(maintainer.strip() == package.MAINTAINER, f"its Maintainer is {maintainer.strip()!r}")
     scripts = run(["dpkg-deb", "--ctrl-tarfile", deb], capture_output=True, check=True).stdout
@@ -307,6 +309,8 @@ def check_rpm(out: Path) -> None:
     query = lambda *what: run(["rpm", "-qp", *what, rpm], capture_output=True, text=True, check=True).stdout  # noqa: E731
     requires = query("--requires").split("\n")
     findings.expect(any(line.startswith("libc.so.6") for line in requires), f"it requires no C library: {requires}")
+    recommends = query("--recommends").split("\n")
+    findings.expect(package.RPM_RECOMMENDS in recommends, f"it recommends no spell checker: {recommends}")
     for line in requires:
         findings.expect(not shipped_library(line), f"it requires {line}, which it carries itself")
     for line in query("--provides").split("\n"):

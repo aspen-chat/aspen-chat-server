@@ -29,9 +29,7 @@ use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
 use aspen_wire::permissions::Permission;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{StyledExt as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 /// What a link led to that the caller does not hold, or that could not be shown, said where the
@@ -571,57 +569,50 @@ impl Home {
     /// What is said in place of a channel a link led to that is not there, or could not be
     /// shown: with a way home, and for a read that failed, a way to try again.
     pub(super) fn missing_screen(&self, absent: &Absent, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = cx.tokens();
         let text = match absent {
             Absent::Community => tr::community_not_found(),
             Absent::Channel => tr::channel_not_found(),
             Absent::Dm => tr::dms::not_found(),
-            Absent::Route => tr::not_found_heading(),
-            Absent::Unread(_) => tr::route_error_heading(),
-        };
-        let retry = match absent {
-            Absent::Unread(destination) => {
-                let destination = destination.clone();
-                Some(Button::new("retry").label(tr::retry()).on_click(
-                    cx.listener(move |home, _, window, cx| {
-                        home.go(destination.clone(), window, cx)
-                    }),
-                ))
+            Absent::Route => {
+                return crate::route_error::not_found(Self::going_to(Destination::Home, cx), cx);
             }
-            Absent::Community | Absent::Channel | Absent::Dm | Absent::Route => None,
-        };
-        let home = matches!(absent, Absent::Route | Absent::Unread(_)).then(|| {
-            Button::new("back-home")
-                .ghost()
-                .label(tr::back_home())
-                .on_click(cx.listener(|home, _, window, cx| home.go(Destination::Home, window, cx)))
-        });
-        // The screens of their own have a heading; the rest say why the channel is not shown.
-        let (role, ink) = match home {
-            Some(_) => (Role::Heading, tokens.ink),
-            None => (Role::Paragraph, tokens.ink_muted),
+            Absent::Unread(destination) => {
+                let again = Self::going_to(destination.clone(), cx);
+                return crate::route_error::route_error(
+                    again,
+                    Self::going_to(Destination::Home, cx),
+                    cx,
+                );
+            }
         };
         v_flex()
             .id("missing")
             .flex_1()
             .items_center()
             .justify_center()
-            .gap_3()
             .p_6()
-            .text_color(ink)
+            .text_color(cx.tokens().ink_muted)
             .child(
                 div()
                     .id("missing-text")
                     .test_support()
-                    .role(role)
+                    .role(Role::Paragraph)
                     .aria_label(text.clone())
                     .text_center()
-                    .when(home.is_some(), |text| text.text_xl().font_semibold())
                     .child(text),
             )
-            .children(retry)
-            .children(home)
             .into_any_element()
+    }
+
+    /// What a button that leads to `destination` does.
+    pub(super) fn going_to(
+        destination: Destination,
+        cx: &Context<Self>,
+    ) -> crate::route_error::Act {
+        let home = cx.weak_entity();
+        std::rc::Rc::new(move |window, cx| {
+            let _ = home.update(cx, |home, cx| home.go(destination.clone(), window, cx));
+        })
     }
 
     /// Shows, in place of the channel, the deployment named `domain` that the account is not

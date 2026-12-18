@@ -27,3 +27,4 @@ crate::jsonb_sql_traits!(PluginText);
 
 pub mod annotation;
 pub mod card;
+pub mod settings;

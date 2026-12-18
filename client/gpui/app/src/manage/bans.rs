@@ -13,6 +13,7 @@ use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::replies::person_name;
 use crate::schedule_form::offset_of;
+use crate::waiting;
 use aspen_client_api::{
     CommunityBanRequestReason, CommunityBulkBanRequestReason, DeploymentBulkBanRequestReason,
 };
@@ -846,7 +847,12 @@ impl BulkBanDialog {
         let theme = cx.theme();
         let store = self.sync.store();
         let Some(ban) = store.bulk_ban(id) else {
-            return v_flex().child(hint(tr::loading(), cx));
+            return v_flex().child(waiting::rows(
+                "bulk-ban-loading",
+                tr::loading(),
+                2,
+                waiting::SMALL_PICTURE,
+            ));
         };
         let done = ban.banned + ban.skipped;
         let percent = if ban.total == 0 {

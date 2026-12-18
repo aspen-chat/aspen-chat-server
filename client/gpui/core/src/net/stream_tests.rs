@@ -277,6 +277,68 @@ fn what_a_newer_deployment_adds_is_passed_over_and_what_cannot_be_read_is_told()
     assert_eq!(run.last_sequence, Some(2));
 }
 
+/// The kinds each union of the stream is told apart by, found in `event_schema.json`: a frame, an
+/// event, one that happens and is never kept, and what became of each record an event is about.
+#[test]
+fn every_kind_the_stream_tells_apart_is_passed_over_when_unknown() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../event_schema.json")).unwrap();
+    let definitions = &schema["$defs"];
+    let of_records: Vec<(&str, &str)> = definitions["ServerEvent"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| {
+            let record = event["$ref"].as_str()?.rsplit('/').next()?;
+            Some((
+                event["properties"]["serverEvent"]["const"].as_str()?,
+                record,
+            ))
+        })
+        .collect();
+    assert!(of_records.contains(&("message", "MessageEvent")));
+    let mut frames = vec![
+        ready(false),
+        Incoming::Text(r#"{"type":"somethingNewer"}"#.into()),
+        Incoming::Text(r#"{"type":"ephemeral","event":{"type":"somethingNewer"}}"#.into()),
+    ];
+    let sequenced = |sequence: usize, event: serde_json::Value| {
+        let frame = serde_json::json!({
+            "type": "event", "sequence": sequence, "eventId": null, "widensAccess": null,
+            "event": event,
+        });
+        Incoming::Text(frame.to_string())
+    };
+    frames.push(sequenced(
+        1,
+        serde_json::json!({ "serverEvent": "somethingNewer" }),
+    ));
+    for (at, (event, record)) in of_records.iter().enumerate() {
+        let changes = definitions[*record]["oneOf"].as_array().unwrap();
+        for change in changes {
+            let name = change["properties"]["type"]["const"].as_str().unwrap();
+            assert!(
+                super::RECORD_CHANGES.contains(&name),
+                "{event} tells of a record's {name}, which the stream reader would pass over"
+            );
+        }
+        frames.push(sequenced(
+            at + 2,
+            serde_json::json!({ "serverEvent": event, "type": "somethingNewer" }),
+        ));
+    }
+    frames.push(closed(1000));
+    let run = run(vec![frames], 1);
+    let heard = run.heard.0.borrow();
+    assert!(
+        !heard
+            .iter()
+            .any(|said| said == "invalid" || said.starts_with("event")),
+        "{heard:?}"
+    );
+    assert_eq!(run.last_sequence, Some(of_records.len() as u64 + 1));
+}
+
 #[test]
 fn an_older_deployments_ready_is_read_as_its_absent_fields_mean() {
     let run = run(

@@ -303,6 +303,53 @@ impl A11y {
         }
     }
 
+    /// Aspen fork: where the frame's tree stands, to go back to with [`A11y::restore`].
+    pub(crate) fn checkpoint(&self) -> A11yCheckpoint {
+        A11yCheckpoint {
+            depth: self.nodes.ids_stack.len(),
+            finished: self.nodes.all_nodes.len(),
+            children: self.nodes.child_count(),
+            focus: self.nodes.focus,
+            active_descendant: self.nodes.active_descendant,
+            descendant_claims: self.descendant_claims.len(),
+        }
+    }
+
+    /// Aspen fork: takes out of the frame's tree what was written since `checkpoint`, for what
+    /// wrote it to be prepainted again, or for something else to stand in its place.
+    pub(crate) fn restore(&mut self, checkpoint: A11yCheckpoint) {
+        let A11yCheckpoint {
+            depth,
+            finished,
+            children,
+            focus,
+            active_descendant,
+            descendant_claims,
+        } = checkpoint;
+        let nodes = &mut self.nodes;
+        let undone: Vec<NodeId> = nodes
+            .ids_stack
+            .drain(depth.min(nodes.ids_stack.len())..)
+            .chain(nodes.all_nodes.drain(finished..).map(|(id, _)| id))
+            .collect();
+        nodes.nodes_stack.truncate(depth);
+        for id in undone {
+            nodes.seen_ids.remove(&id);
+            self.focus_ids.remove(&id);
+            self.node_bounds.remove(&id);
+            self.action_listeners.remove(&id);
+        }
+        if let Some(parent) = nodes.nodes_stack.last_mut()
+            && parent.children().len() > children
+        {
+            let kept = parent.children()[..children].to_vec();
+            parent.set_children(kept);
+        }
+        nodes.focus = focus;
+        nodes.active_descendant = active_descendant;
+        self.descendant_claims.truncate(descendant_claims);
+    }
+
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
@@ -331,6 +378,19 @@ impl A11y {
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
     }
+}
+
+/// Aspen fork: where a frame's tree stood ([`A11y::checkpoint`]).
+pub(crate) struct A11yCheckpoint {
+    /// How many nodes were open.
+    depth: usize,
+    /// How many nodes were finished.
+    finished: usize,
+    /// How many children the innermost open node had.
+    children: usize,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+    descendant_claims: usize,
 }
 
 /// Builder API for synthetic children. See the docs for
@@ -492,6 +552,24 @@ impl A11yNodeBuilder {
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
         self.nodes_stack.last_mut()
+    }
+
+    /// Aspen fork: how many children the node being written has so far.
+    pub(crate) fn child_count(&self) -> usize {
+        self.nodes_stack
+            .last()
+            .map_or(0, |node| node.children().len())
+    }
+
+    /// Aspen fork: moves the children of the node being written from the one at `from` on to
+    /// stand before the one at `to`.
+    pub(crate) fn move_children(&mut self, from: usize, to: usize) {
+        if let Some(parent) = self.nodes_stack.last_mut() {
+            let mut children = parent.children().to_vec();
+            let moved = children.len() - from;
+            children[to..].rotate_right(moved);
+            parent.set_children(children);
+        }
     }
 
     /// Pop the current node off the stack and finalize it into the all_nodes

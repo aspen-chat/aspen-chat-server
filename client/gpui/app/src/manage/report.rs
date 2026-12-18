@@ -9,6 +9,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::waiting;
 use aspen_client_api::{
     MessageReportRequestExplanation, NicknameReportRequestExplanation,
     ProfileReportRequestExplanation,
@@ -271,14 +272,11 @@ impl ReportForm {
         let Some(categories) = self.categories.clone() else {
             return labelled(
                 label.into(),
-                div()
-                    .id("report-categories-loading")
-                    .h_9()
-                    .w_full()
-                    .rounded_md()
-                    .bg(cx.theme().muted)
-                    .role(Role::ProgressIndicator)
-                    .aria_label(tr::reports::categories_loading()),
+                waiting::blocks(
+                    "report-categories-loading",
+                    tr::reports::categories_loading(),
+                    &[36.],
+                ),
             );
         };
         let chosen = self.chosen();

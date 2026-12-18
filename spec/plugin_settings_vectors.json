@@ -19,7 +19,8 @@
       ]
     },
     { "name": "alerts", "label": "alerts", "type": "channel" },
-    { "name": "roles", "label": "roles", "type": "roleList" }
+    { "name": "roles", "label": "roles", "type": "roleList" },
+    { "name": "tint", "label": "tint", "type": "a type a newer server added" }
   ],
   "initial": [
     { "name": "a value set", "field": "greeting", "values": { "greeting": "hello" }, "draft": "hello" },
@@ -182,6 +183,13 @@
       "edits": [{ "field": "alerts", "draft": "c1" }],
       "clearing": [],
       "patch": { "alerts": "c1" }
+    },
+    {
+      "name": "leaves out a setting of a type this build does not know",
+      "values": { "greeting": "hello", "tint": { "hue": 120 } },
+      "edits": [{ "field": "greeting", "typed": "hi" }],
+      "clearing": [],
+      "patch": { "greeting": "hi" }
     }
   ]
 }

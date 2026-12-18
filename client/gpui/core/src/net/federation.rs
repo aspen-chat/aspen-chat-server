@@ -5,7 +5,7 @@
 
 use super::{Client, Error, Session};
 use aspen_client_api::{
-    AssertionRequest, FederatedSignInRequest, ForeignDeployment, Issued, LoginResponse, operations,
+    AssertionRequest, FederatedSignInRequest, ForeignDeployment, Issued, operations,
 };
 
 impl Client {
@@ -27,13 +27,7 @@ impl Client {
         assertion: String,
         invite_code: Option<String>,
     ) -> Result<Session, Error> {
-        let LoginResponse {
-            refresh_token,
-            session_token,
-            session_token_expires,
-            two_factor_enrollment_required,
-            user_id,
-        } = self
+        let issued = self
             .call(operations::federated_sign_in(
                 &Default::default(),
                 &FederatedSignInRequest {
@@ -42,13 +36,7 @@ impl Client {
                 },
             ))
             .await?;
-        Ok(self.adopt(Session::issued(
-            user_id,
-            refresh_token,
-            session_token,
-            session_token_expires,
-            two_factor_enrollment_required,
-        )))
+        Ok(self.adopt(Session::issued(issued)))
     }
 
     /// The other deployments the signed-in user has signed in to from here, most recent first.

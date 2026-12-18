@@ -251,6 +251,8 @@ pub struct Popover {
     style: StyleRefinement,
     anchor: Anchor,
     offset: gpui::Pixels,
+    /// Aspen fork: see [`Popover::beside`].
+    beside: bool,
     boundary: Option<gpui::Bounds<gpui::Pixels>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>)>>,
     default_open: bool,
@@ -274,6 +276,7 @@ impl Popover {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
+            beside: false,
             boundary: None,
             on_position: None,
             default_open: false,
@@ -306,6 +309,12 @@ impl Popover {
 
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
+        self
+    }
+
+    /// Aspen fork: stands the popover beside its trigger, as [`Popup::beside`] says.
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -442,6 +451,7 @@ impl RenderOnce for Popover {
             .refine_style(&self.style)
             .anchor(self.anchor)
             .offset(self.offset)
+            .when(self.beside, |this| this.beside())
             .when_some(self.boundary, |this, boundary| this.boundary(boundary))
             .when_some(self.on_position, |this, callback| {
                 this.on_position(callback)

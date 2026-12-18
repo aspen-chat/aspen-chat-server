@@ -140,20 +140,39 @@ fn described(
     community: Option<CommunityId>,
     store: &RecordStore,
 ) -> (String, String) {
-    let name = match store.user(message.author) {
+    let name = author_of(message, community, store);
+    let body = said_by(message, &name, community, store);
+    (name, body)
+}
+
+/// Who wrote `message`, as they go by in `community`.
+pub(crate) fn author_of(
+    message: &Message,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+) -> String {
+    match store.user(message.author) {
         Some(user) => community
             .and_then(|community| store.nickname(community, user.id))
             .unwrap_or_else(|| shown_name(user))
             .to_owned(),
         None => tr::unknown_user(),
-    };
+    }
+}
+
+/// What `message`, written by `name`, says ([`described`]).
+pub(crate) fn said_by(
+    message: &Message,
+    name: &str,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+) -> String {
     let text = crate::composer::line_of(&message.content, store, community);
-    let body = if text.trim().is_empty() {
-        recorded(message, &name, community, store)
+    if text.trim().is_empty() {
+        recorded(message, name, community, store)
     } else {
         text
-    };
-    (name, body)
+    }
 }
 
 /// What a message with no text of its own says, by its kind.

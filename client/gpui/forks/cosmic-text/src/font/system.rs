@@ -26,22 +26,14 @@ pub struct FontMatchKey {
     pub(crate) font_weight: u16,
     pub(crate) font_stretch: u16,
     pub(crate) id: fontdb::ID,
-    pub(crate) variable_weight_match: bool,
 }
 
 impl FontMatchKey {
-    fn new(attrs: &Attrs, face: &FaceInfo, db: &fontdb::Database) -> FontMatchKey {
+    fn new(attrs: &Attrs, face: &FaceInfo) -> FontMatchKey {
         // TODO: smarter way of detecting emoji
         let not_emoji = !face.post_script_name.contains("Emoji");
         let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
 
-        let variable_weight_match = font_weight_diff != 0
-            && db.with_face_data(face.id, |font_data, face_index| {
-                let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
-                let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
-                let w = attrs.weight.0 as f32;
-                Some(w >= axis.min_value() && w <= axis.max_value())
-            }) == Some(Some(true));
         let font_weight = face.weight.0;
         let font_stretch_diff = attrs.stretch.to_number().abs_diff(face.stretch.to_number());
         let font_stretch = face.stretch.to_number();
@@ -64,7 +56,6 @@ impl FontMatchKey {
             font_weight,
             font_stretch,
             id,
-            variable_weight_match,
         }
     }
 }
@@ -174,6 +165,9 @@ pub struct FontSystem {
 
     /// Aspen fork: see [`FontSystem::exclude_from_fallback`].
     pub(crate) fallback_excluded: BTreeSet<fontdb::ID>,
+
+    /// Aspen fork: see [`FontSystem::varies_to`].
+    weight_axes: std::sync::Mutex<HashMap<fontdb::ID, Option<(f32, f32)>>>,
 }
 
 impl fmt::Debug for FontSystem {
@@ -277,6 +271,7 @@ impl FontSystem {
             fallbacks,
             lays_out_unwrapped: false,
             fallback_excluded: BTreeSet::default(),
+            weight_axes: std::sync::Mutex::default(),
         }
     }
 
@@ -296,6 +291,28 @@ impl FontSystem {
     /// for the pages whose stylesheets name it.
     pub fn exclude_from_fallback(&mut self, id: fontdb::ID) {
         self.fallback_excluded.insert(id);
+    }
+
+    /// Aspen fork: whether the face `id` varies in weight and `weight` lies on its axis. A face's
+    /// file is opened to learn it, so it is asked only of the faces of a family being tried, and
+    /// each face's answer is kept; asked of every face installed as text of each weight, style,
+    /// and family is first shaped, as upstream asks it, it holds up a frame for tens of
+    /// milliseconds per thousand faces.
+    pub(crate) fn varies_to(&self, id: fontdb::ID, weight: fontdb::Weight) -> bool {
+        let axis = *self
+            .weight_axes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id)
+            .or_insert_with(|| {
+                self.db.with_face_data(id, |font_data, face_index| {
+                    let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
+                    let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
+                    Some((axis.min_value(), axis.max_value()))
+                })?
+            });
+        let weight = f32::from(weight.0);
+        axis.is_some_and(|(least, most)| least <= weight && weight <= most)
     }
 
     /// Create a new [`FontSystem`] with a pre-specified locale and font database.
@@ -399,7 +416,7 @@ impl FontSystem {
                 let mut font_match_keys = self
                     .db
                     .faces()
-                    .map(|face| FontMatchKey::new(attrs, face, &self.db))
+                    .map(|face| FontMatchKey::new(attrs, face))
                     .collect::<Vec<_>>();
 
                 // Sort so we get the keys with weight_offset=0 first
@@ -425,7 +442,7 @@ impl FontSystem {
                         font_match_keys.insert(0, match_key);
                     } else if let Some(face) = self.db.face(id) {
                         // else insert in front
-                        let match_key = FontMatchKey::new(attrs, face, &self.db);
+                        let match_key = FontMatchKey::new(attrs, face);
                         font_match_keys.insert(0, match_key);
                     } else {
                         log::error!("Could not get face from db, that should've been there.");
@@ -501,5 +518,44 @@ impl<T> Deref for BorrowedWithFontSystem<'_, T> {
 impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.inner
+    }
+}
+
+#[cfg(test)]
+mod aspen_tests {
+    use super::*;
+    use crate::{Family, Weight};
+
+    /// Text of a weight no face is made at opens the files of its own family's faces alone to
+    /// learn which varies to it, however many others are installed.
+    #[test]
+    fn the_axes_of_the_family_asked_for_alone_are_read() {
+        let mut db = fontdb::Database::new();
+        db.load_fonts_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts"));
+        let inter = db
+            .faces()
+            .filter(|face| face.families.iter().any(|(name, _)| name == "Inter Variable"))
+            .count();
+        assert!(inter > 0 && db.len() > inter, "{inter} of {}", db.len());
+        let mut system = FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let attrs = Attrs::new()
+            .family(Family::Name("Inter Variable"))
+            .weight(Weight(650));
+        let matches = system.get_font_matches(&attrs);
+        assert!(system.weight_axes.lock().unwrap().is_empty());
+        let families = [&attrs.family];
+        let drawn = crate::font::fallback::FontFallbackIter::new(
+            &mut system,
+            &matches,
+            &families,
+            &[],
+            "a",
+            attrs.weight,
+        )
+        .next()
+        .expect("a face");
+        let face = system.db().face(drawn.id()).unwrap();
+        assert_eq!(face.families[0].0, "Inter Variable");
+        assert!(system.weight_axes.lock().unwrap().len() <= inter);
     }
 }

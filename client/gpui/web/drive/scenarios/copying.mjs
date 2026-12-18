@@ -64,7 +64,9 @@ export default async function copying({ signed_in }) {
   await app.click("Message", "MultilineTextInput");
   await app.page.keyboard.insertText(WORDS);
   await app.page.keyboard.press("Enter");
-  await app.find(WORDS, "Label");
+  // Until its file has uploaded, the message stands in a row of its own, which has no such menu
+  // and stands elsewhere; only the sent one shows the picture itself.
+  await app.find("Image: green.jpg", "Button");
   await app.shot("sent");
 
   await choose(app, WORDS, "Label", "Copy text");

@@ -2,11 +2,11 @@
 
 use std::{cell::Cell, sync::Arc};
 
-use gpui::{Action, App, AssetSource, Pixels, Point, Window};
+use gpui::{Action, App, AssetSource, Pixels, Point, SharedString, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
-use objc2_app_kit::{NSImage, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSAccessibility as _, NSImage, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSData, NSPoint, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -52,6 +52,7 @@ impl MenuTarget {
 /// borrowed while the menu is open.
 pub(super) fn show(
     items: Vec<NativeMenuItem>,
+    accessibility_label: Option<SharedString>,
     asset_source: Arc<dyn AssetSource>,
     position: Point<Pixels>,
     window: &mut Window,
@@ -65,7 +66,13 @@ pub(super) fn show(
     let handle = Window::window_handle(window);
 
     cx.spawn(async move |cx| {
-        let action = run_menu(view_ptr, &items, asset_source.as_ref(), position);
+        let action = run_menu(
+            view_ptr,
+            &items,
+            accessibility_label.as_deref(),
+            asset_source.as_ref(),
+            position,
+        );
         let _ = cx.update(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 if let Some(action) = action {
@@ -88,6 +95,7 @@ pub(super) fn show(
 fn run_menu(
     view_ptr: usize,
     items: &[NativeMenuItem],
+    accessibility_label: Option<&str>,
     asset_source: &dyn AssetSource,
     position: Point<Pixels>,
 ) -> Option<Box<dyn Action>> {
@@ -99,6 +107,9 @@ fn run_menu(
     let target = MenuTarget::new();
     let mut actions: Vec<&Box<dyn Action>> = Vec::new();
     let ns_menu = build_menu(items, asset_source, &target, mtm, &mut actions);
+    if let Some(label) = accessibility_label {
+        ns_menu.setAccessibilityLabel(Some(&NSString::from_str(label)));
+    }
 
     // `position` is window-relative, logical pixels, origin top-left (GPUI).
     // AppKit view coordinates have their origin at the bottom-left, so flip y.

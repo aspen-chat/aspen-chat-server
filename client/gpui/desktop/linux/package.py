@@ -127,6 +127,10 @@ DESCRIPTION = "Text, voice, and video chat for communities"
 VENDOR = "Bitcrafters LLC"
 MAINTAINER = f"{VENDOR} <support@bitcrafters.co>"
 DEVELOPER_ID = "co.bitcrafters"
+# What checks spelling, which the app loads at run time where it is installed, as each format names
+# it: Enchant, which comes with a dictionary on Debian.
+DEB_RECOMMENDS = "libenchant-2-2"
+RPM_RECOMMENDS = "libenchant-2.so.2()(64bit)"
 HOMEPAGE = "https://github.com/aspen-chat/aspen-chat-server"
 
 
@@ -501,7 +505,8 @@ def deb(out: Path) -> None:
     size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file() and not path.is_symlink())
     (control / "control").write_text(
         f"Package: {NAME}\nVersion: {version()}\nArchitecture: amd64\nMaintainer: {MAINTAINER}\n"
-        f"Installed-Size: {(size + 1023) // 1024}\nDepends: {depends}\nSection: net\n"
+        f"Installed-Size: {(size + 1023) // 1024}\nDepends: {depends}\n"
+        f"Recommends: {DEB_RECOMMENDS}\nSection: net\n"
         f"Priority: optional\nHomepage: {HOMEPAGE}\nDescription: {DESCRIPTION}\n"
         f" {TITLE}, the GPUI build of Aspen's desktop app: free and open source chat for\n"
         " communities, which anyone may host.\n"
@@ -543,6 +548,7 @@ License: MPL-2.0
 URL: {HOMEPAGE}
 Packager: {MAINTAINER}
 Vendor: {VENDOR}
+Recommends: {RPM_RECOMMENDS}
 # Each file is installed as the release build made it, and the libraries the package carries
 # provide nothing to other packages and are required from none.
 %global __os_install_post %{{nil}}

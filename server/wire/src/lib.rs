@@ -4,10 +4,10 @@
 //! Without it the crate needs no database library, so a client of the API (`voice_client`,
 //! `aspen_bench`) decodes the same types the server writes.
 //!
-//! A client may build it with `unknown_values`, which the server never enables: each string enum
-//! marked `#[open]` then reads a value a newer deployment added as `Unrecognized` rather than
-//! failing the record or event that holds it, and the permission enums keep such a value's name
-//! (`UnrecognizedName`) to send back. The server's enums stay closed, so a request naming a value
+//! A client may build it with `unknown_values`, which the server never enables: each enum marked
+//! `#[open]`, a string enum or one told apart by a `type`, then reads a value a newer deployment
+//! added as `Unrecognized` rather than failing the record or event that holds it, and the
+//! permission enums keep such a value's name (`UnrecognizedName`) to send back. The server's enums stay closed, so a request naming a value
 //! it does not know is refused rather than stored, and the schemas it writes name no
 //! `Unrecognized`.
 
@@ -389,6 +389,8 @@ mod unrecognized_tests {
     use crate::channel::ChannelType;
     use crate::deployment::DeploymentPermission;
     use crate::permissions::Permission;
+    use crate::plugin::card::{CardField, CardValue};
+    use crate::plugin::settings::{FieldKind, SettingField};
     use crate::{UNRECOGNIZED_NAME_CAPACITY, UnrecognizedName};
     use serde_json::json;
     use strum::VariantArray;
@@ -399,6 +401,29 @@ mod unrecognized_tests {
         assert_eq!(read, [ChannelType::Text, ChannelType::Unrecognized]);
         assert!(serde_json::to_value(ChannelType::Unrecognized).is_err());
         assert!(!ChannelType::VARIANTS.contains(&ChannelType::Unrecognized));
+    }
+
+    #[test]
+    fn a_tagged_value_of_a_type_this_build_does_not_know_reads_beside_those_it_does() {
+        let read: Vec<CardField> = serde_json::from_value(json!([
+            { "label": { "key": "a", "args": {} }, "value": { "type": "count", "count": 3 } },
+            { "label": { "key": "b", "args": {} }, "value": { "type": "chart", "bars": [1, 2] } },
+        ]))
+        .unwrap();
+        let values: Vec<&CardValue> = read.iter().map(|field| &field.value).collect();
+        assert_eq!(
+            values,
+            [&CardValue::Count { count: 3 }, &CardValue::Unrecognized]
+        );
+        assert!(serde_json::to_value(CardValue::Unrecognized).is_err());
+
+        let read: SettingField = serde_json::from_value(json!({
+            "name": "tint", "label": "tint", "type": "colour", "palette": "warm", "required": true,
+        }))
+        .unwrap();
+        assert_eq!(read.kind, FieldKind::Unrecognized);
+        assert!(read.required);
+        assert!(serde_json::to_value(read).is_err());
     }
 
     #[test]
@@ -433,5 +458,22 @@ mod unrecognized_tests {
         let over = "a".repeat(UNRECOGNIZED_NAME_CAPACITY + 1);
         assert!(serde_json::from_value::<Permission>(json!(over.clone())).is_err());
         assert!(serde_json::from_value::<UnrecognizedName>(json!(over)).is_err());
+    }
+}
+
+/// As the server builds: what it is given, a plugin's manifest among it, is refused where it
+/// holds a value this build does not know.
+#[cfg(all(test, not(feature = "unknown_values")))]
+mod closed_tests {
+    use crate::plugin::card::CardValue;
+    use crate::plugin::settings::SettingField;
+    use serde_json::json;
+
+    #[test]
+    fn a_tagged_value_of_a_type_this_build_does_not_know_is_refused() {
+        assert!(serde_json::from_value::<CardValue>(json!({ "type": "chart" })).is_err());
+        let field = |ty: &str| json!({ "name": "tint", "label": "tint", "type": ty });
+        assert!(serde_json::from_value::<SettingField>(field("text")).is_ok());
+        assert!(serde_json::from_value::<SettingField>(field("colour")).is_err());
     }
 }

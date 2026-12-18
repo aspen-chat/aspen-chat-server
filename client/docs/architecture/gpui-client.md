@@ -25,6 +25,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
+| `spelling` (`aspen_client_spelling`)             | The desktops' spell checkers, the system's own, on a thread of their own: Enchant or Hunspell loaded at run time on Linux, `NSSpellChecker` on macOS. Empty elsewhere.                                       |
 | `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
 | `pictures` (`aspen_client_pictures`)             | Decodes pictures into the frames GPUI draws, fitted to how they are drawn, for a background thread or the web build's worker.                                                                                |
 | `worker` (`aspen-worker`)                        | The module the web build's workers run, which does the page's long work off its one thread (see The web build).                                                                                              |
@@ -56,20 +57,30 @@ the other's files or both run the same vectors.
   does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
   workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
   such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
-  gives every enum typify writes for a string schema the same variant, except the one-valued field
-  that tells an untagged answer's variants apart (`DeviceLinkClaim`'s `status`), which stays closed
-  so serde, trying the variants in order, does not read every answer as the first; an answer whose
-  status no variant names fails as a request does. Every match on one names `Unrecognized` with the
-  answer the TypeScript client gives a value it lacks (a message kind allows nothing, a channel type
-  takes the other mark, a notification level tells of nothing). `Unrecognized` is never written
-  back, never offered (it is in no `VariantArray`), and has no `Display`, so it cannot be shown by a
-  wire name it lacks. The permission enums keep the value's name instead
+  gives every enum typify writes for a string schema the same variant. A union told apart by a
+  property (`LoginResult`'s `status`, a card's `CardValue` by its `type`) is read the same way:
+  `#[open]` marks `aspen_wire`'s, and `api`'s build script writes each of the OpenAPI document's as
+  an enum tagged by that property, with a variant named for each value and `Unrecognized`, which
+  keeps nothing of what it stood for. Every match on one names `Unrecognized` with the answer the
+  TypeScript client gives a value it lacks (a message kind allows nothing, a channel type takes the
+  other mark, a notification level tells of nothing). A value that stands in something shown is said
+  to be one this version does not know where it stands, and the rest is shown: a card's value, a
+  plugin's setting, which cannot be edited and is left out of every save. A step of signing in this
+  build has no screen for stops it, saying that the deployment answered with something newer
+  (`Error::Unrecognized`), while a step of a device link leaves the code as it was. `Unrecognized`
+  is never written back, never offered (it is in no `VariantArray`), and has no `Display`, so it
+  cannot be shown by a wire name it lacks. The permission enums keep the value's name instead
   (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a role's
   permissions and an override's allow and deny are replaced whole on save:
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
   it does. `FederationList` keeps its name too, so a list only a newer deployment knows is shown and
   sent by it. `api`'s `open_enums` test walks every string enum `openapi.yaml` and
-  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know.
+  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know,
+  and its `every_union_the_schemas_name_reads_an_option_it_does_not_know` does so for every union,
+  with the few that stay closed listed beside their reasons in the build script (`CLOSED`): what the
+  event stream carries, which `core`'s `net::stream` reads by its kind and passes over when unknown
+  (`every_kind_the_stream_tells_apart_is_passed_over_when_unknown`), and what this client only
+  writes.
 - **Properties an older deployment leaves out.** A client may be newer than its deployment, so a
   property a schema requires now may be one an older deployment never sends, which the TypeScript
   client reads as `undefined`. `api/baseline.json` holds the properties each schema requires as the
@@ -116,11 +127,14 @@ the other's files or both run the same vectors.
   under an `Aspen …` family of its own, for the characters of its `unicode-range`, decompressed from
   WOFF2 (`wuff`) only when a line holds a character of its that the faces before it lack, as a
   browser fetches it (see `gpui_renderer_wgpu` and `gpui_platform_apple` in
-  `client/gpui/forks/README.md`). A slice draws only what its range holds, a family's last slice is
-  tried first, and cosmic-text's own fallback never draws from one, so each script is drawn in the
-  face the TypeScript client draws it in. A grapheme no face of the stack draws is left to
-  cosmic-text's fallback through the system's faces: on macOS, Apple's, which it reads through
-  fontdb and orders as Apple's systems do (see Text). Core Text paints the COLRv1 build itself (the
+  `client/gpui/forks/README.md`). The emoji face is 5 MB, has no range of its own, and stands before
+  the scripts', so the first character Noto Sans lacks asks for it; it is decompressed on a thread
+  of its own as the app starts (`woff2_ahead`), since doing it as text needs it held up a frame for
+  40 milliseconds. A slice draws only what its range holds, a family's last slice is tried first,
+  and cosmic-text's own fallback never draws from one, so each script is drawn in the face the
+  TypeScript client draws it in. A grapheme no face of the stack draws is left to cosmic-text's
+  fallback through the system's faces: on macOS, Apple's, which it reads through fontdb and orders
+  as Apple's systems do (see Text). Core Text paints the COLRv1 build itself (the
   `gpui_platform_apple` fork's `tests/colr.rs`), so macOS draws the same file as Linux, where the
   TypeScript client gives WebKit the `sbix` build. The emoji picker's cells and a reaction's emoji
   take `Aspen Noto Color Emoji Unscaled`, the same face at the text's size
@@ -470,10 +484,9 @@ it (see `message-rendering/markdown.md`):
 - **The system account's notices** are drawn with links off (`Drawing::links`, `markdown::vouched`):
   every address, Markdown or bare, is text.
 - **A failure to draw is contained** (`app::contained`, as `ErrorBoundary.tsx` contains one): a body
-  whose drawing panics is shown as it was written, and a message row whose drawing panics shows its
-  text alone, so one message cannot take the list down. What is contained is the building of the
-  elements; a panic in GPUI's layout or paint, or in a view's `render`, is not, nor is a route's
-  screen, which is a view of its own.
+  whose building panics is shown as it was written, and a message row that panics as it is built,
+  laid out, or painted shows its text alone until the message changes, so one message cannot take
+  the list down. A screen's failure is contained too (see A screen that fails to draw).
 - **A line of a message outside its body** (a reply's quoted line, a notification, a search result)
   is written by `markup::mask_spoilers`, and the links a body hides in spoilers by
   `spoilered_links`; each keeps its answers for the last 256 bodies parsed, as `maskSpoilers.ts` and
@@ -522,7 +535,24 @@ and holds the view by the row at its top and an offset into it. It does what the
   drop rows on screen, or within two screens of it, waits. The list measures only the rows it has
   laid out, so how far an end lies counts each of the others as one line of text, the least a row
   takes, and a page is read no later than it would be knowing every height. `paging`'s tests hold
-  these distances, and the Page keys' overlap, to the TypeScript client's.
+  these distances, and the Page keys' overlap, to the TypeScript client's. While a page is on its
+  way its end of the list says so (`Conversation::loading_edge`, as `LoadingEdge` does): to
+  assistive technology wherever the view is, and by a skeleton where that end is on screen, drawn
+  over the list's edge rather than in a row, so its coming and going moves and redraws no row.
+- **Input never waits past 50 milliseconds**, the TypeScript client's bar for a long task, while a
+  channel opens, a page lands, the line saying one is on its way comes and goes, or focus moves from
+  row to row. `app/examples/budget.rs` holds it in an optimised build, through short lines and
+  through long Markdown, code, tables, pictures, and several scripts, with a screen reader listening
+  and without: it runs the app's loop a turn at a time as Linux's does (the `gpui` fork's
+  `HeadlessAppContext::turn`), input arriving as each turn has just looked at its events, and counts
+  from there to the end of the frame that handles it. What keeps to it: a row's text is parsed as
+  the row is first drawn, never a page's as it lands (`Conversation::naming` passes over a message
+  not yet read); pictures are decoded off the main thread; a font's file is opened only for a family
+  text asks for (the `cosmic-text` fork's `FontSystem::varies_to`); what assistive technology is
+  told of the messages out of view is kept as it was read, and no more than 4 milliseconds of it is
+  read in a frame (`conversation::hearing`); and the one face too large to decompress within a frame
+  is decompressed ahead (`fonts::bundled`). It holds memory too: 300 short messages add no more than
+  its `ROWS_MEMORY` to an empty channel's.
 - **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
@@ -543,9 +573,15 @@ and holds the view by the row at its top and an offset into it. It does what the
   so focus can be handed to a button before it is drawn, and a dialog one of them opened gives focus
   back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so
   Add reaction and View reactions take it as they are pressed. A message being edited offers none,
-  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article,
-  and a row continuing its author's group is labelled with the author and time it does not show. On
-  a computer that time shows while the pointer is over the row or focus is in it, after what the
+  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article
+  named by who wrote it and when (`conversation::heard_as`), whether or not it shows them. Every
+  message the window holds is told to assistive technology, drawn or not: a message out of view is
+  an article of the same name with its text within it, made from the store as the tree is written
+  (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
+  no height, along the edge of the list it lies past. Focusing one, or asking for it to be scrolled
+  to, brings its row into view as a row key does (`Conversation::reach_row`), and it is drawn from
+  then on; a closed blocked run is told as the one line it draws. On a computer, the time a grouped
+  message does not show appears while the pointer is over the row or focus is in it, after what the
   message ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
   (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
   faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
@@ -606,8 +642,10 @@ and holds the view by the row at its top and an offset into it. It does what the
 
 What differs from the TypeScript client:
 
-- **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
-  and Tab reaches the list only at a row on screen.
+- **Rows far from the view are not drawn.** Assistive technology is told of them all the same, by
+  who wrote each, when, and its text, as Keyboard and assistive technology says; the controls within
+  one (its actions, its reactions, a link) are there once it is in view, and Tab reaches the list
+  only at a row on screen.
 - **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
   the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
@@ -646,6 +684,11 @@ pages, the centred original, and the view's height changing. `app/examples/rows.
 a block from another device collapsing two runs and breaking the groups around them, the Tab stop
 and Up and Down across them, a run growing at the foot and read to its newest, a link into a run
 opening it, Hide and Show, and a blocked starter at the head of its thread.
+`app/examples/read_aloud.rs` reads a long channel through AT-SPI as the `a11y` driver does its
+screens, hearing every message the window holds, in order, with its author, time, and text, as the
+channel opens, while a page is on its way and as it lands, and at both ends of a full window; it
+moves through them by focus and by scrolling to one, and checks the message reached is shown and
+does not move as a page lands.
 
 ## What a message shows besides its text
 
@@ -873,6 +916,56 @@ browser's own `<audio>` and `<video>`; the phones play neither.
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
   label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
 
+## Spelling
+
+Misspelled words in the app's text fields are underlined and corrected from the field's menu by the
+computer's own spell checker, as a browser's engine does for the TypeScript client. Nothing is
+linked or shipped: the `spelling` crate loads the checker at run time, on a thread of its own that
+alone calls it, since a checker may be slow and its libraries keep state for the whole process.
+
+- **What is checked** is `core::spelling`'s: words by Unicode's word boundaries, of the prose a
+  message renders (`markup::prose`, so never code, a link's address, or an emoji's name), leaving
+  out what was picked (people, roles, custom emoji), a bot command's name, numbers, initials, and
+  words with a digit. A word is checked by the dictionaries written in its scripts, and is
+  misspelled when none of them has it; one of a script no dictionary writes, as Japanese beside
+  English, is never marked.
+- **Which fields**: all but passwords, code, read-only fields, and those whose text is no prose
+  (`InputState::spell_check`), which are the TypeScript client's `spellCheck={false}` fields; a test
+  holds the two lists together (`app/tests/rules.rs`). A field of one line shows its underlines
+  while it is focused, as a browser's `<input>` does. The word being typed is left alone until the
+  caret leaves it, by Chromium's rule.
+- **Drawing never waits.** A field asks its checker (`SpellChecker` in the `gpui-base` fork,
+  `app::spelling`) while it is drawn, and is answered with what is known. What is not known is asked
+  of the thread once, remembered (`Verdicts`, bounded), and the windows are drawn again when an
+  answer marks something otherwise. The menu waits for guesses for a second at most. Finding the
+  words of a message takes under a millisecond, and of a document of 100 KB about 20 ms.
+- **The languages** are the one the app shows and the system's, each by the dictionary of its region
+  where there is one (`core::spelling::dictionaries`); choosing another language in Settings opens
+  the checker again.
+- **On Linux** (`spelling::linux`) the checker is Enchant 2, which reads the reader's desktop's
+  dictionaries and settings, where it has a dictionary for the languages; else Hunspell, with the
+  dictionaries in `DICPATH` and the XDG data directories. A word learned goes to Enchant's own list,
+  or for Hunspell, which keeps none, to `learned-words.txt` in the app's data directory.
+- **On macOS** (`spelling::macos`) it is `NSSpellChecker`, which tells each sentence's language
+  itself, so a word is asked again as its line changes, and learns into the person's own dictionary.
+- **Settings' Language section**, on Linux, says which checker is used, where its library is, and
+  which languages it checks, or what to install (`app::spelling::card`). The reader may choose a
+  library, or a folder of Hunspell's dictionaries, in the file dialog; it is used at once and kept
+  on this device (`SPELL_CHECKER`), never synced. What is no spell checker is refused, saying why,
+  and the one in use stays. A choice that no longer works in a later run says so while the system's
+  is used. Nothing else is ever loaded.
+- **In the Flatpak** the checker is its runtime's: Hunspell, with the dictionaries in the runtime's
+  language packs, of which Flatpak installs those of the system's languages (`flatpak config`'s
+  `languages`). The host's libraries cannot be loaded there, so the entry says so and offers only a
+  folder, which the file dialog's portal makes readable.
+
+The web build has none, since a browser tells a page nothing of its spell checker, and neither has
+Windows, whose `ISpellChecker` is not used yet.
+
+`app/examples/spelling.rs` drives it against a deployment, over Hunspell and a few words of
+dictionaries (`spelling/tests/fixtures`): the underline as drawn, corrections by the pointer and the
+keyboard, learning, a tag left alone, and each state of the Settings entry.
+
 ## The sidebar
 
 `app/src/home/` draws the community rail, the channel list, and the heads of both panes; what they
@@ -966,12 +1059,12 @@ checks every request itself.
   through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
   `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
   beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
-  allowed. Opened from a row's options button, it hangs below the button at its start, and on one
-  pane, where the row spans the window, below it at its end, as `ChannelMenu` places it there
-  (`--example sidebar` checks both). Channel mana, on a text channel for a holder of Manage
-  channels, sets how much mana the channel earns back a second and holds (`manage::mana`,
-  `ChannelManaDialog`), each left empty to follow the deployment's, which each field's placeholder
-  names and is also the most it may be (`core::mana::channel_setting`).
+  allowed. Opened from a row's options button, it stands beside the button, and on one pane, where
+  the row spans the window, below it at its end, as `ChannelMenu` places it (`--example sidebar`
+  checks both). Channel mana, on a text channel for a holder of Manage channels, sets how much mana
+  the channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty
+  to follow the deployment's, which each field's placeholder names and is also the most it may be
+  (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
   and picture, the reader's notification level for the community, their own nickname there, leaving,
@@ -2027,11 +2120,12 @@ a new message started on the home chosen over the one shown, app links under `/a
 the other's channel and DM, a save made on each joining the open saved page and going to the
 other's, a search of all servers finding both and going to the other's, and the feed's All tab
 listing both newest first, taking in a message said there while it is open, and going to the
-other's. `app/examples/unread_abroad.rs` drives, against the same pair, a message arriving in the
-other deployment's open channel: it leaves the community unread on the rail while the window is not
-looked at (the conversation marks read only in an active window, as `useReadMarking` only in a
-focused page), and is read, on the rail and there, once it is and as it arrives after. A headless
-window is not active until a driver activates it.
+other's, and a command's deployment argument offering a deployment signed in to from another device
+while its list is open, and no longer offering it once left. `app/examples/unread_abroad.rs` drives,
+against the same pair, a message arriving in the other deployment's open channel: it leaves the
+community unread on the rail while the window is not looked at (the conversation marks read only in
+an active window, as `useReadMarking` only in a focused page), and is read, on the rail and there,
+once it is and as it arrives after. A headless window is not active until a driver activates it.
 
 ## The shell around the app
 
@@ -2146,7 +2240,9 @@ window is not active until a driver activates it.
   deployment, waits for files still uploading, and choosing to keep uploading ends the quit.
   SIGTERM, which the session's end and a shutdown send on Linux and macOS, quits the app at once
   without asking (`desktop/src/terminated.rs`, `background::terminated`), as Chromium quits on it,
-  and a close after it closes rather than hides; logind's `PrepareForShutdown` is not followed. A
+  and a close after it closes rather than hides. It quits the same way when logind says the machine
+  is shutting down (`PrepareForShutdown`, `desktop/src/shutting_down.rs`), which comes before the
+  desktop closes its windows; the Flatpak reaches no system bus, so there SIGTERM alone ends it. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
@@ -2184,6 +2280,33 @@ that kept one, Settings' menu, the keys, and Ctrl with the wheel. `app/examples/
 drives running in the background through a shell of its own: closing, the first hide's notice, the
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
+
+### A screen that fails to draw
+
+A panic while a screen is built, rendered, laid out, or painted shows, in its place, what the
+TypeScript client's `RouteError` does (`app::route_error`): that it could not be shown, Retry, and
+the way back to the communities. The rest of the window goes on as it was. Three places give way so,
+each holding a `contained::Boundary` that remembers the failure until the reader tries again or goes
+elsewhere, as a route's error is reset:
+
+- The screen beside the sidebar, with a thread's panel and the member list, of the place it was at
+  (`Home::place`): the rail and the sidebar stay, and lead on.
+- The sidebar, with the screen beside it, as the route of a community or the DMs draws both: the
+  rail stays.
+- What the window shows as a whole (`Root`'s): the rail, the sign-in screen, or a page of the app's
+  own.
+
+`contained::screen` draws each through the `gpui` fork's `contained`, which takes in what the screen
+defers (menus, popovers) and what is measured as the window is laid out; a panic in paint leaves
+what was painted until the next frame, and any other is answered in the same one. Dialogs are drawn
+by gpui-kit's root over all of these, outside every boundary, so a panic in a dialog's own drawing
+ends the app, as one in an event's handler or a task does. The web build, whose stable Rust cannot
+unwind, contains none: its panic hook replaces the page.
+
+`app/examples/route_error.rs` breaks each of these on purpose as it is prepainted and as it is
+painted (`contained::breaking`, a debug build's alone), and checks what stands around it stays and
+works, that trying again in vain shows the error again, and that each comes back once it is well; it
+breaks every message's row too, which show as they were written until they change.
 
 ## Notifications and sounds
 
@@ -2603,13 +2726,19 @@ client's axe audit holds by construction where it can:
 - **Where a menu opens, and which** (the `gpui-component` fork's `ContextMenu`, as `wantsNativeMenu`
   decides for the web client): at the point, by its top start corner, turned to whichever side of
   the point has room on each axis, and snapped inside the window only when neither has. A right
-  click with Shift held opens none of the app's; one in a text field opens the field's own (cut,
-  copy, paste, spelling), which claims the press (`GlobalState::claim_context_menu` in the
-  `gpui-base` fork); one over text selected within what was clicked opens a menu that copies it
-  (`TextSelection::selected_within`), and a press in any menu keeps the selection. A right click on
-  an open menu does nothing, and one behind it closes it and opens the next at once. A player has no
-  menu of the platform's to keep, as a browser's playing video does: GPUI draws the player.
-  `--example menus` drives each against a deployment.
+  click with Shift held opens none of the app's; one in a text field opens the field's own (guesses
+  at a misspelled word and learning it, then cut, copy, and paste), which claims the press
+  (`GlobalState::claim_context_menu` in the `gpui-base` fork); one over text selected within what
+  was clicked opens a menu that copies it (`TextSelection::selected_within`), and a press in any
+  menu keeps the selection. A right click on an open menu does nothing, and one behind it closes it
+  and opens the next at once. A player has no menu of the platform's to keep, as a browser's playing
+  video does: GPUI draws the player. `--example menus` drives each against a deployment.
+- **A misspelled word** underlined in a text field is a run of the field's text marked as a spelling
+  error, which AT-SPI says as browsers do (`invalid: spelling`, the `accesskit_atspi_common` fork);
+  AccessKit's macOS adapter says nothing of it, so VoiceOver hears it only by the word's menu. The
+  Menu key and Shift+F10 open the field's menu at the caret on its first item, and the menu is named
+  by the word and that it is misspelled (`TextMenuWords` in the `gpui-component` fork, which
+  `language.rs` gives the app's words), or else by the field.
 - **The kit's Close buttons** are named in the app's language (`language.rs`, through the
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
@@ -2651,7 +2780,14 @@ client's axe audit holds by construction where it can:
   `Skeleton::new`), within such a region or as part of something whose own name says what it waits
   for: a person's picture, a card, a table marked busy. A skeleton pulses, and stands still where
   the device asks for less motion or the reader turned animations off (the `gpui-component` fork's
-  `Skeleton`), as the web client's does.
+  `Skeleton`), as the web client's does. Each is about the size of what it stands for, so little
+  moves when that arrives: rows of people (`waiting::rows`), a panel's sections (`waiting::blocks`),
+  a community's channels (`waiting::channels`) beside a channel's header and history
+  (`conversation::channel_skeleton`) as the app opens, and a picture's own room wherever its message
+  or its preview says its size, in a message, a link's card, and the gallery. A person not yet read
+  shows as a skeleton where their name and picture will be, and as "Unknown user" only once the
+  deployment says it has none (`person_chip::on_the_way`). `app/examples/skeletons.rs` holds reads
+  back (`Io::holding_requests`, `Io::holding_media`) and checks what stands in for each.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
   fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at

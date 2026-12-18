@@ -41,6 +41,14 @@ pub fn query_at(text: &str, caret: usize) -> Option<Query> {
     None
 }
 
+/// Where `text`, which holds no code, writes references to custom emoji.
+pub fn written_in(text: &str) -> Vec<std::ops::Range<usize>> {
+    REFERENCE
+        .find_iter(text)
+        .map(|found| found.range())
+        .collect()
+}
+
 /// Turns references to custom emoji in text into [`Kind::CustomEmoji`] nodes, each holding the
 /// reference as text. Code is not text in the tree, so a reference written in code stays as it
 /// was.

@@ -120,7 +120,11 @@ impl ReauthDialog {
         } else {
             Typed::Nothing
         };
-        let input = cx.new(|cx| InputState::new(window, cx).masked(typed == Typed::Password));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(typed == Typed::Password)
+                .spell_check(false)
+        });
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(
             &input,

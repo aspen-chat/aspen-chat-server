@@ -64,7 +64,7 @@ impl EventEmitter<Go> for PasswordReset {}
 impl PasswordReset {
     pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx));
-        let address = cx.new(|cx| InputState::new(window, cx));
+        let address = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         let code = cx.new(|cx| InputState::new(window, cx));
         let new_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let confirm = cx.new(|cx| InputState::new(window, cx).masked(true));

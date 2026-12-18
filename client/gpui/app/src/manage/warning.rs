@@ -8,6 +8,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{name_shown, shown_name};
 use aspen_client_core::store::Missing;
@@ -117,15 +118,24 @@ fn warned_message(
             .text_sm()
     };
     let Some(kept) = store.warned_message(warned) else {
-        let said = if store.missing(Missing::Warned(warned)) {
-            tr::reports::embed_unavailable()
-        } else {
-            sync.ensure_warned(warning.id, warned);
-            tr::reports::embed_loading()
-        };
+        if store.missing(Missing::Warned(warned)) {
+            return frame()
+                .text_color(tokens.ink_muted)
+                .child(tr::reports::embed_unavailable())
+                .into_any_element();
+        }
+        sync.ensure_warned(warning.id, warned);
         return frame()
-            .text_color(tokens.ink_muted)
-            .child(said)
+            .child(
+                waiting::waiting(
+                    SharedString::from(format!("warned-loading-{warned}")),
+                    tr::reports::embed_loading(),
+                )
+                .gap_1p5()
+                .py_1()
+                .child(waiting::skeleton().h(px(14.)).w(relative(1. / 3.)))
+                .child(waiting::skeleton().h(px(14.)).w(relative(0.75))),
+            )
             .into_any_element();
     };
     let community = store

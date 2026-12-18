@@ -172,6 +172,10 @@ wuff = "0.2.10"
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast", "settings"] }
 
+# The computer's spell checker (`spelling`).
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+aspen_client_spelling = { path = "../spelling" }
+
 # Which family fontconfig resolves `monospace` to, which code falls back to (`fonts`): font-kit's
 # fontconfig source (MIT OR Apache-2.0), already in the tree through GPUI's text system, and the
 # family read from the face it matches as the text system reads it (ttf-parser, MIT OR

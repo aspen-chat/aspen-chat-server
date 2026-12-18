@@ -460,6 +460,60 @@ fn a_failure_says_what_went_wrong_in_the_deployments_words_or_names_its_host() {
     );
 }
 
+/// Every answer told apart by its kind, of a kind a newer deployment added: signing in says why it
+/// stopped, and a device's code goes on being shown.
+#[test]
+fn a_step_of_signing_in_this_build_does_not_know_is_said_to_be_one() {
+    crate::i18n::show(crate::i18n::resolve("en", &[]));
+    let h = harness(None, Rc::new(Solved(None)), |request| {
+        json(
+            200,
+            match path(request).as_str() {
+                "/api/v1/auth/device-links/l1/claim" => {
+                    serde_json::json!({ "status": "somethingNewer", "more": 1 })
+                }
+                "/api/v1/auth/passkey-ceremonies" => serde_json::json!({
+                    "id": "c1", "purpose": "signIn", "expiresAt": LATER,
+                    "options": { "publicKey": {} },
+                }),
+                // A provider's sign-in whose own answer is the one unknown.
+                "/api/v1/auth/identity-provider-flows/nested/claim" => {
+                    serde_json::json!({ "outcome": "signedIn", "status": "somethingNewer" })
+                }
+                "/api/v1/auth/login" => {
+                    serde_json::json!({ "status": "somethingNewer", "ticket": "t" })
+                }
+                _ => serde_json::json!({ "outcome": "somethingNewer" }),
+            },
+        )
+    });
+    let authenticator = FakeAuthenticator {
+        asked: RefCell::default(),
+        answer: Ok(Some(Default::default())),
+    };
+    let client = &h.client;
+    let refusals = futures::executor::block_on(async {
+        [
+            client.login("ada", "secret").await.err(),
+            client
+                .run_passkey_in_page(PasskeyRequest::sign_in(), &authenticator)
+                .await
+                .err(),
+            client.claim_provider_flow("f1", "v", "c").await.err(),
+            client.claim_provider_flow("nested", "v", "c").await.err(),
+        ]
+    });
+    for refusal in refusals {
+        let refusal = refusal.expect("a kind this build lacks was taken for one it knows");
+        assert!(matches!(refusal, Error::Unrecognized { .. }), "{refusal}");
+        let said = failure_text(&refusal, ORIGIN);
+        assert_eq!(said, crate::i18n::tr::newer_answer("chat.example.org"));
+    }
+    assert!(client.session().is_none());
+    let claimed = futures::executor::block_on(client.claim_device_link("l1", "v", None)).unwrap();
+    assert!(matches!(claimed, DeviceLinkClaimed::Waiting));
+}
+
 #[test]
 fn callers_at_once_share_one_read_of_the_profile_and_later_ones_read_again() {
     let h = harness(None, Rc::new(Solved(None)), |_| {

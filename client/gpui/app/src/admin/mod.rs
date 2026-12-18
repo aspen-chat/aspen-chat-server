@@ -185,6 +185,11 @@ impl Dashboard {
         Reveal::go(pick.setting, scroll, &self.surface, window, cx);
     }
 
+    /// The tab shown.
+    pub fn shown_tab(&self) -> Option<AdminTab> {
+        self.shown.as_ref().map(|(tab, _)| *tab)
+    }
+
     /// Opens `tab`, or the first the caller may open when they may not.
     pub fn choose(&mut self, tab: AdminTab, cx: &mut Context<Self>) {
         self.asked = Some(tab);

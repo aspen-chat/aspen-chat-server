@@ -470,7 +470,7 @@ fn main() {
     .unwrap();
     shot(&mut cx, window, &directory, "focus-returned");
 
-    // A message being edited offers no menu.
+    // A message being edited offers no menu of its own: its field opens a text field's.
     awaited(
         &mut cx,
         window,
@@ -493,15 +493,43 @@ fn main() {
             .is_some()
     });
     press(&mut cx, window, "shift-f10");
-    linger(&mut cx, window, Duration::from_millis(300));
+    awaited(&mut cx, window, &directory, "the field's menu", |window| {
+        !window.find_all_by_role(Role::Menu).is_empty()
+    });
     cx.update_window(window, |_, window, _| {
+        let offered: Vec<_> = window
+            .find_all_by_role(Role::MenuItem)
+            .iter()
+            .filter_map(|item| item.label().map(|label| label.to_string()))
+            .collect();
         assert!(
-            window.find_all_by_role(Role::Menu).is_empty(),
-            "a message being edited opened its menu"
+            offered.contains(&tr::menu_bar::select_all()),
+            "the menu over the field is a text field's: {offered:?}"
+        );
+        assert!(
+            !offered.contains(&tr::copy_message_text()) && !offered.contains(&tr::delete_message()),
+            "a message being edited opened its menu: {offered:?}"
         );
     })
     .unwrap();
-    shot(&mut cx, window, &directory, "editing-no-menu");
+    shot(&mut cx, window, &directory, "editing-field-menu");
+    press(&mut cx, window, "escape");
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the field's menu closed",
+        |window| window.find_all_by_role(Role::Menu).is_empty(),
+    );
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label(&tr::edit_message_label())
+                .is_some(),
+            "Escape closed the field's menu alone"
+        );
+    })
+    .unwrap();
 
     // The reader's message text size and spacing, each written from another device: the rows are
     // drawn afresh at it, the edit field with them, and the list keeps its place.

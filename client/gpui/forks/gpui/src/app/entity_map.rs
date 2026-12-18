@@ -232,6 +232,11 @@ impl EntityMap {
             .push(FxHashSet::default());
     }
 
+    /// Aspen fork: how many scopes are open.
+    pub fn access_depth(&self) -> usize {
+        self.accessed_entities.borrow().scopes.len()
+    }
+
     /// Ends the innermost scope, adds its accessed entities to the scope
     /// around it, and returns them.
     pub fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {

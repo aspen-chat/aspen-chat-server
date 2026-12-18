@@ -60,6 +60,7 @@ use std::{
     marker::PhantomData,
     mem,
     ops::Range,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
     sync::{
         Arc, Weak,
@@ -71,10 +72,12 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod contain;
 mod native_view;
 mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
+pub use contain::{Contained, contained};
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 
@@ -249,6 +252,11 @@ impl WindowInvalidator {
 
     pub fn set_phase(&self, phase: DrawPhase) {
         self.inner.borrow_mut().draw_phase = phase
+    }
+
+    /// Aspen fork: the phase of drawing the window is in.
+    fn phase(&self) -> DrawPhase {
+        self.inner.borrow().draw_phase
     }
 
     pub fn update_count(&self) -> usize {
@@ -1148,6 +1156,8 @@ impl TextScale {
 
 pub(crate) struct DeferredDraw {
     current_view: EntityId,
+    /// Aspen fork: the [`contained`] element that deferred it.
+    boundary: Option<contain::DrawBoundary>,
     priority: usize,
     parent_node: DispatchNodeId,
     element_id_stack: ElementIdStack,
@@ -1658,6 +1668,8 @@ pub struct Window {
     /// Aspen fork: what every text style of this window starts from, beneath every element's
     /// (`set_base_text_style`).
     base_text_style: TextStyleRefinement,
+    /// Aspen fork: the [`contained`] elements being drawn, innermost last.
+    draw_boundaries: Vec<contain::DrawBoundary>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
@@ -2881,6 +2893,7 @@ impl Window {
             element_id_stack: ElementIdStack::default(),
             text_style_stack: Vec::new(),
             base_text_style: TextStyleRefinement::default(),
+            draw_boundaries: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
@@ -5062,7 +5075,15 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
+                let (
+                    element,
+                    parent_node,
+                    current_view,
+                    boundary,
+                    rem_size,
+                    absolute_offset,
+                    prepaint_range,
+                ) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -5072,6 +5093,7 @@ impl Window {
                         deferred_draw.element.take(),
                         deferred_draw.parent_node,
                         deferred_draw.current_view,
+                        deferred_draw.boundary.clone(),
                         deferred_draw.rem_size,
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
@@ -5083,20 +5105,27 @@ impl Window {
                 if let Some(mut element) = element {
                     let content_mask =
                         self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
-                    let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
-                        self.with_rendered_view(current_view, |window| {
-                            window.with_rem_size(Some(rem_size), |window| {
-                                window.with_absolute_element_offset(absolute_offset, |window| {
-                                    window.with_content_mask(content_mask, |window| {
-                                        element.prepaint(window, cx);
-                                    });
+                    // Aspen fork: one that fails to draw is left out of the frame, with no range
+                    // to paint, and the `contained` element that deferred it is told.
+                    let (drawn, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                        self.contain_within(boundary.as_ref(), cx, |window, cx| {
+                            window.with_rendered_view(current_view, |window| {
+                                window.with_rem_size(Some(rem_size), |window| {
+                                    window.with_absolute_element_offset(
+                                        absolute_offset,
+                                        |window| {
+                                            window.with_content_mask(content_mask, |window| {
+                                                element.prepaint(window, cx);
+                                            });
+                                        },
+                                    );
                                 });
                             });
-                        });
+                        })
                     });
-                    self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
-                        accessed_entities;
-                    self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
+                    let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                    deferred_draw.accessed_entities = accessed_entities;
+                    deferred_draw.element = drawn.map(|()| element);
                 } else {
                     cx.entities.extend_accessed(
                         self.next_frame.deferred_draws[deferred_draw_ix]
@@ -5139,12 +5168,16 @@ impl Window {
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
-                let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
-                    self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
-                            });
+                let (_, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                    // Aspen fork: one that fails to paint tells the `contained` element that
+                    // deferred it.
+                    self.contain_within(deferred_draw.boundary.as_ref(), cx, |window, cx| {
+                        window.with_rendered_view(deferred_draw.current_view, |window| {
+                            window.with_content_mask(content_mask, |window| {
+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                    element.paint(window, cx);
+                                });
+                            })
                         })
                     })
                 });
@@ -5214,6 +5247,7 @@ impl Window {
                 .iter()
                 .map(|deferred_draw| DeferredDraw {
                     current_view: deferred_draw.current_view,
+                    boundary: deferred_draw.boundary.clone(),
                     parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
@@ -5439,24 +5473,40 @@ impl Window {
     pub fn transact<T, U>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, U>) -> Result<T, U> {
         self.invalidator.debug_assert_prepaint();
         let index = self.prepaint_index();
+        // Aspen fork: what was written into the accessibility tree is taken back too; written
+        // twice, a node keeps what the attempt given up wrote.
+        let a11y = self.a11y.is_active().then(|| self.a11y.checkpoint());
         let result = f(self);
         if result.is_err() {
-            self.next_frame.hitboxes.truncate(index.hitboxes_index);
-            self.next_frame
-                .tooltip_requests
-                .truncate(index.tooltips_index);
-            self.next_frame
-                .deferred_draws
-                .truncate(index.deferred_draws_index);
-            self.next_frame
-                .dispatch_tree
-                .truncate(index.dispatch_tree_index);
-            self.next_frame
-                .accessed_element_states
-                .truncate(index.accessed_element_states_index);
-            self.text_system.truncate_layouts(index.line_layout_index);
+            self.take_back_prepaint(index, a11y);
         }
         result
+    }
+
+    /// Takes back what was prepainted since `index` and written into the accessibility tree since
+    /// `a11y`.
+    fn take_back_prepaint(
+        &mut self,
+        index: PrepaintStateIndex,
+        a11y: Option<a11y::A11yCheckpoint>,
+    ) {
+        if let Some(a11y) = a11y {
+            self.a11y.restore(a11y);
+        }
+        self.next_frame.hitboxes.truncate(index.hitboxes_index);
+        self.next_frame
+            .tooltip_requests
+            .truncate(index.tooltips_index);
+        self.next_frame
+            .deferred_draws
+            .truncate(index.deferred_draws_index);
+        self.next_frame
+            .dispatch_tree
+            .truncate(index.dispatch_tree_index);
+        self.next_frame
+            .accessed_element_states
+            .truncate(index.accessed_element_states_index);
+        self.text_system.truncate_layouts(index.line_layout_index);
     }
 
     /// When you call this method during [`Element::prepaint`], containing elements will attempt to
@@ -5741,6 +5791,7 @@ impl Window {
         let parent_node = self.next_frame.dispatch_tree.active_node_id().unwrap();
         self.next_frame.deferred_draws.push(DeferredDraw {
             current_view: self.current_view(),
+            boundary: self.draw_boundary(),
             parent_node,
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
@@ -6660,6 +6711,23 @@ impl Window {
     {
         self.invalidator.debug_assert_prepaint();
 
+        // Aspen fork: measured as the window is laid out, outside the `contained` element this is
+        // drawn within, which is told of a failure all the same.
+        let boundary = self.draw_boundary();
+        let mut measure = measure;
+        let measure = move |key: &K,
+                            known_dimensions: Size<Option<Pixels>>,
+                            available_space: Size<AvailableSpace>,
+                            last: bool,
+                            window: &mut Window,
+                            cx: &mut App| {
+            window
+                .contain_within(boundary.as_ref(), cx, |window, cx| {
+                    measure(key, known_dimensions, available_space, last, window, cx)
+                })
+                .unwrap_or_default()
+        };
+
         let rem_size = self.rem_size();
         let scale_factor = self.scale_factor();
         let scope = self.element_id_stack.hash();
@@ -6700,8 +6768,14 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
 
         let mut layout_engine = self.layout_engine.take().unwrap();
-        layout_engine.compute_layout(layout_id, available_space, self, cx);
+        // Aspen fork: given back before a panic goes on, for whatever contains it to draw on.
+        let computed = catch_unwind(AssertUnwindSafe(|| {
+            layout_engine.compute_layout(layout_id, available_space, self, cx);
+        }));
         self.layout_engine = Some(layout_engine);
+        if let Err(panic) = computed {
+            resume_unwind(panic);
+        }
     }
 
     /// Obtain the bounds computed for the given LayoutId relative to the window. This method will usually be invoked by

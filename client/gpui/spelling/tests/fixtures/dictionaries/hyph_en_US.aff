@@ -1,0 +1,8 @@
+# Aspen's own, for its tests: a few words, not a dictionary of English.
+SET UTF-8
+TRY esianrtolcdugmphbyfvkwz'
+WORDCHARS '
+REP 1
+REP a i
+SFX S Y 1
+SFX S 0 s .

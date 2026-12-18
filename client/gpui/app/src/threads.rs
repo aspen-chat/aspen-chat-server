@@ -234,7 +234,7 @@ impl ThreadPanel {
                         window,
                         cx,
                     );
-                    conversation.set_head(head, cx);
+                    conversation.set_head(starter, head, cx);
                     conversation
                 });
                 // What the channel's conversation shows of the starter (a spoiler revealed, a

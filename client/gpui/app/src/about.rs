@@ -7,6 +7,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::pages::{self, Page};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::DocumentKind;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
@@ -119,6 +120,16 @@ pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// What a row of the versions says.
+enum Value {
+    Known(String),
+    /// The server's to answer, and on its way: a skeleton `width` wide stands in.
+    Coming {
+        id: &'static str,
+        width: f32,
+    },
+}
+
 struct About {
     sync: Sync,
     deployment: Option<String>,
@@ -180,21 +191,41 @@ fn plane_heading(id: &'static str, text: String) -> impl IntoElement {
 impl Render for About {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
-        let row = |label: String, value: String| {
+        let row = |label: String, value: Value| {
             h_flex()
                 .gap_3()
                 .justify_between()
                 .text_sm()
                 .child(div().text_color(tokens.ink_muted).child(label))
-                .child(div().text_right().child(value))
+                .child(match value {
+                    Value::Known(value) => div().text_right().child(value).into_any_element(),
+                    Value::Coming { id, width } => waiting::loading(id)
+                        .child(waiting::skeleton().h(px(14.)).w(px(width)))
+                        .into_any_element(),
+                })
         };
         let ours = aspen_client_core::protocol::client_protocol();
         let (server, protocol) = match &self.server {
-            None => (tr::loading(), tr::loading()),
-            Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),
+            None => (
+                Value::Coming {
+                    id: "about-server-loading",
+                    width: 96.,
+                },
+                Value::Coming {
+                    id: "about-protocol-loading",
+                    width: 160.,
+                },
+            ),
+            Some(Err(_)) => (
+                Value::Known(tr::about::server_unknown()),
+                Value::Known(tr::about::server_unknown()),
+            ),
             Some(Ok((software, theirs))) => (
-                software.clone(),
-                tr::about::protocol_versions(protocol_range(&ours), protocol_range(theirs)),
+                Value::Known(software.clone()),
+                Value::Known(tr::about::protocol_versions(
+                    protocol_range(&ours),
+                    protocol_range(theirs),
+                )),
             ),
         };
         let shipped = shipped(cx);
@@ -231,7 +262,7 @@ impl Render for About {
                 v_flex()
                     .gap_1()
                     .child(plane_heading("about-versions", tr::about::versions()))
-                    .child(row(tr::about::app(), app_version(shipped)))
+                    .child(row(tr::about::app(), Value::Known(app_version(shipped))))
                     // A browser's page names no desktop app, as the TypeScript client's names none.
                     .children(
                         shipped
@@ -239,7 +270,7 @@ impl Render for About {
                             .map(|shipped| {
                                 row(
                                     tr::about::desktop(),
-                                    tr::about::desktop_version_gpui(shipped.gpui),
+                                    Value::Known(tr::about::desktop_version_gpui(shipped.gpui)),
                                 )
                             }),
                     )

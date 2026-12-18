@@ -155,6 +155,13 @@ impl Auditor {
         assert_eq!(answer["pressed"], true, "pressing the {role} {name:?}");
     }
 
+    /// Moves to the node at `at` among those of AT-SPI `role`, counted from the last when negative,
+    /// as a screen reader does: giving it focus, or only having it brought into view.
+    pub fn reach(&mut self, role: &str, at: isize, focus: bool) {
+        let answer = self.ask(json!({ "cmd": "reach", "role": role, "at": at, "focus": focus }));
+        assert_eq!(answer["reached"], true, "reaching the {role} at {at}");
+    }
+
     /// Sets the contrast the stand-in desktop portal asks for, telling whoever listens.
     pub fn ask_contrast(&mut self, high: bool) {
         self.ask(json!({ "cmd": "contrast", "value": u32::from(high) }));

@@ -36,6 +36,8 @@ impl DropdownMenu for Button {}
 pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     id: ElementId,
     anchor: Anchor,
+    /// Aspen fork: see [`DropdownMenuPopover::beside`].
+    beside: bool,
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
@@ -54,6 +56,7 @@ where
         Self {
             id: SharedString::from(format!("dropdown-menu:{:?}", id)).into(),
             anchor: anchor.into(),
+            beside: false,
             trigger,
             builder: Rc::new(builder),
             on_open_change: None,
@@ -63,6 +66,12 @@ where
     /// Set the anchor corner for the dropdown menu popover.
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
+        self
+    }
+
+    /// Aspen fork: opens the menu beside the trigger, as [`Popover::beside`] says.
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -119,6 +128,7 @@ where
             .overlay_closable(false)
             .trigger(self.trigger)
             .anchor(self.anchor)
+            .when(self.beside, |this| this.beside())
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
             })

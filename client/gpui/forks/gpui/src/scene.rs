@@ -144,6 +144,11 @@ impl Scene {
         self.paint_operations.push(PaintOperation::StartLayer);
     }
 
+    /// Aspen fork: how many layers are open.
+    pub fn layer_depth(&self) -> usize {
+        self.layer_stack.len()
+    }
+
     pub fn pop_layer(&mut self) {
         self.layer_stack.pop();
         if self.layer_stack.is_empty() {

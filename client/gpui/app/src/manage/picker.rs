@@ -5,6 +5,7 @@
 
 use super::labelled;
 use super::search::{MemberSearch, Offered};
+use crate::waiting;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::sync::Sync;
@@ -212,16 +213,21 @@ impl Render for MemberPicker {
                 })
                 .collect();
             let empty = rows.is_empty().then(|| {
+                let said = match (&error, searching) {
+                    (Some(error), _) => error.clone(),
+                    (None, true) => {
+                        let (id, picture) = ("member-options-loading", waiting::SMALL_PICTURE);
+                        return waiting::rows(id, tr::loading(), 3, picture).into_any_element();
+                    }
+                    (None, false) => tr::members::none_found(),
+                };
                 div()
                     .px_2()
                     .py_1()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(match (&error, searching) {
-                        (Some(error), _) => error.clone(),
-                        (None, true) => tr::loading(),
-                        (None, false) => tr::members::none_found(),
-                    })
+                    .child(said)
+                    .into_any_element()
             });
             v_flex()
                 .id("member-options")

@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 use syn::{BinOp, ExprBinary, ExprLet, ExprMatch, Macro, Pat};
 
-fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
+/// Every file under `directory` with `extension`, added to `found`.
+fn sources(directory: &Path, extension: &str, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            sources(&path, found);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            sources(&path, extension, found);
+        } else if path.extension().is_some_and(|its| its == extension) {
             found.push(path);
         }
     }
@@ -25,7 +26,7 @@ fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
 fn parsed() -> Vec<(PathBuf, syn::File)> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
-    sources(&src, &mut found);
+    sources(&src, "rs", &mut found);
     assert!(found.len() > 50, "the app's sources were not found");
     found
         .into_iter()
@@ -235,4 +236,97 @@ fn a_release_version_is_what_the_typescript_client_says() {
             assert_eq!(version::is_release(text), released, "{text:?}");
         }
     }
+}
+
+/// Sources with how many fields of each are left unchecked.
+type Unchecked = &'static [(&'static str, usize)];
+
+/// The fields whose text is no prose, so whose spelling neither client checks: the TypeScript
+/// client's sources under `packages/app/src/features/`, with how many fields of each set
+/// `spellCheck`, beside this client's under `src/` making the same fields, with how many call
+/// `spell_check`.
+const UNCHECKED_FIELDS: [(Unchecked, Unchecked); 9] = [
+    // One input of each makes every field of a provider's, whose name alone is checked.
+    (
+        &[("admin/IdentityProviders.tsx", 1)],
+        &[("admin/identity_providers.rs", 1)],
+    ),
+    (
+        &[("admin/Federation.tsx", 1)],
+        &[("admin/federation.rs", 1)],
+    ),
+    (&[("auth/ServerForm.tsx", 1)], &[("server_form.rs", 1)]),
+    (
+        &[("deployments/OtherServerForm.tsx", 1)],
+        &[("servers.rs", 1)],
+    ),
+    // Each form's invite, the username a provider suggests, and the email address, which the two
+    // forms here share.
+    (
+        &[
+            ("auth/RegisterForm.tsx", 2),
+            ("auth/ProviderAccountStep.tsx", 3),
+        ],
+        &[("new_account.rs", 4)],
+    ),
+    (&[("email/EmailPanel.tsx", 1)], &[("email.rs", 1)]),
+    (
+        &[("email/PasswordReset.tsx", 1)],
+        &[("password_reset.rs", 1)],
+    ),
+    (
+        &[("auth/TypeDeviceLinkCode.tsx", 1)],
+        &[("device_link.rs", 1)],
+    ),
+    // The second factor, at sign-in and where a change asks for it again.
+    (
+        &[("auth/SecondFactorFields.tsx", 1)],
+        &[("sign_in.rs", 1), ("security/reauth.rs", 1)],
+    ),
+];
+
+/// The sources under `directory` that hold `words`, and how often each does.
+fn holding(directory: &Path, extension: &str, words: &str) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    sources(directory, extension, &mut found);
+    let mut holding: Vec<(String, usize)> = found
+        .iter()
+        .filter_map(|path| {
+            let times = std::fs::read_to_string(path)
+                .unwrap()
+                .matches(words)
+                .count();
+            let source = path.strip_prefix(directory).unwrap().to_str().unwrap();
+            (times > 0).then(|| (source.replace('\\', "/"), times))
+        })
+        .collect();
+    holding.sort();
+    holding
+}
+
+/// A field one client leaves unchecked and the other does not has names and addresses underlined
+/// in one alone.
+#[test]
+fn the_fields_whose_spelling_is_not_checked_are_the_typescript_clients() {
+    let listed = |of: fn(&(Unchecked, Unchecked)) -> Unchecked| {
+        let mut listed: Vec<(String, usize)> = UNCHECKED_FIELDS
+            .iter()
+            .flat_map(of)
+            .map(|&(source, fields)| (source.to_owned(), fields))
+            .collect();
+        listed.sort();
+        listed
+    };
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let theirs = app.join("../../packages/app/src/features");
+    assert_eq!(
+        holding(&theirs, "tsx", "spellCheck="),
+        listed(|(theirs, _)| theirs),
+        "the TypeScript client's unchecked fields are not those listed"
+    );
+    assert_eq!(
+        holding(&app.join("src"), "rs", ".spell_check("),
+        listed(|(_, ours)| ours),
+        "this client's unchecked fields are not those listed"
+    );
 }

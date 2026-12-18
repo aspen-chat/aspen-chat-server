@@ -649,6 +649,7 @@ dependencies = [
  "uuid",
  "widestring",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -740,10 +741,12 @@ dependencies = [
  "icu_decimal",
  "icu_experimental",
  "icu_list",
+ "icu_locale",
  "icu_locale_core",
  "icu_normalizer",
  "icu_plurals",
  "icu_properties",
+ "icu_segmenter",
  "icu_time",
  "indexmap",
  "log",
@@ -845,6 +848,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "aspen_client_spelling"
+version = "0.1.0"
+dependencies = [
+ "aspen_client_core",
+ "encoding_rs",
+ "futures",
+ "icu_normalizer",
+ "libc",
+ "libloading 0.9.1",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "aspen_client_webrtc"
 version = "0.1.0"
 dependencies = [
@@ -883,6 +904,7 @@ dependencies = [
  "aspen_client_markup",
  "aspen_client_media",
  "aspen_client_pictures",
+ "aspen_client_spelling",
  "aspen_client_webrtc",
  "aspen_embed_shell",
  "aspen_wire",

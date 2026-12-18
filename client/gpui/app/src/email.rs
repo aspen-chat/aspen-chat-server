@@ -20,6 +20,7 @@ use crate::security::{field, section};
 use crate::settings::choice;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{
     EmailAccount, EmailAccountUpdateRequest, EmailAddressRequest, EmailPolicy,
     EmailVerificationRequest, operations,
@@ -307,7 +308,7 @@ impl EmailPanel {
     }
 
     fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address = cx.new(|cx| InputState::new(window, cx));
+        let address = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         address.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(
             &address,
@@ -918,15 +919,11 @@ impl EmailPanel {
 impl Render for EmailPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (Some(account), Some(_)) = (self.account.clone(), self.policy.as_ref()) else {
-            return hint(
-                if self.failed || self.policy_failed {
-                    tr::email::load_failed()
-                } else {
-                    tr::email::loading()
-                },
-                cx,
-            )
-            .into_any_element();
+            return if self.failed || self.policy_failed {
+                hint(tr::email::load_failed(), cx).into_any_element()
+            } else {
+                waiting::blocks("email-loading", tr::email::loading(), &[96.]).into_any_element()
+            };
         };
         let address = self.address_section(&account, cx);
         let verify = account

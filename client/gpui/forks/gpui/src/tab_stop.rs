@@ -93,6 +93,11 @@ impl TabStopMap {
         self.current_path.0.pop();
     }
 
+    /// Aspen fork: how many groups are open.
+    pub fn group_depth(&self) -> usize {
+        self.current_path.0.len()
+    }
+
     pub fn clear(&mut self) {
         self.current_path.0.clear();
         self.insertion_history.clear();

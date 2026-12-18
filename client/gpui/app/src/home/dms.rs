@@ -20,6 +20,7 @@ use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::people_picker::{self, Choosing, Host};
+use crate::person_chip::{name_on_the_way, on_the_way};
 use crate::person_menu;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
@@ -382,11 +383,12 @@ impl Home {
             .gap(px(2.))
             .overflow_y_scroll()
             .when(loading, |list| {
-                list.child(
-                    waiting::loading("dms-loading").gap(px(2.)).children(
-                        (0..6).map(|_| waiting::skeleton().h(px(40.)).w_full().rounded_md()),
-                    ),
-                )
+                list.child(waiting::rows(
+                    "dms-loading",
+                    tr::loading(),
+                    6,
+                    waiting::SMALL_PICTURE,
+                ))
             })
             .child(
                 v_flex()
@@ -736,6 +738,9 @@ impl Home {
                         name,
                         place,
                     )),
+                    None if on_the_way(user, &self.sync.store()) => {
+                        names.child(name_on_the_way(("dm-person-loading", at)))
+                    }
                     None => names.child(tr::unknown_user()),
                 };
             }

@@ -12,6 +12,7 @@ use crate::manage::{failed, hint};
 use crate::plugins::settings_form::{OnSave, SettingsForm};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
+use crate::waiting;
 use aspen_client_api::{Mode, PluginInfo};
 use aspen_client_core::community_settings::{permission_hint, permission_name};
 use aspen_client_core::i18n::tr;
@@ -473,9 +474,10 @@ impl Render for Plugins {
         let Some(used) = used else {
             return v_flex()
                 .id("community-plugins")
-                .child(spoken::said(
+                .child(waiting::blocks(
                     "community-plugins-loading",
                     tr::plugins::loading(),
+                    &[96.],
                 ))
                 .test_support()
                 .into_any_element();

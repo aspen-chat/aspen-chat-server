@@ -571,11 +571,13 @@ jobs:
       # Noto Color Emoji, which its font fallback names, and its text checks (`app/tests/text`)
       # draw every script of `spec/text/corpus.json` from the system's Noto faces, the regional CJK
       # faces among them, and DejaVu Sans where Noto has none. CEF's wrapper is built with Ninja,
-      # and libcef.so links the libraries Chromium's Linux build does.
+      # and libcef.so links the libraries Chromium's Linux build does. The spell checker's tests load
+      # Enchant and Hunspell, and fail here without them.
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev \
+          sudo apt-get install -y --no-install-recommends libenchant-2-2 libhunspell-1.7-0 \
+            pkg-config libfontconfig-dev \
             libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji \
             fonts-noto-core fonts-noto-cjk fonts-dejavu-core \
             ninja-build cmake \
@@ -685,12 +687,13 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --exclude aspen-browser --lib --bins --tests
       - run: cargo test --locked -p aspen-browser --bins
-      - name: The macOS platform fork's tests
+      - name: The macOS platform fork's tests, and Core Text's painting of colour fonts
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
         run: |
-          cp Cargo.lock forks/gpui_platform_macos/
+          for fork in gpui_platform_macos gpui_platform_apple; do cp Cargo.lock forks/$fork/; done
           (cd forks/gpui_platform_macos && cargo test --features runtime_shaders,test-support)
+          (cd forks/gpui_platform_apple && cargo test --features runtime_shaders,font-kit --test colr)
       - run: python3 desktop/macos/bundle.py --runtime-shaders
       - name: The text checks, drawing with the fallback faces in the bundle
         env:

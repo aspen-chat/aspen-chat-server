@@ -218,7 +218,8 @@ impl Personal {
             .when(reading, |page| {
                 page.child(
                     waiting::waiting("saved-loading", tr::saved::loading())
-                        .child(waiting::skeleton().h(px(48.)).w_full()),
+                        .gap_1()
+                        .children((0..3).map(crate::listed::row_skeleton)),
                 )
             })
             .child(

@@ -17,6 +17,10 @@ export default async function about({ open, name }) {
   await app.find("Open source attributions", "Link");
   await app.shot("about");
 
+  // A page is announced once its site has answered, so the project's is answered for here.
+  await app.context.route("https://github.com/**", (route) =>
+    route.fulfill({ contentType: "text/plain", body: "the source" }),
+  );
   const source = app.page.context().waitForEvent("page");
   await app.click("Source code", "Link");
   assert.match((await source).url(), /\/aspen-chat-server(\/tree\/[0-9a-f]{12})?$/);

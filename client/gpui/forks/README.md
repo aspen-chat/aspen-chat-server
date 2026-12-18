@@ -117,6 +117,21 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
+  - `contained` draws an element so that a panic in its `render`, layout, prepaint, or paint, in a
+    size measured for it, or in what it defers takes nothing else of the window down: the window's
+    stacks are lowered to where they stood, what was prepainted is taken back, another element
+    stands in its place, and the caller is told (`src/window/contain.rs`). With it, an entity, a
+    window, or a global whose update panics is given back, the layout engine too, and
+    `App::update`'s count of pending updates lowered. 0.3.0 loses each of them to a panic that is
+    caught, and carries out no effect afterwards.
+  - `List::unseen_items` tells assistive technology of the items a list has not laid out, each by a
+    node its caller makes (`UnseenItem`: a node and the nodes within it), in order around those it
+    has, with no height, along the edge of the list they lie past; a request to focus or scroll to
+    one is given back to the caller with its index. 0.3.0's tree holds only the items laid out, so a
+    screen reader finds the list ending at the edge of the view.
+  - `Window::transact` takes back the accessibility nodes written by a layout it gives up
+    (`A11y::checkpoint`, `A11y::restore`), as it takes back hitboxes and the rest. 0.3.0 leaves
+    them, so a list that lays its items out twice in a frame writes each item's node twice.
   - `HeadlessAppContext::shown_system_notifications`, `delivered_system_notifications`, and
     `simulate_system_notification_response` read the system notifications an app has shown and those
     still showing, and answer one as a click would, as `TestAppContext` already can, so the client's
@@ -184,11 +199,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
-    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. A load may answer
-    that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the application
-    calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid out again. A
-    platform text system that does not read faces so answers false, and the platform's own faces are
-    used as before. 0.3.0 loads every face it is given at once.
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. The bytes
+    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may
+    answer that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the
+    application calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid
+    out again. A platform text system that does not read faces so answers false, and the platform's
+    own faces are used as before. 0.3.0 loads every face it is given at once.
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
@@ -199,6 +215,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
     the border in, so a bordered box stops the border's width short of the content's end.
+  - `HeadlessAppContext::turn` runs one turn of a platform's loop on the main thread and says how
+    long its tasks, its input, and its frame each held the thread (`Turn`), with windows drawn only
+    when a frame is asked of them (`HeadlessAppContext::draw_on_frames`), so the client's `budget`
+    driver measures how long input waits. 0.3.0's headless context draws a window as soon as
+    anything in it changes and runs tasks until none is left.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -508,6 +529,12 @@ rm Cargo.lock
   family, as a browser draws from a web font only where a stylesheet names it. GPUI's text system
   excludes the lazy faces it reads, each of which draws only the characters of its ranges.
 
+  Whether a face varies to the weight asked for is looked at once its family is the one wanted, and
+  kept per face (`FontSystem::varies_to`). Upstream opens the file of every face installed to learn
+  it (`FontMatchKey::variable_weight_match`) the first time text of each family, weight, and style
+  is shaped, and again after any change to the font database: 130 to 250 ms in one frame with 2,400
+  faces installed, each time a message brought a new style or script into view.
+
   iOS falls back through the faces cosmic-text names for macOS (`src/font/fallback/macos.rs`), the
   faces of Apple's systems, rather than the Linux faces of `unix.rs`, which upstream selects for
   every Unix but macOS.
@@ -591,6 +618,22 @@ rm Cargo.lock
     the app's layout direction is right to left, so in a left-to-right app Right moves backwards
     through a right-to-left paragraph's drawing.
 
+  And in the input's spelling (`src/input/base/spelling.rs`), which upstream checks only in an input
+  given a checker, at once:
+  - `set_default_spell_checker` gives every input one, as a browser checks every text field, but for
+    a field marked `spell_check(false)`, a password (revealed or not), a code editor, and a field
+    that cannot be edited;
+  - a checker answers with what it knows and changes its `revision` when it knows more, so drawing
+    never waits on it, and its `guesses` are a `Task`, which the context menu waits for;
+  - the word being written is left unmarked as Chromium leaves it: the one the caret is in or at the
+    end of since it was last typed at, and what an input method is composing. Upstream leaves
+    unmarked any word the caret stands at the end of, a finished one gone back to included. A line
+    of text is marked only while it is focused;
+  - `open_context_menu_from_keyboard` opens the field's menu at the caret, and
+    `context_menu_from_keyboard` tells its handler so;
+  - an underlined word is a text run of its own, marked as a spelling error, so assistive technology
+    can say so.
+
   And outside the input, in the window's text selection (`src/text_selection.rs`), which the
   client's messages take part in:
   - a run's selection is the text between the carets its two ends place, in logical order
@@ -643,7 +686,10 @@ rm Cargo.lock
   it rested at the reader's animation speed, with a shield over it inserted after its content so
   nothing inside takes a press, until it has gone; at once where `reduce_motion` holds. A closed
   `Popover` draws its content so, and the tooltip overlay the tooltip it hid, until another shows.
-  Upstream's popups appear in place and go the moment they close.
+  Upstream's popups appear in place and go the moment they close. `Popup::beside` (and
+  `Popover::beside`) stands a popup beside its trigger, at its end with their tops level, turning to
+  its start where there is no room; upstream hangs one only from its trigger's edge, by an anchor
+  that never turns.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -862,6 +908,8 @@ cargo test
   - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
     nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
     button as one it can press.
+  - A misspelled word's text has the attribute `invalid` with the value `spelling`, as Firefox and
+    Chromium give it, from AccessKit's spelling error flag, which 0.19.1 drops.
   - A node inside a live region says so, as a browser says an ARIA live region to AT-SPI: its
     `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
     announces a live region's changes but says nothing of it otherwise, so a reader browsing the
@@ -905,8 +953,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - The Close buttons it draws on dialogs, sheets, alerts, and notifications are named by
     `set_close_label`, which the client calls with its own word in the language it shows
     (`language.rs`); 1.0.0 names them "Close" in every language.
-  - `Popover::menu` and `Popover::accessibility_label` pass through to gpui-base's (above), and a
-    dropdown menu's popover is a menu's.
+  - `Popover::menu`, `Popover::accessibility_label`, and `Popover::beside` pass through to
+    gpui-base's (above), and a dropdown menu's popover is a menu's, which may open beside its
+    trigger too (`DropdownMenuPopover::beside`).
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
@@ -929,6 +978,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - A text field's menu is worded by `set_text_menu_words`, the touch edit menu and the menu over a
+    selection too, which the client calls beside `set_close_label`; it is named by the misspelled
+    word it was opened on or by its field (`NativeMenu::accessibility_label`), and Shift+F10 and the
+    Menu key open it at the caret, on its first item (`NativeMenu::from_keyboard`). 1.0.0 words it
+    in the kit's own locale, names none, and opens it by the pointer alone.
   - A context menu opens on the side of the point with room, turning up or to the left near the
     window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
     only shifts a menu that would overflow, so it covers the point it was opened at.

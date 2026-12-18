@@ -9,9 +9,10 @@
 
 use crate::failure::failure_text;
 use crate::handoff;
-use crate::manage::{failed, hint};
+use crate::manage::failed;
 use crate::sign_in::title;
 use crate::signed_out::Go;
+use crate::waiting;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, ProviderOutcome};
 use aspen_client_io::Io;
@@ -92,7 +93,13 @@ impl Render for Returning {
                     "provider-return-heading",
                     tr::identity_providers::finishing_heading(),
                 ))
-                .child(hint(tr::identity_providers::finishing(), cx)),
+                .child(
+                    waiting::waiting(
+                        "provider-return-finishing",
+                        tr::identity_providers::finishing(),
+                    )
+                    .child(waiting::skeleton().h(px(40.)).w_full()),
+                ),
             Some(failure) => frame
                 .id("provider-return")
                 .child(title(

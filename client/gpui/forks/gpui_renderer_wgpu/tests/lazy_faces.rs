@@ -62,7 +62,7 @@ fn member(
         size_adjust,
         load: Arc::new(move || {
             reads.fetch_add(1, Ordering::SeqCst);
-            Poll::Ready(Ok(Arc::new(bytes.to_vec())))
+            Poll::Ready(Ok(Arc::new(bytes)))
         }),
     }
 }

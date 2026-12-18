@@ -13,7 +13,8 @@
 //! for the places a message is shown outside its body; [`pictures`] finds the links that point
 //! at pictures. [`documents`] reads a deployment's documents, which are not messages. What the
 //! message box reads of the text being written is here too: the `@` word at its caret
-//! ([`mentions::query_at`]) and the emoticons it turns into emoji ([`emoticons`]).
+//! ([`mentions::query_at`]), the emoticons it turns into emoji ([`emoticons`]), and which of it is
+//! words whose spelling is checked ([`prose`]).
 //!
 //! The two implementations share no code, so `spec/markup/` holds them together: texts and the
 //! trees both read them as, and links and where both say they lead. `spec/spoiler_vectors.json`
@@ -34,6 +35,7 @@ pub mod markers;
 mod mask;
 pub mod mentions;
 pub mod pictures;
+pub mod prose;
 pub mod reply_preview;
 pub mod spoilers;
 pub mod syntax;
