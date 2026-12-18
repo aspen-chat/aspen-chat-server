@@ -38,6 +38,7 @@ mod shipped;
 pub mod web;
 
 pub use aspen_client_core::font_library::FontRole;
+use aspen_client_core::plugin_view::FallbackFaces;
 use aspen_embed_shell::Face;
 use gpui_kit::component::Theme;
 use gpui_kit::{
@@ -367,6 +368,42 @@ fn unscaled(font: Font) -> Font {
     font
 }
 
+/// The faces a plugin's view draws each script in, which its deployment's `view-fonts.css` names as
+/// Fontsource does: those this build registers, so none where it reads the system's.
+pub fn view_fallbacks() -> FallbackFaces {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some((bundle, _)) = BUNDLE.get() {
+        return served_names(bundle, &shown_locale());
+    }
+    FallbackFaces::default()
+}
+
+/// `families` by Fontsource's names, for a reader of `locale`, without Noto Sans and the emoji
+/// face, which have places of their own in a view's stacks.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn served_names(families: &Families, locale: &str) -> FallbackFaces {
+    let served = |family: &String| {
+        family
+            .strip_prefix(shipped::REGISTERED)
+            .unwrap_or(family)
+            .to_owned()
+    };
+    FallbackFaces {
+        scripts: families
+            .before_han
+            .iter()
+            .filter(|family| *family != shipped::EMOJI_FAMILY)
+            .map(served)
+            .filter(|family| family != "Noto Sans Variable")
+            .collect(),
+        han: han_order(locale)
+            .iter()
+            .filter_map(|han| families.han.get(han))
+            .map(served)
+            .collect(),
+    }
+}
+
 /// How many times the text's size emoji among words are drawn at, which a community's own emoji
 /// among them grow by too (`custom_emoji`), as the TypeScript client's `--emoji-scale`.
 pub fn emoji_scale() -> f32 {
@@ -491,6 +528,42 @@ mod tests {
     use gpui_kit::{FontRun, PlatformTextSystem, font, px};
     use gpui_renderer_wgpu::CosmicTextSystem;
     use std::path::Path;
+
+    /// A name no `@font-face` of the deployment's stylesheet has is passed over by a browser without
+    /// a word, its script then drawn in whatever the system has.
+    #[test]
+    fn a_view_falls_back_to_every_script_by_fontsources_names() {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app");
+        let shipped::Shipped { families, .. } = shipped::read(
+            &app.join("node_modules"),
+            &app.join("fonts/noto-color-emoji"),
+        )
+        .expect("run `pnpm install` in client/");
+        // `fallbackFonts.json` names a family by its script's part of Fontsource's id, which is the
+        // family's name in lower case with no word for variable files.
+        let id = |name: &String| {
+            let name = name.strip_suffix(" Variable").unwrap_or(name);
+            name.trim_start_matches("Noto Sans ")
+                .trim_start_matches("Noto Serif ")
+                .to_lowercase()
+                .replace(' ', "-")
+        };
+        let faces = &*FALLBACK_FONTS;
+        let told = served_names(&families, "ja");
+        assert_eq!(
+            told.scripts.iter().map(id).collect::<Vec<_>>(),
+            [&faces.variable, &faces.r#static, &faces.serif_variable]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(told.han.len(), faces.han.len());
+        assert_eq!(
+            told.han[..2],
+            ["Noto Sans JP Variable", "Noto Sans SC Variable"]
+        );
+    }
 
     /// Without the system's fonts, as on the web, where a missing family is a panic.
     #[test]
