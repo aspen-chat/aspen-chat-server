@@ -420,8 +420,13 @@ impl RecordStore {
         });
     }
 
+    /// Whether any channel's commands are held.
+    pub fn holds_commands(&self) -> bool {
+        !self.commands.is_empty()
+    }
+
     /// Drops every channel's commands, to be read again where they are shown.
-    pub(super) fn forget_commands(&mut self) {
+    pub(crate) fn forget_commands(&mut self) {
         for channel in std::mem::take(&mut self.commands).into_keys() {
             self.touch(Topic::Commands(channel));
         }

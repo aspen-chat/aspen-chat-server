@@ -1,8 +1,9 @@
 //! What the views ask the sync for: a channel's messages a window at a time, people the store
 //! lacks, a community read again, read positions reported, and messages sent.
 
-use super::{Load, Status, Sync, WindowLoad};
-use crate::net::Error;
+use super::{Load, Status, Sync, WindowLoad, not_found};
+use crate::net::stream::reconnect_delay;
+use crate::net::{Error, server_delay};
 use crate::store::RecordStore;
 use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
@@ -28,6 +29,13 @@ pub const READ_REPORT: Duration = Duration::from_secs(1);
 /// Across how long the reads of a community's access, asked for by events many members receive
 /// at once, are spread, so they do not all reach the deployment together.
 pub const ACCESS_RELOAD_SPREAD: Duration = Duration::from_secs(2);
+/// How long after an event a read it asks for is sent. The deployment announces a change just
+/// before committing it, so a read sent as the event arrives may answer with what stood before
+/// the change, or that a community just joined is not there, and nothing would ask again.
+pub const COMMIT_ALLOWANCE: Duration = Duration::from_millis(500);
+/// How many times what an event told of is read before it is given up, where an answer shows
+/// that the change was not yet committed: that may take longer than [`COMMIT_ALLOWANCE`].
+pub(super) const ANNOUNCED_READ_ATTEMPTS: u32 = 6;
 
 /// The newest message the reader of a channel's window can see, which the view drawing it keeps
 /// current; a page read above the window never drops it (`RecordStore::prepend_window`), however
@@ -498,8 +506,15 @@ impl Sync {
         Ok(())
     }
 
+    /// Ends once the change an event just told of has had time to be committed
+    /// ([`COMMIT_ALLOWANCE`]). A read made because of an event waits for this first.
+    pub(super) fn committed(&self) -> LocalBoxFuture<'static, ()> {
+        self.0.runtime.sleep(COMMIT_ALLOWANCE)
+    }
+
     /// Reads a community's access again, a little later and at a random point, unless it is
-    /// read meanwhile for another reason.
+    /// read meanwhile for another reason. A read that fails in a way that passes, or that finds
+    /// no community though the caller is a member of it, is made again.
     pub(super) fn schedule_access_reload(&self, community: CommunityId) {
         let (generation, heard) = {
             let mut state = self.0.state.borrow_mut();
@@ -511,7 +526,7 @@ impl Sync {
             (state.generation, heard)
         };
         let sync = self.clone();
-        let wait = ACCESS_RELOAD_SPREAD.mul_f64(self.0.runtime.random());
+        let wait = COMMIT_ALLOWANCE + ACCESS_RELOAD_SPREAD.mul_f64(self.0.runtime.random());
         let sleep = self.0.runtime.sleep(wait);
         self.spawn(async move {
             sleep.await;
@@ -527,17 +542,71 @@ impl Sync {
                 .community_reads
                 .get(&community)
                 .is_some_and(|sent| *sent > heard);
-            if !read_since && let Err(error) = sync.load_community(community).await {
-                log::warn!("reading community {} again failed: {error}", community.0);
+            if !read_since {
+                sync.read_access(community, generation).await;
             }
         });
     }
 
+    /// Reads a community, again while the answer shows it came too early or failed in a way that
+    /// passes: one just joined has no name, roles, or place in the rail until a read succeeds.
+    async fn read_access(&self, community: CommunityId, generation: u64) {
+        for attempt in 0..ANNOUNCED_READ_ATTEMPTS {
+            let Err(error) = self.load_community(community).await else {
+                return;
+            };
+            log::warn!("reading community {} again failed: {error}", community.0);
+            let uncommitted = not_found(&error) && self.store().is_member(community);
+            let last = attempt + 1 == ANNOUNCED_READ_ATTEMPTS;
+            if last || !uncommitted && !error.passes() {
+                return;
+            }
+            let random = self.0.runtime.random();
+            let mut wait = COMMIT_ALLOWANCE + reconnect_delay(attempt, random);
+            if let Some(asked) = error.retry_after() {
+                wait = wait.max(server_delay(asked, random));
+            }
+            let sent = self.community_read(community);
+            self.0.runtime.sleep(wait).await;
+            // A read sent meanwhile, or a bootstrap, answers for this one.
+            if !self.current(generation) || self.community_read(community) != sent {
+                return;
+            }
+        }
+    }
+
+    /// Which read of `community` was the last sent, by the count of all such reads.
+    fn community_read(&self, community: CommunityId) -> Option<u64> {
+        self.0
+            .state
+            .borrow()
+            .community_reads
+            .get(&community)
+            .copied()
+    }
+
     /// Reads a channel's read state again, which only the deployment can work out.
     pub(super) fn reload_read_state(&self, channel: ChannelId) {
+        self.reload_read_state_after(channel, futures::future::ready(()));
+    }
+
+    /// [`Sync::reload_read_state`], because of an event.
+    pub(super) fn reload_announced_read_state(&self, channel: ChannelId) {
+        self.reload_read_state_after(channel, self.committed());
+    }
+
+    fn reload_read_state_after(
+        &self,
+        channel: ChannelId,
+        ready: impl Future<Output = ()> + 'static,
+    ) {
         let sync = self.clone();
         let generation = self.0.state.borrow().generation;
         self.spawn(async move {
+            ready.await;
+            if !sync.current(generation) {
+                return;
+            }
             let read = sync.0.client.call(ops::get_read_state(&channel)).await;
             if let Ok(state) = read
                 && sync.current(generation)
