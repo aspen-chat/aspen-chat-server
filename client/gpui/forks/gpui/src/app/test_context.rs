@@ -481,6 +481,23 @@ impl TestAppContext {
             .simulate_system_notification_response(response);
     }
 
+    /// Aspen fork: asks the app whether it may quit, as the system does when the user quits it
+    /// from macOS's Dock or logs out (`App::on_should_quit`), and answers what it said.
+    pub fn simulate_quit_request(&self) -> bool {
+        self.test_platform.simulate_quit_request()
+    }
+
+    /// Aspen fork: whether the app holds a quit the system asked for, until it quits
+    /// (`App::quit`) or stays (`App::cancel_quit`).
+    pub fn quit_is_held(&self) -> bool {
+        self.test_platform.quit_is_held()
+    }
+
+    /// Aspen fork: how many times the app has quit (`App::quit`).
+    pub fn quit_count(&self) -> usize {
+        self.test_platform.quit_count()
+    }
+
     /// Simulates the user resizing the window to the new size.
     pub fn simulate_window_resize(&self, window_handle: AnyWindowHandle, size: Size<Pixels>) {
         self.test_window(window_handle).simulate_resize(size);
@@ -1386,6 +1403,39 @@ mod tests {
         drop(subscription);
         callback(AppLifecyclePhase::Foreground);
         assert_eq!(phases.borrow().len(), 5);
+    }
+
+    /// Aspen fork: the system's request to quit is answered by the app's callback, which quits at
+    /// once, or holds the quit until the app stays or quits; with no callback it quits.
+    #[gpui::test]
+    fn test_aspen_should_quit_holds_until_the_app_answers(cx: &mut TestAppContext) {
+        assert!(cx.simulate_quit_request(), "with no answer set, it quits");
+        assert!(!cx.quit_is_held());
+        let hold = Rc::new(std::cell::Cell::new(false));
+        let asked = Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            cx.on_should_quit({
+                let hold = hold.clone();
+                let asked = asked.clone();
+                move |_| {
+                    asked.set(asked.get() + 1);
+                    !hold.get()
+                }
+            })
+        });
+        assert!(cx.simulate_quit_request());
+        assert!(!cx.quit_is_held());
+        hold.set(true);
+        assert!(!cx.simulate_quit_request());
+        assert!(cx.quit_is_held());
+        cx.update(|cx| cx.cancel_quit());
+        assert!(!cx.quit_is_held(), "staying ends the held quit");
+        assert_eq!(cx.quit_count(), 0);
+        assert!(!cx.simulate_quit_request());
+        cx.update(|cx| cx.quit());
+        assert!(!cx.quit_is_held(), "quitting ends the held quit");
+        assert_eq!(cx.quit_count(), 1);
+        assert_eq!(asked.get(), 3);
     }
 
     #[gpui::test]

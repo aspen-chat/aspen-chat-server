@@ -34,6 +34,8 @@ pub mod screen;
 #[cfg(calls)]
 mod sounds;
 #[cfg(calls)]
+pub mod source_picker;
+#[cfg(calls)]
 pub mod video;
 
 /// What the calls this build makes differ in (the TypeScript client's `Call.hasScreenCapture`,

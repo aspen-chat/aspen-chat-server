@@ -263,16 +263,52 @@ enum {
 // which Rust asks of the portal itself (true here); on macOS ScreenCaptureKit's.
 int32_t awr_screen_picker_available(void);
 
-// A new video track of a screen or window the user picks in the system's own picker (on Linux
-// xdg-desktop-portal's ScreenCast, over PipeWire; on macOS ScreenCaptureKit's
-// SCContentSharingPicker), or of the pattern, started at once, where `pattern` is set. `events`
-// hears what becomes of it, then `awr_share_done` once nothing will name it again, which is when
-// the last track of it is gone. Where `motion` is set the track is hinted as motion (`kFluid`), so
-// its encoder keeps the frame rate and gives up resolution; otherwise it is a screencast, which
-// keeps the resolution.
+// What a shared screen's picture comes from, `awr_factory_screen`'s `choice`.
+enum {
+  // What the user picks in the system's own picker, which opens now.
+  AWR_SCREEN_SYSTEM = 0,
+  // The pattern, started at once: for checks.
+  AWR_SCREEN_PATTERN = 1,
+  // The screen `awr_list_sources` wrote as `source`.
+  AWR_SCREEN_DISPLAY = 2,
+  // The window `awr_list_sources` wrote as `source`.
+  AWR_SCREEN_WINDOW = 3,
+};
+
+// The box a listed source's thumbnail is scaled to fit within, its aspect kept.
+enum { AWR_THUMBNAIL_WIDTH = 320, AWR_THUMBNAIL_HEIGHT = 180 };
+// The side of a listed window's application icon, in pixels.
+enum { AWR_ICON_SIZE = 32 };
+
+// Whether this system lists screens and windows for a picker of the app's own (`awr_list_sources`):
+// on macOS, through WebRTC's capturers that need no ScreenCaptureKit; on Linux none, where only
+// the portal's picker reaches a screen.
+int32_t awr_own_picker_available(void);
+
+// Every screen, then every window, that a picker of the app's own may share, each written as
+// `awr_source(out, kind, source, name, thumbnail, icon)`: `kind` `AWR_SCREEN_DISPLAY` or
+// `AWR_SCREEN_WINDOW`, a picture of each taken now (which macOS asks the user's permission for),
+// and a window's application icon where it has one. Answers false where it cannot list them.
+int32_t awr_list_sources(void* out);
+
+// A picture handed to Rust: `width` by `height` pixels of BGRA with straight alpha, rows
+// `width * 4` bytes apart, valid for the call.
+typedef struct {
+  const uint8_t* pixels;
+  int32_t width;
+  int32_t height;
+} AwrPicture;
+
+// A new video track of a shared screen: as `choice` says, the system's picker's pick, the
+// pattern, or the screen or window `source` names (`awr_list_sources`). `events` hears what
+// becomes of it, then `awr_share_done` once nothing will name it again, which is when the last
+// track of it is gone. Where `motion` is set the track is hinted as motion (`kFluid`), so its
+// encoder keeps the frame rate and gives up resolution; otherwise it is a screencast, which keeps
+// the resolution.
 AwrTrack* awr_factory_screen(AwrFactory* factory,
                              AwrStr id,
-                             int32_t pattern,
+                             int32_t choice,
+                             int64_t source,
                              int32_t motion,
                              void* events);
 
@@ -300,6 +336,14 @@ void awr_string_set(void* out, const char* data, size_t len);
 void awr_complete(void* completion, int32_t ok, const char* data, size_t len);
 void awr_device(void* out, int32_t index, const char* name, size_t name_len, const char* id,
                 size_t id_len);
+// `icon` is null where the source has none.
+void awr_source(void* out,
+                int32_t kind,
+                int64_t source,
+                const char* name,
+                size_t name_len,
+                const AwrPicture* thumbnail,
+                const AwrPicture* icon);
 void awr_encoding(void* out, const AwrEncoding* encoding);
 void awr_pc_state(void* events, int32_t state);
 void awr_pc_candidate(void* events,

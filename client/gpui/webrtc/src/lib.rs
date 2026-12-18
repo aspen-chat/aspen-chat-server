@@ -116,6 +116,47 @@ pub enum ScreenChoice {
     /// The camera's pattern as a screen, started at once: for checks, which must never open a
     /// picker on the desktop they run on.
     Pattern,
+    /// A screen or window the user picked in the app's own picker, as `shareable_sources` listed
+    /// it.
+    Source(SourceId),
+}
+
+/// Whether a source the app's own picker lists is a whole screen or one window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    Screen,
+    Window,
+}
+
+/// A screen or window `shareable_sources` listed, by the id the system knows it by (on macOS a
+/// display's `CGDirectDisplayID` or a window's `CGWindowID`), which stands for it only while it
+/// lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceId {
+    pub kind: SourceKind,
+    pub id: i64,
+}
+
+/// A picture of `width` by `height` pixels, BGRA with straight alpha, rows `width * 4` bytes
+/// apart: what GPUI draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// A screen or window the app's own picker offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shareable {
+    pub id: SourceId,
+    /// Its title, or a window's application's name where macOS withholds its title; empty for a
+    /// screen, which the picker names by its place among the screens.
+    pub name: String,
+    /// What it shows now, fitted within 320 by 180 pixels.
+    pub thumbnail: Picture,
+    /// A window's application's icon, where it has one.
+    pub icon: Option<Picture>,
 }
 
 /// What a shared screen's picture is, which decides what its encoder gives up when the
@@ -164,7 +205,10 @@ pub struct Playing(pub(crate) std::num::NonZeroU64);
 pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
 
 #[cfg(webrtc_linked)]
-pub use linked::{LibraryDecoders, VideoWatch, WebRtc, screen_picker_available};
+pub use linked::{
+    LibraryDecoders, VideoWatch, WebRtc, own_picker_available, screen_picker_available,
+    shareable_sources,
+};
 
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(webrtc_linked);
@@ -285,6 +329,16 @@ mod unlinked {
         false
     }
 
+    /// This build shares no screen.
+    pub fn own_picker_available() -> bool {
+        false
+    }
+
+    /// This build lists nothing to share.
+    pub fn shareable_sources() -> Option<Vec<super::Shareable>> {
+        None
+    }
+
     /// This build has the library's decoders of none of the codecs.
     pub use aspen_client_media::video::NoVideo as LibraryDecoders;
 
@@ -302,4 +356,7 @@ mod unlinked {
 }
 
 #[cfg(not(webrtc_linked))]
-pub use unlinked::{LibraryDecoders, VideoWatch, WebRtc, screen_picker_available};
+pub use unlinked::{
+    LibraryDecoders, VideoWatch, WebRtc, own_picker_available, screen_picker_available,
+    shareable_sources,
+};

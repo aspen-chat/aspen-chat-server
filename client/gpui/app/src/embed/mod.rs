@@ -5,7 +5,7 @@
 //!
 //! On the desktop the page is drawn by the browser helper (`helper`, `view`). Where there is no
 //! helper (the web build, phones until their system web view hosts the shell), and on a desktop
-//! whose helper is missing or will not start (macOS's, whose bundle does not carry it yet), a view
+//! whose helper is missing or will not start (macOS 12's, older than CEF's framework allows), a view
 //! says the page cannot be shown here and offers the system's browser. Whatever hosts a view, it is
 //! driven the same way: [`EmbedEvent`]s from the page, and [`BrowserView::post`] and
 //! [`BrowserView::set_context`] to it, so a plugin channel's bridge works on any host.

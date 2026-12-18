@@ -58,6 +58,12 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    /// Aspen fork: what the app answers the system asking it to quit (`on_should_quit`).
+    should_quit_callback: RefCell<Option<Box<dyn FnMut() -> bool>>>,
+    /// Aspen fork: whether the app holds a quit the system asked for, until it quits or stays.
+    quit_held: Cell<bool>,
+    /// Aspen fork: how many times the app has quit (`quit`).
+    quits: Cell<usize>,
 }
 
 #[derive(Clone)]
@@ -268,7 +274,37 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            should_quit_callback: Default::default(),
+            quit_held: Cell::new(false),
+            quits: Cell::new(0),
         })
+    }
+
+    /// Aspen fork: asks the app whether it may quit, as the system asking it to would, and
+    /// answers what it said; a quit it holds stays held until it quits or stays.
+    pub(crate) fn simulate_quit_request(&self) -> bool {
+        let callback = self.should_quit_callback.borrow_mut().take();
+        let Some(mut callback) = callback else {
+            return true;
+        };
+        let answer = callback();
+        self.should_quit_callback
+            .borrow_mut()
+            .get_or_insert(callback);
+        if !answer {
+            self.quit_held.set(true);
+        }
+        answer
+    }
+
+    /// Aspen fork: whether the app holds a quit the system asked for.
+    pub(crate) fn quit_is_held(&self) -> bool {
+        self.quit_held.get()
+    }
+
+    /// Aspen fork: how many times the app has quit.
+    pub(crate) fn quit_count(&self) -> usize {
+        self.quits.get()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -533,7 +569,11 @@ impl Platform for TestPlatform {
         unimplemented!()
     }
 
-    fn quit(&self) {}
+    fn quit(&self) {
+        // Aspen fork: counted, and ending any quit held, as quitting answers it.
+        self.quits.set(self.quits.get() + 1);
+        self.quit_held.set(false);
+    }
 
     fn restart(&self, path: Option<PathBuf>, arguments: Vec<std::ffi::OsString>) {
         if let Some(tx) = self.expect_restart.take() {
@@ -695,6 +735,15 @@ impl Platform for TestPlatform {
     }
 
     fn on_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
+
+    // Aspen fork: kept for `simulate_quit_request`.
+    fn on_should_quit(&self, callback: Box<dyn FnMut() -> bool>) {
+        *self.should_quit_callback.borrow_mut() = Some(callback);
+    }
+
+    fn cancel_quit(&self) {
+        self.quit_held.set(false);
+    }
 
     fn on_reopen(&self, _callback: Box<dyn FnMut()>) {
         unimplemented!()

@@ -13,6 +13,8 @@
 //! subprocesses print can reach the app's stream.
 
 mod client;
+#[cfg(target_os = "macos")]
+mod mac;
 mod outbox;
 mod shell;
 mod stdio;
@@ -25,21 +27,27 @@ use cef::{App, CefString, CommandLine, ImplApp, ImplCommandLine, LogSeverity, Se
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    let args = Args::new();
+    // CEF's framework is loaded at run time from the bundle the helper runs in (`mac`).
     #[cfg(target_os = "macos")]
-    let _library = {
-        let loader = cef::library_loader::LibraryLoader::new(
-            &std::env::current_exe().expect("the helper's own path"),
-            false,
-        );
-        if !loader.load() {
+    let executable = std::env::current_exe().expect("the helper's own path");
+    #[cfg(target_os = "macos")]
+    let _cef = {
+        let Some(role) = mac::role(&executable) else {
+            eprintln!(
+                "aspen-browser: CEF's framework is not in the app bundle beside {}",
+                executable.display()
+            );
+            return ExitCode::FAILURE;
+        };
+        let Some(loaded) = mac::load(&executable, &role, args.as_main_args()) else {
             eprintln!("aspen-browser: CEF's framework could not be loaded");
             return ExitCode::FAILURE;
-        }
-        loader
+        };
+        loaded
     };
 
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-    let args = Args::new();
     let Some(command_line) = args.as_cmd_line() else {
         eprintln!("aspen-browser: the command line could not be read");
         return ExitCode::FAILURE;
@@ -95,6 +103,8 @@ fn main() -> ExitCode {
         eprintln!("aspen-browser: CEF took the app's process for a subprocess");
         return ExitCode::FAILURE;
     }
+    #[cfg(target_os = "macos")]
+    mac::install_application();
     let settings = Settings {
         windowless_rendering_enabled: 1,
         no_sandbox: 0,
@@ -108,6 +118,14 @@ fn main() -> ExitCode {
         accept_language_list: CefString::from(accept_languages.as_str()),
         log_severity: LogSeverity::WARNING,
         ..Default::default()
+    };
+    #[cfg(target_os = "macos")]
+    let Some(settings) = mac::name_bundle(settings, &executable) else {
+        eprintln!(
+            "aspen-browser: the bundle around {} cannot be named to CEF",
+            executable.display()
+        );
+        return ExitCode::FAILURE;
     };
     if cef::initialize(
         Some(args.as_main_args()),

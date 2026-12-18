@@ -143,6 +143,24 @@ impl HeadlessAppContext {
         self.platform.simulate_path_prompt_response(select_paths);
     }
 
+    /// Aspen fork: asks the app whether it may quit, as the system does when the user quits it
+    /// from macOS's Dock or logs out (`App::on_should_quit`), and answers what it said, as
+    /// `TestAppContext` does.
+    pub fn simulate_quit_request(&self) -> bool {
+        self.platform.simulate_quit_request()
+    }
+
+    /// Aspen fork: whether the app holds a quit the system asked for, until it quits
+    /// (`App::quit`) or stays (`App::cancel_quit`).
+    pub fn quit_is_held(&self) -> bool {
+        self.platform.quit_is_held()
+    }
+
+    /// Aspen fork: how many times the app has quit (`App::quit`).
+    pub fn quit_count(&self) -> usize {
+        self.platform.quit_count()
+    }
+
     /// Opens a window for headless rendering.
     pub fn open_window<V: Render + 'static>(
         &mut self,

@@ -273,25 +273,27 @@ fn share_offered(
     let calls = calls.clone();
     match offer {
         ShareOffer::Screen => dress(button, tr::voice::share_screen())
-            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.start_share(cx)))
+            .on_click(move |_, window, cx| {
+                calls.update(cx, |calls, cx| calls.start_share(window, cx))
+            })
             .into_any_element(),
         ShareOffer::Listing => dress(button, tr::voice::share_loading())
             .disabled(true)
             .into_any_element(),
-        ShareOffer::Menu => {
-            dress(button, tr::voice::share_menu())
-                .named_menu(tr::voice::share_menu(), move |menu, _, _| {
-                    let (screen, game) = (calls.clone(), calls.clone());
-                    menu.item(PopupMenuItem::new(tr::voice::share_your_screen()).on_click(
-                        move |_, _, cx| screen.update(cx, |calls, cx| calls.start_share(cx)),
-                    ))
-                    .item(
-                        PopupMenuItem::new(tr::voice::share_game())
-                            .on_click(move |_, window, cx| super::game::open(&game, window, cx)),
-                    )
-                })
-                .into_any_element()
-        }
+        ShareOffer::Menu => dress(button, tr::voice::share_menu())
+            .named_menu(tr::voice::share_menu(), move |menu, _, _| {
+                let (screen, game) = (calls.clone(), calls.clone());
+                menu.item(PopupMenuItem::new(tr::voice::share_your_screen()).on_click(
+                    move |_, window, cx| {
+                        screen.update(cx, |calls, cx| calls.start_share(window, cx))
+                    },
+                ))
+                .item(
+                    PopupMenuItem::new(tr::voice::share_game())
+                        .on_click(move |_, window, cx| super::game::open(&game, window, cx)),
+                )
+            })
+            .into_any_element(),
     }
 }
 

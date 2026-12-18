@@ -7,7 +7,8 @@
 //! call under the account, greyed while a moderator's mute stands. Settings' Desktop app section
 //! turns both choices, reading each back. While a message waits for its file to upload, a close
 //! that hides asks nothing, the tray's Quit asks, staying ends the quit so the next close hides,
-//! and with hiding off a close asks and leaving closes the window. The app's HTTP goes through a
+//! the system's quit (macOS's Quit from the Dock, logging out) asks and is held until staying ends
+//! it, and with hiding off a close asks and leaving closes the window. The app's HTTP goes through a
 //! proxy the driver runs, which passes an upload's bytes on slowly, so the message waits for its
 //! file for as long as the driver asks about it (`slow_uploads`). The calls speak a tone
 //! (`CallAudio`), so the machine's microphone is never opened. The deployment must allow
@@ -480,6 +481,25 @@ fn main() {
     gone(&mut cx, window, &tr::pending::leave_question());
     assert!(!close(&mut cx, window), "staying ended the quit");
     assert!(!shown(&mut cx, window));
+
+    // The system's quit (macOS's Quit from the Dock, logging out) asks as the tray's does, holding
+    // the quit until the reader answers; staying ends it, and the app runs on.
+    assert!(
+        !cx.simulate_quit_request(),
+        "the system's quit waits for the reader"
+    );
+    assert!(cx.quit_is_held());
+    assert!(
+        shown(&mut cx, window),
+        "the question is asked in the window"
+    );
+    shows(&mut cx, window, &tr::pending::leave_question());
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "system-quit-while-sending");
+    click_label(&mut cx, window, &tr::pending::leave_stay());
+    gone(&mut cx, window, &tr::pending::leave_question());
+    assert!(!cx.quit_is_held(), "staying ended the system's quit");
+    assert_eq!(cx.quit_count(), 0, "staying quit nothing");
     act(&mut cx, window, TrayAction::Activate);
 
     // With hiding turned off, a close asks, and leaving closes the window.

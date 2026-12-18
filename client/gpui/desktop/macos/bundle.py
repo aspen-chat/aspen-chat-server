@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the GPUI client's macOS app, `Aspen GPUI.app`: `aspen-desktop` by cargo, then the
-bundle around it, which carries the app's identity, its icon, and its claim on `aspen://` links.
+"""Builds the GPUI client's macOS app, `Aspen GPUI.app`: `aspen-desktop` and the browser helper
+`aspen-browser` by cargo, then the bundle around them, which carries the app's identity, its icon,
+and its claim on `aspen://` links.
 
     python3 client/gpui/desktop/macos/bundle.py [--release] [--runtime-shaders]
 
@@ -12,6 +13,16 @@ calls also need the microphone's and the camera's entitlements
 (`com.apple.security.device.audio-input`, `…device.camera`), as the Electron app's
 `build/entitlements.mac.plist` grants them; an ad hoc signature without the hardened runtime needs
 none, and macOS asks the person with the `Info.plist`'s reasons either way.
+
+CEF runs only from an app bundle on macOS, so the browser helper is one of its own inside the app's,
+`Contents/Frameworks/aspen-browser.app`, where the app looks for it: its executable, and in its own
+`Contents/Frameworks` CEF's framework, `Chromium Embedded Framework.framework`, from the
+distribution the `cef-dll-sys` build used (`CEF_PATH`), with the helper apps Chromium starts its
+subprocesses from, `aspen-browser Helper.app` and its `(GPU)`, `(Renderer)`, `(Plugin)`, and
+`(Alerts)` variants, each running the helper's executable under its own name. None shows in the
+Dock: the helper apps are background-only (`LSUIElement`), and the browser says so at run time. The
+framework and the executables are copied as APFS clones (`cp -c`), which take no room until changed.
+Each is signed ad hoc, from the inside out.
 
 Runs on macOS alone, which has the `sips` and `iconutil` it draws the icon with. `--runtime-shaders`
 builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
@@ -40,6 +51,10 @@ NAME = "Aspen GPUI"
 # underscore, as the Electron app's `mac.appId` and the iOS app's are.
 IDENTIFIER = "com.aspen-chat.client.gpui"
 EXECUTABLE = "aspen-desktop"
+BROWSER = "aspen-browser"
+# CEF's framework, and the helper apps its macOS layout names, each `<browser> <variant>.app`.
+FRAMEWORK = "Chromium Embedded Framework.framework"
+HELPERS = ("Helper", "Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)")
 # The oldest macOS the app runs on: Monterey, the Electron app's floor. The build targets it
 # (`MACOSX_DEPLOYMENT_TARGET`) and the bundle says so (`LSMinimumSystemVersion`).
 MINIMUM_MACOS = "12.0"
@@ -55,9 +70,21 @@ USAGE_DESCRIPTIONS = {
 ICON_SIZES = (16, 32, 128, 256, 512)
 
 
-def build(release: bool, runtime_shaders: bool) -> tuple[Path, str]:
-    """Builds `aspen-desktop` and answers where cargo wrote it, and its version."""
+class Built:
+    """What cargo built: the app's and the helper's executables, the app's version, and the CEF
+    distribution the helper was built against."""
+
+    def __init__(self, app: Path, browser: Path, version: str, cef: Path):
+        self.app = app
+        self.browser = browser
+        self.version = version
+        self.cef = cef
+
+
+def build(release: bool, runtime_shaders: bool) -> Built:
+    """Builds `aspen-desktop` and `aspen-browser`, and answers what cargo wrote."""
     command = ["cargo", "build", "--locked", "-p", "aspen-desktop", "--bin", EXECUTABLE]
+    command += ["-p", BROWSER, "--bin", BROWSER]
     command += ["--message-format", "json-render-diagnostics"]
     if release:
         command.append("--release")
@@ -67,18 +94,35 @@ def build(release: bool, runtime_shaders: bool) -> tuple[Path, str]:
     built = subprocess.run(
         command, cwd=WORKSPACE, env=env, stdout=subprocess.PIPE, text=True, check=True
     )
+    executables: dict[str, Path] = {}
+    version = None
+    cef = None
     for line in built.stdout.splitlines():
         message = json.loads(line)
+        reason = message.get("reason")
         if (
-            message.get("reason") == "compiler-artifact"
-            and message["target"]["name"] == EXECUTABLE
+            reason == "compiler-artifact"
+            and message["target"]["name"] in (EXECUTABLE, BROWSER)
             and message.get("executable")
         ):
-            # `path+file:///…/desktop#aspen-desktop@0.1.0`, or `…#0.1.0` when the directory is
-            # named as the package is.
-            version = message["package_id"].rsplit("#", 1)[1].rsplit("@", 1)[-1]
-            return Path(message["executable"]), version
-    sys.exit(f"cargo built no {EXECUTABLE}")
+            executables[message["target"]["name"]] = Path(message["executable"])
+            if message["target"]["name"] == EXECUTABLE:
+                # `path+file:///…/desktop#aspen-desktop@0.1.0`, or `…#0.1.0` when the directory
+                # is named as the package is.
+                version = message["package_id"].rsplit("#", 1)[1].rsplit("@", 1)[-1]
+        elif reason == "build-script-executed" and "#cef-dll-sys@" in message["package_id"]:
+            # The distribution `cef-dll-sys` links against is the one directory it names to the
+            # linker that holds CEF's framework.
+            for linked in message["linked_paths"]:
+                kind, _, path = linked.partition("=")
+                if kind == "native" and (Path(path) / FRAMEWORK).is_dir():
+                    cef = Path(path)
+    for name in (EXECUTABLE, BROWSER):
+        if name not in executables:
+            sys.exit(f"cargo built no {name}")
+    if cef is None:
+        sys.exit(f"cargo named no CEF distribution holding {FRAMEWORK}")
+    return Built(executables[EXECUTABLE], executables[BROWSER], version, cef)
 
 
 def info(version: str) -> dict:
@@ -108,6 +152,83 @@ def info(version: str) -> dict:
     }
 
 
+def helper_info(name: str, identifier: str, version: str, helper: bool) -> dict:
+    """The `Info.plist` of the browser's app bundle or, where `helper`, one of its helper apps,
+    as CEF's own templates (`cefsimple`'s `Info.plist` and `helper-Info.plist`) have them."""
+    info = {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleDisplayName": name,
+        "CFBundleExecutable": name,
+        "CFBundleIdentifier": identifier,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": name,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "LSMinimumSystemVersion": MINIMUM_MACOS,
+        "NSSupportsAutomaticGraphicsSwitching": True,
+    }
+    if helper:
+        # CEF tells its subprocesses from the browser by this key alone: a process whose bundle
+        # has it finds CEF's framework five levels up, the browser in its own bundle's
+        # `Contents/Frameworks`. The browser keeps out of the Dock by its activation policy
+        # (`client/gpui/browser/src/mac.rs`).
+        info["LSUIElement"] = True
+    return info
+
+
+def clone(source: Path, destination: Path) -> None:
+    """Copies `source` to `destination` as an APFS clone, which shares the source's blocks."""
+    subprocess.run(["cp", "-cR", source, destination], check=True)
+
+
+def sign(path: Path) -> None:
+    subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
+
+
+def app_bundle(path: Path, executable: Path, name: str, info: dict) -> None:
+    """Lays out an app bundle at `path` running a clone of `executable` as `name`."""
+    contents = path / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    clone(executable, contents / "MacOS" / name)
+    with open(contents / "Info.plist", "wb") as plist:
+        plistlib.dump(info, plist)
+    (contents / "PkgInfo").write_text("APPL????")
+
+
+def browser(frameworks: Path, built: Built) -> None:
+    """Lays out the browser's app bundle in `frameworks` (the app's `Contents/Frameworks`), signed
+    from the inside out: CEF's framework and its libraries, each helper app, then the bundle."""
+    bundle = frameworks / f"{BROWSER}.app"
+    app_bundle(
+        bundle,
+        built.browser,
+        BROWSER,
+        helper_info(BROWSER, f"{IDENTIFIER}.browser", built.version, helper=False),
+    )
+    own = bundle / "Contents/Frameworks"
+    own.mkdir()
+    framework = own / FRAMEWORK
+    clone(built.cef / FRAMEWORK, framework)
+    for library in sorted((framework / "Libraries").glob("*.dylib")):
+        sign(library)
+    sign(framework)
+    for helper in HELPERS:
+        name = f"{BROWSER} {helper}"
+        # `com.aspen-chat.client.gpui.browser.helper`, `….helper.gpu`, and so on, as CEF's
+        # templates name their helpers.
+        suffix = helper.lower().replace("(", "").replace(")", "").replace(" ", ".")
+        path = own / f"{name}.app"
+        app_bundle(
+            path,
+            built.browser,
+            name,
+            helper_info(name, f"{IDENTIFIER}.browser.{suffix}", built.version, helper=True),
+        )
+        sign(path)
+    sign(bundle)
+
+
 def icon(out: Path) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         iconset = Path(scratch) / "AppIcon.iconset"
@@ -131,18 +252,20 @@ def main() -> None:
     args = parser.parse_args()
     if sys.platform != "darwin":
         sys.exit("the macOS app is built on macOS")
-    executable, version = build(args.release, args.runtime_shaders)
-    bundle = executable.parent / f"{NAME}.app"
+    built = build(args.release, args.runtime_shaders)
+    bundle = built.app.parent / f"{NAME}.app"
     shutil.rmtree(bundle, ignore_errors=True)
     contents = bundle / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
-    shutil.copy2(executable, contents / "MacOS" / EXECUTABLE)
+    (contents / "Frameworks").mkdir()
+    shutil.copy2(built.app, contents / "MacOS" / EXECUTABLE)
     with open(contents / "Info.plist", "wb") as plist:
-        plistlib.dump(info(version), plist)
+        plistlib.dump(info(built.version), plist)
     (contents / "PkgInfo").write_text("APPL????")
     icon(contents / "Resources/AppIcon.icns")
-    subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
+    browser(contents / "Frameworks", built)
+    sign(bundle)
     print(bundle)
 
 

@@ -296,25 +296,14 @@ fn main() {
     if let Some(title) = video_title {
         click_label(&mut cx, window, &tr::play_video(&title));
         gone(&mut cx, window, &tr::play_video(&title));
-        if cfg!(target_os = "macos") {
-            // The browser helper is not packaged as CEF needs on macOS yet, so the player's place
-            // says the page cannot be shown here and offers the system's browser.
-            until(&mut cx, window, "the browser's absence told", |window| {
-                !window
-                    .find_all_by_label(&tr::embed::open_in_browser())
-                    .is_empty()
-            });
-            save(&mut cx, window, &directory, "video-unavailable");
-        } else {
-            until(&mut cx, window, "the video's player drawn", |window| {
-                window
-                    .find_all_by_label(&title)
-                    .iter()
-                    .any(|frame| frame.role() == Some(Role::Iframe))
-            });
-            linger(&mut cx, window, Duration::from_secs(5));
-            save(&mut cx, window, &directory, "video-playing");
-        }
+        until(&mut cx, window, "the video's player drawn", |window| {
+            window
+                .find_all_by_label(&title)
+                .iter()
+                .any(|frame| frame.role() == Some(Role::Iframe))
+        });
+        linger(&mut cx, window, Duration::from_secs(5));
+        save(&mut cx, window, &directory, "video-playing");
     } else {
         println!("the deployment made no video card in time; is the internet reachable?");
     }

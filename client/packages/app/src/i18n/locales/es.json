@@ -753,6 +753,7 @@
     "pickSourceHeading": "¿Qué quieres compartir?",
     "pickScreens": "Pantallas",
     "pickWindows": "Ventanas",
+    "pickScreenNumber": "Pantalla {n}",
     "pickSystemAudio": "Compartir también el audio de tu computadora",
     "idleEndedHeading": "Se te desconectó",
     "idleEndedHint": "La llamada pasó un día contigo como única persona dentro, así que se terminó para ahorrar recursos del servidor. Únete de nuevo cuando quieras.",

@@ -340,3 +340,10 @@ priority = 0
 name = "hide"
 path = "tests/hide.rs"
 harness = false
+
+# Aspen fork: the app's answer to the system asking it to quit (`tests/terminate.rs`), on AppKit's
+# main thread.
+[[test]]
+name = "terminate"
+path = "tests/terminate.rs"
+harness = false

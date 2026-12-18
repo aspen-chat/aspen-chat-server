@@ -10,6 +10,7 @@
 //! to draw (`video::Videos`).
 
 use super::engine::CallEngine;
+use super::source_picker::{self, Offered, Picker};
 use super::video::{Bound, Videos, Wanted};
 use crate::sounds::{CallSpeaker, Looping, Sound, loop_on, notification_output, start_loop};
 use aspen_client_core::i18n::tr;
@@ -20,7 +21,8 @@ use aspen_client_core::preferences::{
 use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, Device, ScreenChoice, ScreenContent, ShareState, WebRtc,
+    Audio, CameraChoice, CameraError, Device, ScreenChoice, ScreenContent, ShareState, Shareable,
+    SourceId, WebRtc,
 };
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
@@ -85,6 +87,15 @@ impl Global for CallCamera {}
 pub struct CallScreen(pub ScreenChoice);
 
 impl Global for CallScreen {}
+
+/// The screens and windows the app's own picker lists in place of the machine's, which the
+/// drivers set to force that picker where the system would open its own, and to keep it from
+/// capturing the machine's screens or asking its permission; the source picked is shared as the
+/// pattern.
+#[derive(Clone)]
+pub struct CallSources(pub Vec<Shareable>);
+
+impl Global for CallSources {}
 
 /// The devices this app's calls list in place of the system's, which the drivers set so the lists
 /// they open hold devices of their own, never the machine's, and change while open as they
@@ -172,9 +183,8 @@ pub enum CameraFailure {
 /// picker is the user's choice and no failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareFailure {
-    /// The system offers no picker to share a screen from (`picker_shares_screens`): on Linux no
-    /// portal answers for its ScreenCast or it offers nothing to share; on macOS the system is
-    /// older than 14, which has no ScreenCaptureKit picker.
+    /// The desktop offers no way to share a screen: no picker of its own (no portal answers for
+    /// its ScreenCast) and none of the app's (`source_picker::choose`).
     Unsupported,
     /// The capture failed before anything was picked, or WebRTC made no track.
     Failed,
@@ -1015,28 +1025,29 @@ impl Calls {
         self.unsent().share
     }
 
-    /// Opens the system's picker (or what `CallScreen` names) for a screen to share; it is sent
-    /// once the user picks. The system is asked first whether its picker shares screens at all
-    /// (`picker_shares_screens`), and one whose picker does not is told so
+    /// Opens a picker for a screen to share over `window` (or shares what `CallScreen` names); it
+    /// is sent once the user picks. The picker is the system's where it has one, else the app's
+    /// own (`source_picker`), and a desktop with neither is told so
     /// (`ShareFailure::Unsupported`) rather than shown a capture that fails.
-    pub fn start_share(&mut self, cx: &mut Context<Self>) {
-        self.share(ScreenContent::Detail, cx);
+    pub fn start_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.share(ScreenContent::Detail, window, cx);
     }
 
     /// Shares a game as the Linux desktop does (`GameCaptureDialog`'s button): the picture is
-    /// picked in the portal as `start_share`'s is, marked as motion so that it keeps its frame
-    /// rate, and `sound`, the application's the capture helper sends, goes beside it. The
-    /// answer is told once the share started, or with the helper's reason when it could not
-    /// start the sound (the share then stopped whole); it is dropped unanswered when the share
-    /// comes to nothing otherwise, the picker declined or a failure the call bar shows.
+    /// picked as `start_share`'s is, marked as motion so that it keeps its frame rate, and
+    /// `sound`, the application's the capture helper sends, goes beside it. The answer is told
+    /// once the share started, or with the helper's reason when it could not start the sound (the
+    /// share then stopped whole); it is dropped unanswered when the share comes to nothing
+    /// otherwise, the picker declined or a failure the call bar shows.
     pub fn start_game_share(
         &mut self,
         sound: Option<GameSound>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let (told, answer) = oneshot::channel();
         if !self.sharing()
-            && let Some(serial) = self.share(ScreenContent::Motion, cx)
+            && let Some(serial) = self.share(ScreenContent::Motion, window, cx)
         {
             self.game = Some(GameShare {
                 serial,
@@ -1049,41 +1060,124 @@ impl Calls {
 
     /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
     /// call to share into.
-    fn share(&mut self, content: ScreenContent, cx: &mut Context<Self>) -> Option<u64> {
+    fn share(
+        &mut self,
+        content: ScreenContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         if self.engine.is_none() || self.shares.is_none() {
             return None;
         }
         self.share_failure = None;
         self.game = None;
-        let choice = cx
-            .try_global::<CallScreen>()
-            .map_or(ScreenChoice::System, |screen| screen.0);
         self.share_serial += 1;
         let serial = self.share_serial;
-        match choice {
-            ScreenChoice::Pattern => self.open_share(serial, choice, content, cx),
-            ScreenChoice::System => {
-                cx.spawn(async move |calls, cx| {
-                    let offered = picker_shares_screens().await;
-                    let _ = calls.update(cx, |calls, cx| {
-                        // Another share asked for since, or the call left, decides instead.
-                        if calls.share_serial != serial || !connected(calls.state.status) {
-                            return;
-                        }
-                        if offered {
-                            calls.open_share(serial, choice, content, cx);
-                        } else {
-                            calls.share_failure = Some(ShareFailure::Unsupported);
-                            calls.game = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-            }
+        if let Some(CallScreen(choice)) = cx.try_global::<CallScreen>().cloned() {
+            self.open_share(serial, choice, content, cx);
+            cx.notify();
+            return Some(serial);
         }
+        let forced = cx
+            .try_global::<CallSources>()
+            .map(|sources| sources.0.clone());
+        cx.spawn_in(window, async move |calls, cx| {
+            let offered = match forced {
+                Some(_) => Offered {
+                    system: false,
+                    own: true,
+                },
+                None => Offered {
+                    system: picker_shares_screens().await,
+                    own: aspen_client_webrtc::own_picker_available(),
+                },
+            };
+            let picker = source_picker::choose(offered);
+            let forcing = forced.is_some();
+            // Listing takes a picture of each screen, which takes a moment.
+            let sources = match (picker, forced) {
+                (Picker::Own, Some(forced)) => Some(forced),
+                (Picker::Own, None) => {
+                    cx.background_spawn(async { aspen_client_webrtc::shareable_sources() })
+                        .await
+                }
+                (Picker::System | Picker::Unsupported, _) => None,
+            };
+            let _ = calls.update_in(cx, |calls, window, cx| {
+                // Another share asked for since, or the call left, decides instead.
+                if calls.share_serial != serial || !connected(calls.state.status) {
+                    return;
+                }
+                match (picker, sources) {
+                    (Picker::System, _) => {
+                        calls.open_share(serial, ScreenChoice::System, content, cx)
+                    }
+                    (Picker::Own, Some(sources)) => {
+                        calls.pick_source(serial, sources, forcing, content, window, cx)
+                    }
+                    (Picker::Own, None) => {
+                        calls.share_failure = Some(ShareFailure::Failed);
+                        calls.game = None;
+                        cx.notify();
+                    }
+                    (Picker::Unsupported, _) => {
+                        calls.share_failure = Some(ShareFailure::Unsupported);
+                        calls.game = None;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
         cx.notify();
         Some(serial)
+    }
+
+    /// Opens the app's own picker over `window` with `sources` for the share `serial`; what is
+    /// picked is shared, or the pattern where the sources are the drivers' (`forced`).
+    fn pick_source(
+        &mut self,
+        serial: u64,
+        sources: Vec<Shareable>,
+        forced: bool,
+        content: ScreenContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let calls = cx.entity().downgrade();
+        source_picker::open(
+            sources,
+            Box::new(move |picked, cx| {
+                let _ = calls.update(cx, |calls, cx| {
+                    calls.picked(serial, picked, forced, content, cx)
+                });
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// Takes the app's own picker's answer for the share `serial`: shares the source picked, or,
+    /// where nothing was, lets the share go unsaid, as a declined system picker does.
+    fn picked(
+        &mut self,
+        serial: u64,
+        picked: Option<SourceId>,
+        forced: bool,
+        content: ScreenContent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.share_serial != serial || !connected(self.state.status) {
+            return;
+        }
+        match picked {
+            Some(_) if forced => self.open_share(serial, ScreenChoice::Pattern, content, cx),
+            Some(source) => self.open_share(serial, ScreenChoice::Source(source), content, cx),
+            None => {
+                self.game = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Opens the capture of the share `serial` asked for, its picture encoded as `content`.

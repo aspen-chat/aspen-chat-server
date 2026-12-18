@@ -496,6 +496,15 @@ pub trait Platform: 'static {
     fn open_with_system(&self, path: &Path);
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
+    /// Aspen fork: registers the callback asked whether the app may quit when the system asks it
+    /// to (macOS's Quit from the Dock, logging out, shutting down), never when the app itself
+    /// quits (`quit`). It answers `true` to quit now, or `false` to hold the quit until the app
+    /// calls `quit` (to go on) or `cancel_quit` (to stay). A platform the system never asks keeps
+    /// this default, which never calls it.
+    fn on_should_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
+    /// Aspen fork: ends a quit the `on_should_quit` callback held, the app staying open; nothing
+    /// while no quit is held.
+    fn cancel_quit(&self) {}
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);

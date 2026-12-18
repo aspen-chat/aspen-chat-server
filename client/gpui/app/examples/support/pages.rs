@@ -6,8 +6,16 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 /// Points `ASPEN_BROWSER` at the helper, if it does not already name one: the helper cargo built
-/// beside the examples' directory. Call it before the process starts any thread.
+/// beside the examples' directory, or on macOS the one in the app bundle `desktop/macos/bundle.py`
+/// lays out there, as CEF runs only from a bundle. Call it before the process starts any thread.
 pub fn use_built_helper() {
+    #[cfg(target_os = "macos")]
+    const BUILT: (&str, &str) = (
+        "Aspen GPUI.app/Contents/Frameworks/aspen-browser.app/Contents/MacOS/aspen-browser",
+        "python3 desktop/macos/bundle.py",
+    );
+    #[cfg(not(target_os = "macos"))]
+    const BUILT: (&str, &str) = ("aspen-browser", "cargo build -p aspen-browser");
     let helper = std::env::var_os("ASPEN_BROWSER").map_or_else(
         || {
             let examples = std::env::current_exe().unwrap();
@@ -15,14 +23,15 @@ pub fn use_built_helper() {
                 .parent()
                 .and_then(Path::parent)
                 .unwrap()
-                .join("aspen-browser")
+                .join(BUILT.0)
         },
         PathBuf::from,
     );
     assert!(
         helper.is_file(),
-        "{} is not built: cargo build -p aspen-browser",
-        helper.display()
+        "{} is not built: {}",
+        helper.display(),
+        BUILT.1
     );
     // SAFETY: the caller has started no other thread.
     unsafe { std::env::set_var("ASPEN_BROWSER", &helper) };

@@ -1055,10 +1055,10 @@ Embedded Framework), in a helper process, `aspen-browser`, so the app never link
 spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
 shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
 on phones the view says the page cannot be shown here and offers the system's browser
-(`embed::unavailable`), as does a desktop whose helper is missing or will not start, which on macOS
-is every page until the bundle carries the helper (see macOS); a page with no address of its own
-there (a plugin's view, a mail) says what brings the helper back instead. Phones are to host the
-same shell in their system web view.
+(`embed::unavailable`), as does a desktop whose helper is missing or will not start, as on macOS 12,
+older than CEF's framework allows (see macOS); a page with no address of its own there (a plugin's
+view, a mail) says what brings the helper back instead. Phones are to host the same shell in their
+system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -1081,9 +1081,17 @@ same shell in their system web view.
   deployment's view loads; a framed page may not reach them itself. The app's language is
   Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
-  On Windows the helper runs unsandboxed until it is started through a bootstrap executable; macOS
-  needs the helper in an app bundle of its own, with CEF's framework and helper apps, which is not
-  built yet.
+  On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
+  macOS the helper is an app bundle of its own inside the app's
+  (`Contents/Frameworks/aspen-browser.app`), with CEF's framework and the helper apps Chromium
+  starts its subprocesses from in its own `Contents/Frameworks` (`desktop/macos/bundle.py`): the
+  browser loads the framework from there and names its bundle to CEF, which would otherwise look in
+  the outermost bundle, the app's; each subprocess enters its sandbox and loads the framework from
+  three levels up (`browser/src/mac.rs`). The browser's `NSApplication` speaks Chromium's
+  `CrAppProtocol` and `CrAppControlProtocol` and keeps out of the Dock by its activation policy,
+  since CEF reads `LSUIElement` as marking a subprocess. CEF's framework needs macOS 13, so on macOS
+  12 the helper does not start and the app shows the notice of a desktop whose helper will not
+  start.
 - **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
   H.264 does not play inline in a card. The owner has decided H.264 on the desktops: Cisco's
   OpenH264 on Linux, VideoToolbox on macOS, and Media Foundation on Windows, licensing alone never a
@@ -1961,8 +1969,12 @@ other's.
   own actions, taken by the input focused, with the shortcuts it binds), View's zoom steps and
   Toggle Full Screen, and Window's Minimize and Zoom, in the reader's language and set again when it
   changes. Close Window does what the title bar's close button does. Quit asks first while messages
-  still send, as the tray's does, and works with the window hidden in the Dock. About and Settings
-  are the account in front's, greyed out while none is signed in.
+  still send, as the tray's does, and works with the window hidden in the Dock. So does a quit the
+  system asks for (the Dock's Quit, logging out, shutting down): AppKit asks the app first
+  (`applicationShouldTerminate:`, answered through the `gpui` fork's `App::on_should_quit`), which
+  shows the window to ask while messages still send and holds the quit until the reader answers
+  (`NSTerminateLater`); staying ends it, and logging out with it. About and Settings are the account
+  in front's, greyed out while none is signed in.
 - **Running in the background** (`app::background`, as
   [Running in the background](background-and-tray.md) describes the Electron app's): closing the
   window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and
@@ -2147,15 +2159,28 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
   opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
   its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
-  `unsupported` failure rather than a picker that never comes; on macOS that is a macOS before 14,
-  which has no such picker (`screen_picker_available`, WebRTC's own check). On macOS closing the
-  picker is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
-  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
-  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
-  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
-  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
-  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
-  screen, and nothing shared.
+  `unsupported` failure rather than a picker that never comes. A macOS before 14 has no such picker
+  (`screen_picker_available`, WebRTC's own check), so the app opens its own, `calls::source_picker`
+  (the TypeScript client's `SourcePickerDialog`), which `source_picker::choose` picks after the
+  system's and before none: `shareable_sources` lists the screens and windows through WebRTC's
+  capturers that predate ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by
+  CGDisplayCreateImage for its thumbnail and from its display stream while it is shared, the share's
+  thread turning the run loop the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for
+  windows), each with a frame scaled into 320×180 and, for a window, its application's icon
+  (`NSRunningApplication`); a tile shares that source (`ScreenChoice::Source`), and Escape or the
+  dialog's X shares nothing and shows no failure, as declining the system's picker does. The listing
+  opens a capture of each, so it is made only once a share is asked for, and on the background
+  executor. On macOS closing the picker is told by ScreenCaptureKit to its observers alone
+  (`AspenPickerWatch`), so it is taken for `Declined` only while a screen is open.
+  `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a picker on the
+  desktop they run on: `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no
+  service (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
+  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
+  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
+  `CallSources` forces the app's own picker with sources of the driver's, on any desktop, and shares
+  the pattern for the source picked: `--example calls` opens it, requires the screens named by their
+  place and the window by its name, declines it by Escape with nothing shared, and then shares from
+  it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2462,32 +2487,34 @@ what the message list needs to hold the view still, lines laid out from their cl
 order (see Text), what its accessibility tree says of pressed controls, labels, and busy regions,
 Click pressing an element wherever it is, a test window that says its title, which way a sorted
 column heading sorts (`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`),
-a window hidden and shown again in place (`Window::set_shown`), and what an element paints scaled
-and faded in place (`Window::with_element_scale`, `with_element_opacity`) for the app's motion;
-`gpui_platform_linux`, whose Wayland and X11 windows can be hidden and shown again, keeping their
-title, size, and state; `gpui_platform_macos`, whose windows can be hidden in the Dock and shown
-again; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for, paints
-COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation, and places a line's
-baseline by the font asked for, and whose text system builds without the renderer;
-`gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s and draws the glyphs it
-chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and each grapheme in the
-face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
-input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
-the menu, which tells a context menu a control's own right click and a selection beneath it, and
-whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
-written against each other as micromark does; `accesskit_android`, which sends Android no
-accessibility event while accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which
-landmark a landmark is, that a disabled button is disabled, which way a sorted heading sorts, which
-nodes are in a live region, which are busy, and a heading's level; `gpui-component`, whose Close
-buttons are named in the app's language, whose icon-only buttons' tooltips are their names, whose
-overlays start below the title bar the app draws, whose context menus open where and as a browser's
-do, whose dialogs can show beside what opened them, whose toasts show in a region the app draws, and
-whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's composition
-offsets, sync samples, and first edit, so a video with B-frames, or one that starts late, plays each
-picture at its time (see Media). The fourteenth, `gpui_platform_android`, is GPUI's Android
-platform, which `aspen-android` names by path (see Android). Each changes as little as it can, marks
-each change `Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+a window hidden and shown again in place (`Window::set_shown`), the app's answer when the system
+asks it to quit (`App::on_should_quit`), and what an element paints scaled and faded in place
+(`Window::with_element_scale`, `with_element_opacity`) for the app's motion; `gpui_platform_linux`,
+whose Wayland and X11 windows can be hidden and shown again, keeping their title, size, and state;
+`gpui_platform_macos`, whose windows can be hidden in the Dock and shown again, and which asks the
+app before the system quits it; `gpui_renderer_wgpu`, whose text system draws a variable font at the
+weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its
+presentation, and places a line's baseline by the font asked for, and whose text system builds
+without the renderer; `gpui_platform_apple`, whose text system shapes with `gpui_renderer_wgpu`'s
+and draws the glyphs it chose with Core Text (see Text); `cosmic-text`, which shapes a line whole
+and each grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz
+does; `gpui-base`, whose input draws and moves its selection by cluster, whose popovers can be named
+and leave a menu to be the menu, which tells a context menu a control's own right click and a
+selection beneath it, and whose popups arrive from the side they open on; `markdown` (markdown-rs),
+which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
+sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
+tells AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted
+heading sorts, which nodes are in a live region, which are busy, and a heading's level;
+`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, whose overlays start below the title bar the app draws, whose context
+menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts
+show in a region the app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`,
+which reads an MP4's composition offsets, sync samples, and first edit, so a video with B-frames, or
+one that starts late, plays each picture at its time (see Media). The fourteenth,
+`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
+Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
+its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
+its tests, and when it can be dropped.
 
 ## macOS
 
@@ -2510,14 +2537,14 @@ notifications, which it posts only from a process with a bundle identifier, as
 - **The clipboard** is GPUI's: text, pictures copied as PNG (`public.png`, which other apps paste),
   and files a Finder copy holds, attached as the composer's paste attaches them.
 - **Calls** (see Calls): the WebRTC library built for macOS, with Core Audio, AVFoundation's
-  cameras, ScreenCaptureKit's picker from macOS 14, and VideoToolbox's H.264. The `Info.plist` gives
-  the reasons macOS shows when the app first opens the microphone, the camera, or the screen
-  (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
+  cameras, ScreenCaptureKit's picker from macOS 14 and the app's own before it, and VideoToolbox's
+  H.264. The `Info.plist` gives the reasons macOS shows when the app first opens the microphone, the
+  camera, or the screen (`USAGE_DESCRIPTIONS`, worded as the Electron app's `mac.extendInfo`, which
   `scripts/check_lockstep.py usage-descriptions` holds). A Developer ID signature will need the
   hardened runtime's microphone and camera entitlements beside them, as the Electron app has.
-- **Not yet on macOS**: sharing a screen on macOS 12 and 13, which have no system picker and need a
-  picker of the app's own, and the browser helper, which CEF loads from a bundle of helper apps
-  inside the app's, which the script does not lay out yet.
+- **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
+  CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
+  floor.
 
 ## Android
 
