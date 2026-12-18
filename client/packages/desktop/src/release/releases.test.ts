@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   EMPTY_RELEASES,
   WINDOWS_X64,
   compareVersions,
   feedText,
+  formatVersion,
   parseReleases,
   parseVersion,
   release,
@@ -34,20 +36,21 @@ void describe("parseVersion", () => {
   void it("takes stable and beta versions alone", () => {
     assert.deepEqual(parseVersion("0.2.0"), { major: 0, minor: 2, patch: 0, beta: null });
     assert.deepEqual(parseVersion("1.10.3-beta.12"), { major: 1, minor: 10, patch: 3, beta: 12 });
-    for (const refused of [
-      "",
-      "1.2",
-      "1.2.3.4",
-      "01.2.3",
-      "1.2.3-beta",
-      "1.2.3-beta.01",
-      "1.2.3-rc.1",
-      "1.2.3+build",
-      "v1.2.3",
-      " 1.2.3",
-      "1.2.3\n",
-      "1.2.3-beta.1-beta.2",
-    ]) {
+  });
+
+  void it("takes what the GPUI client's build takes", () => {
+    const vectors = JSON.parse(
+      readFileSync(
+        new URL("../../../../../spec/client_version_vectors.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { versions: string[]; refused: string[] };
+    assert.notEqual(vectors.versions.length, 0);
+    assert.notEqual(vectors.refused.length, 0);
+    for (const text of vectors.versions) {
+      assert.equal(formatVersion(version(text)), text);
+    }
+    for (const refused of vectors.refused) {
       assert.equal(parseVersion(refused), null, JSON.stringify(refused));
     }
   });

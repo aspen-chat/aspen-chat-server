@@ -248,6 +248,7 @@ the other's files or both run the same vectors.
   | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/voice/files.test.ts`                                                                                   |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                       | `packages/app/attributions/plugin.test.ts`                                                                                        |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                                | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
+  | `spec/client_version_vectors.json`              | `app/build/version.rs`                                                                    | `packages/desktop/src/release/releases.test.ts`                                                                                   |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                 | `packages/protocol/test/plugins.test.ts`                                                                                          |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                            | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                         | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
@@ -1973,8 +1974,12 @@ window is not active until a driver activates it.
   attributions and the deployment's policies, and the reader's rights under the licence with the
   source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
   reads from `client/package.json`, so the one command that sets every package's version
-  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
-  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
+  ([desktop updates](desktop-updates.md)) sets this client's too, and which it refuses unless it is
+  one the client is released as (`X.Y.Z` or `X.Y.Z-beta.N`, `app/build/version.rs`); the GPUI
+  crates' own versions in their manifests are not it. A release build (`desktop/linux/package.py`,
+  `desktop/macos/bundle.py --release`) first runs the Electron release's check of the commit's
+  `client-v<version>` tag, if it has one, against the version the packages carry
+  (`desktop/release_tag.py`). What else a build says of itself is `about::Shipped`, which the
   desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
   none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's

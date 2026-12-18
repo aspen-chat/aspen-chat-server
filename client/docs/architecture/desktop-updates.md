@@ -27,7 +27,8 @@ reasons for the choices below are in `desktop-updates-design-notes.md`.
 
 Every package of `client/` carries the client's version. A version is `X.Y.Z` on the stable track or
 `X.Y.Z-beta.N` on the beta track, and nothing else is accepted (`parseVersion`), so every version
-orders the same way in the publish job, in semver, and in electron-updater.
+orders the same way in the publish job, in semver, and in electron-updater. The GPUI client's build
+refuses any other by the same rule (`spec/client_version_vectors.json`).
 
 The beta track always holds the newest build of either track: releasing a stable version newer than
 the current beta puts it on both, so beta testers move on to it.

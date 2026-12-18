@@ -1,5 +1,8 @@
 //! Rules of the app's own code (`src/`) that the compiler does not hold, checked by parsing each
-//! source file whole.
+//! source file whole, and the rule its build script holds the client's version to.
+
+#[path = "../build/version.rs"]
+mod version;
 
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens as _;
@@ -216,4 +219,20 @@ fn call_capabilities_are_read_from_the_calls() {
         found.is_empty(),
         "read calls::CAPABILITIES rather than cfg!(calls): {found:#?}"
     );
+}
+
+#[test]
+fn a_release_version_is_what_the_typescript_client_says() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/client_version_vectors.json");
+    let vectors: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for (key, released) in [("versions", true), ("refused", false)] {
+        let texts = vectors[key].as_array().unwrap();
+        assert!(!texts.is_empty(), "{} has no {key}", path.display());
+        for text in texts {
+            let text = text.as_str().unwrap();
+            assert_eq!(version::is_release(text), released, "{text:?}");
+        }
+    }
 }
