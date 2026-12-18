@@ -48,6 +48,9 @@ name it does not know is refused.
 - `gpui-linux-packages`: the ids, name, and Flatpak base the GPUI client's Linux packages use
   (`client/gpui/desktop/linux/`), against the app's own (`APP_ID`, `APP_NAME`, its identity), the
   Electron app's Flatpak, and the zypak the Electron app's attributions list.
+- `screen-quality`: the size a shared screen is sent within and the frames a second it is captured
+  at by the GPUI client's WebRTC shim (`client/gpui/webrtc/shim/shim.h`), against the TypeScript
+  client's `SCREEN_QUALITY` (`client/packages/protocol/src/browserMedia.ts`).
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1211,6 +1214,47 @@ def gpui_linux_packages() -> None:
     finish(findings)
 
 
+# --- screen-quality ---------------------------------------------------------------------------
+
+BROWSER_MEDIA = REPO / "client" / "packages" / "protocol" / "src" / "browserMedia.ts"
+WEBRTC_SHIM = REPO / "client" / "gpui" / "webrtc" / "shim" / "shim.h"
+
+
+def screen_quality() -> None:
+    """Both clients send a shared screen at its own size up to the same bound, at up to the same
+    frames a second: the TypeScript client asks the browser's capture for it, the GPUI client's
+    shim scales and paces what it captures to it."""
+    block = one_match(
+        BROWSER_MEDIA,
+        r"^const SCREEN_QUALITY: MediaTrackConstraints = \{\n((?:  .*\n)*?)\};$",
+        "`SCREEN_QUALITY`",
+    )[1]
+    typescript = {}
+    for key in ("width", "height", "frameRate"):
+        found = re.findall(rf"^  {key}: \{{[^}}]*\bmax: (\d+)\b[^}}]*\}},$", block, re.M)
+        if len(found) != 1:
+            raise Unreadable(f"{named(BROWSER_MEDIA)}'s `SCREEN_QUALITY` has {len(found)} `{key}` maxima, not one")
+        typescript[key] = int(found[0])
+    shim = read(WEBRTC_SHIM)
+
+    def constant(name: str) -> int:
+        found = re.findall(rf"\b{name} = (\d+)\b", shim)
+        if len(found) != 1:
+            raise Unreadable(f"{named(WEBRTC_SHIM)} gives `{name}` {len(found)} values, not one")
+        return int(found[0])
+
+    findings = []
+    for key, name in (
+        ("width", "AWR_SCREEN_MAX_WIDTH"),
+        ("height", "AWR_SCREEN_MAX_HEIGHT"),
+        ("frameRate", "AWR_SCREEN_FPS"),
+    ):
+        if constant(name) != typescript[key]:
+            findings.append(f"{named(WEBRTC_SHIM)} gives `{name}` {constant(name)}, but {named(BROWSER_MEDIA)}'s "
+                            f"`SCREEN_QUALITY` asks for a `{key}` of at most {typescript[key]}: make them agree")
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -1230,6 +1274,7 @@ RULES: dict[str, Callable[[], None]] = {
     "settings-search-ids": settings_search_ids,
     "usage-descriptions": usage_descriptions,
     "gpui-linux-packages": gpui_linux_packages,
+    "screen-quality": screen_quality,
 }
 
 

@@ -66,19 +66,24 @@ impl Roots {
     }
 
     /// The first place that holds the faces: the directory `ASPEN_FONTS` names where it is set
-    /// (and nowhere else, so a wrong setting is not passed over), else `fonts/` beside the
-    /// executable, else the checkout the build was made from. Where none does, the error names
-    /// every place looked in.
+    /// (and nowhere else, so a wrong setting is not passed over), else the directory a package
+    /// lays them out in ([`packaged_directory`]), else the checkout the build was made from.
+    /// Where none does, the error names every place looked in.
     pub fn find() -> Result<Self, String> {
         let executable = std::env::current_exe().ok();
         Self::find_from(
             std::env::var_os(FONTS_VARIABLE).as_deref().map(Path::new),
             executable.as_deref(),
+            std::env::consts::OS,
         )
     }
 
-    /// [`Roots::find`] with `ASPEN_FONTS` as `named` and the executable at `executable`.
-    fn find_from(named: Option<&Path>, executable: Option<&Path>) -> Result<Self, String> {
+    /// [`Roots::find`] with `ASPEN_FONTS` as `named`, the executable at `executable`, on `os`.
+    fn find_from(
+        named: Option<&Path>,
+        executable: Option<&Path>,
+        os: &str,
+    ) -> Result<Self, String> {
         if let Some(directory) = named {
             let roots = Self::packaged(directory);
             return if roots.holds_faces() {
@@ -91,8 +96,10 @@ impl Roots {
             };
         }
         let mut candidates = Vec::new();
-        if let Some(directory) = executable.and_then(Path::parent) {
-            candidates.push(Self::packaged(&directory.join("fonts")));
+        if let Some(directory) =
+            executable.and_then(|executable| packaged_directory(executable, os))
+        {
+            candidates.push(Self::packaged(&directory));
         }
         candidates.push(Self::checkout());
         candidates
@@ -117,6 +124,24 @@ impl Roots {
                 )
             })
     }
+}
+
+/// The directory a package lays the faces out in for the executable at `executable` on `os` (as
+/// Cargo names it), as [`Roots::find`] looks for them: in a macOS app bundle, whose executable is
+/// `Contents/MacOS/<name>`, the bundle's resources, `Contents/Resources/fonts`, where code signing
+/// seals them as resources (`desktop/macos/bundle.py`); elsewhere `fonts/` beside the executable
+/// (`desktop/linux/package.py`). `None` where the executable has no directory.
+pub fn packaged_directory(executable: &Path, os: &str) -> Option<PathBuf> {
+    let directory = executable.parent()?;
+    let bundle_contents = directory.parent().filter(|contents| {
+        os == "macos"
+            && directory.file_name() == Some("MacOS".as_ref())
+            && contents.file_name() == Some("Contents".as_ref())
+    });
+    Some(match bundle_contents {
+        Some(contents) => contents.join("Resources").join("fonts"),
+        None => directory.join("fonts"),
+    })
 }
 
 /// The families the bundle registers, by their registered names.
@@ -311,7 +336,7 @@ mod tests {
     #[test]
     fn a_named_directory_without_the_fonts_is_refused_by_name() {
         let nowhere = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-fonts-here");
-        let error = Roots::find_from(Some(&nowhere), None).unwrap_err();
+        let error = Roots::find_from(Some(&nowhere), None, std::env::consts::OS).unwrap_err();
         assert!(error.contains(&nowhere.display().to_string()), "{error}");
     }
 
@@ -319,10 +344,60 @@ mod tests {
     fn the_checkout_is_found_where_the_executable_has_none() {
         let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-fonts-here/aspen");
         assert_eq!(
-            Roots::find_from(None, Some(&executable)),
+            Roots::find_from(None, Some(&executable), std::env::consts::OS),
             Ok(Roots::checkout()),
             "run `pnpm install` in client/"
         );
+    }
+
+    /// A macOS app's executable finds the faces in its bundle's resources, and the same path on
+    /// another system, or an executable outside a bundle, beside itself.
+    #[test]
+    fn the_faces_are_packaged_in_a_macos_bundles_resources() {
+        let bundled = Path::new("/Applications/Aspen GPUI.app/Contents/MacOS/aspen-desktop");
+        assert_eq!(
+            packaged_directory(bundled, "macos"),
+            Some(PathBuf::from(
+                "/Applications/Aspen GPUI.app/Contents/Resources/fonts"
+            ))
+        );
+        assert_eq!(
+            packaged_directory(bundled, "linux"),
+            Some(PathBuf::from(
+                "/Applications/Aspen GPUI.app/Contents/MacOS/fonts"
+            ))
+        );
+        for (executable, os) in [
+            ("/opt/aspen-gpui/aspen-gpui", "linux"),
+            ("/Users/someone/target/debug/aspen-desktop", "macos"),
+            ("/Users/someone/MacOS/aspen-desktop", "macos"),
+        ] {
+            let executable = Path::new(executable);
+            assert_eq!(
+                packaged_directory(executable, os),
+                Some(executable.parent().unwrap().join("fonts")),
+                "{} on {os}",
+                executable.display()
+            );
+        }
+    }
+
+    /// A macOS bundle holding the faces is read from them, ahead of the checkout's.
+    #[test]
+    fn a_bundle_holding_the_faces_is_read_from_them() {
+        let bundle = std::env::temp_dir().join(format!(
+            "aspen-fonts-bundle-{}/Aspen GPUI.app/Contents",
+            std::process::id()
+        ));
+        let fonts = bundle.join("Resources/fonts");
+        let noto_sans = fonts.join(NOTO_SANS);
+        std::fs::create_dir_all(&noto_sans).unwrap();
+        std::fs::create_dir_all(fonts.join("noto-color-emoji")).unwrap();
+        std::fs::write(noto_sans.join("index.css"), "").unwrap();
+        std::fs::write(fonts.join("noto-color-emoji/manifest.json"), "{}").unwrap();
+        let found = Roots::find_from(None, Some(&bundle.join("MacOS/aspen-desktop")), "macos");
+        std::fs::remove_dir_all(bundle.parent().unwrap().parent().unwrap()).unwrap();
+        assert_eq!(found, Ok(Roots::packaged(&fonts)));
     }
 
     #[test]

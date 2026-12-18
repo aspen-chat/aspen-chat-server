@@ -1168,6 +1168,29 @@ std::unique_ptr<webrtc::SessionDescriptionInterface> description_of(int32_t kind
 }  // namespace
 
 namespace {
+// A picture's width and height, in pixels.
+struct Size {
+  int width;
+  int height;
+};
+
+// `width` by `height` scaled down, its aspect kept, to fit within `max_width` by `max_height` (a
+// bound of 0 is none), each side rounded to the nearest pixel, which stays within the bound, and
+// then down to even, as I420's half-size chroma planes and the encoders take it; as it is where it
+// already fits.
+Size Within(int width, int height, int max_width, int max_height) {
+  const double scale =
+      std::min({1.0, max_width > 0 ? static_cast<double>(max_width) / width : 1.0,
+                max_height > 0 ? static_cast<double>(max_height) / height : 1.0});
+  if (scale >= 1.0) {
+    return {width, height};
+  }
+  const auto side = [scale](int length) {
+    return std::max(2, static_cast<int>(std::lround(length * scale)) & ~1);
+  };
+  return {side(width), side(height)};
+}
+
 // What a camera or a pattern makes, as a track's source: each frame `Deliver` is given reaches
 // every sink of the track, among them the encoders of the connections that send it.
 class FrameSource : public webrtc::VideoTrackSource {
@@ -1263,13 +1286,9 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
       buffer = webrtc::I420Buffer::Rotate(*buffer, frame.rotation());
     }
     // Scaled within the bound, keeping its shape, before it is converted and crosses.
-    const double scale =
-        std::min({1.0, max_width_ > 0 ? static_cast<double>(max_width_) / buffer->width() : 1.0,
-                  max_height_ > 0 ? static_cast<double>(max_height_) / buffer->height() : 1.0});
-    if (scale < 1.0) {
-      const int scaled_width = std::max(2, static_cast<int>(buffer->width() * scale) & ~1);
-      const int scaled_height = std::max(2, static_cast<int>(buffer->height() * scale) & ~1);
-      auto scaled = webrtc::I420Buffer::Create(scaled_width, scaled_height);
+    const Size fitted = Within(buffer->width(), buffer->height(), max_width_, max_height_);
+    if (fitted.width != buffer->width() || fitted.height != buffer->height()) {
+      auto scaled = webrtc::I420Buffer::Create(fitted.width, fitted.height);
       scaled->ScaleFrom(*buffer);
       buffer = scaled;
     }
@@ -1300,6 +1319,39 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
 }  // namespace
 
 namespace {
+// A captured screen's frames as they are sent: I420, scaled down within `AWR_SCREEN_MAX_WIDTH` by
+// `AWR_SCREEN_MAX_HEIGHT`, as the TypeScript client's `SCREEN_QUALITY` bounds a browser's capture,
+// so a screen larger than 4K (a 5K display, a wide one) is sent at the most the bound holds of its
+// own shape rather than at a size viewers' decoders and bandwidth were never asked to carry.
+class ScreenFrames {
+ public:
+  webrtc::scoped_refptr<webrtc::I420Buffer> Convert(const webrtc::DesktopFrame& frame) {
+    const int width = frame.size().width();
+    const int height = frame.size().height();
+    const Size sent = Within(width, height, AWR_SCREEN_MAX_WIDTH, AWR_SCREEN_MAX_HEIGHT);
+    const bool scaled = sent.width != width || sent.height != height;
+    // A frame that is scaled is converted whole first, into a buffer kept between frames, which
+    // are mostly of one size; the buffer sent is always new, since the encoder holds it.
+    if (scaled && (full_ == nullptr || full_->width() != width || full_->height() != height)) {
+      full_ = webrtc::I420Buffer::Create(width, height);
+    }
+    webrtc::scoped_refptr<webrtc::I420Buffer> converted =
+        scaled ? full_ : webrtc::I420Buffer::Create(width, height);
+    libyuv::ARGBToI420(frame.data(), frame.stride(), converted->MutableDataY(),
+                       converted->StrideY(), converted->MutableDataU(), converted->StrideU(),
+                       converted->MutableDataV(), converted->StrideV(), width, height);
+    if (!scaled) {
+      return converted;
+    }
+    auto sent_buffer = webrtc::I420Buffer::Create(sent.width, sent.height);
+    sent_buffer->ScaleFrom(*converted);
+    return sent_buffer;
+  }
+
+ private:
+  webrtc::scoped_refptr<webrtc::I420Buffer> full_;
+};
+
 // A screen, or a window, the user picks in the system's own picker (`aspen_platform::OpenScreen`),
 // captured on a thread of its own up to `AWR_SCREEN_FPS` while the source lives. What becomes of
 // the share is told to `events` (`awr_share_state`), and `awr_share_done` lets Rust free `events`
@@ -1360,12 +1412,8 @@ class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callbac
     if (width <= 0 || height <= 0) {
       return;
     }
-    auto buffer = webrtc::I420Buffer::Create(width, height);
-    libyuv::ARGBToI420(frame.data(), frame.stride(), buffer->MutableDataY(), buffer->StrideY(),
-                       buffer->MutableDataU(), buffer->StrideU(), buffer->MutableDataV(),
-                       buffer->StrideV(), width, height);
     Deliver(webrtc::VideoFrame::Builder()
-                .set_video_frame_buffer(buffer)
+                .set_video_frame_buffer(frames_.Convert(frame))
                 .set_timestamp_us(webrtc::TimeMicros())
                 .set_rotation(webrtc::kVideoRotation_0)
                 .build());
@@ -1381,6 +1429,7 @@ class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callbac
   void* const events_;
   std::atomic<bool> stop_{false};
   // Only the capture thread reads and writes these.
+  ScreenFrames frames_;
   bool ended_ = false;
   bool started_ = false;
   std::thread thread_;
@@ -2066,6 +2115,16 @@ AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
 
 int32_t awr_screen_picker_available(void) {
   return aspen_platform::ScreenPickerAvailable() ? 1 : 0;
+}
+
+void awr_screen_sent_size(int32_t width,
+                          int32_t height,
+                          int32_t* sent_width,
+                          int32_t* sent_height) {
+  const webrtc::BasicDesktopFrame frame(webrtc::DesktopSize(width, height));
+  const auto sent = ScreenFrames().Convert(frame);
+  *sent_width = sent->width();
+  *sent_height = sent->height();
 }
 
 int32_t awr_own_picker_available(void) {

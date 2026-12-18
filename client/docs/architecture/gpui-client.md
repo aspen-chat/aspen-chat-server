@@ -124,16 +124,19 @@ the other's files or both run the same vectors.
   take `Aspen Noto Color Emoji Unscaled`, the same face at the text's size
   (`fonts::emoji_unscaled`), as the TypeScript client's `emoji-unscaled` does.
 
-  The files are looked for, in order: in the directory `ASPEN_FONTS` names; in `fonts/` beside the
-  executable, laid out as `client/packages/app/node_modules` holds the Fontsource packages
-  (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in `fonts/noto-color-emoji/`,
-  which is where a Linux package puts them; and in the checkout the executable was built from, after
-  `pnpm install`. Where none holds them all, `fonts::install` fails naming every place it looked,
-  and the app does not start: the client never draws in the system's Noto faces in their place. A
-  file that cannot be read later is logged with its family and not asked again. Windows draws with
-  DirectWrite, which reads no lazy faces, so there the stack is the system's Noto Sans and Noto
-  Color Emoji (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build
-  keeps the browser's Canvas fallback.
+  The files are looked for, in order: in the directory `ASPEN_FONTS` names; where a package lays
+  them out (`bundled::packaged_directory`), `fonts/` beside the executable in a Linux package and
+  `Contents/Resources/fonts` in the macOS bundle, laid out as `client/packages/app/node_modules`
+  holds the Fontsource packages (`fonts/@fontsource-variable/noto-sans/…`) with the emoji build in
+  `fonts/noto-color-emoji/`; and in the checkout the executable was built from, after
+  `pnpm install`. Both packagings copy them through `desktop/fallback_fonts.py` and then run the
+  packaged app with `--fonts`, which reads them as the app does and fails naming any it lacks. Where
+  none holds them all, `fonts::install` fails naming every place it looked, and the app does not
+  start: the client never draws in the system's Noto faces in their place. A file that cannot be
+  read later is logged with its family and not asked again. Windows draws with DirectWrite, which
+  reads no lazy faces, so there the stack is the system's Noto Sans and Noto Color Emoji
+  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build keeps the
+  browser's Canvas fallback.
 
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
@@ -2160,38 +2163,44 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
   ScreenCast on Linux, ScreenCaptureKit's `SCContentSharingPicker` on macOS 14 and later), and what
   the user picks arrives over PipeWire or ScreenCaptureKit through WebRTC's capturer, up to 60
-  frames a second, marked a screencast so the encoder keeps it sharp, or, for a game
-  (`ScreenContent::Motion`), hinted as motion, so the encoder keeps its frame rate and gives up
-  resolution as the TypeScript client's `contentHint: "motion"` does; the loopback test
+  frames a second, at its own size up to 4K: a larger screen is scaled down with its shape kept to
+  fit within 3840 by 2160 (`ScreenFrames` in `webrtc/shim/shim.cc`, held to the TypeScript client's
+  `SCREEN_QUALITY` by `scripts/check_lockstep.py screen-quality`, its bound checked by
+  `a_shared_screen_is_sent_within_4k`), as a browser fits its capture within those constraints. It
+  is marked a screencast so the encoder keeps it sharp, or, for a game (`ScreenContent::Motion`),
+  hinted as motion, so the encoder keeps its frame rate and gives up resolution as the TypeScript
+  client's `contentHint: "motion"` does; the loopback test
   `a_screen_shared_as_motion_is_encoded_as_video_and_a_screencast_as_one` reads which from the
   sender's statistics. The portal answers over D-Bus, dispatched on a GLib main context the share's
   own thread makes and iterates. `ShareEvents` hears whether the user picked (`Started`), closed the
   picker (`Declined`), or the share failed or was stopped from the system's own control (`Ended`).
-  The portal gives no sound, so a share from Linux has none but a game's (below). Before the picker
-  opens, `calls::live` asks the portal whether it offers ScreenCast with monitors or windows among
-  its sources (`ashpd`); a desktop whose portal offers neither, or has no portal, gets the
-  `unsupported` failure rather than a picker that never comes. A macOS before 14 has no such picker
-  (`screen_picker_available`, WebRTC's own check), so the app opens its own, `calls::source_picker`
-  (the TypeScript client's `SourcePickerDialog`), which `source_picker::choose` picks after the
-  system's and before none: `shareable_sources` lists the screens and windows through WebRTC's
-  capturers that predate ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by
-  CGDisplayCreateImage for its thumbnail and from its display stream while it is shared, the share's
-  thread turning the run loop the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for
-  windows), each with a frame scaled into 320×180 and, for a window, its application's icon
-  (`NSRunningApplication`); a tile shares that source (`ScreenChoice::Source`), and Escape or the
-  dialog's X shares nothing and shows no failure, as declining the system's picker does. The listing
-  opens a capture of each, so it is made only once a share is asked for, and on the background
-  executor. On macOS closing the picker is told by ScreenCaptureKit to its observers alone
-  (`AspenPickerWatch`), so it is taken for `Declined` only while a screen is open.
-  `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a picker on the
-  desktop they run on: `webrtc/tests/portal.rs` asks a portal on a private D-Bus bus that starts no
-  service (`webrtc/tests/support/private_bus.rs`), and requires the share to end, and
-  `--example share_unsupported` starts a share from a voice channel's header on such a bus and
-  requires the `unsupported` failure on the call bar and the channel's screen, and nothing shared.
-  `CallSources` forces the app's own picker with sources of the driver's, on any desktop, and shares
-  the pattern for the source picked: `--example calls` opens it, requires the screens named by their
-  place and the window by its name, declines it by Escape with nothing shared, and then shares from
-  it.
+  The portal gives no sound, so a share from Linux has none but a game's (below), and a share from
+  macOS has none, as the Electron app's on macOS has none: it takes the system's sound along only on
+  Windows (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture
+  helper, which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the
+  portal whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a
+  desktop whose portal offers neither, or has no portal, gets the `unsupported` failure rather than
+  a picker that never comes. A macOS before 14 has no such picker (`screen_picker_available`,
+  WebRTC's own check), so the app opens its own, `calls::source_picker` (the TypeScript client's
+  `SourcePickerDialog`), which `source_picker::choose` picks after the system's and before none:
+  `shareable_sources` lists the screens and windows through WebRTC's capturers that predate
+  ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its
+  thumbnail and from its display stream while it is shared, the share's thread turning the run loop
+  the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame
+  scaled into 320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile
+  shares that source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows
+  no failure, as declining the system's picker does. The listing opens a capture of each, so it is
+  made only once a share is asked for, and on the background executor. On macOS closing the picker
+  is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
+  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
+  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
+  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
+  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
+  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
+  screen, and nothing shared. `CallSources` forces the app's own picker with sources of the
+  driver's, on any desktop, and shares the pattern for the source picked: `--example calls` opens
+  it, requires the screens named by their place and the window by its name, declines it by Escape
+  with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2582,6 +2591,9 @@ notifications, which it posts only from a process with a bundle identifier, as
 - **The browser helper** (see The browser), laid out by `bundle.py` inside the app's bundle with
   CEF's framework and helper apps, each signed ad hoc from the inside out; from macOS 13, CEF's
   floor.
+- **The fallback faces** (see The fonts), in `Contents/Resources/fonts`, which the bundle's
+  signature seals as resources; `bundle.py` fails when the app inside cannot read every one of them
+  from there.
 
 ## Android
 

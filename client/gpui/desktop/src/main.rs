@@ -195,10 +195,11 @@ fn main() {
 }
 
 /// Answers a launch whose one argument asks about the build alone, on standard output and before
-/// anything else of the app starts, and says whether it did: `--version`, and `--attributions`,
+/// anything else of the app starts, and says whether it did: `--version`; `--attributions`,
 /// every package the build ships as the Open Source Attributions page lists them, texts and all,
 /// as JSON (`aspen_attributions::Attributions`), which the Linux packages' check reads
-/// (`desktop/linux/check.py`).
+/// (`desktop/linux/check.py`); and `--fonts`, the fallback faces read as the app reads them
+/// ([`fonts_found`]), which the macOS bundle's check reads (`desktop/macos/bundle.py`).
 #[cfg(not(target_os = "ios"))]
 fn answered_of_build() -> bool {
     let mut args = std::env::args_os().skip(1);
@@ -228,8 +229,41 @@ fn answered_of_build() -> bool {
             println!();
             true
         }
+        Some("--fonts") => {
+            match fonts_found() {
+                Ok(found) => println!("{found}"),
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+            true
+        }
         _ => false,
     }
+}
+
+/// Where the fallback faces this build draws are found and how many there are, as JSON
+/// (`{"fontsource": …, "emoji": …, "faces": …}`), read as the app reads them before its window
+/// opens (`aspen_gpui::fonts::add_bundled`), every file they name checked. Fails, naming what is
+/// missing, where they are not all there, and on a system whose build draws the system's faces
+/// instead (`aspen_attributions::draws_fallback_fonts`).
+#[cfg(not(target_os = "ios"))]
+fn fonts_found() -> Result<serde_json::Value, String> {
+    use aspen_gpui::fonts::bundled;
+    let os = std::env::consts::OS;
+    if !aspen_attributions::draws_fallback_fonts(os) {
+        return Err(format!(
+            "the build for {os} draws the system's faces, not Aspen's"
+        ));
+    }
+    let roots = bundled::Roots::find()?;
+    let (_, faces) = bundled::read(&roots)?;
+    Ok(serde_json::json!({
+        "fontsource": roots.fontsource.display().to_string(),
+        "emoji": roots.emoji.display().to_string(),
+        "faces": faces.len(),
+    }))
 }
 
 /// The icon X11 reads from the window (`_NET_WM_ICON`): the canopy mark's 128 px export, which

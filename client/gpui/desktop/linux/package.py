@@ -45,6 +45,9 @@ import tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import fallback_fonts  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 DESKTOP = HERE.parent
 WORKSPACE = DESKTOP.parent
@@ -106,11 +109,6 @@ SOURCES = CLIENT / "packages/desktop/sources.json"
 ICONS = CLIENT / "packages/desktop/build/icons"
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 SVG_ICON = CLIENT / "brand/aspen-icon.svg"
-NODE_MODULES = CLIENT / "packages/app/node_modules"
-EMOJI = CLIENT / "packages/app/fonts/noto-color-emoji"
-# The attributions' name for the emoji face (`fallback_fonts` in
-# `client/gpui/attributions/src/collect.rs`), which ships as `fonts/noto-color-emoji/`.
-EMOJI_PACKAGE = "Noto Color Emoji"
 FLATPAK_MANIFEST = HERE / f"{FLATPAK_ID}.yml"
 BRANCHES = ("stable", "beta")
 
@@ -270,38 +268,6 @@ def cargo_build(manifest: Path, packages: list[str], binaries: list[str]) -> dic
     return found
 
 
-def attributions(executable: Path) -> dict:
-    """What the built app attributes (`--attributions`)."""
-    listed = subprocess.run([executable, "--attributions"], capture_output=True, check=True)
-    return json.loads(listed.stdout)
-
-
-def copy_fonts(listed: dict, fonts: Path) -> None:
-    """The fallback faces the app attributes, in the layout `fonts::bundled` reads beside the
-    executable: each Fontsource package's stylesheets, WOFF2 files, manifest, and licence, and the
-    emoji build. What is shipped is what the build lists, so the two cannot differ."""
-    app = next(part for part in listed["parts"] if part["kind"] == "app")
-    names = [package["name"] for package in app["packages"]]
-    fontsource = [name for name in names if name.startswith("@fontsource")]
-    if not fontsource or EMOJI_PACKAGE not in names:
-        sys.exit("the build attributes no fallback faces; is it a Linux build?")
-    for name in fontsource:
-        source = NODE_MODULES / name
-        if not (source / "index.css").is_file():
-            sys.exit(f"{source} holds no stylesheet; run `pnpm install` in client/")
-        destination = fonts / name
-        (destination / "files").mkdir(parents=True)
-        for file in source.iterdir():
-            if file.suffix == ".css" or file.name in ("package.json", "LICENSE"):
-                shutil.copy2(file, destination / file.name)
-        for file in (source / "files").glob("*.woff2"):
-            shutil.copy2(file, destination / "files" / file.name)
-    emoji = fonts / "noto-color-emoji"
-    emoji.mkdir()
-    for file in ("manifest.json", "LICENSE", "noto-color-emoji.colrv1.woff2"):
-        shutil.copy2(EMOJI / file, emoji / file)
-
-
 def build(out: Path) -> None:
     """The release build, laid out in `<out>/aspen-gpui/` as the packages install it."""
     gpui_helpers = [h for h in linux_helpers() if (REPOSITORY / h["workspace"]).resolve() == WORKSPACE]
@@ -333,7 +299,8 @@ def build(out: Path) -> None:
     # dh_strip leaves a package.
     run(["strip", "--strip-unneeded", "--remove-section=.comment", "--remove-section=.note",
          *elf_files(layout)])
-    copy_fonts(attributions(layout / NAME), layout / "fonts")
+    fallback_fonts.copy(layout / NAME, layout / "fonts")
+    fallback_fonts.check(layout / NAME, layout / "fonts")
     print(f"laid out in {layout}")
 
 

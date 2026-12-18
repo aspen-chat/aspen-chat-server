@@ -248,6 +248,10 @@ AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id);
 
 // The most frames a second a shared screen is captured at.
 enum { AWR_SCREEN_FPS = 60 };
+// The box a shared screen is sent within, scaled down with its aspect kept where it is larger: 4K,
+// as the TypeScript client's `SCREEN_QUALITY` (`packages/protocol/src/browserMedia.ts`) bounds a
+// browser's capture.
+enum { AWR_SCREEN_MAX_WIDTH = 3840, AWR_SCREEN_MAX_HEIGHT = 2160 };
 
 // What becomes of a share, told to its `events` by `awr_share_state`.
 enum {
@@ -262,6 +266,14 @@ enum {
 // Whether this system has the picker `awr_factory_screen` opens: on Linux the desktop portal's,
 // which Rust asks of the portal itself (true here); on macOS ScreenCaptureKit's.
 int32_t awr_screen_picker_available(void);
+
+// The size a shared screen's frame captured at `width` by `height` pixels is sent at, written to
+// `sent_width` and `sent_height`, through the conversion every captured frame takes: for checks of
+// the bound.
+void awr_screen_sent_size(int32_t width,
+                          int32_t height,
+                          int32_t* sent_width,
+                          int32_t* sent_height);
 
 // What a shared screen's picture comes from, `awr_factory_screen`'s `choice`.
 enum {

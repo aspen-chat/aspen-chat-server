@@ -97,17 +97,22 @@ ships, which the packaging and the attributions both read).
 
 On Linux, FreeBSD, and macOS the GPUI desktop client falls back to the faces the TypeScript client
 ships, read from their files (`client/docs/architecture/gpui-client.md`, The fonts), and does not
-start without them. A Linux build ships them in `fonts/` beside the app's executable: the Fontsource
+start without them. A Linux build ships them in `fonts/` beside the app's executable, and the macOS
+bundle in `Contents/Resources/fonts`, where its signature seals them as resources: the Fontsource
 packages `client/packages/app/fallbackFonts.json` names, and Noto Sans, laid out as
 `client/packages/app/node_modules` holds them (`fonts/@fontsource-variable/noto-sans/index.css` and
 its `files/`), and `client/packages/app/fonts/noto-color-emoji/` as `fonts/noto-color-emoji/`. The
 app reads each package's stylesheets and `files/*.woff2` and the emoji build's `manifest.json` and
 COLRv1 WOFF2; each `LICENSE` ships with them. `ASPEN_FONTS` names another directory laid out the
-same way. The macOS bundle (`client/gpui/desktop/macos/bundle.py`) does not carry them yet, so the
-app reads them from the checkout it was built from. The attributions page lists them, with their
-OFL-1.1 licence, in every build that draws them: the app and its build script read the one decision
-(`draws_fallback_fonts` in `client/gpui/attributions/src/lib.rs`), and the app's text checks hold it
-to the platform's text system.
+same way, and without one an app outside a package reads them from the checkout it was built from.
+`client/gpui/desktop/fallback_fonts.py` copies what the build attributes, for both `package.py` and
+`bundle.py`, and then asks the packaged app to read them (`--fonts`), which fails the packaging when
+the app would load a face the package lacks or would read them from anywhere else. CI's macOS job
+runs the app's text checks again with `ASPEN_FONTS` naming the bundle's, so they draw with the faces
+the bundle ships. The attributions page lists them, with their OFL-1.1 licence, in every build that
+draws them: the app and its build script read the one decision (`draws_fallback_fonts` in
+`client/gpui/attributions/src/lib.rs`), and the app's text checks hold it to the platform's text
+system.
 
 ### The GPUI client's Linux packages
 
