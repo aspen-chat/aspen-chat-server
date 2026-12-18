@@ -12,7 +12,7 @@ use gpui::{
     RenderGlyphParams, font, point, px, size,
 };
 use gpui_platform_apple::AppleTextSystem;
-use std::{borrow::Cow, collections::BTreeSet, path::Path, sync::Arc};
+use std::{borrow::Cow, collections::BTreeSet, path::Path, sync::Arc, task::Poll};
 
 const FAMILY: &str = "Aspen COLR Test";
 const FACE: &[u8] = include_bytes!("../../gpui_renderer_wgpu/tests/colr/aspen-colr-test.ttf");
@@ -195,15 +195,14 @@ fn the_bundled_colrv1_emoji_face_is_painted() {
         ranges: vec![0..=0x10FFFF],
         size_adjust: 1.,
         load: Arc::new(move || {
-            let woff2 = std::fs::read(&path).map_err(|error| {
-                anyhow::anyhow!(
+            let woff2 = std::fs::read(&path).unwrap_or_else(|error| {
+                panic!(
                     "{}: {error}; `pnpm install` in client/ writes it",
                     path.display()
                 )
-            })?;
-            let face =
-                wuff::decompress_woff2(&woff2).map_err(|error| anyhow::anyhow!("{error:?}"))?;
-            Ok(Arc::new(face))
+            });
+            let face = wuff::decompress_woff2(&woff2).expect("a WOFF2 file");
+            Poll::Ready(Ok(Arc::new(face)))
         }),
     }]));
     let text_font = system

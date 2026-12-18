@@ -93,7 +93,7 @@ impl SignIn {
     ) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let code = cx.new(|cx| InputState::new(window, cx));
+        let code = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         let _subscriptions = [&username, &password, &code]
             .into_iter()
             .map(|input| {

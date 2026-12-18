@@ -25,7 +25,43 @@ pub fn pane_heading_level(window: &Window) -> usize {
 }
 
 /// Whether the device's one pointer is a finger (`(pointer: coarse)` with no fine pointer, the
-/// TypeScript client's `touchOnly`): a phone's or a tablet's.
+/// TypeScript client's `touchOnly`): a phone's or a tablet's, whatever the window's size. A
+/// browser says it of the device it runs on.
+#[cfg(not(target_family = "wasm"))]
 pub fn touch_only() -> bool {
     cfg!(any(target_os = "ios", target_os = "android"))
+}
+
+#[cfg(target_family = "wasm")]
+pub use browser::{follow_pointer, touch_only};
+
+#[cfg(target_family = "wasm")]
+mod browser {
+    use crate::web_page::MediaQuery;
+    use futures::StreamExt as _;
+    use gpui_kit::{App, Task};
+
+    const TOUCH_ONLY: &str = "(hover: none) and (pointer: coarse)";
+
+    thread_local! {
+        static QUERY: Option<MediaQuery> = MediaQuery::new(TOUCH_ONLY);
+    }
+
+    pub fn touch_only() -> bool {
+        QUERY.with(|query| query.as_ref().is_some_and(MediaQuery::matches))
+    }
+
+    /// Draws every window again when the answer changes, as when a tablet is given a keyboard
+    /// with a touchpad, for as long as the task is held.
+    pub fn follow_pointer(cx: &App) -> Task<()> {
+        let changes = QUERY.with(|query| query.as_ref().map(MediaQuery::changes));
+        cx.spawn(async move |cx| {
+            let Some(mut changes) = changes else {
+                return;
+            };
+            while changes.next().await.is_some() {
+                cx.update(|cx| cx.refresh_windows());
+            }
+        })
+    }
 }

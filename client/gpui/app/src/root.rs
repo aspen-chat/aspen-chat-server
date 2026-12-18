@@ -62,6 +62,8 @@ pub struct Root {
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
     _system_contrast: Task<()>,
+    #[cfg(target_family = "wasm")]
+    _pointer: Task<()>,
     /// The window's title as last set, which the system shows and assistive technology reads.
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
@@ -180,6 +182,8 @@ impl Root {
         crate::settings::install(profile.storage.clone(), cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         crate::fonts::library::apply_stored(&*profile.storage, cx);
+        #[cfg(target_family = "wasm")]
+        crate::fonts::library::install_in_browser(profile.storage.clone(), cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);
         crate::system_text_size::install(cx);
@@ -211,6 +215,8 @@ impl Root {
             gate_focus: cx.focus_handle(),
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
+            #[cfg(target_family = "wasm")]
+            _pointer: crate::layout::follow_pointer(cx),
             title: String::new(),
             page: None,
             boundary: Boundary::default(),
@@ -915,5 +921,6 @@ impl Render for Root {
                     )
                     .child(crate::announce::announcer(cx)),
             )
+            .children(crate::embed::full_screen_layer(window, cx))
     }
 }

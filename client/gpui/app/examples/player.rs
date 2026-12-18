@@ -1,6 +1,7 @@
 //! Plays a provider's video in the desktop's browser view headlessly, as a video card would, and
-//! saves what it shows: which codecs the helper's Chromium plays, then the player, checked to be
-//! moving. `cargo build -p aspen-browser && cargo run -p aspen_gpui --example player --
+//! saves what it shows: which codecs the helper's Chromium plays; a player going full screen over
+//! the window and back, by Escape, by its own button, and by going away, and a plugin's view
+//! refused it; then the player, checked to be moving. `cargo build -p aspen-browser && cargo run -p aspen_gpui --example player --
 //! <directory> [player address]`, the address by default a YouTube player (with no cookies) of
 //! Big Buck Bunny. Needs the internet. The helper is `ASPEN_BROWSER`, or the one cargo built
 //! beside this example's directory.
@@ -14,9 +15,10 @@ mod pages;
 )]
 mod support;
 
-use aspen_gpui::embed::{self, BrowserView};
+use aspen_gpui::embed::{self, BrowserView, Page};
+use gpui_kit::test::TestEventExt;
 use gpui_kit::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use support::drive::{linger, save};
 
@@ -33,20 +35,52 @@ document.querySelectorAll('div').forEach((stripe, index) => {
 });
 </script>";
 
+/// A page whose press makes it full screen, or leaves it: blue until pressed, green while full
+/// screen, yellow once back, and red where it was refused.
+const FULL_SCREEN: &str = "<!doctype html><style>html,body{margin:0;height:100%;background:blue}\
+</style><script>
+const turn = (colour) => {
+  document.documentElement.style.background = document.body.style.background = colour;
+};
+addEventListener('click', () => {
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+  } else {
+    document.documentElement.requestFullscreen().catch(() => turn('red'));
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  turn(document.fullscreenElement ? 'lime' : 'yellow');
+});
+</script>";
+
+const BLUE: [u8; 3] = [0, 0, 255];
+const GREEN: [u8; 3] = [0, 255, 0];
+const YELLOW: [u8; 3] = [255, 255, 0];
+const RED: [u8; 3] = [255, 0, 0];
+const WHITE: [u8; 3] = [255, 255, 255];
+
 const AT: Pixels = px(20.);
 const VIEW: Size<Pixels> = size(px(640.), px(360.));
 
+/// A page in a window, as a card holds it, under the layer the app's root draws.
 struct Harness {
-    view: Entity<BrowserView>,
+    view: Option<Entity<BrowserView>>,
 }
 
 impl Render for Harness {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .bg(white())
             .p(AT)
-            .child(div().w(VIEW.width).h(VIEW.height).child(self.view.clone()))
+            .child(
+                div()
+                    .w(VIEW.width)
+                    .h(VIEW.height)
+                    .children(self.view.clone()),
+            )
+            .children(embed::full_screen_layer(window, cx))
     }
 }
 
@@ -58,7 +92,7 @@ fn main() {
     pages::use_built_helper();
 
     let mut cx = support::drive::app();
-    let window = open(&mut cx, pages::serve(CODECS), "Codecs");
+    let (window, _) = open(&mut cx, player_at(pages::serve(CODECS), "Codecs"));
     let scale = cx
         .update_window(window, |_, window, _| window.scale_factor())
         .unwrap();
@@ -99,7 +133,9 @@ fn main() {
         println!("{codec}: {}", if plays { "plays" } else { "does not play" });
     }
 
-    let window = open(&mut cx, player, "Big Buck Bunny");
+    full_screen(&mut cx, &directory);
+
+    let (window, _) = open(&mut cx, player_at(player, "Big Buck Bunny"));
     // The player loads, starts on its own (muted, as a press in the card would start it), and
     // moves: the view's middle changes between two looks a second apart.
     let middle = point(pixel(AT + VIEW.width / 2.), pixel(AT + VIEW.height / 2.));
@@ -130,12 +166,167 @@ fn main() {
     println!("the player plays");
 }
 
-fn open(cx: &mut HeadlessAppContext, src: String, title: &str) -> AnyWindowHandle {
-    cx.open_window(size(px(680.), px(400.)), |window, cx| {
-        let view = embed::player(src.clone(), title.to_owned(), Some(src), cx);
-        let root = cx.new(|_| Harness { view });
-        cx.new(|cx| base::Root::new(root, window, cx))
+/// Takes a player full screen and back, each way there is, and checks that a plugin's view is
+/// refused.
+fn full_screen(cx: &mut HeadlessAppContext, directory: &Path) {
+    let page = pages::serve(FULL_SCREEN);
+    let (window, harness) = open(cx, player_at(page.clone(), "Full screen"));
+    let middle = point(AT + VIEW.width / 2., AT + VIEW.height / 2.);
+    let corner = point(px(3.), px(3.));
+    shows(
+        cx,
+        window,
+        "the player in its place",
+        &[(middle, BLUE), (corner, WHITE)],
+        false,
+    );
+
+    click(cx, window, middle);
+    shows(
+        cx,
+        window,
+        "the player over the window",
+        &[(middle, GREEN), (corner, GREEN)],
+        true,
+    );
+    save(cx, window, directory, "player-full-screen");
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)
     })
-    .unwrap()
-    .into()
+    .unwrap();
+    shows(
+        cx,
+        window,
+        "Escape putting it back",
+        &[(middle, YELLOW), (corner, WHITE)],
+        false,
+    );
+
+    click(cx, window, middle);
+    shows(
+        cx,
+        window,
+        "the player over it again",
+        &[(middle, GREEN), (corner, GREEN)],
+        true,
+    );
+    click(cx, window, middle);
+    shows(
+        cx,
+        window,
+        "its own way back",
+        &[(middle, YELLOW), (corner, WHITE)],
+        false,
+    );
+
+    click(cx, window, middle);
+    shows(
+        cx,
+        window,
+        "the player over it once more",
+        &[(middle, GREEN), (corner, GREEN)],
+        true,
+    );
+    harness.update(cx, |harness, cx| {
+        harness.view = None;
+        cx.notify();
+    });
+    shows(
+        cx,
+        window,
+        "the window without the player",
+        &[(middle, WHITE), (corner, WHITE)],
+        false,
+    );
+
+    let plugin = Page::PluginView {
+        src: page,
+        title: "A plugin's view".to_owned(),
+    };
+    let (window, _) = open(cx, |cx| {
+        cx.new(|cx| BrowserView::new(plugin, None, None, Some(serde_json::json!({})), cx))
+    });
+    shows(
+        cx,
+        window,
+        "the plugin's view",
+        &[(middle, BLUE), (corner, WHITE)],
+        false,
+    );
+    click(cx, window, middle);
+    shows(
+        cx,
+        window,
+        "the plugin's view refused",
+        &[(middle, RED), (corner, WHITE)],
+        false,
+    );
+}
+
+/// Runs the app until the window has each of `colours` at its point and is full screen or not as
+/// `full` says.
+fn shows(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    colours: &[(Point<Pixels>, [u8; 3])],
+    full: bool,
+) {
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(50));
+        let image = cx.capture_screenshot(window).unwrap();
+        let (scale, is_full) = cx
+            .update_window(window, |_, window, _| {
+                (window.scale_factor(), window.is_fullscreen())
+            })
+            .unwrap();
+        let drawn: Vec<[u8; 3]> = colours
+            .iter()
+            .map(|(at, _)| {
+                let pixel = |at: Pixels| (f32::from(at) * scale) as u32;
+                let [red, green, blue, _] = image.get_pixel(pixel(at.x), pixel(at.y)).0;
+                [red, green, blue]
+            })
+            .collect();
+        if is_full == full && drawn.iter().eq(colours.iter().map(|(_, colour)| colour)) {
+            println!("saw {what}");
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "never saw {what}: {drawn:?}, full screen: {is_full}"
+        );
+    }
+}
+
+fn click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+}
+
+fn player_at(src: String, title: &str) -> impl FnOnce(&mut App) -> Entity<BrowserView> + use<> {
+    let title = title.to_owned();
+    move |cx| embed::player(src.clone(), title, Some(src), cx)
+}
+
+fn open(
+    cx: &mut HeadlessAppContext,
+    view: impl FnOnce(&mut App) -> Entity<BrowserView>,
+) -> (AnyWindowHandle, Entity<Harness>) {
+    let mut harness = None;
+    let window = cx
+        .open_window(size(px(680.), px(400.)), |window, cx| {
+            let view = Some(view(cx));
+            let root = cx.new(|_| Harness { view });
+            harness = Some(root.clone());
+            cx.new(|cx| base::Root::new(root, window, cx))
+        })
+        .unwrap()
+        .into();
+    (window, harness.unwrap())
 }

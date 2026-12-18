@@ -25,7 +25,10 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
+| `spelling` (`aspen_client_spelling`)             | The desktops' spell checkers, the system's own, on a thread of their own: Enchant or Hunspell loaded at run time on Linux, `NSSpellChecker` on macOS. Empty elsewhere.                                       |
 | `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
+| `pictures` (`aspen_client_pictures`)             | Decodes pictures into the frames GPUI draws, fitted to how they are drawn, for a background thread or the web build's worker.                                                                                |
+| `worker` (`aspen-worker`)                        | The module the web build's workers run, which does the page's long work off its one thread (see The web build).                                                                                              |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -148,8 +151,8 @@ the other's files or both run the same vectors.
   start: the client never draws in the system's Noto faces in their place. A file that cannot be
   read later is logged with its family and not asked again. Windows draws with DirectWrite, which
   reads no lazy faces, so there the stack is the system's Noto Sans and Noto Color Emoji
-  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android; the web build keeps the
-  browser's Canvas fallback.
+  (`fonts::FALLBACK_FAMILIES`) and the regional CJK faces, as on Android. A browser draws in the
+  same faces as Linux, each fetched when text first needs it (see The web build).
 
   Code (`fonts::CodeFont::code_font`) falls back after the emoji face to the system's monospace
   faces and only then to the proportional Noto faces (`fonts::system_monospace`): fontconfig's
@@ -167,28 +170,31 @@ the other's files or both run the same vectors.
   draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
-  where GPUI's text system reads faces from memory. Settings' Fonts (`fonts::section`) chooses the
-  font for text and for code on this install, from Aspen's own and the families of the reader's font
-  library, each listed in itself, and adds and removes the files. The library (`fonts::library`)
-  keeps each file whole in the install's data directory, `fonts/files/<id>`, beside
-  `fonts/faces.json`, what each face says of itself (`aspen_client_core::font_file`, which
-  `spec/font_file_vectors.json` holds to the TypeScript client's `fontFile.ts`), so listing the
-  library reads no font data. TrueType, OpenType, and WOFF files are kept; WOFF2, collections, and
-  what cannot be read are refused, each by its file's name and the reason. A face of a family,
-  weight, and style already kept replaces it (`aspen_client_core::font_library::add`). The choice is
-  kept in the install's storage under the TypeScript client's keys and applied as the app opens
-  (`library::apply_stored`), before anyone signs in. A family is registered with the text system
-  when first drawn, under an alias of its own (`AspenFont<n>`, the gpui fork's `add_fonts_as`), kept
-  out of the system's fallback, and the chosen alias leads `fonts::font_for`'s stack, Aspen's own
-  face behind it, so the bundled faces draw what it lacks exactly as they would without it
-  (`a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest`, and the text checks'
-  selection checks and the pixel comparison's `.chosen` cases over Intel One Mono registered as a
-  chosen family). A family removed, or none of whose files the text system can draw, falls back to
-  Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next launch.
-  `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker answered
-  through the headless platform (`simulate_path_prompt_response`). Windows has no library yet: its
-  text system is DirectWrite's, which would need faces registered from memory under an alias, until
-  it shapes as macOS does (see Text).
+  and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts
+  (`fonts::section`) chooses the font for text and for code on this install, from Aspen's own and
+  the families of the reader's font library, each listed in itself, and adds and removes the files.
+  The library (`fonts::library`) keeps each file whole in the install's data directory
+  (`library::directory`), `fonts/files/<id>`, beside `fonts/faces.json`, or in a browser in the
+  IndexedDB database the TypeScript client keeps them in (`library::browser`,
+  `aspen_client_io::font_files`), so fonts added in either web client are in both, with what each
+  face says of itself (`aspen_client_core::font_file`, which `spec/font_file_vectors.json` holds to
+  the TypeScript client's `fontFile.ts`), so listing the library reads no font data. TrueType,
+  OpenType, and WOFF files are kept; WOFF2, collections, and what cannot be read are refused, each
+  by its file's name and the reason. A face of a family, weight, and style already kept replaces it
+  (`aspen_client_core::font_library::add`). The choice is kept in the install's storage under the
+  TypeScript client's keys and applied as the app opens (`library::apply_stored`; in a browser, once
+  its database answers, `install_in_browser`), before anyone signs in. A family is registered with
+  the text system when first drawn, under an alias of its own (`AspenFont<n>`, the gpui fork's
+  `add_fonts_as`), kept out of the system's fallback, and the chosen alias leads `fonts::font_for`'s
+  stack, Aspen's own face behind it, so the bundled faces draw what it lacks exactly as they would
+  without it (`a_chosen_family_draws_what_it_holds_and_the_bundled_faces_the_rest`, and the text
+  checks' selection checks and the pixel comparison's `.chosen` cases over Intel One Mono registered
+  as a chosen family). A family removed, or none of whose files the text system can draw, falls back
+  to Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next
+  launch. `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker
+  answered through the headless platform (`simulate_path_prompt_response`). Windows has no library
+  yet: its text system is DirectWrite's, which would need faces registered from memory under an
+  alias, until it shapes as macOS does (see Text).
 
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
@@ -224,7 +230,7 @@ the other's files or both run the same vectors.
   | Vectors                                         | The GPUI client                                                                           | The TypeScript client                                                                                                             |
   | ----------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                                                             | `packages/protocol/test/storeVectors.test.ts`                                                                                     |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/markupVectors.test.ts`                                                                        |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/markupVectors.test.ts` (and the server's `link_preview::urls`, over `trees.json`)             |
   | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/links.test.ts` (and the server's `message_link`)                                              |
   | `spec/message_link_vectors.json`                | none: the server's `message_link` reads them                                              | none                                                                                                                              |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`)                             |
@@ -261,6 +267,7 @@ the other's files or both run the same vectors.
   | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/voice/files.test.ts`                                                                                   |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                       | `packages/app/attributions/plugin.test.ts`                                                                                        |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                                | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
+  | `spec/client_version_vectors.json`              | `app/build/version.rs`                                                                    | `packages/desktop/src/release/releases.test.ts`                                                                                   |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                 | `packages/protocol/test/plugins.test.ts`                                                                                          |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                            | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                         | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
@@ -270,6 +277,31 @@ the other's files or both run the same vectors.
   | `spec/send_refusal_vectors.json`                | the call engine's `voice_client/tests/send_refusal_vectors.rs`, at the repository's root  | `packages/protocol/test/sendRefusalVectors.test.ts`                                                                               |
   | `spec/file_transfer_vectors.json`               | the call engine's `voice_client/tests/file_transfer_vectors.rs`, at the repository's root | `packages/protocol/src/transfers.test.ts`                                                                                         |
   | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                          | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
+
+## Reads an event asks for
+
+The deployment announces a change just before committing it
+([Reads that land after events](server-connection.md#reads-that-land-after-events)), so a read sent
+as its event arrives may answer with what stood before the change, and nothing would ask again.
+Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
+first: a community's access, the tags left in a channel read partway on another device, what a block
+changes, a reaction summary's next name, the account's preferences, report cases, and the email and
+security panels. A channel's bot commands are let go of as the event arrives and once more after the
+wait.
+
+A commit may take longer than that, so where an answer shows that it came too early the read is made
+again, up to `ANNOUNCED_READ_ATTEMPTS` times: a community that is not found though the caller is a
+member of it (`Sync::read_access`), preferences older than the write announced, and a bulk ban still
+running though its event said it ended (`Sync::bulk_ban_committed`), which the users directory waits
+for before it reads its rows again. `core/src/sync/tests/committed.rs` holds these.
+
+An event may also update a record the store does not hold while a read is bringing it: a community
+made on another device is read after the event of the caller's membership, and the update naming its
+default channel may arrive before the answer. The store keeps the updates of a user, community,
+channel, or category it lacks (`RecordStore::touch_unheld`, at most `UNAPPLIED_UPDATES_MAX` of each
+for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them over it
+(`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
+read is not installed, as `spec/store/polls.json` has both clients do.
 
 ## Text
 
@@ -487,10 +519,12 @@ and holds the view by the row at its top and an offset into it. It does what the
 - **Past its ends.** What scrolling past an end does is decided once, by system, in
   `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
   finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
-  springs back when the gesture ends; on Linux, FreeBSD, Windows, Android, and the web build it
-  stops (`Overscroll::Stops`). Android's own stretch, which scales what is near the end, is not
-  drawn. The stretch moves only where rows are drawn, never the anchor that holds them, so nothing
-  that holds the view still sees it.
+  springs back when the gesture ends; on Linux, FreeBSD, Windows, and Android it stops
+  (`Overscroll::Stops`). The web build does what browsers on its system do, the system being the one
+  the browser says it runs on. Browsers give a wheel's notches in pixels on a Mac, as they give a
+  trackpad's travel, so a mouse's wheel stretches the list there too. Android's own stretch, which
+  scales what is near the end, is not drawn. The stretch moves only where rows are drawn, never the
+  anchor that holds them, so nothing that holds the view still sees it.
 - **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
   the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
   `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
@@ -597,9 +631,10 @@ and holds the view by the row at its top and an offset into it. It does what the
   factor and its changes: on Linux under Wayland, the XDG desktop portal's
   `org.gnome.desktop.interface` `text-scaling-factor`, which GNOME's Large Text and text scaling set
   and KDE Plasma writes through `kde-gtk-config`; under X11 desktops fold it into `Xft.dpi`, which
-  GPUI draws the whole window at, so the factor stays 1. macOS, Windows, and the web report none.
-  Controls of a fixed height in pixels (gpui-kit's buttons and fields) do not grow with it, so at
-  large factors their labels are cut.
+  GPUI draws the whole window at, so the factor stays 1. In a browser it is the text size its reader
+  chose, read from the page's root font size (the `gpui_platform_web` fork's `RootFont`), which the
+  page sets nothing of. macOS and Windows report none. Controls of a fixed height in pixels
+  (gpui-kit's buttons and fields) do not grow with it, so at large factors their labels are cut.
 
 What differs from the TypeScript client:
 
@@ -691,8 +726,8 @@ What differs from the TypeScript client:
   its picture over them and reads the line out with its `:name:`. The picture is `emojiScale` times
   the box (`fonts::emoji_scale`, as the TypeScript client's `--emoji-scale`), its foot on the text's
   and rising into the space above, centred on the room, so it never makes its line taller.
-- **The web build** decodes on the page's one thread, and reads files from a storage that must
-  answer the page's origin with CORS.
+- **The web build** decodes in its worker (see The web build), and reads files from a storage that
+  must answer the page's origin with CORS.
 
 ## Media
 
@@ -876,6 +911,56 @@ browser's own `<audio>` and `<video>`; the phones play neither.
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
   label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
+
+## Spelling
+
+Misspelled words in the app's text fields are underlined and corrected from the field's menu by the
+computer's own spell checker, as a browser's engine does for the TypeScript client. Nothing is
+linked or shipped: the `spelling` crate loads the checker at run time, on a thread of its own that
+alone calls it, since a checker may be slow and its libraries keep state for the whole process.
+
+- **What is checked** is `core::spelling`'s: words by Unicode's word boundaries, of the prose a
+  message renders (`markup::prose`, so never code, a link's address, or an emoji's name), leaving
+  out what was picked (people, roles, custom emoji), a bot command's name, numbers, initials, and
+  words with a digit. A word is checked by the dictionaries written in its scripts, and is
+  misspelled when none of them has it; one of a script no dictionary writes, as Japanese beside
+  English, is never marked.
+- **Which fields**: all but passwords, code, read-only fields, and those whose text is no prose
+  (`InputState::spell_check`), which are the TypeScript client's `spellCheck={false}` fields; a test
+  holds the two lists together (`app/tests/rules.rs`). A field of one line shows its underlines
+  while it is focused, as a browser's `<input>` does. The word being typed is left alone until the
+  caret leaves it, by Chromium's rule.
+- **Drawing never waits.** A field asks its checker (`SpellChecker` in the `gpui-base` fork,
+  `app::spelling`) while it is drawn, and is answered with what is known. What is not known is asked
+  of the thread once, remembered (`Verdicts`, bounded), and the windows are drawn again when an
+  answer marks something otherwise. The menu waits for guesses for a second at most. Finding the
+  words of a message takes under a millisecond, and of a document of 100 KB about 20 ms.
+- **The languages** are the one the app shows and the system's, each by the dictionary of its region
+  where there is one (`core::spelling::dictionaries`); choosing another language in Settings opens
+  the checker again.
+- **On Linux** (`spelling::linux`) the checker is Enchant 2, which reads the reader's desktop's
+  dictionaries and settings, where it has a dictionary for the languages; else Hunspell, with the
+  dictionaries in `DICPATH` and the XDG data directories. A word learned goes to Enchant's own list,
+  or for Hunspell, which keeps none, to `learned-words.txt` in the app's data directory.
+- **On macOS** (`spelling::macos`) it is `NSSpellChecker`, which tells each sentence's language
+  itself, so a word is asked again as its line changes, and learns into the person's own dictionary.
+- **Settings' Language section**, on Linux, says which checker is used, where its library is, and
+  which languages it checks, or what to install (`app::spelling::card`). The reader may choose a
+  library, or a folder of Hunspell's dictionaries, in the file dialog; it is used at once and kept
+  on this device (`SPELL_CHECKER`), never synced. What is no spell checker is refused, saying why,
+  and the one in use stays. A choice that no longer works in a later run says so while the system's
+  is used. Nothing else is ever loaded.
+- **In the Flatpak** the checker is its runtime's: Hunspell, with the dictionaries in the runtime's
+  language packs, of which Flatpak installs those of the system's languages (`flatpak config`'s
+  `languages`). The host's libraries cannot be loaded there, so the entry says so and offers only a
+  folder, which the file dialog's portal makes readable.
+
+The web build has none, since a browser tells a page nothing of its spell checker, and neither has
+Windows, whose `ISpellChecker` is not used yet.
+
+`app/examples/spelling.rs` drives it against a deployment, over Hunspell and a few words of
+dictionaries (`spelling/tests/fixtures`): the underline as drawn, corrections by the pointer and the
+keyboard, learning, a tag left alone, and each state of the Settings entry.
 
 ## The sidebar
 
@@ -1175,12 +1260,20 @@ system web view.
   inline, allowed by their hashes alone. What is specific to the host is one small transport script
   (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
   (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Full screen.** A page may go full screen only where its frame's `allow` delegates it, which a
+  player's does and a plugin's view's and a mail's do not; Chromium refuses the others. The helper
+  says so (`Event::FullScreen`), and the app draws the view over the whole window, dialogs and title
+  bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
+  root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
+  the page's own button, the page ending, and the view being dropped leave it too.
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
-  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
-  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
-  deployment's view loads; a framed page may not reach them itself. The app's language is
-  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  permission prompts are refused. The profile is kept in memory; what CEF writes of its own goes in
+  a directory made for the run in the system's temporary directory, locked while the helper runs and
+  swept by the next helper once it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin
+  may let its frame reach loopback and private addresses (Chromium's Local Network Access), so a
+  development deployment's view loads; a framed page may not reach them itself. The app's language
+  is Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
   On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
   macOS the helper is an app bundle of its own inside the app's
@@ -1216,12 +1309,17 @@ The app answers `request` (the plugin's route, called as the person), `users` (a
 people), and `open` (a channel the person holds, which the home navigates to), and passes on the
 plugin's events for the channel, its community, and the person, and every change of theme. An answer
 goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
-the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
-also names are not handed over.
+the app bundles, named by the stylesheet on the view's deployment, and the reader's own faces drawn
+now, as files under the aliases the stacks name (`fonts::chosen_faces`). Those files are read off
+the main thread when the choice changes, and reach the page apart from the theme, which is said and
+compared too often to carry them: the app sends them once (`Command::Faces`), up to
+`MAX_FACES_BYTES`, and the shell lays them, as `ArrayBuffer`s, over each `hello` and `theme` it
+passes on. The per-script Noto faces the TypeScript client's stacks also name are not named.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
-channel list; `--example attachments` plays a video card. Each says how to run it.
+provider's player (and a page going full screen and back, and refused it as a plugin's view), and
+the calendar plugin's view headlessly, the last also opened from the app's channel list;
+`--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 
@@ -1249,7 +1347,9 @@ than shared:
   own (`Media::hold_local`) and decodes as it decodes any other picture.
 - A description or spoiler mark is given as soon as the attachment is reserved, and again before the
   message is sent. Sending waits only for each file's reservation, then hands the uploads to the
-  session and names them with `awaitUploads`; a refused message takes them back into the box.
+  session and names them with `awaitUploads`; a refused message takes them back into the box, and
+  where a file could not be reserved nothing is sent, the message staying in the box with the file
+  showing why.
 - The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
 - A message sent before its files arrived is drawn under the newest message, faded, until it is
   posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
@@ -1716,31 +1816,32 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, audio and video (on the builds with calls; see Calls), notifications, the
-  language, appearance (palette, colour scheme, contrast, zoom, message text size, line spacing,
-  animation speed, name colours), messages, accessibility, privacy, the people blocked, and
-  developer mode, with About and Sign out at its foot. Each section is a raised plane, and the
-  planes stand in balanced columns as `PlaneColumns` lays them out (`app::plane_columns`): two from
-  42rem of room, three from 64rem, in order down each column, the dialog as wide as 72rem within the
-  window, as `columnPlanesModalClass` is. Each is kept where `preferences.md` keeps it: the palette,
-  scheme, and contrast on the install (`theme::Choices`), the device's preferences with the device,
-  and the account's with the account. Contrast: System follows the system's contrast
-  (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
-  `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
-  that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
-  System draws Standard there. Text follows the system's text size where the platform reports one
-  (see The message list). Fonts, after accessibility, is Linux's and FreeBSD's (see The fonts).
-  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
-  searched by name or handle without regard to case or accents (`core::profile::finds`). The zoom,
-  the message text size, the line spacing, and the animation speed are sliders (`app::step_slider`,
-  as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
-  uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
-  what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
-  as a share of the normal, as the TypeScript client's is. Each is chosen when its thumb is let go,
-  or with each key press, one write at a time, the value chosen while one is unanswered going after
-  it, so a key held down leaves the last value it reached and each press steps from the one before;
-  the slider shows the value chosen until it is written, and what is kept otherwise, which a change
-  from another device moves.
+  order: the account, audio and video (on the builds with calls; see Calls; on the web, the speaker
+  for notification sounds alone), notifications, the language, appearance (palette, colour scheme,
+  contrast, zoom, message text size, line spacing, animation speed, name colours), messages,
+  accessibility, privacy, the people blocked, and developer mode, with About and Sign out at its
+  foot. Each section is a raised plane, and the planes stand in balanced columns as `PlaneColumns`
+  lays them out (`app::plane_columns`): two from 42rem of room, three from 64rem, in order down each
+  column, the dialog as wide as 72rem within the window, as `columnPlanesModalClass` is. Each is
+  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
+  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
+  Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG desktop
+  portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it
+  changes, a desktop with no portal or one that refuses the read drawing Standard; in a browser
+  `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no contrast
+  setting, so System draws Standard there. Text follows the system's text size where the platform
+  reports one (see The message list). Fonts, after accessibility, is on Linux, FreeBSD, macOS, and
+  the web (see The reader's fonts). Blocked users open in a dialog of their own, drawn a row at a
+  time as the list scrolls and searched by name or handle without regard to case or accents
+  (`core::profile::finds`). The zoom, the message text size, the line spacing, and the animation
+  speed are sliders (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the
+  zoom's, the sizes', and the spacings' uneven steps, the slider's value is the step's position and
+  its words (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
+  `Slider::accessibility_value_text`); the speed is read out as a share of the normal, as the
+  TypeScript client's is. Each is chosen when its thumb is let go, or with each key press, one write
+  at a time, the value chosen while one is unanswered going after it, so a key held down leaves the
+  last value it reached and each press steps from the one before; the slider shows the value chosen
+  until it is written, and what is kept otherwise, which a change from another device moves.
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
   stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,
@@ -1939,8 +2040,7 @@ it.
   ([Device credentials](../../../docs/architecture/sign-in-and-security/device-credentials.md)). The
   desktop and phones solve the puzzle on a thread per core, up to eight, each searching the range
   `puzzle_ranges` gives it, which `spec/device_puzzle_range_vectors.json` holds to `puzzleRanges`
-  (`ThreadSolver`); the web build, which has no threads, solves a slice at a time between frames
-  (`SlicedSolver`).
+  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`).
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
@@ -2031,10 +2131,14 @@ once it is and as it arrives after. A headless window is not active until a driv
   attributions and the deployment's policies, and the reader's rights under the licence with the
   source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
   reads from `client/package.json`, so the one command that sets every package's version
-  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
-  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
-  desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
-  none shows the version alone and lists no packages.
+  ([desktop updates](desktop-updates.md)) sets this client's too, and which it refuses unless it is
+  one the client is released as (`X.Y.Z` or `X.Y.Z-beta.N`, `app/build/version.rs`); the GPUI
+  crates' own versions in their manifests are not it. A release build (`desktop/linux/package.py`,
+  `desktop/macos/bundle.py --release`) first runs the Electron release's check of the commit's
+  `client-v<version>` tag, if it has one, against the version the packages carry
+  (`desktop/release_tag.py`). What else a build says of itself is `about::Shipped`, which the
+  desktop app's and the web build's build scripts write and each installs as the app starts; a build
+  that installs none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
   Privacy Policy and Terms of Use, signed in or out, as `/attributions`, `/privacy`, and `/terms`
   are in the TypeScript client. Opening one closes the dialogs over the screen; the screen stays
@@ -2042,20 +2146,20 @@ once it is and as it arrives after. A headless window is not active until a driv
   communities signed in). The window is titled by the page.
 - **The attributions** (`app::attributions`) list every package each part of this build ships, the
   app's and its helpers', filtered by name or licence, a row at a time as the list scrolls; a
-  package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build script
-  (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every crate the
-  binary and the helpers it ships link, read from Cargo's registry, with the licence files each
-  publishes (the rules `licenseFiles` follows, held together by
+  package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build script, or
+  `aspen-web`'s (`aspen_attributions::collect`), from `cargo metadata` for the target being built:
+  every crate the binary and the helpers it ships link, read from Cargo's registry, with the licence
+  files each publishes (the rules `licenseFiles` follows, held together by
   `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
   names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
-  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop;
-  and on Linux, FreeBSD, and macOS the faces the app falls back to, where one decision,
-  `aspen_attributions::draws_fallback_fonts`, says both that the app draws them and that the list
-  credits them), with, on Linux, Cisco's licence of the OpenH264 build the app offers to download
-  and zypak, which the Flatpak starts the browser helper through. The helpers are those
-  `desktop/helpers.json` names for the target's system, which the Linux packaging reads too: the
-  browser helper everywhere, and on Linux the capture helper, whose crates come from its own
-  workspace's lockfile, so the build reads that workspace's metadata as well (offline;
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop
+  and in a browser; and on Linux, FreeBSD, and macOS, and in a browser, the faces the app falls back
+  to, where one decision, `aspen_attributions::draws_fallback_fonts`, says both that the app draws
+  them and that the list credits them), with, on Linux, Cisco's licence of the OpenH264 build the
+  app offers to download and zypak, which the Flatpak starts the browser helper through. The helpers
+  are those `desktop/helpers.json` names for the target's system, which the Linux packaging reads
+  too: the browser helper everywhere, and on Linux the capture helper, whose crates come from its
+  own workspace's lockfile, so the build reads that workspace's metadata as well (offline;
   `cargo fetch --locked` there first). A test of `aspen-desktop`
   (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
   is missing from the list. A package it cannot attribute fails the build. The list is packed with
@@ -2066,12 +2170,16 @@ once it is and as it arrives after. A headless window is not active until a driv
   `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
   resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
   entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
-  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
-  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
-  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
-  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
-  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
-  and needing no display, which the packages' checks run.
+  it a dialog says so in the TypeScript client's words. A development build finds CEF's file beside
+  its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it and
+  every library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes
+  beside the library, which it holds to what the library was compiled from
+  (`docs/development/webrtc-build.md`); both build scripts find the library through
+  `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
+  (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop
+  app prints the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's
+  version, and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening
+  no window and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2227,8 +2335,12 @@ the waits, budgets, and sounds to the TypeScript client's.
   sounds chooses (`NOTIFICATION_OUTPUT`, the voice chat's unless another is chosen): on the desktops
   through the joined call's WebRTC while it plays to that speaker, so its echo canceller hears them,
   and otherwise through a factory kept for them alone, whose playout runs only while they play; on
-  the web through Web Audio to the default speaker, waking and sleeping as `speakers.ts` does. The
-  phones' builds play none yet.
+  the web through Web Audio (`sounds::web_speaker`), waking and sleeping as `speakers.ts` does: the
+  context is sent to the speaker where a context can be (Chromium), an element plays its stream
+  there where only an element can (Firefox), and Safari, which can do neither, plays to the default
+  and says so in Settings. The browser names speakers only once the page may use the microphone,
+  which Settings asks for when the user presses its button (`sounds::web_speakers`). The phones'
+  builds play none yet.
 
 `--example notify` drives this against a deployment, the notifications recorded by the test platform
 and the sounds measured from a tone (`CallAudio`), with the app reaching the deployment through a
@@ -2610,13 +2722,19 @@ client's axe audit holds by construction where it can:
 - **Where a menu opens, and which** (the `gpui-component` fork's `ContextMenu`, as `wantsNativeMenu`
   decides for the web client): at the point, by its top start corner, turned to whichever side of
   the point has room on each axis, and snapped inside the window only when neither has. A right
-  click with Shift held opens none of the app's; one in a text field opens the field's own (cut,
-  copy, paste, spelling), which claims the press (`GlobalState::claim_context_menu` in the
-  `gpui-base` fork); one over text selected within what was clicked opens a menu that copies it
-  (`TextSelection::selected_within`), and a press in any menu keeps the selection. A right click on
-  an open menu does nothing, and one behind it closes it and opens the next at once. A player has no
-  menu of the platform's to keep, as a browser's playing video does: GPUI draws the player.
-  `--example menus` drives each against a deployment.
+  click with Shift held opens none of the app's; one in a text field opens the field's own (guesses
+  at a misspelled word and learning it, then cut, copy, and paste), which claims the press
+  (`GlobalState::claim_context_menu` in the `gpui-base` fork); one over text selected within what
+  was clicked opens a menu that copies it (`TextSelection::selected_within`), and a press in any
+  menu keeps the selection. A right click on an open menu does nothing, and one behind it closes it
+  and opens the next at once. A player has no menu of the platform's to keep, as a browser's playing
+  video does: GPUI draws the player. `--example menus` drives each against a deployment.
+- **A misspelled word** underlined in a text field is a run of the field's text marked as a spelling
+  error, which AT-SPI says as browsers do (`invalid: spelling`, the `accesskit_atspi_common` fork);
+  AccessKit's macOS adapter says nothing of it, so VoiceOver hears it only by the word's menu. The
+  Menu key and Shift+F10 open the field's menu at the caret on its first item, and the menu is named
+  by the word and that it is misspelled (`TextMenuWords` in the `gpui-component` fork, which
+  `language.rs` gives the app's words), or else by the field.
 - **The kit's Close buttons** are named in the app's language (`language.rs`, through the
   `gpui-component` fork's `set_close_label`).
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
@@ -2742,7 +2860,8 @@ build's own `--attributions` lists, so what ships is what the attributions page 
 entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
 the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
 names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
-Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+Electron, and tells zypak that Chromium is in `libcef.so`, which it must know to start Chromium's
+processes. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
 (`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
 the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
@@ -2756,7 +2875,10 @@ packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in 
 containers, where the app's `--version` must run and `ldd` must find every library; and installs the
 Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
 network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
-finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+finds every library, zypak is on the path, and the capture helper answers. It then builds the
+browser helper's frame tests in the build image and runs them against the helper inside the Flatpak,
+with a session bus of their own (Chromium's sandboxes are asked of Flatpak's portal on it) and the
+network (the pages are served on loopback), so pages are known to draw there. Nothing there opens a
 window: what a desktop must show is checked by hand.
 
 ## macOS
@@ -2827,3 +2949,67 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   platform (`native_profile`). TLS is verified by Android's own trust store, through
   `rustls-platform-verifier` and its Kotlin half, which the APK carries at the release the library
   links.
+
+## The web build
+
+`web/build.py` compiles `aspen-web` to WebAssembly, binds it to the page with wasm-bindgen, and lays
+out what a deployment serves in place of the TypeScript client (see
+[Serving](../../../docs/architecture/web-client/serving.md)): `index.html`, whose one script is
+`start.js`, which loads the app's module.
+
+- **When the app cannot go on.** A panic aborts WebAssembly, which stable Rust cannot unwind, so
+  nothing in the app can contain one as `contained` does natively. `failure.js` takes the app off
+  the page and says "Something went wrong", why, and Reload, which has the focus and loads the app
+  again at the same address. The page is plain elements, so a browser's own accessibility tree holds
+  it. It is shown by the panic hook (`failure::show_panics`, after the hook that logs the panic), by
+  a trap with no panic (memory or the stack running out), when the module cannot be fetched or
+  started, and when the browser offers neither WebGPU nor WebGL 2 (the `gpui_platform_web` fork's
+  `on_graphics_unavailable`), each with its own cause. Its words and colours are the app's, handed
+  over whenever the language or theme changes (`failure::follow`); before the app has run, they are
+  the catalogue's in the browser's language, which `build.py` writes to `failure_words.js`, and the
+  system's colours. A dead app drops nothing, so the page also closes its event streams
+  (`aspen_client_io::hang_up`) and cancels its timers, or its reader would stay online.
+- **Fonts.** The module holds Aspen's own two families, which draw every page until text of another
+  script, or an emoji, is on it. The faces Linux falls back to (The fonts) are files beside it,
+  `assets/fonts/<name>-<digest>.woff2`, which `aspen_gpui`'s build script lists for the web
+  (`build/web_fonts.rs`) with the characters each draws and `build.py` copies by that list. A line
+  that holds a character no face before has fetches the one slice that has it, `fonts::web` has it
+  unpacked, and every line is laid out again; until then the text is blank, as a browser leaves text
+  whose `@font-face` it is fetching, and lines keep their places. What no face of the stack has, and
+  what a slice that cannot be fetched would have drawn, the browser's own fonts draw (the
+  `gpui_platform_web` fork's `CanvasFontFallback::EveryGrapheme`).
+- **`view-fonts.css`.** A deployment hands every plugin's view the address of a stylesheet naming
+  the app's fonts, whichever client it serves and whichever asks (`spec/plugin_view_bridge.json`).
+  The same build script writes it (`build/view_fonts.rs`) from the listing of the faces above, and
+  of those `faces.css` imports, so its families, weights, and ranges are the TypeScript build's and
+  its files are the app's own. It names Aspen's two families in Fontsource's slices, which the app
+  draws from the module instead, and the emoji face in both of its builds, since a view may be drawn
+  by a browser the app is not.
+- **Long work.** The page has one thread, which draws, so what takes long is done in workers
+  (`client/gpui/worker`, a module of its own, asked through `aspen_client_io`'s `worker`). A puzzle
+  takes one for each core up to eight, as `solveInWorkers` does, all ended at the first nonce. One
+  more, started when first asked and ended 15 seconds after its last answer, unpacks fonts and
+  decodes pictures: a still by the browser (`createImageBitmap`), which turns it by its orientation
+  and scales it to what is drawn, and an animation by the decoders the other platforms use, since a
+  browser gives only its first frame. What crosses is handed over rather than copied. A panic in the
+  worker ends it and costs the pictures it was decoding, which are tried again as any picture that
+  failed is, and not the app. Where no worker starts, as when a page outlives the release whose
+  worker the deployment serves, the page does the work itself. The worker is served in a directory
+  of `/assets/` named for its contents, which `worker_address.js` names, so a page only ever asks
+  its own build's.
+- **What the browser says of the device.** The reader's text size, more contrast, the system it runs
+  on, and whether its one pointer is a finger (`layout::touch_only`, by the TypeScript client's
+  media query) are the browser's to say, each followed as it changes (`web_page::MediaQuery`).
+- **The clipboard.** Text goes through the Clipboard API, and where a page has none (one served over
+  plain HTTP) or it refuses, through the copy command and a selected field, as `copyText` does (the
+  `gpui_platform_web` fork's `clipboard`). A picture is written as a promise of a PNG the browser
+  itself reads, decodes, and encodes (`Io::copy_picture`), within the press that asked, which Safari
+  requires; Copy picture is offered only where the Clipboard API can take one.
+- **Saving a file** is a download, which the browser files, or asks where to, as its reader set it
+  to.
+- **What else is beside the module.** The attributions, fetched when their page opens. Like the
+  fonts, they are listed by a build script (`app/build/served.rs`) and copied under `/assets/`, each
+  named for its contents, which browsers keep for good. The icons are all in the module, gpui-kit's
+  own among them (`icons::KitIcons`): gpui-kit would ask the server for each.
+- **The driver.** A build made with `--automation` exports the app's accessibility tree, which
+  `web/drive` finds controls by; `client/AGENTS.md` says how to run it.

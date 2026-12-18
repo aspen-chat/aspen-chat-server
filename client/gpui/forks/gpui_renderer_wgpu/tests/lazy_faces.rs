@@ -12,7 +12,8 @@ use gpui_renderer_wgpu::CosmicTextSystem;
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::task::Poll;
 
 const FAMILY: &str = "Inclusive Sans";
 const FACE: &[u8] = include_bytes!("../../../fonts/inclusivesans/InclusiveSans[wght].ttf");
@@ -61,7 +62,7 @@ fn member(
         size_adjust,
         load: Arc::new(move || {
             reads.fetch_add(1, Ordering::SeqCst);
-            Ok(Arc::new(bytes))
+            Poll::Ready(Ok(Arc::new(bytes)))
         }),
     }
 }
@@ -149,7 +150,7 @@ fn a_face_that_cannot_be_read_is_asked_once() {
     let (system, id) = text_system(vec![LazyFont {
         load: Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
-            anyhow::bail!("the file is gone")
+            Poll::Ready(Err(anyhow::anyhow!("the file is gone")))
         }),
         ..member(MONO, holding(character), 1., &reads)
     }]);
@@ -158,6 +159,35 @@ fn a_face_that_cannot_be_read_is_asked_once() {
         assert!(drawn.iter().all(|(family, _)| family != LAZY), "{drawn:?}");
     }
     assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+/// A face whose bytes are on their way is asked for again by each line needing it, and draws once
+/// they are here. Until then the text it would draw is known to be waiting for it.
+#[test]
+fn a_face_on_its_way_draws_once_it_arrives() {
+    let character = mono_only();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let arrived = Arc::new(AtomicBool::new(false));
+    let here = Arc::clone(&arrived);
+    let (system, id) = text_system(vec![LazyFont {
+        load: Arc::new(move || {
+            if here.load(Ordering::SeqCst) {
+                Poll::Ready(Ok(Arc::new(MONO.to_vec())))
+            } else {
+                Poll::Pending
+            }
+        }),
+        ..member(MONO, holding(character), 1., &reads)
+    }]);
+    let text = format!("a{character}");
+    assert!(!system.is_waiting_for(character), "nothing has asked for it");
+    let drawn = faces(&system, id, &text);
+    assert!(drawn.iter().all(|(family, _)| family != LAZY), "{drawn:?}");
+    assert!(system.is_waiting_for(character));
+    assert!(!system.is_waiting_for('a'));
+    arrived.store(true, Ordering::SeqCst);
+    assert_eq!(faces(&system, id, &text).last().unwrap().0, LAZY);
+    assert!(!system.is_waiting_for(character));
 }
 
 /// Where two members' ranges both hold a character, the one given last draws it, as CSS tries

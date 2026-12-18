@@ -33,7 +33,8 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a setting is looked for after its tab opens: a tab whose content is read from the
 /// server draws it only once the read answers.

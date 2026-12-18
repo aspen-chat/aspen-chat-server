@@ -2,8 +2,11 @@
 //! itself in About Aspen (`aspen_attributions`), into `shipped.rs` beside the list, which
 //! `main.rs` includes. A build that cannot list everything fails.
 
+#[path = "../webrtc/library.rs"]
+mod webrtc;
+
 use aspen_attributions::collect::{self, Shipped};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env("CARGO_MANIFEST_DIR"));
@@ -16,6 +19,7 @@ fn main() {
     let desktop = matches!(os.as_str(), "linux" | "macos" | "windows" | "freebsd");
     let beside = aspen_attributions::helpers::read(&repository, &os)
         .unwrap_or_else(|error| panic!("reading the helpers the app ships: {error}"));
+    let webrtc = webrtc_notices(&workspace);
     let listed = collect::list(
         &PathBuf::from(env("CARGO")),
         &workspace,
@@ -26,6 +30,7 @@ fn main() {
             target_os: &os,
             // Only Linux's build offers Cisco's OpenH264 (`aspen_gpui::h264`).
             openh264: os == "linux",
+            webrtc: webrtc.as_deref(),
             beside: &beside,
             // The Linux Flatpak runs the browser helper through it (`desktop/linux`).
             zypak: os == "linux",
@@ -80,6 +85,26 @@ fn main() {
     ] {
         println!("cargo::rerun-if-env-changed={variable}");
     }
+}
+
+/// The notices of the WebRTC library the app links, if it links one. A library packaged without
+/// them is refused where the library is required, and leaves the list short of them otherwise.
+fn webrtc_notices(workspace: &Path) -> Option<PathBuf> {
+    let notices = webrtc::library(workspace)?.join("notices.json");
+    if notices.is_file() {
+        return Some(notices);
+    }
+    println!("cargo::rerun-if-changed={}", notices.display());
+    let missing = format!(
+        "{} is missing, so the attributions would list nothing of WebRTC; write it with \
+         `scripts/webrtc_build.py notices`",
+        notices.display()
+    );
+    if webrtc::required() {
+        panic!("{missing}");
+    }
+    println!("cargo::warning={missing}");
+    None
 }
 
 fn env(name: &str) -> String {

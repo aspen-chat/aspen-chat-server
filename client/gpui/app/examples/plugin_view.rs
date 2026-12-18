@@ -2,7 +2,8 @@
 //! bridge, and saves what it shows: the calendar plugin's page loads, says hello, and reads its
 //! events through the plugin's routes as the person; an event another member adds arrives as the
 //! plugin's event and is shown; a press in the page answers for the person, as the deployment
-//! then holds; a change of theme reaches the page; and the channel opened from the app's own
+//! then holds; a change of theme reaches the page, as does a font of the person's own, which the page
+//! draws from its file; and the channel opened from the app's own
 //! list shows the view beneath its header:
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example plugin_view -- <origin> <directory>`.
 //! The deployment must run `plugins/calendar` (`aspen-ul plugins install … --mode everywhere`,
@@ -37,7 +38,7 @@ use futures::executor::block_on;
 use gpui_kit::test::{TestEventExt, TestQueryExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{click_label, linger, save, settle};
@@ -162,6 +163,8 @@ fn main() {
     println!("saw the page take the dark theme");
     save(&mut cx, window, &directory, "plugin-view-dark");
 
+    own_font(&mut cx, window, &directory);
+
     // The channel pressed in the app's own list shows the plugin's view beneath its header.
     let app = support::drive::sign_in(&mut cx, &io, &origin, &member_name);
     settle(&mut cx, app, |window| {
@@ -174,6 +177,73 @@ fn main() {
     linger(&mut cx, app, Duration::from_secs(3));
     println!("the app shows the plugin's view of the channel");
     save(&mut cx, app, &directory, "plugin-channel-in-app");
+}
+
+/// Chooses a font of the person's own for text, which the page can draw only from the file it is
+/// handed: the stack names its family by an alias no system has, so a page without the file goes
+/// on drawing its text as it did. The fonts are Linux's, FreeBSD's, and macOS's alone.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+fn own_font(_: &mut HeadlessAppContext, _: AnyWindowHandle, _: &Path) {}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+fn own_font(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    use aspen_client_core::font_library::FontRole;
+    use aspen_gpui::fonts::library;
+    const FACE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fonts/intelonemono/IntelOneMono[wght].ttf"
+    );
+    let kept = directory.join("library");
+    let _ = std::fs::remove_dir_all(&kept);
+    let storage: Rc<MemoryStorage> = Rc::default();
+    let adding = cx.update(|cx| {
+        library::install(kept, cx);
+        library::add(vec![FACE.into()], storage.clone(), cx)
+    });
+    assert_eq!(done(cx, window, adding), Ok(Vec::new()), "adding the font");
+    linger(cx, window, Duration::from_millis(500));
+    let before = cx.capture_screenshot(window).unwrap();
+
+    let family = Some("Intel One Mono".to_owned());
+    let choosing = cx.update(|cx| library::choose(FontRole::Text, family.clone(), storage, cx));
+    assert_eq!(
+        done(cx, window, choosing),
+        Ok(library::Chosen::Applied(family)),
+        "choosing the font"
+    );
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(100));
+        let after = cx.capture_screenshot(window).unwrap();
+        let changed = before
+            .pixels()
+            .zip(after.pixels())
+            .filter(|(before, after)| before != after)
+            .count();
+        if changed > 2000 {
+            println!("saw the page take the person's own font ({changed} pixels)");
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the page never drew in the person's own font: {changed} pixels changed"
+        );
+    }
+    save(cx, window, directory, "plugin-view-own-font");
+    cx.update(|cx| aspen_gpui::fonts::set_chosen(FontRole::Text, None, cx));
+}
+
+/// Runs the app until `task` is done, and what it came to.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+fn done<T: 'static>(cx: &mut HeadlessAppContext, window: AnyWindowHandle, task: Task<T>) -> T {
+    let answer = Rc::new(std::cell::RefCell::new(None));
+    let answered = answer.clone();
+    cx.update(|cx| {
+        cx.spawn(async move |_| *answered.borrow_mut() = Some(task.await))
+            .detach()
+    });
+    settle(cx, window, |_| answer.borrow().is_some());
+    answer.take().unwrap()
 }
 
 /// A community `owner` makes, which `member` joins, with a calendar channel; the channel.

@@ -69,7 +69,9 @@ impl Federation {
             .known_limits()
             .map(|limits| limits.federation_note_chars);
         let domain = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr::federation::domain_placeholder())
+            InputState::new(window, cx)
+                .spell_check(false)
+                .placeholder(tr::federation::domain_placeholder())
         });
         let note = cx
             .new(|cx| InputState::new(window, cx).placeholder(tr::federation::note_placeholder()));

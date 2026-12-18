@@ -81,6 +81,9 @@ pub enum Setting {
     UserDesktopOpenAtLogin,
     #[strum(serialize = "user.language")]
     UserLanguage,
+    /// This client's alone: the TypeScript client's browser checks spelling itself.
+    #[strum(serialize = "user.language.spelling")]
+    UserLanguageSpelling,
     #[strum(serialize = "user.appearance")]
     UserAppearance,
     #[strum(serialize = "user.appearance.theme")]
@@ -263,6 +266,9 @@ pub struct UserContext {
     /// What this build's calls offer: Audio and video where it makes calls at all, and the
     /// microphone, speaker, and input volume where its calls take them.
     pub call: crate::calls::Capabilities,
+    /// A build that lets the user choose the speaker notification sounds play through
+    /// (`sounds::CHOOSES_SPEAKER`), which Audio and video holds whether it makes calls or not.
+    pub notification_speaker: bool,
     /// The account signs in at other servers, which Settings lists.
     pub other_servers: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
@@ -282,6 +288,8 @@ pub struct UserContext {
     /// A build that looks for OpenH264 to play H.264 videos with, and has a library or Cisco's
     /// build to offer (`h264::has_entry`).
     pub h264: bool,
+    /// A build that looks for a spell checker the system may lack (`spelling::Entry`).
+    pub spelling: bool,
 }
 
 /// Which of the desktop app's choices its shell offers (`background::offered`).
@@ -333,6 +341,10 @@ fn with_calls(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls)
 }
 
+fn with_notification_speaker(context: &UserContext) -> super::Availability {
+    offered_if(context.notification_speaker)
+}
+
 fn with_audio_device_choice(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls && context.call.audio_device_choice)
 }
@@ -375,6 +387,10 @@ fn with_fonts(context: &UserContext) -> super::Availability {
 
 fn with_h264(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls && context.h264)
+}
+
+fn with_spelling(context: &UserContext) -> super::Availability {
+    offered_if(context.spelling)
 }
 
 /// A part of Email, which picking it opens.
@@ -480,7 +496,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_notification_speaker),
         ..user(Setting::UserAudio, tr::settings::audio, nowhere)
     },
     Entry {
@@ -512,7 +528,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_notification_speaker),
         ..user(
             Setting::UserAudioNotificationOutput,
             tr::settings::notification_output,
@@ -590,6 +606,13 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::settings::language_hint),
         ..user(Setting::UserLanguage, tr::settings::language_label, || {
+            vec![tr::settings::language()]
+        })
+    },
+    Entry {
+        hint: Some(tr::spelling::search_hint),
+        availability: Some(with_spelling),
+        ..user(Setting::UserLanguageSpelling, tr::spelling::heading, || {
             vec![tr::settings::language()]
         })
     },

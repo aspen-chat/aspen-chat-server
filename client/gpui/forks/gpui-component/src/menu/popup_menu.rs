@@ -551,7 +551,7 @@ impl PopupMenu {
     ///
     /// A submenu is named after its item unless this is set.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
+        self.set_accessibility_label(Some(label.into()));
         self
     }
 
@@ -1118,6 +1118,11 @@ impl PopupMenu {
             self.scroll_handle.scroll_to_item(ix);
             cx.notify();
         }
+    }
+
+    /// Aspen fork: names a menu already built, as [`Self::accessibility_label`] does.
+    pub(crate) fn set_accessibility_label(&mut self, label: Option<SharedString>) {
+        self.accessibility_label = label;
     }
 
     /// Aspen fork: highlights the first item a press would act on, as a menu

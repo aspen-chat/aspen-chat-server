@@ -571,11 +571,13 @@ jobs:
       # Noto Color Emoji, which its font fallback names, and its text checks (`app/tests/text`)
       # draw every script of `spec/text/corpus.json` from the system's Noto faces, the regional CJK
       # faces among them, and DejaVu Sans where Noto has none. CEF's wrapper is built with Ninja,
-      # and libcef.so links the libraries Chromium's Linux build does.
+      # and libcef.so links the libraries Chromium's Linux build does. The spell checker's tests load
+      # Enchant and Hunspell, and fail here without them.
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev \
+          sudo apt-get install -y --no-install-recommends libenchant-2-2 libhunspell-1.7-0 \
+            pkg-config libfontconfig-dev \
             libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji \
             fonts-noto-core fonts-noto-cjk fonts-dejavu-core \
             ninja-build cmake \
@@ -596,7 +598,7 @@ jobs:
       # alone.
       - run: >-
           cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
-          --exclude aspen-browser -- -D warnings
+          --exclude aspen-browser --features aspen-web/automation -- -D warnings
       - run: cargo test --locked --workspace
       # Each fork is a workspace of its own, its tests run from its directory against the client's
       # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build
@@ -624,6 +626,8 @@ jobs:
           (cd forks/accesskit_android && cargo test)
           cp Cargo.lock forks/accesskit_atspi_common/
           (cd forks/accesskit_atspi_common && cargo test)
+          cp Cargo.lock forks/gpui_platform_web/
+          (cd forks/gpui_platform_web && cargo test)
           cp Cargo.lock forks/gpui_platform_linux/
           (cd forks/gpui_platform_linux && cargo update -p windows-capture --precise 1.4.4 \
             && cargo test --features test-support)
@@ -810,11 +814,12 @@ jobs:
       # script does.
       - run: cargo fetch --locked --manifest-path ../packages/desktop/native/capture/Cargo.toml
         working-directory: client/gpui
-      # librsvg2-common is the SVG loader appstreamcli compose reads the app's icon with.
+      # librsvg2-common is the SVG loader appstreamcli compose reads the app's icon with, and
+      # dbus-daemon has the dbus-run-session the Flatpak's pages are checked in.
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder librsvg2-common
+          sudo apt-get install -y --no-install-recommends dbus-daemon flatpak flatpak-builder librsvg2-common
       # Flatpak builds and runs in sandboxes made with user namespaces, which the runner's
       # AppArmor keeps from programs it has no profile for.
       - name: Allow user namespaces

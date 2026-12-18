@@ -31,6 +31,7 @@ use aspen_client_core::sync::{LocalFile, PictureSize, UploadKey, UploadState};
 use aspen_wire::AttachmentId;
 use aspen_wire::message_enum::Attachment;
 use aspen_wire::permissions::Permissions;
+use futures::future::{self, FutureExt as _, LocalBoxFuture};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex, v_flex};
@@ -130,8 +131,9 @@ impl Change {
 /// What a message names of the box's files, in the order they were attached.
 pub(super) enum Named {
     Arrived(AttachmentId),
-    /// Still on its way: named once the deployment has reserved it.
-    Uploading(UploadKey),
+    /// Still on its way: named once the deployment has reserved it, which the future tells
+    /// (`None` where reserving it failed).
+    Uploading(UploadKey, LocalBoxFuture<'static, Option<AttachmentId>>),
 }
 
 impl Composer {
@@ -232,12 +234,23 @@ impl Composer {
 
     /// What a message sent now names of the box's files: those arrived, and those on their way.
     /// A file that failed is left out.
+    ///
+    /// An upload leaves the session as it arrives, a moment before this box hears of it, and the
+    /// session knows no attachment of one that left. So one reserved is named by what the box
+    /// noted, and one not yet reserved is asked about here, while the session still has it, rather
+    /// than by whoever reads the answer.
     pub(super) fn files_named(&self) -> Vec<Named> {
         self.files
             .iter()
             .filter_map(|file| match &file.state {
                 State::Ready(attachment) => Some(Named::Arrived(attachment.id)),
-                State::Uploading { upload, .. } => Some(Named::Uploading(*upload)),
+                State::Uploading { upload, attachment } => Some(Named::Uploading(
+                    *upload,
+                    match *attachment {
+                        Some(reserved) => future::ready(Some(reserved)).boxed_local(),
+                        None => self.sync.upload_reserved(*upload).boxed_local(),
+                    },
+                )),
                 State::Starting | State::Failed(_) => None,
             })
             .collect()

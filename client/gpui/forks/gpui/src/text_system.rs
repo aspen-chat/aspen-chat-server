@@ -40,6 +40,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::Poll,
 };
 
 /// An opaque identifier for a specific font.
@@ -252,12 +253,18 @@ pub struct LazyFont {
     pub size_adjust: f32,
     /// Reads the face's bytes: an OpenType or TrueType file of one face, which families drawn
     /// from one file may share. Called as a frame is laid out. An error is logged with the family
-    /// and not asked again, and the characters it was read for fall back past it.
-    pub load: Arc<dyn Fn() -> Result<FontBytes> + Send + Sync>,
+    /// and not asked again, and the characters it was read for fall back past it. `Pending` says
+    /// the bytes are on their way, as a browser's fetch brings them: until they are here the text
+    /// is drawn in the faces already read, and asks again each time it is laid out, which
+    /// [`TextSystem::lazy_fonts_arrived`] has it be.
+    pub load: LazyFontLoad,
 }
 
 /// Aspen fork: the bytes of a [`LazyFont`]'s file.
 pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// Aspen fork: see [`LazyFont::load`].
+pub type LazyFontLoad = Arc<dyn Fn() -> Poll<Result<FontBytes>> + Send + Sync>;
 
 impl fmt::Debug for LazyFont {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -338,6 +345,13 @@ impl TextSystem {
         self.missing_glyph_reporter.reset();
         self.font_generation.fetch_add(1, Ordering::Release);
         true
+    }
+
+    /// Aspen fork: has every line laid out again, once a face whose [`LazyFont::load`] answered
+    /// `Pending` would answer its bytes. The caller refreshes the windows.
+    pub fn lazy_fonts_arrived(&self) {
+        self.missing_glyph_reporter.reset();
+        self.font_generation.fetch_add(1, Ordering::Release);
     }
 
     /// Aspen fork: adds `fonts` as the family `family` alone (see

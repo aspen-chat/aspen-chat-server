@@ -4,7 +4,7 @@
 //! app's context, its port carries messages both ways, and its leaving is told. The helper is the
 //! one cargo built, or the one `ASPEN_BROWSER` names.
 
-use aspen_browser_protocol::{Command, Event, Page, Size, VERSION, ViewId};
+use aspen_browser_protocol::{Command, Event, Face, Page, Size, VERSION, ViewId};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::net::TcpListener;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -111,6 +111,7 @@ fn event_view(event: &Event) -> ViewId {
         | Event::OpenUrl { view, .. }
         | Event::FocusOut { view, .. }
         | Event::Composition { view, .. }
+        | Event::FullScreen { view, .. }
         | Event::Crashed { view } => *view,
     }
 }
@@ -154,6 +155,7 @@ fn a_page_is_drawn_resized_and_closed() {
         size,
         background: 0xff00_00ff,
         context: None,
+        faces: Vec::new(),
     });
     helper.send(Command::Visible {
         view: 1,
@@ -283,6 +285,7 @@ fn a_plugin_view_s_bridge_carries_messages_both_ways_until_it_leaves() {
         },
         background: 0xffff_ffff,
         context: Some(r#"{"channel":"c1","theme":{"bg":"</script>"}}"#.into()),
+        faces: Vec::new(),
     });
 
     assert_eq!(
@@ -319,4 +322,70 @@ fn a_plugin_view_s_bridge_carries_messages_both_ways_until_it_leaves() {
         other => panic!("expected the view to leave, got {other:?}"),
     }
     helper.send(Command::Close { view: 3 });
+}
+
+/// A plugin's view that answers each theme it is told, in `hello` and after, with the faces it
+/// names: how long each file is and its first byte, and whether it is an `ArrayBuffer`.
+const FONT_VIEW: &str = "<!doctype html><script>
+const tell = (port, theme) => port.postMessage({ faces: theme.fonts.faces.map((face) => ({
+  family: face.family, weight: face.weight, style: face.style,
+  buffer: face.data instanceof ArrayBuffer, length: face.data.byteLength,
+  first: new Uint8Array(face.data)[0] })), sans: theme.fonts.sans });
+addEventListener('message', (event) => {
+  const port = event.ports[0];
+  port.onmessage = ({ data }) => tell(port, data.theme);
+  tell(port, event.data.context.theme);
+});
+</script>";
+
+#[test]
+fn a_plugin_view_is_handed_the_person_s_own_faces_as_files() {
+    let face = |family: &str, file: &[u8]| {
+        Face::new(family.into(), "100 900".into(), "italic".into(), file)
+    };
+    let told = |family: &str, length: usize, first: u8| {
+        serde_json::json!({
+            "family": family, "weight": "100 900", "style": "italic",
+            "buffer": true, "length": length, "first": first,
+        })
+    };
+    let mut helper = Helper::start();
+    helper.send(Command::Open {
+        view: 4,
+        page: Page::PluginView {
+            src: format!("{}/view", serve(FONT_VIEW)),
+            title: "A plugin's view".into(),
+        },
+        size: Size {
+            width: 100,
+            height: 100,
+            scale: 1.,
+        },
+        background: 0xffff_ffff,
+        context: Some(r#"{"theme":{"fonts":{"sans":"A","faces":[]}}}"#.into()),
+        faces: vec![face("AspenFont1", &[7, 8, 9])],
+    });
+    assert_eq!(
+        bridged(helper.told(4), 4),
+        serde_json::json!({ "faces": [told("AspenFont1", 3, 7)], "sans": "A" })
+    );
+
+    // A file as large as a face of many scripts is.
+    let large = vec![5; 20 << 20];
+    helper.send(Command::Faces {
+        view: 4,
+        faces: vec![face("AspenFont2", &large), face("AspenFont3", &[1])],
+    });
+    helper.send(Command::Post {
+        view: 4,
+        message: r#"{"aspen":1,"type":"theme","theme":{"fonts":{"sans":"B","faces":[]}}}"#.into(),
+    });
+    assert_eq!(
+        bridged(helper.told(4), 4),
+        serde_json::json!({
+            "faces": [told("AspenFont2", large.len(), 5), told("AspenFont3", 1, 1)],
+            "sans": "B",
+        })
+    );
+    helper.send(Command::Close { view: 4 });
 }

@@ -8613,6 +8613,14 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Aspen fork: builds the accessibility tree from the next frame on without assistive
+    /// technology having asked for it, where the platform has no adapter to hand it to (the web),
+    /// so a driver reads it with [`Self::debug_a11y_tree_json`].
+    pub fn build_a11y_tree(&mut self) {
+        self.a11y.activate();
+        self.refresh();
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

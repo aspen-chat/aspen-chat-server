@@ -37,7 +37,7 @@ impl RecordStore {
         });
     }
 
-    fn apply(&mut self, event: ServerEvent) {
+    pub(super) fn apply(&mut self, event: ServerEvent) {
         match event {
             ServerEvent::User(event) => self.apply_user(event),
             ServerEvent::Community(event) => self.apply_community(event),
@@ -103,23 +103,25 @@ impl RecordStore {
             },
             ServerEvent::UserCommunity(event) => self.apply_membership(event),
             ServerEvent::Channel(event) => self.apply_channel(event),
-            ServerEvent::Category(event) => {
-                let id = match &event {
-                    CategoryEvent::Create(category) => category.id,
-                    CategoryEvent::Update { id, .. } | CategoryEvent::Delete { id } => *id,
-                };
-                self.touch_record(Touched::Category(id));
-                match event {
-                    CategoryEvent::Create(category) => self.put_category(category),
-                    update @ CategoryEvent::Update { .. } => {
-                        if let Some(mut category) = self.categories.get(&id).cloned() {
-                            category.merge(update);
-                            self.put_category(category);
-                        }
-                    }
-                    CategoryEvent::Delete { .. } => self.remove_category(id),
+            ServerEvent::Category(event) => match event {
+                CategoryEvent::Create(category) => {
+                    self.touch_record(Touched::Category(category.id));
+                    self.put_category(category);
                 }
-            }
+                update @ CategoryEvent::Update { id, .. } => {
+                    if let Some(mut category) = self.categories.get(&id).cloned() {
+                        self.touch_record(Touched::Category(id));
+                        category.merge(update);
+                        self.put_category(category);
+                    } else {
+                        self.touch_unheld(Touched::Category(id), ServerEvent::Category(update));
+                    }
+                }
+                CategoryEvent::Delete { id } => {
+                    self.touch_removed(Touched::Category(id));
+                    self.remove_category(id);
+                }
+            },
             ServerEvent::Message(event) => self.apply_message(event),
             ServerEvent::React(event) => {
                 let (message, emoji, user, added) = match event {
@@ -325,38 +327,43 @@ impl RecordStore {
     }
 
     fn apply_user(&mut self, event: UserEvent) {
-        let id = match &event {
-            UserEvent::Create(user) => user.id,
-            UserEvent::Update { id, .. } | UserEvent::Delete { id } => *id,
-        };
-        self.touch_record(Touched::User(id));
         match event {
-            UserEvent::Create(user) => self.put_user(user),
-            update @ UserEvent::Update { .. } => {
+            UserEvent::Create(user) => {
+                self.touch_record(Touched::User(user.id));
+                self.put_user(user);
+            }
+            update @ UserEvent::Update { id, .. } => {
                 if let Some(mut user) = self.users.get(&id).cloned() {
+                    self.touch_record(Touched::User(id));
                     user.merge(update);
                     self.put_user(user);
+                } else {
+                    self.touch_unheld(Touched::User(id), ServerEvent::User(update));
                 }
             }
-            UserEvent::Delete { .. } => self.remove_user(id),
+            UserEvent::Delete { id } => {
+                self.touch_removed(Touched::User(id));
+                self.remove_user(id);
+            }
         }
     }
 
     fn apply_community(&mut self, event: CommunityEvent) {
-        let id = match &event {
-            CommunityEvent::Create(community) => community.id,
-            CommunityEvent::Update { id, .. } | CommunityEvent::Delete { id } => *id,
-        };
-        self.touch_record(Touched::Community(id));
         match event {
-            CommunityEvent::Create(community) => self.put_community(community),
-            update @ CommunityEvent::Update { .. } => {
+            CommunityEvent::Create(community) => {
+                self.touch_record(Touched::Community(community.id));
+                self.put_community(community);
+            }
+            update @ CommunityEvent::Update { id, .. } => {
                 if let Some(mut community) = self.communities.get(&id).cloned() {
+                    self.touch_record(Touched::Community(id));
                     community.merge(update);
                     self.put_community(community);
+                } else {
+                    self.touch_unheld(Touched::Community(id), ServerEvent::Community(update));
                 }
             }
-            CommunityEvent::Delete { .. } => self.remove_community(id),
+            CommunityEvent::Delete { id } => self.remove_community(id),
         }
     }
 
@@ -413,17 +420,17 @@ impl RecordStore {
     }
 
     fn apply_channel(&mut self, event: ChannelEvent) {
-        let id = match &event {
-            ChannelEvent::Create(channel) => channel.id,
-            ChannelEvent::Update { id, .. } | ChannelEvent::Delete { id } => *id,
-        };
-        self.touch_record(Touched::Channel(id));
         match event {
-            ChannelEvent::Create(channel) => self.put_channel(channel),
-            update @ ChannelEvent::Update { .. } => {
+            ChannelEvent::Create(channel) => {
+                self.touch_record(Touched::Channel(channel.id));
+                self.put_channel(channel);
+            }
+            update @ ChannelEvent::Update { id, .. } => {
                 let Some(mut channel) = self.channels.get(&id).cloned() else {
+                    self.touch_unheld(Touched::Channel(id), ServerEvent::Channel(update));
                     return;
                 };
+                self.touch_record(Touched::Channel(id));
                 let moved = matches!(
                     update,
                     ChannelEvent::Update {
@@ -453,7 +460,7 @@ impl RecordStore {
                     self.remove_channel(id);
                 }
             }
-            ChannelEvent::Delete { .. } => self.remove_channel(id),
+            ChannelEvent::Delete { id } => self.remove_channel(id),
         }
     }
 

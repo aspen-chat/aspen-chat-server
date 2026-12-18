@@ -310,6 +310,10 @@ cef::wrap_display_handler! {
             1
         }
 
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
+            outbox::send(Event::FullScreen { view: self.view, full: fullscreen != 0 });
+        }
+
         fn on_console_message(
             &self,
             _browser: Option<&mut Browser>,

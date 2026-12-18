@@ -828,8 +828,11 @@ pub struct Typing {
 
 impl Typing {
     fn new(client: Client, io: Io, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr::device_link::type_placeholder()));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .spell_check(false)
+                .placeholder(tr::device_link::type_placeholder())
+        });
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(
             &input,

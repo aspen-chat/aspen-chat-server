@@ -212,8 +212,10 @@ impl EmailPanel {
                     let _ = told.unbounded_send(());
                 }
             }));
+            let sync = sync.clone();
             let following = cx.spawn(async move |panel, cx| {
                 while heard.next().await.is_some() {
+                    sync.committed().await;
                     while heard.try_recv().is_ok() {}
                     if panel.update(cx, |panel, cx| panel.reload(cx)).is_err() {
                         break;
@@ -306,7 +308,7 @@ impl EmailPanel {
     }
 
     fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address = cx.new(|cx| InputState::new(window, cx));
+        let address = cx.new(|cx| InputState::new(window, cx).spell_check(false));
         address.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(
             &address,

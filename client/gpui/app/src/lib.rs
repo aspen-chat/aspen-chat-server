@@ -1,6 +1,8 @@
 //! The GPUI client's views. They read and change the client's state through
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
+#![cfg_attr(target_family = "wasm", warn(clippy::disallowed_types))]
+
 pub mod about;
 mod activity;
 mod admin;
@@ -25,6 +27,8 @@ mod conversation;
 mod copy_id;
 mod custom_emoji;
 mod date_field;
+#[cfg(any(calls, target_family = "wasm"))]
+mod device_choice;
 mod device_link;
 mod dialogs;
 mod documents;
@@ -43,7 +47,7 @@ pub mod handoff;
 mod home;
 pub mod icons;
 mod joining;
-mod language;
+pub mod language;
 mod layout;
 mod link_cards;
 mod listed;
@@ -98,6 +102,8 @@ mod sideways;
 mod sign_in;
 mod signed_out;
 mod sounds;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod spelling;
 mod spoken;
 mod step_slider;
 mod system_contrast;
@@ -109,6 +115,8 @@ pub mod title_bar;
 mod unread;
 mod unsaved;
 mod waiting;
+#[cfg(target_family = "wasm")]
+mod web_page;
 mod welcome;
 pub mod zoom;
 

@@ -2,9 +2,9 @@
 //! every package this build ships, grouped by part, each with its version, licence, and website,
 //! and its licence texts in a dialog of their own when asked for. A filter narrows every part by
 //! name or licence. The list is what the binary's build script wrote ([`crate::about::Shipped`]),
-//! unpacked when the page opens, since its texts together are megabytes.
+//! unpacked, and in a browser fetched, when the page opens, since its texts together are megabytes.
 
-use crate::about;
+use crate::about::{self, Listing};
 use crate::dialogs::{self, Enter};
 use crate::fonts::CodeFont;
 use crate::manage::hint;
@@ -35,9 +35,32 @@ enum Row {
     },
 }
 
+/// The list, as far as the page has it.
+enum List {
+    /// The build lists nothing.
+    Absent,
+    /// In a browser, on its way.
+    #[cfg(target_family = "wasm")]
+    Loading,
+    /// It could not be fetched or read.
+    Failed,
+    Here(Rc<Attributions>),
+}
+
+impl List {
+    fn unpacked(packed: &[u8]) -> Self {
+        match Attributions::unpack(packed) {
+            Ok(list) => List::Here(Rc::new(list)),
+            Err(error) => {
+                log::error!("{error}");
+                List::Failed
+            }
+        }
+    }
+}
+
 pub struct AttributionsPage {
-    /// The list, or why it could not be read; `None` for a build that lists nothing.
-    list: Option<Result<Rc<Attributions>, String>>,
+    list: List,
     query: Entity<InputState>,
     scroll: UniformListScrollHandle,
     _query: Subscription,
@@ -47,11 +70,8 @@ impl AttributionsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr::about::find()));
         let watch = cx.subscribe_in(&query, window, |_, _, _: &InputEvent, _, cx| cx.notify());
-        let list = about::shipped(cx).map(|shipped| {
-            Attributions::unpack(shipped.attributions)
-                .map(Rc::new)
-                .inspect_err(|error| log::error!("{error}"))
-        });
+        let list =
+            about::shipped(cx).map_or(List::Absent, |shipped| open_list(shipped.attributions, cx));
         AttributionsPage {
             list,
             query,
@@ -64,6 +84,30 @@ impl AttributionsPage {
     pub fn title() -> String {
         tr::about::attributions()
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn open_list(packed: Listing, _: &mut Context<AttributionsPage>) -> List {
+    List::unpacked(packed)
+}
+
+#[cfg(target_family = "wasm")]
+fn open_list(path: Listing, cx: &mut Context<AttributionsPage>) -> List {
+    cx.spawn(async move |page, cx| {
+        let list = match aspen_client_io::own_file(path).await {
+            Ok(packed) => List::unpacked(&packed),
+            Err(error) => {
+                log::error!("{path}: {error}");
+                List::Failed
+            }
+        };
+        let _ = page.update(cx, |page, cx| {
+            page.list = list;
+            cx.notify();
+        });
+    })
+    .detach();
+    List::Loading
 }
 
 /// Whether `query`, lowercased, finds `package` by its name or its licence.
@@ -323,9 +367,11 @@ impl Render for AttributionsPage {
             .child(heading)
             .child(div().text_sm().child(tr::about::attributions_intro()));
         let list = match &self.list {
-            Some(Ok(list)) => list.clone(),
-            Some(Err(_)) => return column.child(said(tr::about::attributions_load_failed(), cx)),
-            None => return column.child(said(tr::about::attributions_incomplete(), cx)),
+            List::Here(list) => list.clone(),
+            List::Absent => return column.child(said(tr::about::attributions_incomplete(), cx)),
+            #[cfg(target_family = "wasm")]
+            List::Loading => return column.child(said(tr::loading(), cx)),
+            List::Failed => return column.child(said(tr::about::attributions_load_failed(), cx)),
         };
         let query = self.query.read(cx).value().to_string();
         let shown = Rc::new(rows(&list, &query));

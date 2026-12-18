@@ -112,6 +112,14 @@ fn main() {
             profile.storage.clone(),
         )
     });
+    // The system's spell checker, and on Linux the file of the words Hunspell was taught.
+    #[cfg(target_os = "linux")]
+    let spelling = data_dir
+        .as_ref()
+        .ok()
+        .map(|dir| aspen_gpui::spelling::Setup::of_the_system(dir.join("learned-words.txt")));
+    #[cfg(target_os = "macos")]
+    let spelling = Some(aspen_gpui::spelling::Setup);
     let (tray_actions, tray_asked) = mpsc::unbounded::<TrayAction>();
     #[cfg(not(target_os = "ios"))]
     let shell = background::DesktopShell::new(data_dir.as_deref().ok(), tray_actions);
@@ -124,7 +132,7 @@ fn main() {
     let terminations = futures::stream::empty::<()>();
     #[cfg(target_os = "linux")]
     let terminations = futures::stream::select(terminations, shutting_down::listen());
-    let app = application().with_assets(aspen_gpui::icons::Assets::default());
+    let app = application().with_assets(aspen_gpui::icons::Assets);
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({
         let handed = handed.clone();
@@ -161,6 +169,11 @@ fn main() {
         #[cfg(target_os = "linux")]
         if let Some((setup, io, storage)) = h264 {
             aspen_gpui::h264::install(setup, io, storage, cx);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(setup) = spelling {
+            let in_flatpak = std::env::var_os("FLATPAK_ID").is_some_and(|id| !id.is_empty());
+            aspen_gpui::spelling::install(setup, in_flatpak, profile.storage.clone(), cx);
         }
         // The launch at sign-in opens the window hidden, where the tray or the Dock shows it again;
         // a launch with a link to open shows it.

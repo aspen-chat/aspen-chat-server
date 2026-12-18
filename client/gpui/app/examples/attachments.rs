@@ -1,7 +1,8 @@
 //! Drives what a message shows besides its text headlessly against a running deployment and saves
 //! each state as a PNG: pictures with and without the server's smaller copies, more than fit
 //! inline, a spoiler, text and code files, other files, an SVG, a video, custom emoji in text and
-//! in reactions, link previews, and a video card played in the desktop's browser view.
+//! in reactions, link previews, and a video card played in the desktop's browser view, full
+//! screen among it.
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example attachments --
 //! http://127.0.0.1:18820 <directory>`; the helper is `ASPEN_BROWSER`, or the one cargo built
 //! beside this example's directory.
@@ -37,7 +38,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, save, settle, shows_box};
+use support::drive::{click, click_label, find_with_role, linger, save, settle, shows_box};
 use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
@@ -302,8 +303,53 @@ fn main() {
                 .iter()
                 .any(|frame| frame.role() == Some(Role::Iframe))
         });
+        // The provider's page comes from the internet in its own time.
+        until_drawn(&mut cx, window, &title);
         linger(&mut cx, window, Duration::from_secs(5));
         save(&mut cx, window, &directory, "video-playing");
+        // The player's own key takes it full screen over the whole app, and Escape gives its place
+        // in the message back. The page hears the key only once its script runs, which nothing
+        // here can see, so the key is pressed again while nothing has come of it.
+        cx.update_window(window, |_, window, cx| {
+            let frame = find_with_role(window, &title, Role::Iframe);
+            click(window, &frame, cx);
+        })
+        .unwrap();
+        linger(&mut cx, window, Duration::from_millis(200));
+        let place = cx
+            .update_window(window, |_, window, _| {
+                find_with_role(window, &title, Role::Iframe).bounds()
+            })
+            .unwrap();
+        for _ in 0..5 {
+            let full = cx
+                .update_window(window, |_, window, cx| {
+                    let full = window.is_fullscreen();
+                    if !full {
+                        window.dispatch_keystroke(Keystroke::parse("f").unwrap(), cx);
+                    }
+                    full
+                })
+                .unwrap();
+            if full {
+                break;
+            }
+            linger(&mut cx, window, Duration::from_secs(3));
+        }
+        until(&mut cx, window, "the player over the whole app", |window| {
+            let whole = Bounds::new(Point::default(), window.viewport_size());
+            window.is_fullscreen() && find_with_role(window, &title, Role::Iframe).bounds() == whole
+        });
+        linger(&mut cx, window, Duration::from_secs(2));
+        save(&mut cx, window, &directory, "video-full-screen");
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)
+        })
+        .unwrap();
+        until(&mut cx, window, "the player back in its card", |window| {
+            !window.is_fullscreen()
+                && find_with_role(window, &title, Role::Iframe).bounds() == place
+        });
     } else {
         println!("the deployment made no video card in time; is the internet reachable?");
     }
@@ -473,6 +519,34 @@ fn gone(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     until(cx, window, &format!("{label:?} gone"), |window| {
         window.find_all_by_label(label).is_empty()
     });
+}
+
+/// Runs the app until the frame labelled `label` holds a picture: more than one colour across its
+/// middle.
+fn until_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(500));
+        let (frame, scale) = cx
+            .update_window(window, |_, window, _| {
+                let frame = find_with_role(window, label, Role::Iframe).bounds();
+                (frame, window.scale_factor())
+            })
+            .unwrap();
+        let image = cx.capture_screenshot(window).unwrap();
+        let pixel = |at: Pixels| (f32::from(at) * scale) as u32;
+        let middle = pixel(frame.center().y);
+        // Inside the card's border on either side.
+        let across = pixel(frame.left() + px(4.))..pixel(frame.right() - px(4.));
+        let first = image.get_pixel(across.start, middle);
+        if across.clone().any(|x| image.get_pixel(x, middle) != first) {
+            return;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            save(cx, window, SCREENS.get().unwrap(), "stuck");
+            panic!("nothing was ever drawn in {label:?}");
+        }
+    }
 }
 
 /// Runs the app until `done` holds, saving the screen and naming what it holds when it does not

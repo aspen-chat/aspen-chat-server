@@ -442,6 +442,85 @@ fn touches_are_forgotten_after_their_time_and_past_their_cap() {
     );
 }
 
+/// A community's read as `GET /communities/{id}` answers it, naming it `name`.
+fn community_read(name: &str) -> Included {
+    Included {
+        communities: Some(vec![record(
+            "community",
+            json!({ "id": COMMUNITY, "name": name }),
+        )]),
+        ..Included::default()
+    }
+}
+
+fn community_event(fields: Value) -> ServerEvent {
+    let mut event = json!({ "serverEvent": "community", "id": COMMUNITY });
+    merge(&mut event, fields);
+    parse(event)
+}
+
+#[test]
+fn a_record_updated_while_first_read_is_installed_with_the_update_over_it() {
+    let (mut store, clock) = store();
+    let id: CommunityId = parse(json!(COMMUNITY));
+    clock.set(1_000);
+    let since = 1_000;
+    clock.set(1_010);
+    store.apply_event(community_event(
+        json!({ "type": "update", "defaultChannel": channel_id(1) }),
+    ));
+    store.apply_event(community_event(
+        json!({ "type": "update", "name": "Newer" }),
+    ));
+    clock.set(1_020);
+    // The read's snapshot came before either update.
+    store.ingest(community_read("Older"), Some(since));
+    let held = store.community(id).expect("the community is held");
+    assert_eq!(held.name, "Newer");
+    assert_eq!(held.default_channel, Some(cid(1)));
+    // Held now, it is the stream's: the same read again changes nothing.
+    store.ingest(community_read("Older"), Some(since));
+    assert_eq!(store.community(id).unwrap().name, "Newer");
+    // A read sent after the updates stands as it came.
+    clock.set(2_000);
+    store.ingest(community_read("Newest"), Some(2_000));
+    assert_eq!(store.community(id).unwrap().name, "Newest");
+}
+
+#[test]
+fn a_record_deleted_while_first_read_stays_away() {
+    let (mut store, clock) = store();
+    clock.set(1_010);
+    store.apply_event(community_event(
+        json!({ "type": "update", "name": "Newer" }),
+    ));
+    store.apply_event(community_event(json!({ "type": "delete" })));
+    store.ingest(community_read("Older"), Some(1_000));
+    assert!(store.community(parse(json!(COMMUNITY))).is_none());
+}
+
+#[test]
+fn the_updates_kept_of_a_record_not_held_are_the_newest_few() {
+    let (mut store, clock) = store();
+    clock.set(1_000);
+    for n in 0..UNAPPLIED_UPDATES_MAX + 5 {
+        store.apply_event(community_event(
+            json!({ "type": "update", "name": format!("n{n}") }),
+        ));
+    }
+    let key = Touched::Community(parse(json!(COMMUNITY)));
+    assert_eq!(
+        store.touched_at.get(&key).unwrap().unapplied.len(),
+        UNAPPLIED_UPDATES_MAX
+    );
+    store.ingest(community_read("Older"), Some(1_000));
+    assert_eq!(
+        store.community(parse(json!(COMMUNITY))).unwrap().name,
+        format!("n{}", UNAPPLIED_UPDATES_MAX + 4)
+    );
+    assert!(store.touched_at.get(&key).unwrap().unapplied.is_empty());
+}
+
 #[test]
 fn refusals_and_removed_channels_past_their_cap_go_but_none_shown() {
     let (mut store, _) = store();

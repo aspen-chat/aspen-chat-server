@@ -123,11 +123,11 @@ and `check.py` beside it checks them; CI builds and checks both on every run (`c
 `gpui-linux-packages`) and keeps them as an artifact. Nothing is signed or published yet: no tag
 releases them and no repository holds them.
 
-| Package                                     | Installs                                                                                                                                                       |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `aspen-gpui` `.deb`                         | `/opt/aspen-gpui`, `/usr/bin/aspen-gpui`, the desktop entry, the AppStream metadata, and the icons; its dependencies are `dpkg-shlibdeps`'s, from the binaries |
-| `aspen-gpui` `.rpm`                         | the same files; its dependencies are rpmbuild's, from the binaries' sonames                                                                                    |
-| `com.aspen_chat.client.gpui` Flatpak bundle | `/app/aspen-gpui`, from the Electron app's runtime and base app (`desktop/linux/com.aspen_chat.client.gpui.yml`)                                               |
+| Package                                     | Installs                                                                                                                                                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `aspen-gpui` `.deb`                         | `/opt/aspen-gpui`, `/usr/bin/aspen-gpui`, the desktop entry, the AppStream metadata, and the icons; its dependencies are `dpkg-shlibdeps`'s, from the binaries, and it recommends Enchant, which checks spelling |
+| `aspen-gpui` `.rpm`                         | the same files; its dependencies are rpmbuild's, from the binaries' sonames, and it recommends Enchant                                                                                                           |
+| `com.aspen_chat.client.gpui` Flatpak bundle | `/app/aspen-gpui`, from the Electron app's runtime and base app (`desktop/linux/com.aspen_chat.client.gpui.yml`)                                                                                                 |
 
 Each installs beside the Electron app without clashing: its own names, directory, desktop entry
 (`aspen-gpui.desktop`, `com.aspen_chat.client.gpui.desktop` in the Flatpak), and icon name. The
@@ -151,9 +151,9 @@ The `.deb` and `.rpm` make `chrome-sandbox` set-uid root only where the kernel g
 processes no user namespaces, and install an AppArmor profile for the browser helper where AppArmor
 restricts them (Ubuntu 24.04), as the Electron app's packages do for it. In the Flatpak the browser
 helper runs through zypak, taken from the base app at the commit `sources.json` pins, which keeps
-Chromium's sandbox inside Flatpak's; the attributions page of a Linux build lists zypak. The app's
-window and tray name `$FLATPAK_ID` inside the Flatpak and `aspen-gpui` elsewhere, matching the
-desktop entry each installs.
+Chromium's sandbox inside Flatpak's, and which `check.py` has draw pages; the attributions page of a
+Linux build lists zypak. The app's window and tray name `$FLATPAK_ID` inside the Flatpak and
+`aspen-gpui` elsewhere, matching the desktop entry each installs.
 
 ### Servers
 

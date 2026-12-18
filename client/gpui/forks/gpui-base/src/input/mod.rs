@@ -144,6 +144,8 @@ pub use rope_ext::{InputEdit, Point, RopeExt, RopeLines};
 pub use ropey::Rope;
 pub use search::{SearchMatcher, SearchSession};
 pub use spacers::{Spacer, SpacerProvider};
-pub use spelling::{CorrectSpelling, LearnSpelling, Misspelling, SpellChecker};
+pub use spelling::{
+    CorrectSpelling, LearnSpelling, Misspelling, SpellChecker, set_default_spell_checker,
+};
 pub use state::*;
 pub use textarea::{Textarea, TextareaState};

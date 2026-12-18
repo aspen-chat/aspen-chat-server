@@ -64,6 +64,8 @@ pub fn open(
 ) {
     #[cfg(calls)]
     let audio = AudioSettings::new(sync, calls, cx);
+    #[cfg(target_family = "wasm")]
+    let audio = cx.new(crate::sounds::web_speakers::Speakers::new);
     crate::settings_search::Reveal::install(cx);
     let settings = cx.new(|cx| {
         let search =
@@ -78,7 +80,7 @@ pub fn open(
             accounts: accounts.clone(),
             confirming_off: false,
             confirming_sign_out: None,
-            #[cfg(calls)]
+            #[cfg(any(calls, target_family = "wasm"))]
             audio,
             search,
             scroll: ScrollHandle::new(),
@@ -119,7 +121,12 @@ pub fn open(
 
 /// The Fonts section, where this build keeps a font library and the app has said where.
 fn fonts_section(cx: &mut App) -> Option<AnyView> {
-    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_family = "wasm"
+    ))]
     if crate::fonts::library::installed(cx)
         && let Some(storage) = cx.try_global::<InstallStorage>()
     {
@@ -157,6 +164,9 @@ pub struct Settings {
     confirming_sign_out: Option<String>,
     #[cfg(calls)]
     audio: AudioSettings,
+    /// The speakers the browser lists.
+    #[cfg(target_family = "wasm")]
+    audio: Entity<crate::sounds::web_speakers::Speakers>,
     /// The settings search's field (`settings_search`).
     search: Entity<InputState>,
     /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
@@ -261,6 +271,12 @@ impl AudioSettings {
     }
 }
 
+/// Where the settings search finds the choice of the speaker notification sounds play through.
+#[cfg(any(calls, target_family = "wasm"))]
+fn notification_speaker(select: AnyElement, cx: &App) -> AnyElement {
+    anchor(Setting::UserAudioNotificationOutput, select, cx)
+}
+
 /// How H.264 videos play, and the download of Cisco's codec where none is there (`h264`), on the
 /// builds that look for it.
 #[cfg(calls)]
@@ -288,6 +304,24 @@ fn h264_offered(cx: &App) -> bool {
     {
         let _ = cx;
         false
+    }
+}
+
+/// Which spell checker is used and what it checks (`spelling::Entry`), on the builds that look for
+/// one the system may lack.
+fn spelling_entry(cx: &App) -> Option<AnyElement> {
+    #[cfg(target_os = "linux")]
+    return crate::spelling::Entry::in_settings(cx).map(|entry| {
+        anchor(
+            Setting::UserLanguageSpelling,
+            crate::manage::labelled(tr::spelling::heading().into(), entry),
+            cx,
+        )
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        None
     }
 }
 
@@ -713,8 +747,7 @@ impl Settings {
                 volume(tr::voice::output_volume(), output, cx),
                 cx,
             ))
-            .child(anchor(
-                Setting::UserAudioNotificationOutput,
+            .child(notification_speaker(
                 device_select(Kind::NotificationSpeaker, &self.sync, calls, cx),
                 cx,
             ))
@@ -724,6 +757,16 @@ impl Settings {
                 cx,
             ))
             .children(h264_entry(cx))
+            .into_any_element()
+    }
+
+    /// The speaker notification sounds play through: a browser's build makes no calls, so it has
+    /// no other device to choose.
+    #[cfg(target_family = "wasm")]
+    fn audio(&self, cx: &mut Context<Self>) -> AnyElement {
+        let select = crate::sounds::web_speakers::notification_speaker(&self.sync, &self.audio, cx);
+        section("settings-audio", tr::settings::audio(), cx)
+            .child(notification_speaker(select, cx))
             .into_any_element()
     }
 
@@ -854,6 +897,7 @@ impl Settings {
             )
             .child(hint(tr::settings::language_hint(), cx))
             .when(beta, |section| section.child(beta_hint(cx)))
+            .children(spelling_entry(cx))
             .into_any_element()
     }
 
@@ -1454,6 +1498,7 @@ impl Render for Settings {
         let found = (!query.trim().is_empty()).then(|| {
             let context = crate::settings_search::index::UserContext {
                 call: crate::calls::CAPABILITIES,
+                notification_speaker: crate::sounds::CHOOSES_SPEAKER,
                 other_servers: self.other_servers.read(cx).any(),
                 title_bar: crate::title_bar::CHOOSABLE,
                 system_notifications: crate::notify::OFFERED,
@@ -1466,6 +1511,7 @@ impl Render for Settings {
                 email: self.email_offered(),
                 fonts: self.fonts.is_some(),
                 h264: h264_offered(cx),
+                spelling: spelling_entry(cx).is_some(),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,
@@ -1485,9 +1531,9 @@ impl Render for Settings {
         });
         let account = self.account(cx);
         let accounts = self.accounts(cx);
-        #[cfg(calls)]
+        #[cfg(any(calls, target_family = "wasm"))]
         let audio = Some(self.audio(cx));
-        #[cfg(not(calls))]
+        #[cfg(not(any(calls, target_family = "wasm")))]
         let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
         let desktop = crate::background::settings_section(cx);

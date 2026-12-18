@@ -13,6 +13,9 @@ the network is source we chose, at a milestone we move on our own schedule.
                                             build the desktop library for macOS arm64 (on a Mac)
     scripts/webrtc_build.py package         pack the Android archive again from the last build's output
                                             (`--platform linux` or `macos`: the desktop library)
+    scripts/webrtc_build.py notices --platform linux
+                                            write the licences of what a desktop library packaged
+                                            already holds (`macos` likewise); `package` does too
     scripts/webrtc_build.py status          what is checked out, and the last build's result
 
 The patches in `scripts/webrtc_patches/` are applied to the checkout after each sync and before
@@ -35,7 +38,7 @@ Google's own configuration with Chromium's libc++ (`DESKTOPS`). Its directory ho
 `lib/libwebrtc_objc.a` (the Objective-C SDK's objects, which an executable links whole), the headers
 under `include/`, and `build.json`, how the library's sources were compiled, which whatever compiles
 against its headers must match, which archives are linked whole, and on macOS the system frameworks
-it links.
+it links, and `notices.json`, the licence of every library built into it, for the app's attributions.
 
 Needs Python 3.9 or later (what macOS ships), git, network access, and on a Mac Xcode; on Linux
 a JDK (`JAVA_HOME`, or `java` on the `PATH`) for the Android archive's Java side.
@@ -44,6 +47,7 @@ a JDK (`JAVA_HOME`, or `java` on the `PATH`) for the Android archive's Java side
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import platform
@@ -151,6 +155,22 @@ DESKTOP_HEADER_DIRS = [
     "third_party/libc++abi/src/include",
     "buildtools/third_party/libc++",
 ]
+
+# The licences of what a desktop library holds that WebRTC's own licence generator
+# (`tools_webrtc/libs/generate_licenses.py`) leaves out, relative to the checkout's `src`: code
+# vendored inside a library it names, and headers no target of its own stands for.
+# `Build.write_notices` refuses a library holding third-party code neither names.
+FURTHER_NOTICES = {
+    "fastfeat": "third_party/libaom/source/libaom/third_party/fastfeat/LICENSE",
+    "pipewire": "third_party/pipewire/LICENSE",
+    "vector": "third_party/libaom/source/libaom/third_party/vector/LICENSE",
+    "x86inc": "third_party/libaom/source/libaom/third_party/x86inc/LICENSE",
+}
+# What a desktop library's notices are called in its artifact, which `client/gpui/webrtc/library.rs`
+# reads.
+NOTICES = "notices.json"
+# The name of each third-party directory a path goes through, outermost first.
+THIRD_PARTY = re.compile(r"(?:^|/)third_party/([^/\s\"]+)/")
 
 
 @dataclass(frozen=True)
@@ -521,6 +541,14 @@ class Build:
         return self.out / self.desktop.artifact
 
     @property
+    def siso(self) -> Path:
+        return self.src / "third_party" / "siso" / "cipd" / "siso"
+
+    @property
+    def llvm_ar(self) -> Path:
+        return self.src / "third_party" / "llvm-build" / "Release+Asserts" / "bin" / "llvm-ar"
+
+    @property
     def desktop_targets(self) -> list[str]:
         assert self.desktop is not None
         return [*DESKTOP_TARGETS, *self.desktop.targets]
@@ -549,7 +577,7 @@ class Build:
             ["python3", str(self.depot_tools / "gn.py"), "gen", str(build_dir), f"--args={args}"],
             self.src,
         )
-        command = [str(self.src / "third_party" / "siso" / "cipd" / "siso"), "ninja", "-C", str(build_dir)]
+        command = [str(self.siso), "ninja", "-C", str(build_dir)]
         if jobs is not None:
             command.append(f"-local_jobs={jobs}")
         self.run([*command, *self.desktop_targets], self.src)
@@ -648,23 +676,12 @@ class Build:
         (target / "lib").mkdir(parents=True)
         library = target / "lib" / "libwebrtc.a"
         shutil.copyfile(built, library)
-        llvm_ar = self.src / "third_party" / "llvm-build" / "Release+Asserts" / "bin" / "llvm-ar"
         # Appended (`q`), never replaced (`r`): the archive's members are named by their files'
         # base names alone, and libc++'s `random.o` or `hash.o` would replace WebRTC's or
         # Abseil's of the same name.
         added, within = self.added_labels()
-
-        def sdk(label: str) -> bool:
-            return self.desktop.apple and label.startswith("//sdk:")
-
         self.run(
-            [
-                str(llvm_ar),
-                "qs",
-                str(library),
-                *(str(o) for label in added if not sdk(label) for o in self.objects_of(label)),
-            ],
-            build_dir,
+            [str(self.llvm_ar), "qs", str(library), *map(str, self.added_objects(added))], build_dir
         )
         # On Apple's systems the Objective-C SDK's objects, the library's own among them, are an
         # archive of their own too, which every executable links whole: a category
@@ -679,12 +696,12 @@ class Build:
         objc = [
             o
             for label in [*added, *sorted(label for label in within if "(" not in label)]
-            if sdk(label)
+            if self.is_sdk(label)
             for o in self.objects_of(label)
         ]
         if objc:
             whole_library = target / "lib" / "libwebrtc_objc.a"
-            self.run([str(llvm_ar), "qs", str(whole_library), *map(str, objc)], build_dir)
+            self.run([str(self.llvm_ar), "qs", str(whole_library), *map(str, objc)], build_dir)
             whole.append("webrtc_objc")
             self.check_categories(library, whole_library)
         include = target / "include"
@@ -743,7 +760,158 @@ class Build:
             )
             + "\n"
         )
+        self.write_notices(self.added_objects(added))
         return target
+
+    def is_sdk(self, label: str) -> bool:
+        """Whether `label` is of the Objective-C SDK, whose objects are an archive of their own."""
+        assert self.desktop is not None
+        return self.desktop.apple and label.startswith("//sdk:")
+
+    def added_objects(self, added: list[str]) -> list[Path]:
+        """The objects `package_desktop` appends to the library, of the targets `added_labels`
+        gives."""
+        return [o for label in added if not self.is_sdk(label) for o in self.objects_of(label)]
+
+    def library_objects(self) -> list[Path]:
+        """The objects the build archived into its own `libwebrtc.a`, in order, as its ninja file
+        lists them."""
+        rules = self.desktop_build_dir / "obj" / "webrtc.ninja"
+        found = re.search(r"^build obj/libwebrtc\.a: alink ([^|\n]*)", rules.read_text(), re.MULTILINE)
+        if found is None:
+            sys.exit(f"{rules} does not say what obj/libwebrtc.a is made of; see library_objects")
+        return [self.desktop_build_dir / path for path in found.group(1).split()]
+
+    def check_members(self, library: Path, objects: list[Path]) -> None:
+        """Refuses a library that is not `objects`, byte for byte and in order: one of another
+        build, whose notices this build cannot give."""
+        listed = subprocess.run(
+            [str(self.llvm_ar), "t", str(library)], capture_output=True, text=True, check=True
+        )
+        same = listed.stdout.splitlines() == [o.name for o in objects]
+        if same:
+            held = subprocess.run(
+                [str(self.llvm_ar), "p", str(library)], capture_output=True, check=True
+            ).stdout
+            at = 0
+            for path in objects:
+                compiled = path.read_bytes()
+                same = held.startswith(compiled, at)
+                if not same:
+                    break
+                at += len(compiled)
+                # Apple's archives pad each member to eight bytes with newlines, which no object
+                # begins with.
+                while held.startswith(b"\n", at):
+                    at += 1
+        if not same:
+            sys.exit(f"{library} was not packaged from {self.desktop_build_dir}; package it again")
+
+    def third_party_in(self, objects: list[Path]) -> dict[str, str]:
+        """The third-party libraries `objects` were compiled from, by the name of each one's
+        directory, each with a file of it that was read: from the objects' own paths, and from
+        every file read to compile them, as the build recorded it. The build records nothing read
+        from the system's header directories, which libc++'s are to it."""
+        found: dict[str, str] = {}
+
+        def note(path: str) -> None:
+            for name in THIRD_PARTY.findall(path):
+                found.setdefault(name, path)
+
+        recorded = subprocess.run(
+            [str(self.siso), "query", "deps", "-C", str(self.desktop_build_dir)],
+            cwd=self.src,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        read: dict[str, list[str]] = {}
+        files: list[str] = []
+        for line in recorded.stdout.splitlines():
+            # `<object>: #deps <count>, deps mtime <time> (VALID)`, then each file, indented.
+            header = re.fullmatch(r"(\S+): #deps \d+, .*\((\w+)\)", line)
+            if header is not None:
+                files = []
+                if header.group(2) == "VALID":
+                    read[header.group(1)] = files
+            elif line.strip():
+                files.append(line.strip())
+        for built in objects:
+            name = built.relative_to(self.desktop_build_dir).as_posix()
+            note(name)
+            if name in read:
+                files = read[name]
+            else:
+                # What nasm assembles is an action to the build, whose record of what it read stays
+                # a file beside the object.
+                beside = built.with_name(f"{built.name}.d")
+                if not beside.exists():
+                    sys.exit(f"the build kept no record of what it read for {name}; build again")
+                files = beside.read_text().split()
+            for path in files:
+                note(path)
+        return found
+
+    def generated_notices(self) -> dict[str, str]:
+        """The licences WebRTC's own generator gives for the desktop's targets, by library."""
+        with tempfile.TemporaryDirectory(dir=self.out) as scratch:
+            self.run(
+                [
+                    "python3",
+                    str(self.src / "tools_webrtc" / "libs" / "generate_licenses.py"),
+                    *(f"--target={full_label(target)}" for target in self.desktop_targets),
+                    scratch,
+                    str(self.desktop_build_dir),
+                ],
+                self.src,
+            )
+            written = (Path(scratch) / "LICENSE.md").read_text()
+        # `# <library>`, then its text escaped for HTML between fences.
+        sections = re.findall(r"^# (\S+)\n```\n(.*?)\n```\n\n", written, re.MULTILINE | re.DOTALL)
+        rebuilt = "".join(f"# {name}\n```\n{text}\n```\n\n" for name, text in sections)
+        if rebuilt != written:
+            sys.exit("generate_licenses.py's list does not read as it did; see generated_notices")
+        return {name: html.unescape(text) for name, text in sections}
+
+    def write_notices(self, added: list[Path]) -> None:
+        """Writes the licence of every library in the packaged archive beside it: what WebRTC's
+        generator names, and of `FURTHER_NOTICES` what the archive holds. The archive is checked
+        to be this build's, and every third-party directory its objects were compiled from to be
+        named."""
+        objects = [*self.library_objects(), *added]
+        self.check_members(self.desktop_artifact / "lib" / "libwebrtc.a", objects)
+        notices = self.generated_notices()
+        for name, example in sorted(self.third_party_in(objects).items()):
+            if name in notices:
+                continue
+            if name not in FURTHER_NOTICES:
+                sys.exit(
+                    f"the library holds {name} ({example}), whose licence neither WebRTC's "
+                    "generator nor FURTHER_NOTICES names"
+                )
+            notices[name] = (self.src / FURTHER_NOTICES[name]).read_text()
+        written = self.desktop_artifact / NOTICES
+        written.write_text(
+            json.dumps(
+                {
+                    "milestone": WEBRTC_MILESTONE,
+                    "libraries": [
+                        {"name": name, "text": text} for name, text in sorted(notices.items())
+                    ],
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        print(f"wrote the notices of {len(notices)} libraries to {written}")
+
+    def do_notices(self) -> None:
+        """Writes the notices of a library packaged already, from the build it was packaged from."""
+        if not (self.desktop_artifact / "lib" / "libwebrtc.a").exists():
+            sys.exit(f"no library at {self.desktop_artifact}; package it first")
+        added, _ = self.added_labels()
+        self.write_notices(self.added_objects(added))
 
     def status(self) -> None:
         print(f"platform: {self.platform}")
@@ -791,6 +959,8 @@ def main() -> None:
     )
     package = commands.add_parser("package")
     package.add_argument("--platform", choices=["android", *DESKTOPS])
+    notices = commands.add_parser("notices")
+    notices.add_argument("--platform", choices=[*DESKTOPS], required=True)
     status = commands.add_parser("status")
     status.add_argument("--platform", choices=["android", "ios", *DESKTOPS])
     args = parser.parse_args()
@@ -807,6 +977,8 @@ def main() -> None:
                 build.package_android()
             else:
                 sys.exit("package: the iOS framework is packed by Google's build")
+        elif args.command == "notices":
+            build.do_notices()
         else:
             build.status()
     except subprocess.CalledProcessError as error:

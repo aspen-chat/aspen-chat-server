@@ -8,6 +8,7 @@
 //! remembered but not connected stays chosen, shown as such, so the choice is not lost.
 
 use super::live::{Calls, DEVICE_POLL, chosen};
+use crate::device_choice::{self, Choice, Listed, notification_defaults, system_default};
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -71,19 +72,9 @@ impl Kind {
 
     /// The choices offered before the devices.
     fn defaults(self) -> Vec<(NotificationChoice, String)> {
-        let system = (
-            NotificationChoice::Device(DeviceChoice::Default),
-            tr::settings::system_default(),
-        );
         match self {
-            Kind::NotificationSpeaker => vec![
-                (
-                    NotificationChoice::SameAsVoice,
-                    tr::settings::same_as_voice(),
-                ),
-                system,
-            ],
-            Kind::Microphone | Kind::Speaker | Kind::Camera => vec![system],
+            Kind::NotificationSpeaker => notification_defaults(),
+            Kind::Microphone | Kind::Speaker | Kind::Camera => vec![system_default()],
         }
     }
 
@@ -125,57 +116,26 @@ impl Kind {
     }
 }
 
-/// A choice offered for a kind of device, and whether it is the one chosen.
-struct Choice {
-    choice: NotificationChoice,
-    label: String,
-    selected: bool,
-}
-
 /// The kind's [`Kind::defaults`], each device listed, and the device chosen while it is not
 /// connected.
 fn choices(kind: Kind, sync: &Sync, calls: &Calls) -> Vec<Choice> {
     let held = kind.held(sync);
     let devices = kind.devices(calls);
-    let device = match &held {
-        NotificationChoice::Device(device) => Some(device),
+    let found = match &held {
+        NotificationChoice::Device(device) => chosen(device, devices),
         NotificationChoice::SameAsVoice => None,
-    };
-    let found = device
-        .and_then(|device| chosen(device, devices))
-        .map(|device| device.id.clone());
-    let mut offered: Vec<Choice> = kind
-        .defaults()
-        .into_iter()
-        .map(|(choice, label)| Choice {
-            selected: choice == held,
-            choice,
-            label,
+    }
+    .map(|device| device.id.as_str());
+    let listed: Vec<Listed> = devices
+        .iter()
+        .map(|device| Listed {
+            id: &device.id,
+            name: &device.name,
         })
         .collect();
-    offered.extend(devices.iter().enumerate().map(|(place, device)| {
-        let label = if device.name.trim().is_empty() {
-            kind.unnamed(place)
-        } else {
-            device.name.clone()
-        };
-        Choice {
-            choice: NotificationChoice::Device(DeviceChoice::Named {
-                id: device.id.clone(),
-                label: device.name.clone(),
-            }),
-            label,
-            selected: found.as_deref() == Some(device.id.as_str()),
-        }
-    }));
-    if device.is_some_and(|device| *device != DeviceChoice::Default) && found.is_none() {
-        offered.push(Choice {
-            choice: held,
-            label: tr::settings::missing_device(),
-            selected: true,
-        });
-    }
-    offered
+    device_choice::choices(held, found, kind.defaults(), &listed, |place| {
+        kind.unnamed(place)
+    })
 }
 
 fn choose(
@@ -193,42 +153,23 @@ fn choose(
 /// the rest.
 pub fn device_select(kind: Kind, sync: &Sync, calls: &Entity<Calls>, cx: &App) -> AnyElement {
     let offered = choices(kind, sync, calls.read(cx));
-    let shown = offered
-        .iter()
-        .find(|offered| offered.selected)
-        .map_or_else(tr::settings::system_default, |offered| {
-            offered.label.clone()
-        });
     let (sync, calls) = (sync.clone(), calls.clone());
-    v_flex()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(kind.label()),
-        )
-        .child(
-            h_flex().child(
-                Button::new(SharedString::from(format!("settings-{}", kind.id())))
-                    .outline()
-                    .label(shown)
-                    .icon(KitIcon::new(Icon::CaretDown).xsmall())
-                    .accessibility_label(kind.label())
-                    .named_menu(kind.label(), move |menu, window, cx| {
-                        let items = {
-                            let (sync, calls) = (sync.clone(), calls.clone());
-                            move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
-                                let offered = choices(kind, &sync, calls.read(cx));
-                                with_choices(menu, kind, offered, &sync, &calls)
-                            }
-                        };
-                        keep_current(&calls, items.clone(), window, cx);
-                        items(menu, window, cx)
-                    }),
-            ),
-        )
-        .into_any_element()
+    device_choice::select(
+        kind.id(),
+        kind.label(),
+        &offered,
+        move |menu, window, cx| {
+            let items = {
+                let (sync, calls) = (sync.clone(), calls.clone());
+                move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                    let offered = choices(kind, &sync, calls.read(cx));
+                    with_choices(menu, kind, offered, &sync, &calls)
+                }
+            };
+            keep_current(&calls, items.clone(), window, cx);
+            items(menu, window, cx)
+        },
+    )
 }
 
 /// `menu` with each choice of `kind`, checked where chosen.
@@ -239,14 +180,9 @@ fn with_choices(
     sync: &Sync,
     calls: &Entity<Calls>,
 ) -> PopupMenu {
-    offered.into_iter().fold(menu, |menu, offered| {
-        let (sync, calls) = (sync.clone(), calls.clone());
-        let choice = offered.choice;
-        menu.item(
-            PopupMenuItem::new(offered.label)
-                .checked(offered.selected)
-                .on_click(move |_, _, cx| choose(kind, &choice, &sync, &calls, cx)),
-        )
+    let (sync, calls) = (sync.clone(), calls.clone());
+    device_choice::with_choices(menu, offered, move |choice, cx| {
+        choose(kind, choice, &sync, &calls, cx)
     })
 }
 

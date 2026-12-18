@@ -33,6 +33,9 @@ Chromium's notices, the distribution's `CREDITS.html`, which the attributions pa
 among the app's resources as `Contents/Resources/LICENSES.chromium.html`; the bundled app's
 `--chromium-notices` names where it looks for them, and the script fails unless they are there.
 
+`--release` refuses a checkout whose commit a release tag names (`client-v<version>`) unless every
+client package carries that version (`../release_tag.py`).
+
 Runs on macOS alone, which has the `sips` and `iconutil` it draws the icon with. `--runtime-shaders`
 builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
 """
@@ -49,6 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fallback_fonts  # noqa: E402
+import release_tag  # noqa: E402
 
 DESKTOP = Path(__file__).resolve().parent.parent
 WORKSPACE = DESKTOP.parent
@@ -278,6 +282,8 @@ def main() -> None:
     args = parser.parse_args()
     if sys.platform != "darwin":
         sys.exit("the macOS app is built on macOS")
+    if args.release:
+        release_tag.check()
     built = build(args.release, args.runtime_shaders)
     bundle = built.app.parent / f"{NAME}.app"
     shutil.rmtree(bundle, ignore_errors=True)

@@ -76,17 +76,17 @@ release (`release`).
   `client/packages/app/fonts/noto-color-emoji/`. GPUI's Linux platform needs fontconfig, FreeType,
   and xkbcommon with its X11 half, and its text checks draw what those faces leave to the system
   from the Noto faces (`fonts-noto-core`, `fonts-noto-cjk`, `fonts-noto-color-emoji`) and DejaVu
-  Sans, all of which the job installs with apt. The text checks' comparison with Chromium's pixels
-  (`client/gpui/scripts/text_pixels.mjs`) is not run: GPUI's offscreen renderer needs a Vulkan
-  adapter, which a runner has only through Mesa's software one, and it has not been run there. The
-  browser helper links CEF: its build downloads CEF's binary distribution into `CEF_PATH`, which the
-  job caches by the `cef` release `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++
-  wrapper with CMake and Ninja; apt installs Ninja and the libraries `libcef.so` links, and the job
-  lets unprivileged processes make user namespaces
-  (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and Chromium's
-  sandbox, under which the helper's tests run, needs. The desktop app's build script lists the
-  crates of the capture helper it ships from that helper's own workspace, offline, so the job
-  fetches that workspace's crates first (`cargo fetch --locked`).
+  Sans, and its spell checker's tests load Enchant and Hunspell, all of which the job installs with
+  apt. The text checks' comparison with Chromium's pixels (`client/gpui/scripts/text_pixels.mjs`) is
+  not run: GPUI's offscreen renderer needs a Vulkan adapter, which a runner has only through Mesa's
+  software one, and it has not been run there. The browser helper links CEF: its build downloads
+  CEF's binary distribution into `CEF_PATH`, which the job caches by the `cef` release
+  `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++ wrapper with CMake and Ninja; apt
+  installs Ninja and the libraries `libcef.so` links, and the job lets unprivileged processes make
+  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and
+  Chromium's sandbox, under which the helper's tests run, needs. The desktop app's build script
+  lists the crates of the capture helper it ships from that helper's own workspace, offline, so the
+  job fetches that workspace's crates first (`cargo fetch --locked`).
 - The GPUI client's Linux packages (`gpui-linux-packages`): `client/gpui/desktop/linux/package.py`
   builds the desktop app and its helpers in release, with calls, in the Debian 12 image of
   `client/gpui/desktop/linux/Dockerfile` (with the WebRTC library `webrtc-linux` made, and
@@ -95,9 +95,10 @@ release (`release`).
   the Electron app's Flatpak uses, the base app at the commit `sources.json` pins. Then
   `client/gpui/desktop/linux/check.py` checks each package's files, desktop entry, metadata, and
   attributions, installs the `.deb` and `.rpm` in Debian, Ubuntu, and Fedora containers, where the
-  app must start with every library found, and runs the Flatpak with no display, sound, or network.
-  The packages are kept as an artifact, unsigned ([Distribution](distribution.md)). Its Rust cache
-  is the release build's target directory, `client/gpui/targets/packaging/debian12`.
+  app must start with every library found, and runs the Flatpak with no display, sound, or network,
+  then the browser helper's frame tests against the helper inside it, with the network. The packages
+  are kept as an artifact, unsigned ([Distribution](distribution.md)). Its Rust cache is the release
+  build's target directory, `client/gpui/targets/packaging/debian12`.
 - The GPUI client for macOS (`gpui-macos`), on `macos-26`: `cargo clippy -- -D warnings` and its
   library, binary, and integration tests (its text checks among them), built without debug
   information to fit a Mac runner's disk; the doc tests are `gpui-client`'s, and the drivers are

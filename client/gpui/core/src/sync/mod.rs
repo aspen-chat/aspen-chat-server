@@ -51,8 +51,8 @@ pub use manage::OverrideTarget;
 pub use moderation::MEMBER_RESAMPLE_SPREAD;
 pub use personal::{GiveUp, MessageSearch, SearchPage};
 pub use reads::{
-    ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
-    Reply, Sent, Watched,
+    ACCESS_RELOAD_SPREAD, COMMIT_ALLOWANCE, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS,
+    MESSAGE_PAGE_SIZE, READ_REPORT, Reply, Sent, Watched,
 };
 pub use shown::{Shown, ShownSet};
 pub use uploads::{
@@ -1495,7 +1495,20 @@ impl Sync {
         };
         let resamples = self.may_resample_members(&event);
         let call_event = self.call_event(&event);
+        let held_commands = self.store().holds_commands();
         self.write(|store| store.apply_event(event));
+        // A view showing a channel's commands reads them again as they are let go of, which may
+        // be before the change to them is committed, so they are let go of once more after it.
+        if held_commands && !self.store().holds_commands() {
+            let sync = self.clone();
+            let generation = self.0.state.borrow().generation;
+            self.spawn(async move {
+                sync.committed().await;
+                if sync.current(generation) {
+                    sync.write(|store| store.batch(RecordStore::forget_commands));
+                }
+            });
+        }
         if let Some(call_event) = call_event {
             let listener = self.0.call_listener.borrow().clone();
             if let Some(listener) = listener {
@@ -1503,13 +1516,16 @@ impl Sync {
             }
         }
         if block_changed {
-            self.block_changed();
+            self.block_changed(self.committed());
         }
         for channel in orphaned {
-            self.reload_read_state(channel);
+            self.reload_announced_read_state(channel);
         }
-        if let Some(channel) = read_channel {
-            self.recount_tags(channel);
+        // Read partway on another device, which tags remain is the deployment's to count.
+        if let Some(channel) = read_channel
+            && self.store().mentions(channel) > 0
+        {
+            self.reload_announced_read_state(channel);
         }
         // Something announced about the community may not have happened; it is read again.
         if let Some(community) = resync_community {

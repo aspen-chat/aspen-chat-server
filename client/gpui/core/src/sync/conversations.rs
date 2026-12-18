@@ -344,7 +344,7 @@ impl Sync {
             self.0.client.call(ops::unblock_user(&user)).await?;
         }
         if self.write(|store| store.set_blocked(user, blocked)) {
-            self.block_changed();
+            self.block_changed(futures::future::ready(()));
         }
         Ok(())
     }
@@ -356,14 +356,23 @@ impl Sync {
     /// ([`Sync::reread_blocked_counts`]). A read that fails for a reason that passes is tried
     /// again, the whole of it, after a spread and growing wait; any other failure reads
     /// everything held again, as a gap in the stream does, which says so itself when it fails.
-    pub(super) fn block_changed(&self) {
+    ///
+    /// It is read once `ready` ends: at once where the deployment answered the change, and once
+    /// it is committed where an event told of it ([`Sync::committed`]).
+    pub(super) fn block_changed(&self, ready: impl Future<Output = ()> + 'static) {
         let generation = {
             let mut state = self.0.state.borrow_mut();
             // This read covers whatever one still waiting to try again would have.
             state.block_reread = None;
             state.generation
         };
-        self.reread_after_block(generation, 0);
+        let sync = self.clone();
+        self.spawn(async move {
+            ready.await;
+            if sync.current(generation) {
+                sync.reread_after_block(generation, 0);
+            }
+        });
     }
 
     fn reread_after_block(&self, generation: u64, attempt: u32) {

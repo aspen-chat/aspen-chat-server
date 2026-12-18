@@ -15,6 +15,7 @@ use aspen_wire::federation::Protocol;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
+use std::path::{Path, PathBuf};
 
 /// The Mozilla Public License 2.0, which Aspen is under.
 const LICENSE_URL: &str = "https://www.mozilla.org/en-US/MPL/2.0/";
@@ -37,12 +38,20 @@ pub struct Shipped {
     /// GPUI's version, the runtime the app draws with.
     pub gpui: &'static str,
     /// Every package the build ships, packed ([`aspen_attributions::Attributions::pack`]).
-    pub attributions: &'static [u8],
+    pub attributions: Listing,
     /// Where Chromium's notices ship, from the directory of the app's executable
     /// ([`aspen_attributions::chromium_notices_from_executable`]); `None` for a build that ships
     /// no Chromium. An absolute path is taken as it is.
     pub chromium_notices: Option<&'static str>,
 }
+
+/// The list of what a build ships, in the binary.
+#[cfg(not(target_family = "wasm"))]
+pub type Listing = &'static [u8];
+/// The path the list of what a build ships is served at beside the app, which fetches it when the
+/// attributions page opens: in the module, every page load would carry its texts.
+#[cfg(target_family = "wasm")]
+pub type Listing = &'static str;
 
 struct Installed(&'static Shipped);
 
@@ -60,13 +69,25 @@ pub fn shipped(cx: &App) -> Option<&'static Shipped> {
 }
 
 /// Where this copy of the app keeps Chromium's notices, if its build ships Chromium: the path
-/// [`Shipped::chromium_notices`] names, from the directory of the running executable.
-pub fn chromium_notices(shipped: &Shipped) -> Option<std::path::PathBuf> {
+/// [`Shipped::chromium_notices`] names, from the directory of the running executable, or where no
+/// package was laid out around it, the file Cargo left there with the rest of CEF's. What
+/// [`Shipped::chromium_notices`] names is answered even where neither is there.
+pub fn chromium_notices(shipped: &Shipped) -> Option<PathBuf> {
     let from_executable = shipped.chromium_notices?;
     let executable = std::env::current_exe()
         .inspect_err(|error| log::error!("the app's executable cannot be found: {error}"))
         .ok()?;
-    Some(executable.parent()?.join(from_executable))
+    Some(notices_from(executable.parent()?, from_executable))
+}
+
+fn notices_from(directory: &Path, shipped: &str) -> PathBuf {
+    let shipped = directory.join(shipped);
+    let built = directory.join(aspen_attributions::CEF_NOTICES);
+    if !shipped.is_file() && built.is_file() {
+        built
+    } else {
+        shipped
+    }
 }
 
 /// The app's version as the Aspen app row shows it: with the commit and whether it had changes,
@@ -242,12 +263,17 @@ impl Render for About {
                     .gap_1()
                     .child(plane_heading("about-versions", tr::about::versions()))
                     .child(row(tr::about::app(), Value::Known(app_version(shipped))))
-                    .children(shipped.map(|shipped| {
-                        row(
-                            tr::about::desktop(),
-                            Value::Known(tr::about::desktop_version_gpui(shipped.gpui)),
-                        )
-                    }))
+                    // A browser's page names no desktop app, as the TypeScript client's names none.
+                    .children(
+                        shipped
+                            .filter(|_| !cfg!(target_family = "wasm"))
+                            .map(|shipped| {
+                                row(
+                                    tr::about::desktop(),
+                                    Value::Known(tr::about::desktop_version_gpui(shipped.gpui)),
+                                )
+                            }),
+                    )
                     .child(row(tr::about::server(), server))
                     .child(row(tr::about::protocol(), protocol))
                     .child(
@@ -328,6 +354,26 @@ mod tests {
             attributions: &[],
             chromium_notices: None,
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_notices_are_the_shipped_file_or_the_one_cargo_left() {
+        let directory =
+            std::env::temp_dir().join(format!("aspen-chromium-notices-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("the temporary directory is writable");
+        let shipped = directory.join(aspen_attributions::CHROMIUM_NOTICES);
+        let built = directory.join(aspen_attributions::CEF_NOTICES);
+        let found = || notices_from(&directory, aspen_attributions::CHROMIUM_NOTICES);
+        assert_eq!(
+            found(),
+            shipped,
+            "a copy with neither says where they belong"
+        );
+        std::fs::write(&built, "cargo's").expect("the directory is writable");
+        assert_eq!(found(), built);
+        std::fs::write(&shipped, "a package's").expect("the directory is writable");
+        assert_eq!(found(), shipped);
+        std::fs::remove_dir_all(&directory).expect("the directory was just made");
     }
 
     #[::core::prelude::v1::test]

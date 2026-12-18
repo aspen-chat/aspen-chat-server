@@ -1,0 +1,27 @@
+[package]
+name = "aspen-worker"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the web build does off the page's one thread: solving device puzzles, decoding pictures, and unpacking fonts."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The crate is empty but in a browser: elsewhere the app has threads of its own.
+[target.'cfg(target_family = "wasm")'.dependencies]
+aspen_client_pictures = { path = "../pictures" }
+aspen_limits = { path = "../../../limits", default-features = false }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "DedicatedWorkerGlobalScope",
+    "ImageBitmap",
+    "ImageData",
+    "OffscreenCanvas",
+    "OffscreenCanvasRenderingContext2d",
+] }
+wuff = "0.2.10"

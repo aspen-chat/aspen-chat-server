@@ -14,6 +14,9 @@ The steps, run in this order, all of them when none is named:
     rpm      in it, `<out>/aspen-gpui-<version>-1.x86_64.rpm`
     flatpak  on this machine, `<out>/flatpak/repo/` and `<out>/flatpak/Aspen-GPUI-<version>.flatpak`
 
+A checkout whose commit a release tag names (`client-v<version>`) is refused before the first step
+unless every client package carries that version (`../release_tag.py`).
+
 `<out>` is `client/gpui/targets/packaging/linux` unless named, and the build's own target directory
 is `client/gpui/targets/packaging/debian12`. The build needs, on this machine: Docker; `CEF_PATH`,
 the directory the `cef` crate keeps CEF's binary distribution in (the build fills it when it is
@@ -47,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fallback_fonts  # noqa: E402
+import release_tag  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 DESKTOP = HERE.parent
@@ -123,6 +127,10 @@ DESCRIPTION = "Text, voice, and video chat for communities"
 VENDOR = "Bitcrafters LLC"
 MAINTAINER = f"{VENDOR} <support@bitcrafters.co>"
 DEVELOPER_ID = "co.bitcrafters"
+# What checks spelling, which the app loads at run time where it is installed, as each format names
+# it: Enchant, which comes with a dictionary on Debian.
+DEB_RECOMMENDS = "libenchant-2-2"
+RPM_RECOMMENDS = "libenchant-2.so.2()(64bit)"
 HOMEPAGE = "https://github.com/aspen-chat/aspen-chat-server"
 
 
@@ -497,7 +505,8 @@ def deb(out: Path) -> None:
     size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file() and not path.is_symlink())
     (control / "control").write_text(
         f"Package: {NAME}\nVersion: {version()}\nArchitecture: amd64\nMaintainer: {MAINTAINER}\n"
-        f"Installed-Size: {(size + 1023) // 1024}\nDepends: {depends}\nSection: net\n"
+        f"Installed-Size: {(size + 1023) // 1024}\nDepends: {depends}\n"
+        f"Recommends: {DEB_RECOMMENDS}\nSection: net\n"
         f"Priority: optional\nHomepage: {HOMEPAGE}\nDescription: {DESCRIPTION}\n"
         f" {TITLE}, the GPUI build of Aspen's desktop app: free and open source chat for\n"
         " communities, which anyone may host.\n"
@@ -539,6 +548,7 @@ License: MPL-2.0
 URL: {HOMEPAGE}
 Packager: {MAINTAINER}
 Vendor: {VENDOR}
+Recommends: {RPM_RECOMMENDS}
 # Each file is installed as the release build made it, and the libraries the package carries
 # provide nothing to other packages and are required from none.
 %global __os_install_post %{{nil}}
@@ -659,6 +669,7 @@ def main() -> None:
         return
     if sys.platform != "linux":
         sys.exit("the Linux packages are built on Linux")
+    release_tag.check()
     for step in STEPS:
         if step not in steps:
             continue

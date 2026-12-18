@@ -619,8 +619,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// Diagnostic currently requested by pointer hover; applications render it.
     pub(super) diagnostic_popover: Option<Rc<crate::input::DiagnosticEntry>>,
 
-    /// What checks the spelling, when something does.
-    pub(super) spelling: Option<super::spelling::Spelling>,
+    /// How the spelling is checked, and what was found.
+    pub(super) spelling: super::spelling::Spelling,
 
     context_menu_handler: Option<
         Rc<dyn Fn(NativeMenu, InputContextMenuCapabilities, Point<Pixels>, &mut Window, &mut App)>,
@@ -1162,7 +1162,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             accessibility: None,
             scrollbar_renderer: None,
             diagnostic_popover: None,
-            spelling: None,
+            spelling: Default::default(),
             context_menu_handler: None,
             pending_context_menu: None,
             context_menu_offset: None,
@@ -2803,6 +2803,18 @@ impl<M: InputModeKind> InputBaseState<M> {
             M::on_hover_definition(self, offset, window, cx);
         }
 
+        self.show_context_menu(offset, window, cx, move |this, window, cx| {
+            this.hand_context_menu_over(position, window, cx);
+        });
+    }
+
+    /// Have the app's handler show the context menu, at `position`.
+    fn hand_context_menu_over(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handler) = self.context_menu_handler.clone() {
             let capabilities = self.context_menu_capabilities();
             let input = cx.weak_entity();
@@ -5762,6 +5774,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             }
 
             if !self.silent_replace_text {
+                self.spelling.typed(self.document_revision, self.cursor());
                 M::on_text_typed(self, &range, new_text, window, cx);
             }
             return;
@@ -5892,6 +5905,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             self.mode.update_auto_grow(&self.display_map);
         }
         if !self.silent_replace_text {
+            self.spelling.typed(self.document_revision, self.cursor());
             M::on_text_typed(self, &range, &new_text, window, cx);
         }
         if self.emit_events {
@@ -6197,6 +6211,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.editor_style = self
             .projected_editor_style
             .resolved(&crate::Theme::global(cx).tokens);
+        let misspellings_shown = self.is_multi_line() || self.has_selection_focus(window, cx);
+        self.spelling.prepare(self.masked, misspellings_shown);
         let entity = cx.entity();
         let expose_full_text = self.exposes_full_accessibility_text();
         let exposed_text = self
@@ -6209,7 +6225,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                     && (window.is_a11y_active() || cfg!(feature = "test-support"))
             })
             .then(|| self.text.to_string());
-        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window);
+        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window, cx);
         if self._pending_update {
             self.mode.update_highlighter::<M>(
                 super::mode::HighlighterUpdate {

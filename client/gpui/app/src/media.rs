@@ -13,11 +13,8 @@ use aspen_client_core::media::text::{Heads, TextHead};
 use aspen_client_core::net::{FileBody, MediaReader, Runtime, backoff};
 use aspen_client_core::sync::PictureSize;
 use aspen_client_io::Io;
+use aspen_client_pictures::{MAX_ANIMATION_BYTES, MAX_SIDE};
 use gpui_kit::*;
-use image::codecs::gif::GifDecoder;
-use image::codecs::png::PngDecoder;
-use image::codecs::webp::WebPDecoder;
-use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage};
 use indexmap::IndexMap;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -31,20 +28,11 @@ use std::time::Duration;
 /// holding one that size to decode it would be more than a picture in a message is worth.
 const MAX_PICTURE_BYTES: usize = 64 << 20;
 
-/// The longest side a picture is kept at, in pixels; a larger one is scaled down to it once
-/// decoded. A side past the GPU's largest texture could not be drawn at all, and 4096 is within
-/// what every adapter the renderer runs on offers, while still more than a window shows.
-const MAX_SIDE: u32 = 4096;
-
-/// The most an animation's frames may take, decoded; past it only its first frame is kept. Half
-/// of [`KEPT_BYTES`], so two of the largest on screen at once fit together rather than each
-/// letting the other go as it is drawn.
-const MAX_ANIMATION_BYTES: usize = KEPT_BYTES / 2;
-
 /// The most every kept picture may take together, decoded, before the least recently drawn are
 /// let go (and given back from the GPU's atlas). A picture scrolled back to past it is fetched
-/// again, since nothing is kept on disk.
-const KEPT_BYTES: usize = 64 << 20;
+/// again, since nothing is kept on disk. Twice the largest animation, so two on screen at once fit
+/// together rather than each letting the other go as it is drawn.
+const KEPT_BYTES: usize = 2 * MAX_ANIMATION_BYTES;
 
 /// The most pictures, failures included, that are remembered at once.
 const KEPT_PICTURES: usize = 1024;
@@ -65,10 +53,6 @@ const KEPT_HEAD_FAILURES: usize = 1024;
 
 /// What the addresses of pictures on this device begin with; no deployment's can.
 const LOCAL_SCHEME: &str = "aspen-local:";
-
-/// The longest side of a picture's blurred stand-in, in pixels: drawn at the picture's size, a
-/// handful of pixels is a blur that gives nothing of it away.
-const BLURRED_SIDE: u32 = 12;
 
 /// A picture as it stands.
 #[derive(Clone)]
@@ -212,6 +196,16 @@ struct Decoded {
 }
 
 impl Decoded {
+    fn new(decoded: aspen_client_pictures::Decoded, want: Want) -> Self {
+        Decoded {
+            bytes: decoded.bytes(),
+            image: Arc::new(RenderImage::new(decoded.frames)),
+            blurred: Arc::new(RenderImage::new(vec![decoded.blurred])),
+            source: decoded.source,
+            want,
+        }
+    }
+
     fn size(&self) -> (u32, u32) {
         let size = self.image.size(0);
         (size.width.0.max(0) as u32, size.height.0.max(0) as u32)
@@ -295,6 +289,7 @@ impl Media {
     }
 
     /// What files are read from storage through.
+    #[cfg(not(target_family = "wasm"))]
     pub fn reader(&self) -> Rc<dyn MediaReader> {
         self.reader.clone()
     }
@@ -484,11 +479,9 @@ impl Media {
             let decoded = match (bytes, want) {
                 (_, None) => return,
                 (None, Some(_)) => None,
-                (Some(bytes), Some(want)) => {
-                    background
-                        .spawn(async move { decode(bytes.as_ref(), want) })
-                        .await
-                }
+                (Some(bytes), Some(want)) => decode(bytes, want, &background)
+                    .await
+                    .map(|decoded| Decoded::new(decoded, want)),
             };
             let settled = cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, failures, cx));
             // A file on this device that is no picture stays failed: unlike storage's answer,
@@ -782,37 +775,13 @@ fn read_local(body: &FileBody) -> Option<Arc<[u8]>> {
 /// its header alone; `None` for what is no picture this build reads. It reads the disk, so it
 /// is called off the UI thread.
 pub fn measure(body: &FileBody) -> Option<PictureSize> {
-    fn measured<R: std::io::BufRead + std::io::Seek>(reader: R) -> Option<PictureSize> {
-        use image::metadata::Orientation;
-        let mut decoder = image::ImageReader::new(reader)
-            .with_guessed_format()
-            .ok()?
-            .into_decoder()
-            .ok()?;
-        let (width, height) = decoder.dimensions();
-        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-        let turned = match orientation {
-            Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH => true,
-            Orientation::NoTransforms
-            | Orientation::Rotate180
-            | Orientation::FlipHorizontal
-            | Orientation::FlipVertical => false,
-        };
-        let (width, height) = if turned {
-            (height, width)
-        } else {
-            (width, height)
-        };
-        Some(PictureSize { width, height })
-    }
-    match body {
-        FileBody::Bytes(bytes) => measured(Cursor::new(&bytes[..])),
+    use aspen_client_pictures::measure;
+    let (width, height) = match body {
+        FileBody::Bytes(bytes) => measure(Cursor::new(&bytes[..])),
         #[cfg(not(target_family = "wasm"))]
-        FileBody::Path(path) => measured(std::io::BufReader::new(std::fs::File::open(path).ok()?)),
-    }
+        FileBody::Path(path) => measure(std::io::BufReader::new(std::fs::File::open(path).ok()?)),
+    }?;
+    Some(PictureSize { width, height })
 }
 
 /// A picture's file, read from storage or from this device.
@@ -830,158 +799,29 @@ impl AsRef<[u8]> for Bytes {
     }
 }
 
-/// Decodes a picture's file, whatever its media type claims, by what its bytes are, within
-/// limits: its EXIF orientation applied, an animation's frames each kept with its delay, scaled
-/// down to the size `want` asks of it (`Want::size`, within [`MAX_SIDE`]), and swapped to the
-/// BGRA order GPUI draws. `None` for anything that is not a picture this build decodes, or past a
-/// limit.
-fn decode(bytes: &[u8], want: Want) -> Option<Decoded> {
-    let format = image::guess_format(bytes).ok()?;
-    let (frames, source) = match format {
-        ImageFormat::Gif => {
-            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
-            decoder.set_limits(limits()).ok()?;
-            animation(decoder, want)
-        }
-        ImageFormat::WebP => {
-            let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
-            decoder.set_limits(limits()).ok()?;
-            if decoder.has_animation() {
-                decoder
-                    .set_background_color(image::Rgba([0, 0, 0, 0]))
-                    .ok()?;
-                animation(decoder, want)
-            } else {
-                still(decoder, want)
-            }
-        }
-        ImageFormat::Png => {
-            let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
-            decoder.set_limits(limits()).ok()?;
-            if decoder.is_apng().ok()? {
-                animation(decoder.apng().ok()?, want)
-            } else {
-                still(decoder, want)
-            }
-        }
-        format => {
-            let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-            reader.limits(limits());
-            still(reader.into_decoder().ok()?, want)
-        }
-    }?;
-    let blurred = blurred(frames.first()?.buffer());
-    let bytes = frames
-        .iter()
-        .map(|frame| frame.buffer().as_raw().len())
-        .sum::<usize>()
-        + blurred.buffer().as_raw().len();
-    Some(Decoded {
-        image: Arc::new(RenderImage::new(frames)),
-        blurred: Arc::new(RenderImage::new(vec![blurred])),
-        bytes,
-        source,
-        want,
-    })
-}
-
-/// The limits a picture is decoded within: no side past what is ever drawn after scaling, by
-/// more than four times, and the decoder's own allocations within the animation's budget.
-pub(crate) fn limits() -> Limits {
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE * 4);
-    limits.max_image_height = Some(MAX_SIDE * 4);
-    limits.max_alloc = Some(512 << 20);
-    limits
-}
-
-/// A still picture's one frame, fitted, and the picture's own size.
-fn still(decoder: impl ImageDecoder, want: Want) -> Option<(Vec<Frame>, (u32, u32))> {
-    let mut decoder = decoder;
-    let orientation = decoder.orientation().ok()?;
-    let mut image = DynamicImage::from_decoder(decoder).ok()?;
-    image.apply_orientation(orientation);
-    let image = image.into_rgba8();
-    let source = image.dimensions();
-    let (width, height) = want.size(source, MAX_SIDE);
-    Some((
-        vec![bgra(Frame::new(resized(image, width, height)))],
-        source,
-    ))
-}
-
-/// An animation's frames, fitted, or its first alone where all of them would take more than
-/// [`MAX_ANIMATION_BYTES`], and the size of its first. A frame that fails to decode is skipped,
-/// as GPUI's own decoder does; none decoded is a failure.
-fn animation<'a>(
-    decoder: impl AnimationDecoder<'a>,
+/// Decodes a picture's file for `want` off the UI thread: on a background one, or in a browser,
+/// whose page has no other, in its worker.
+pub(crate) async fn decode(
+    bytes: impl AsRef<[u8]> + Send + 'static,
     want: Want,
-) -> Option<(Vec<Frame>, (u32, u32))> {
-    let mut frames = Vec::new();
-    let mut bytes = 0;
-    let mut source = None;
-    for frame in decoder.into_frames() {
-        let Ok(frame) = frame else {
-            continue;
-        };
-        let (left, top, delay) = (frame.left(), frame.top(), frame.delay());
-        let buffer = frame.into_buffer();
-        let canvas = *source.get_or_insert(buffer.dimensions());
-        let fitted = want.size(canvas, MAX_SIDE);
-        let ratio = |length: u32, fitted: u32, whole: u32| {
-            ((f64::from(length) * f64::from(fitted) / f64::from(whole.max(1))).round() as u32)
-                .max(1)
-        };
-        let (width, height) = buffer.dimensions();
-        let buffer = resized(
-            buffer,
-            ratio(width, fitted.0, canvas.0),
-            ratio(height, fitted.1, canvas.1),
-        );
-        let (left, top) = (
-            ratio(left, fitted.0, canvas.0).min(left),
-            ratio(top, fitted.1, canvas.1).min(top),
-        );
-        bytes += buffer.as_raw().len();
-        if bytes > MAX_ANIMATION_BYTES {
-            frames.truncate(1);
-            break;
-        }
-        frames.push(bgra(Frame::from_parts(buffer, left, top, delay)));
+    background: &BackgroundExecutor,
+) -> Option<aspen_client_pictures::Decoded> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        background
+            .spawn(async move { aspen_client_pictures::decode(bytes.as_ref(), want) })
+            .await
     }
-    Some((frames, source?)).filter(|(frames, _)| !frames.is_empty())
-}
-
-/// `image` scaled to `width` × `height`, or as it is when it is that size already.
-fn resized(image: RgbaImage, width: u32, height: u32) -> RgbaImage {
-    if image.dimensions() == (width, height) {
-        return image;
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = background;
+        aspen_client_io::decode_picture(bytes.as_ref(), want).await
     }
-    image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle)
-}
-
-/// A frame swapped from RGBA to the BGRA GPUI's atlas takes.
-pub(crate) fn bgra(mut frame: Frame) -> Frame {
-    for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    frame
-}
-
-/// `first`, already BGRA, shrunk to [`BLURRED_SIDE`] at its proportions.
-fn blurred(first: &RgbaImage) -> Frame {
-    let (width, height) = first.dimensions();
-    let scale = f64::from(BLURRED_SIDE) / f64::from(width.max(height).max(1));
-    let (width, height) = (
-        ((f64::from(width) * scale).round() as u32).max(1),
-        ((f64::from(height) * scale).round() as u32).max(1),
-    );
-    Frame::new(image::imageops::thumbnail(first, width, height))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BLURRED_SIDE, Fit, MAX_SIDE, Media, Seen, decode};
+    use super::{Decoded, Fit, Media, Seen};
     use aspen_client_core::media::fit::Want;
     use aspen_client_core::net::{Enough, MediaRead, MediaReader, Unanswered};
     use aspen_client_io::Io;
@@ -1001,48 +841,17 @@ mod tests {
         bytes
     }
 
-    #[test]
-    fn a_picture_is_decoded_by_its_bytes_into_bgra() {
-        let decoded = decode(&png(3, 2), Want::whole()).expect("a PNG decodes");
-        let frame = decoded.image.as_bytes(0).expect("one frame");
-        // Red, stored blue first.
-        assert_eq!(&frame[..4], &[0, 0, 255, 255]);
-        let size = decoded.image.size(0);
-        assert_eq!((size.width.0, size.height.0), (3, 2));
-        assert!(decoded.bytes >= 3 * 2 * 4);
-    }
-
-    #[test]
-    fn a_picture_past_the_largest_side_is_scaled_down_to_it() {
-        let decoded = decode(&png(MAX_SIDE * 2, 10), Want::whole()).expect("a wide PNG decodes");
-        let size = decoded.image.size(0);
-        assert_eq!(size.width.0, MAX_SIDE as i32);
-        assert_eq!(size.height.0, 5);
-        let blurred = decoded.blurred.size(0);
-        assert_eq!(blurred.width.0, BLURRED_SIDE as i32);
-    }
-
-    #[test]
-    fn what_is_no_picture_is_not_decoded() {
-        assert!(decode(b"not a picture at all", Want::whole()).is_none());
-        assert!(decode(&[], Want::whole()).is_none());
-        // A PNG cut short.
-        let whole = png(4, 4);
-        assert!(decode(&whole[..whole.len() / 2], Want::whole()).is_none());
-    }
-
-    #[test]
-    fn a_picture_past_the_decoding_limits_is_refused() {
-        // Four times the largest side kept is decoded, and scaled down; past it nothing is.
-        let widest = decode(&png(MAX_SIDE * 4, 1), Want::whole()).expect("the widest decoded");
-        assert_eq!(widest.image.size(0).width.0, MAX_SIDE as i32);
-        assert!(decode(&png(MAX_SIDE * 4 + 1, 1), Want::whole()).is_none());
+    fn decoded(file: &[u8], want: Want) -> Decoded {
+        Decoded::new(
+            aspen_client_pictures::decode(file, want).expect("decoded"),
+            want,
+        )
     }
 
     #[test]
     fn a_picture_is_decoded_as_large_as_it_is_drawn() {
         // A 1707×960 preview drawn within a message's 904×320.
-        let decoded = decode(&png(1707, 960), Want::contain(904., 320.)).expect("decoded");
+        let decoded = decoded(&png(1707, 960), Want::contain(904., 320.));
         assert_eq!(decoded.size(), (569, 320));
         assert_eq!(decoded.source, (1707, 960));
         assert!(
@@ -1057,40 +866,11 @@ mod tests {
 
     #[test]
     fn a_picture_smaller_than_its_box_is_decoded_as_it_is() {
-        let decoded = decode(&png(40, 30), Want::contain(904., 320.)).expect("decoded");
+        let decoded = decoded(&png(40, 30), Want::contain(904., 320.));
         assert_eq!(decoded.size(), (40, 30));
         // Its own size serves any box, as nothing is decoded past it.
         assert!(decoded.serves(Want::whole()));
         assert!(decoded.serves(Want::cover(4000., 4000.)));
-    }
-
-    #[test]
-    fn an_animation_is_fitted_frame_by_frame() {
-        use image::codecs::gif::{GifEncoder, Repeat};
-        use image::{Delay, Frame};
-        let mut bytes = Vec::new();
-        {
-            let mut encoder = GifEncoder::new(&mut bytes);
-            encoder.set_repeat(Repeat::Infinite).expect("repeats");
-            for shade in [0u8, 255] {
-                let frame = RgbaImage::from_pixel(400, 200, Rgba([shade, 0, 0, 255]));
-                encoder
-                    .encode_frame(Frame::from_parts(
-                        frame,
-                        0,
-                        0,
-                        Delay::from_numer_denom_ms(100, 1),
-                    ))
-                    .expect("a frame is written");
-            }
-        }
-        let decoded = decode(&bytes, Want::contain(100., 100.)).expect("a GIF decodes");
-        assert_eq!(decoded.image.frame_count(), 2);
-        assert_eq!(decoded.source, (400, 200));
-        // 100 is rounded up to a step of 32: 128 across.
-        assert_eq!(decoded.size(), (128, 64));
-        let second = decoded.image.size(1);
-        assert_eq!((second.width.0, second.height.0), (128, 64));
     }
 
     /// Answers every address with the same file, at once.

@@ -428,7 +428,7 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   ```sh
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo clippy --target wasm32-unknown-unknown --workspace --exclude aspen-desktop --exclude aspen-browser -- -D warnings
+  cargo clippy --target wasm32-unknown-unknown --workspace --exclude aspen-desktop --exclude aspen-browser --features aspen-web/automation -- -D warnings
   cargo test --workspace
   ```
 
@@ -539,6 +539,14 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
 - **The skeletons driver.** `cargo run -p aspen_gpui --example skeletons -- <origin> <directory>`
   holds reads back and checks the skeleton each place shows meanwhile, its size, and that it goes
   once the answer comes.
+- **The web build's driver.** `node gpui/web/drive/check.mjs <origin> <directory> [scenario…]` (from
+  `client/`) drives the web build in headless Chromium, as `pnpm install` lays Playwright out, and
+  exits non-zero when a scenario of `web/drive/scenarios/` fails. The deployment at `<origin>` must
+  serve a build made with `python3 gpui/web/build.py --automation` (for Ultra Lite, `web-client` in
+  its `--runtime` directory). The canvas tells a browser nothing of what is on it, so the driver
+  finds controls in the app's own accessibility tree, which `--automation` exports, and presses them
+  with the page's pointer and keys. A change to `web/`, or to what the app does only on the web,
+  runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

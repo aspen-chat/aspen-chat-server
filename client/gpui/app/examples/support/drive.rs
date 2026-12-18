@@ -31,7 +31,7 @@ fn text_system() -> Arc<dyn PlatformTextSystem> {
 pub fn app() -> HeadlessAppContext {
     let mut cx = HeadlessAppContext::with_platform(
         text_system(),
-        Arc::new(aspen_gpui::icons::Assets::default()),
+        Arc::new(aspen_gpui::icons::Assets),
         || {
             gpui_kit::platform::current_headless_renderer()
                 .map(|renderer| renderer.map(|renderer| renderer as _))

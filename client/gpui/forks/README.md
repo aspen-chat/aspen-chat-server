@@ -199,10 +199,18 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - A text system can be given faces it reads only when text needs them (`LazyFont`,
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
-    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one; the bytes
-    (`FontBytes`) may be shared, so one face standing in two families is held once. A platform text
-    system that does not read faces so answers false, and the platform's own faces are used as
-    before. 0.3.0 loads every face it is given at once.
+    `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. The bytes
+    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may answer
+    that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the application
+    calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid out again. A
+    platform text system that does not read faces so answers false, and the platform's own faces are
+    used as before. 0.3.0 loads every face it is given at once.
+  - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
+    glyph's place, as the web's blanks what waits for a face on its way.
+  - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
+    asking for it, and `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical
+    pixels), so the web build's driver finds a control drawn on the canvas. 0.3.0 builds the tree
+    only once the platform asks, which no browser does, and its JSON leaves the bounds out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -297,15 +305,18 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
   face does not draw reads, family by family down its fallback chain, the members whose ranges hold
   its characters, the last given first as CSS tries a family's rules, until one has the character
   (`read_lazy_faces`), and the chains are resolved again with the members read (`rebuild_chains`). A
-  face that cannot be read is logged with its family and never asked again. Each member read is
-  named by a name of its own before its family's, so a chain names the very slice that draws a
-  grapheme and shaping takes no other; a member draws only the characters its ranges hold
-  (`LoadedFont::ranges`), whatever else its file has; `face_source` and the font list name it by its
-  family, and leave the members out of the fonts a reader may choose. A member drawn larger than the
-  text around it (`LazyFont::size_adjust`, the emoji face's 1.2) is shaped and rasterized at that
-  size, and leaves the line's ascent and descent as they are. Runs of one font that GPUI splits
-  where only the colour changes, as a selection does, are shaped as one, since the face a grapheme
-  falls back to depends on the grapheme before it in its run.
+  face that cannot be read is logged with its family and never asked again; one whose bytes are on
+  their way is asked for again by each line that needs it, no family after its own being read
+  meanwhile, and `CosmicTextSystem::is_waiting_for` says whether a character waits for one. Each
+  member read is named by a name of its own before its family's, so a chain names the very slice
+  that draws a grapheme and shaping takes no other; a member draws only the characters its ranges
+  hold (`LoadedFont::ranges`), and the space a mark stands on, whatever else its file has;
+  `face_source` and the font list name it by its family, and leave the members out of the fonts a
+  reader may choose. A member drawn larger than the text around it (`LazyFont::size_adjust`, the
+  emoji face's 1.2) is shaped and rasterized at that size, and leaves the line's ascent and descent
+  as they are. Runs of one font that GPUI splits where only the colour changes, as a selection does,
+  are shaped as one, since the face a grapheme falls back to depends on the grapheme before it in
+  its run.
 
   Upstream's unit test `index_for_position_past_line_width` is ignored, with the reason: it looks
   for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
@@ -607,6 +618,22 @@ rm Cargo.lock
     the app's layout direction is right to left, so in a left-to-right app Right moves backwards
     through a right-to-left paragraph's drawing.
 
+  And in the input's spelling (`src/input/base/spelling.rs`), which upstream checks only in an input
+  given a checker, at once:
+  - `set_default_spell_checker` gives every input one, as a browser checks every text field, but for
+    a field marked `spell_check(false)`, a password (revealed or not), a code editor, and a field
+    that cannot be edited;
+  - a checker answers with what it knows and changes its `revision` when it knows more, so drawing
+    never waits on it, and its `guesses` are a `Task`, which the context menu waits for;
+  - the word being written is left unmarked as Chromium leaves it: the one the caret is in or at the
+    end of since it was last typed at, and what an input method is composing. Upstream leaves
+    unmarked any word the caret stands at the end of, a finished one gone back to included. A line
+    of text is marked only while it is focused;
+  - `open_context_menu_from_keyboard` opens the field's menu at the caret, and
+    `context_menu_from_keyboard` tells its handler so;
+  - an underlined word is a text run of its own, marked as a spelling error, so assistive technology
+    can say so.
+
   And outside the input, in the window's text selection (`src/text_selection.rs`), which the
   client's messages take part in:
   - a run's selection is the text between the carets its two ends place, in logical order
@@ -831,6 +858,8 @@ cargo test
   - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
     nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
     button as one it can press.
+  - A misspelled word's text has the attribute `invalid` with the value `spelling`, as Firefox and
+    Chromium give it, from AccessKit's spelling error flag, which 0.19.1 drops.
   - A node inside a live region says so, as a browser says an ARIA live region to AT-SPI: its
     `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
     announces a live region's changes but says nothing of it otherwise, so a reader browsing the
@@ -899,6 +928,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - A text field's menu is worded by `set_text_menu_words`, the touch edit menu and the menu over a
+    selection too, which the client calls beside `set_close_label`; it is named by the misspelled
+    word it was opened on or by its field (`NativeMenu::accessibility_label`), and Shift+F10 and the
+    Menu key open it at the caret, on its first item (`NativeMenu::from_keyboard`). 1.0.0 words it
+    in the kit's own locale, names none, and opens it by the pointer alone.
   - A context menu opens on the side of the point with room, turning up or to the left near the
     window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
     only shifts a menu that would overflow, so it covers the point it was opened at.
@@ -1070,6 +1104,51 @@ Hiding and showing need a compositor, which no unit test has: run the desktop ap
 `kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its
 window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
 it was.
+
+## `gpui_platform_web`
+
+- **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),
+  `crates/gpui_platform_web`, version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit
+  `531fd5df`): GPUI's browser platform. Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui_platform_web 0.3.0 to fork": the published
+  manifest, sources, and licence.
+- **What differs:**
+  - `WebPlatform::on_graphics_unavailable` tells the application that the browser gives it neither
+    WebGPU nor WebGL2 to draw with, so the client says so on its own failure page, in the reader's
+    language. 0.3.0 writes an English sentence on the page.
+  - Its text system passes faces under a family of the caller's and lazy faces (`add_fonts_as`,
+    `add_lazy_fonts`) to the one it draws with, which 0.3.0 drops. What waits for a lazy face on its
+    way is drawn as a space (`blank_waiting`), as a browser draws text whose `@font-face` it is
+    still fetching, rather than as the box of a missing glyph.
+  - `CanvasFontFallback::EveryGrapheme` has the browser's own fonts draw any grapheme no loaded font
+    has, as they do for a page of HTML: letters under marks no one font has together, emoji asked
+    for as text, a script whose font could not be fetched. 0.3.0 offers it for emoji and Han, kana,
+    and hangul alone. Each such grapheme is drawn by itself, so letters that join stand apart.
+  - It reports the text size the browser's reader chose (`Platform::text_scale_factor`), read from
+    the page's root font size and followed as it changes (`root_font.rs`). 0.3.0 reports none.
+  - Text copied where the Clipboard API is missing or refuses is copied with the browser's copy
+    command (`clipboard.rs`). 0.3.0 calls a method of `undefined` on a page that is not secure,
+    which aborts the app, and drops a refusal.
+
+  Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
+  `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates
+  its native tests use, which the published one leaves to upstream's workspace, all marked.
+
+- **Upstream's own fix:** none. Drop this fork when a GPUI release has each of these and no other
+  change here is left.
+
+### Running its tests
+
+Upstream's unit tests run here natively, over the parts of the crate that need no browser:
+
+```sh
+cd client/gpui/forks/gpui_platform_web
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+What draws in a browser is checked by the web build's driver (`client/gpui/web/drive/check.mjs`,
+which `client/AGENTS.md` describes).
 
 ## `gpui_platform_macos`
 

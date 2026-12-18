@@ -411,7 +411,7 @@ impl Conversation {
         });
         let list = ListState::new(0, alignment, OVERDRAW)
             .shrinking_keeps_bottom_edge()
-            .overscroll(crate::overscroll::here());
+            .overscroll(crate::overscroll::here(cx));
         let weak = cx.entity().downgrade();
         // Only the reader's own scrolls are told, so what follows from where the view is (what
         // is read, pages, the jump to the latest) is worked out after each frame drawn
@@ -1334,7 +1334,11 @@ impl Conversation {
                     conversation.reach_actions(id, ActionsEnd::First, window, cx);
                 }
                 let settled = (conversation.focus_in, conversation.stop);
-                conversation.settle_stop(window, cx);
+                // A page full screen has the focus it will give its row back, which leaves the row
+                // the one focus is in, not one moved into on its return.
+                if !embed::full_screen_shown(window, cx) {
+                    conversation.settle_stop(window, cx);
+                }
                 if (conversation.focus_in, conversation.stop) != settled {
                     // A row the keyboard moved focus into is brought into view, as a browser
                     // brings what it focuses.

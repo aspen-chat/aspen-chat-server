@@ -13,7 +13,6 @@ use gpui::{
 };
 
 use crate::{input::AnyInputState, menu::PopupMenu, native_menu::NativeMenu, root::WindowState};
-use rust_i18n::t;
 
 actions!(
     menu,
@@ -585,7 +584,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 // is the one that copies it.
                 if gpui_base::TextSelection::selected_within(trigger.hitbox.bounds, window, cx) {
                     NativeMenu::new()
-                        .menu(t!("Input.Copy"), Box::new(gpui_base::input::Copy))
+                        .menu(crate::input::text_menu_words(cx).copy, Box::new(gpui_base::input::Copy))
                         .show(event.position, window, cx);
                     return;
                 }

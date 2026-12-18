@@ -53,6 +53,8 @@ fn attributions() -> &'static [u8] {
             sounds: true,
             target_os: std::env::consts::OS,
             openh264: cfg!(target_os = "linux"),
+            // Listed from a file beside the library, which a checkout without calls lacks.
+            webrtc: None,
             beside: &aspen_attributions::helpers::read(
                 &workspace.join("../.."),
                 std::env::consts::OS,

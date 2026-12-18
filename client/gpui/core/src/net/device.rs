@@ -59,7 +59,7 @@ pub trait PuzzleSolver {
 const SLICE: u64 = 1 << 14;
 
 /// Solves on the calling thread a slice at a time, yielding between slices so the UI stays
-/// responsive: the web build's solver, which has no thread to give it.
+/// responsive: for a page that could start no worker.
 pub struct SlicedSolver(pub Rc<dyn Runtime>);
 
 impl PuzzleSolver for SlicedSolver {
@@ -78,19 +78,16 @@ impl PuzzleSolver for SlicedSolver {
     }
 }
 
-/// The most threads a puzzle is split across (`MAX_PUZZLE_WORKERS`).
-#[cfg(not(target_family = "wasm"))]
+/// The most threads, or a page's workers, a puzzle is split across (`MAX_PUZZLE_WORKERS`).
 pub const MAX_PUZZLE_THREADS: usize = 8;
 
 /// One past the last nonce the solvers search: every nonce a JavaScript number holds exactly
 /// (`Number.MAX_SAFE_INTEGER`), as the TypeScript client's solvers search, though the deployment
 /// reads any `u64`.
-#[cfg(not(target_family = "wasm"))]
 const LAST_NONCE: u64 = (1 << 53) - 1;
 
 /// How many threads to split a puzzle across (`puzzleWorkerCount`): one per logical core, which
 /// the system may not say, up to [`MAX_PUZZLE_THREADS`].
-#[cfg(not(target_family = "wasm"))]
 pub fn puzzle_thread_count(cores: Option<usize>) -> usize {
     cores.map_or(1, |cores| cores.clamp(1, MAX_PUZZLE_THREADS))
 }
@@ -99,7 +96,6 @@ pub fn puzzle_thread_count(cores: Option<usize>) -> usize {
 /// leave none out, for that many solvers side by side (`puzzleRanges`, held to it by
 /// `spec/device_puzzle_range_vectors.json`). Each is at least 2^50 long for up to eight parts,
 /// far more than any puzzle up to [`MAX_PUZZLE_BITS`] needs. `parts` is at least one.
-#[cfg(not(target_family = "wasm"))]
 pub fn puzzle_ranges(parts: usize) -> Vec<std::ops::Range<u64>> {
     let parts = parts.max(1) as u64;
     let span = LAST_NONCE / parts;

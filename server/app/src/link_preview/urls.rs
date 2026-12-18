@@ -1,14 +1,19 @@
 //! Which links in a message body get previews: explicit markdown links, bare `http(s)://` URLs,
-//! and bare domains whose TLD IANA delegates (`tlds.txt`).
+//! and bare domains whose TLD IANA delegates (`tlds.txt`), found where both clients link them
+//! (`spec/markup/trees.json`, which their tests and this module's run).
 
 use super::MAX_LINK_PREVIEWS_PER_MESSAGE;
 use pulldown_cmark::{Event, Tag, TagEnd, TextMergeStream};
 use std::collections::HashSet;
+use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
 use url::Url;
 
-/// The longest candidate URL, in bytes, that is parsed; a longer one is skipped.
-const MAX_URL_BYTES: usize = 2048;
+/// The longest candidate that is parsed; a longer one is skipped. A link's destination and an
+/// explicit URL are measured in bytes, once trimmed; a bare domain as the clients measure the
+/// candidates they leave as text (`MAX_LINK_LENGTH` in `linkify.ts`), in UTF-16 code units, with
+/// its port, its path, and the punctuation after it.
+const MAX_URL_LENGTH: usize = 2048;
 
 /// The most candidate URLs one message's text has parsed; the search stops after them. A
 /// message naming the same long link many times costs this many parses, not one for each.
@@ -24,71 +29,62 @@ pub fn extract_preview_urls(content: &str) -> Vec<Url> {
     })
 }
 
-/// Extract up to `limit` unique http(s) URLs from a markdown body that `keep`
-/// accepts, in the order the text names them.
-///
-/// Walks the `pulldown-cmark` event stream:
-/// - explicit links (`[text](url)`, `<url>` autolinks) contribute their
-///   destination;
-/// - bare URLs inside `Event::Text` are scanned for a leading `http://` /
-///   `https://` prefix so a user who types a raw link without bracketing
-///   it still gets one, matching how GitHub-flavoured markdown autolinks
-///   such text at render time;
-/// - bare domains inside `Event::Text` whose last label is a TLD IANA
-///   delegates (`github.io/pages`) are taken over `https`, under the
-///   same rule the client uses to render them as links;
-/// - URLs inside `Event::Code` or fenced code blocks are skipped so pasted
-///   example snippets don't count;
-/// - candidates longer than [`MAX_URL_BYTES`] are skipped, and the search stops after
-///   [`MAX_PARSE_ATTEMPTS`] candidates are parsed.
+/// Extract up to `limit` unique http(s) URLs from a markdown body that `keep` accepts, in the
+/// order the text names them ([`for_each_candidate`]). The search stops after
+/// [`MAX_PARSE_ATTEMPTS`] candidates are parsed.
 pub fn extract_urls(content: &str, limit: usize, mut keep: impl FnMut(&Url) -> bool) -> Vec<Url> {
     let mut urls: Vec<Url> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut code_block_depth: u32 = 0;
     let mut attempts = 0;
-    // Whether the search is over: `limit` URLs found, or as many candidates parsed as it may.
-    let mut push = |urls: &mut Vec<Url>, raw: &str| {
-        if raw.len() > MAX_URL_BYTES {
-            return false;
-        }
+    for_each_candidate(content, |raw| {
         attempts += 1;
-        (push_url(urls, &mut seen, raw, &mut keep) && urls.len() >= limit)
+        if (push_url(&mut urls, &mut seen, raw, &mut keep) && urls.len() >= limit)
             || attempts >= MAX_PARSE_ATTEMPTS
-    };
+        {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    urls
+}
 
+/// Hands `found` each candidate link of a markdown body, unparsed, in the order the text names
+/// them, repeats included, until it breaks.
+///
+/// Walks the `pulldown-cmark` event stream:
+/// - explicit links (`[text](url)`, `<url>` autolinks) contribute their destination;
+/// - text is read by [`scan_text`] for bare `http(s)://` URLs and bare domains;
+/// - URLs inside `Event::Code` or fenced code blocks are skipped so pasted example snippets
+///   don't count;
+/// - candidates longer than [`MAX_URL_LENGTH`] are skipped.
+fn for_each_candidate(content: &str, mut found: impl FnMut(&str) -> ControlFlow<()>) {
+    let mut code_block_depth: u32 = 0;
     // The parser gives one run of text as several events wherever a character might have been
     // markup and was not (the `_` and `[` of an address), so runs are merged to read each
     // address whole.
     for event in TextMergeStream::new(crate::markdown::parser(content)) {
-        match event {
-            Event::Start(Tag::CodeBlock(_)) => code_block_depth += 1,
+        let flow = match event {
+            Event::Start(Tag::CodeBlock(_)) => {
+                code_block_depth += 1;
+                ControlFlow::Continue(())
+            }
             Event::End(TagEnd::CodeBlock) => {
                 code_block_depth = code_block_depth.saturating_sub(1);
+                ControlFlow::Continue(())
             }
-            Event::Code(_) => {
-                // Explicitly skip inline code so "`curl https://…`" doesn't
-                // count.
+            _ if code_block_depth > 0 => ControlFlow::Continue(()),
+            Event::Start(Tag::Link { dest_url, .. }) if dest_url.len() <= MAX_URL_LENGTH => {
+                found(dest_url.as_ref())
             }
-            _ if code_block_depth > 0 => {}
-            Event::Start(Tag::Link { dest_url, .. }) if push(&mut urls, dest_url.as_ref()) => {
-                return urls;
-            }
-            Event::Text(text) => {
-                for candidate in scan_bare_urls(text.as_ref()) {
-                    if push(&mut urls, candidate) {
-                        return urls;
-                    }
-                }
-                for candidate in scan_bare_domains(text.as_ref()) {
-                    if push(&mut urls, &candidate) {
-                        return urls;
-                    }
-                }
-            }
-            _ => {}
+            Event::Text(text) => scan_text(text.as_ref(), &mut found),
+            // Inline code (`Event::Code`) is skipped, so "`curl https://…`" doesn't count.
+            _ => ControlFlow::Continue(()),
+        };
+        if flow.is_break() {
+            return;
         }
     }
-    urls
 }
 
 fn push_url(
@@ -110,14 +106,71 @@ fn push_url(
     true
 }
 
+/// Hands `found` the links in a plain-text span, leftmost first, as both clients' `linkify`
+/// reads one: at each position an explicit `http(s)://` URL ([`explicit_url_end`]), else a bare
+/// domain ([`bare_domain_at`]), and the search goes on after whichever is found, so neither is
+/// found inside the other. An email address ([`email_addresses`]) holds no bare domain, and one
+/// before it ends where it begins.
+fn scan_text(text: &str, found: &mut impl FnMut(&str) -> ControlFlow<()>) -> ControlFlow<()> {
+    let emails = email_addresses(text);
+    let mut emails = emails.iter().peekable();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        while emails.next_if(|email| email.end <= at).is_some() {}
+        let before_email = emails
+            .peek()
+            .map_or(text.len(), |email| email.start.max(at));
+        if let Some(end) = explicit_url_end(text, at) {
+            let url = trim_trailing(&text[at..end]);
+            let has_more_than_scheme = url
+                .split_once("://")
+                .is_some_and(|(_, rest)| !rest.is_empty());
+            if has_more_than_scheme && url.len() <= MAX_URL_LENGTH {
+                found(url)?;
+            }
+            at = end;
+        } else if let Some(bare) = bare_domain_at(&text[..before_email], at) {
+            let whole = &text[at..bare.end];
+            if whole.encode_utf16().count() <= MAX_URL_LENGTH && bare.is_linkable() {
+                found(&format!("https://{}", trim_trailing(whole)))?;
+            }
+            at = bare.end;
+        } else {
+            at += c.len_utf8();
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+/// Where the explicit `http://` or `https://` URL starting at `at` ends, before its trailing
+/// punctuation is trimmed: at white space or one of `<>"` and a backtick. `None` when no such
+/// URL starts there, or when it would be part of a longer token (`xhttps://`, a file path).
+fn explicit_url_end(text: &str, at: usize) -> Option<usize> {
+    let rest = &text[at..];
+    if !rest.starts_with("https://") && !rest.starts_with("http://") {
+        return None;
+    }
+    if text[..at]
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return None;
+    }
+    let length = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+        .unwrap_or(rest.len());
+    Some(at + length)
+}
+
 /// Trailing characters we trim off a naked URL match: the punctuation that usually belongs to
 /// the sentence when it ends an address, and `|`, which no address ends with unencoded, so a
-/// spoiler's closing `||` is not taken into the one it hides. The client's `linkify` trims the
+/// spoiler's closing `||` is not taken into the one it hides. The clients' `linkify` trims the
 /// same.
 const BARE_URL_TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', '"', '\'', '|'];
 
 /// `token` without the sentence punctuation that ends it ([`BARE_URL_TRAILING`]), nor a closing
-/// parenthesis it did not open (with the punctuation before that), as the client's `linkify`
+/// parenthesis it did not open (with the punctuation before that), as the clients' `linkify`
 /// trims a link. The parentheses are counted once and kept as the end is trimmed, so a token
 /// ending in many of them is read in one pass.
 fn trim_trailing(token: &str) -> &str {
@@ -135,7 +188,7 @@ fn trim_trailing(token: &str) -> &str {
     &token[..end]
 }
 
-/// Every TLD IANA delegates, lower case. The client links bare domains against the same list.
+/// Every TLD IANA delegates, lower case. The clients link bare domains against the same list.
 static KNOWN_TLDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     include_str!("tlds.txt")
         .lines()
@@ -146,125 +199,164 @@ static KNOWN_TLDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 
 /// TLDs that are far more often file extensions in chat about software (`main.rs`, `setup.py`)
 /// than domains. A bare two-label token with one of these is not a link; a port, a path, or a
-/// `www.` prefix makes the intent clear and links it anyway. The client keeps the same set.
+/// `www.` prefix makes the intent clear and links it anyway. The clients keep the same set.
 const EXTENSION_LIKE_TLDS: &[&str] = &["rs", "py", "sh", "md", "pl", "ps"];
 
-/// Characters that may open a token without being part of it, among them a spoiler's opening
-/// `||` or `>!`.
-const BARE_DOMAIN_LEADING: &[char] = &['(', '[', '{', '<', '"', '\'', '`', '|', '!'];
-
-/// Find bare domains such as `github.io/pages` in a plain-text span and return them as
-/// `https://` URLs. A token is a whitespace-delimited run; tokens with a scheme belong to
-/// [`scan_bare_urls`], and tokens with `@` are email addresses.
-fn scan_bare_domains(text: &str) -> Vec<String> {
-    text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
-        .filter(|token| !token.contains("://") && !token.contains('@'))
-        .filter_map(bare_domain_url)
-        .collect()
+/// A bare domain found in text, with its port and path ([`bare_domain_at`]).
+struct BareDomain<'a> {
+    /// The dot-separated labels, ending in the TLD.
+    name: &'a str,
+    tld: &'a str,
+    has_port: bool,
+    has_path: bool,
+    /// Where its path ends, or its port or name where it has none, in the text it was found in;
+    /// the punctuation the link leaves out ([`trim_trailing`]) is still before it.
+    end: usize,
 }
 
-/// The `https://` URL for a token that is a bare domain with an optional port and path, or
-/// `None` when the token is anything else.
-fn bare_domain_url(token: &str) -> Option<String> {
-    let token = token.trim_start_matches(BARE_DOMAIN_LEADING);
-    let token = trim_trailing(token);
-    // A closing bracket belongs to a path, as the client reads one, and never to a host.
-    let token = if token.contains('/') {
-        token
-    } else {
-        trim_trailing(token.trim_end_matches(']'))
-    };
-    let (host_port, path) = match token.find('/') {
-        Some(i) => (&token[..i], &token[i..]),
-        None => (token, ""),
-    };
-    let (host, port) = match host_port.find(':') {
-        Some(i) => (&host_port[..i], Some(&host_port[i + 1..])),
-        None => (host_port, None),
-    };
-    if let Some(port) = port
-        && (port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return None;
+impl BareDomain<'_> {
+    /// Whether it is a link: its TLD is one IANA delegates, and one [`EXTENSION_LIKE_TLDS`]
+    /// names comes with a port, a path, or `www.`.
+    fn is_linkable(&self) -> bool {
+        let tld = self.tld.to_ascii_lowercase();
+        if !KNOWN_TLDS.contains(tld.as_str()) {
+            return false;
+        }
+        !EXTENSION_LIKE_TLDS.contains(&tld.as_str())
+            || self.has_port
+            || self.has_path
+            || self
+                .name
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2
-        || labels.iter().any(|label| {
-            label.is_empty()
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Where the email addresses in `text` are, in order. The clients' Markdown makes a `mailto:`
+/// link of each before `linkify` looks for domains in the text left, so this finds what its
+/// `tokenizeEmailAutolink` (`micromark-extension-gfm-autolink-literal`) does: a local part of
+/// ASCII letters, digits, and `+-._`, not after a `/`, then `@` and a domain that has a dot and
+/// ends in a letter. `example.com@` and `example.com@localhost` are none, and their
+/// `example.com` is a bare domain.
+fn email_addresses(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let in_domain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (sign, _) in text.match_indices('@') {
+        let after_last = found.last().map_or(0, |email| email.end);
+        if sign < after_last {
+            continue;
+        }
+        let local = bytes[after_last..sign]
+            .iter()
+            .rev()
+            .take_while(|b| in_domain(**b) || matches!(b, b'+' | b'.'))
+            .count();
+        let start = sign - local;
+        // What follows an address at once is no local part: it would begin inside a word.
+        if local == 0 || (start == after_last && start > 0) || bytes[..start].ends_with(b"/") {
+            continue;
+        }
+        let mut end = sign + 1;
+        let mut dotted = false;
+        while let Some(&b) = bytes.get(end) {
+            if b == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric) {
+                dotted = true;
+            } else if !in_domain(b) {
+                break;
+            }
+            end += 1;
+        }
+        if dotted && bytes[end - 1].is_ascii_alphabetic() {
+            found.push(start..end);
+        }
+    }
+    found
+}
+
+/// The bare domain starting at `at`, as both clients' `linkify` finds one (its pattern's
+/// `(?<![\w@./-])((?:label\.)+([a-z]{2,63}))(?![a-z0-9-]|\.[a-z0-9])(:\d{1,5})?((?:/[^\s<>]*)?)`,
+/// case-insensitive and ASCII's): dot-separated labels of ASCII letters, digits, and inner
+/// hyphens, the last all letters, then an optional port and path. Its letters are ASCII's
+/// alone, so text in another script may stand directly before or after it, as Chinese and
+/// Japanese have no spaces between words (`見てexample.comです`).
+///
+/// It may not follow an ASCII letter, digit, `_`, `@`, `.`, `/`, or `-`, which rules out email
+/// addresses' domains, the tails of URLs, and version numbers. Its name is read whole: an ASCII
+/// letter, digit, or hyphen after it, or a dot and another label, continue the name, so a file
+/// name (`first.mp4`, `holiday.photo.mp4`) is no domain.
+///
+/// `None` also when what starts at `at` is no domain at all; whether a domain found is a link is
+/// [`BareDomain::is_linkable`]'s question.
+fn bare_domain_at(text: &str, at: usize) -> Option<BareDomain<'_>> {
+    let bytes = text.as_bytes();
+    let label_byte = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_alphanumeric);
+    if !label_byte(at)
+        || at.checked_sub(1).is_some_and(|before| {
+            bytes[before].is_ascii_alphanumeric()
+                || matches!(bytes[before], b'_' | b'@' | b'.' | b'/' | b'-')
         })
     {
         return None;
     }
-    let tld = labels[labels.len() - 1].to_ascii_lowercase();
-    if tld.len() < 2 || !tld.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return None;
-    }
-    if !KNOWN_TLDS.contains(tld.as_str()) {
-        return None;
-    }
-    if EXTENSION_LIKE_TLDS.contains(&tld.as_str()) {
-        let explicit_enough =
-            port.is_some() || !path.is_empty() || host.to_ascii_lowercase().starts_with("www.");
-        if !explicit_enough {
-            return None;
+    let mut end = at;
+    loop {
+        match bytes.get(end) {
+            Some(b) if b.is_ascii_alphanumeric() || *b == b'-' => end += 1,
+            Some(b'.') if label_byte(end + 1) => end += 1,
+            _ => break,
         }
     }
-    Some(format!("https://{token}"))
+    let name = &text[at..end];
+    // Each label starts with a letter or digit, as the name does and as each dot in it is
+    // followed by one, so only its end is left to check.
+    let (labels, tld) = name.rsplit_once('.')?;
+    if labels.split('.').any(|label| label.ends_with('-'))
+        || !(2..=63).contains(&tld.len())
+        || !tld.bytes().all(|b| b.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let digits = bytes[end..]
+        .iter()
+        .skip(1)
+        .take(5)
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let has_port = bytes.get(end) == Some(&b':') && digits > 0;
+    if has_port {
+        end += 1 + digits;
+    }
+    let has_path = bytes.get(end) == Some(&b'/');
+    if has_path {
+        end += text[end..]
+            .find(|c: char| is_js_whitespace(c) || matches!(c, '<' | '>'))
+            .unwrap_or(text.len() - end);
+    }
+    Some(BareDomain {
+        name,
+        tld,
+        has_port,
+        has_path,
+        end,
+    })
 }
 
-/// Find runs that look like `http://…` or `https://…` in a plain-text span.
-///
-/// This is deliberately lightweight: it's only used as a supplement to the
-/// markdown-level link extraction, so a false positive is capped by the
-/// overall `MAX_LINK_PREVIEWS_PER_MESSAGE` budget and a false negative just
-/// means we don't unfurl a particular paste.
-fn scan_bare_urls(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut cursor = 0;
-    while cursor < text.len() {
-        let Some(rel) = text[cursor..].find("http") else {
-            break;
-        };
-        let start = cursor + rel;
-        let rest = &text[start..];
-        let prefix_len = if rest.starts_with("https://") {
-            8
-        } else if rest.starts_with("http://") {
-            7
-        } else {
-            cursor = start + 4;
-            continue;
-        };
-        if start > 0 {
-            // Reject matches that are part of a longer token (e.g. "xhttps://"
-            // appearing inside a file path).
-            let prev = text[..start].chars().next_back();
-            if let Some(c) = prev
-                && (c.is_alphanumeric() || c == '+' || c == '-' || c == '.')
-            {
-                cursor = start + prefix_len;
-                continue;
-            }
-        }
-        let mut end = start;
-        for (off, c) in rest.char_indices() {
-            if c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`') {
-                break;
-            }
-            end = start + off + c.len_utf8();
-        }
-        end = start + trim_trailing(&text[start..end]).len();
-        if end - start > prefix_len {
-            out.push(&text[start..end]);
-        }
-        cursor = end.max(start + prefix_len);
-    }
-    out
+/// Whether `c` is white space as the clients' pattern reads it, JavaScript's `\s`: Unicode's
+/// White_Space but for U+0085, and U+FEFF besides, where [`char::is_whitespace`] is White_Space
+/// exactly. A bare domain's path ends at one.
+fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
 }
 
 #[cfg(test)]
@@ -274,14 +366,234 @@ mod tests {
     #[test]
     fn trailing_parentheses_are_trimmed_in_one_pass() {
         assert_eq!(
-            bare_domain_url("example.com/a_(b))").as_deref(),
-            Some("https://example.com/a_(b)")
+            urls_from("example.com/a_(b))"),
+            vec!["https://example.com/a_(b)".to_string()]
         );
         let many = format!("example.com/{}", ")".repeat(200_000));
-        assert_eq!(
-            bare_domain_url(&many).as_deref(),
-            Some("https://example.com/")
-        );
+        assert_eq!(trim_trailing(&many), "example.com/");
+    }
+
+    /// Every http(s) link of `node`, a tree as `trees.json` writes it, in order, parsed.
+    fn drawn_links(node: &serde_json::Value, out: &mut Vec<String>) {
+        if let Some(children) = node.as_array() {
+            for child in children {
+                drawn_links(child, out);
+            }
+            return;
+        }
+        if node["type"] == "link"
+            && let Some(url) = node["url"].as_str().and_then(|url| Url::parse(url).ok())
+            && matches!(url.scheme(), "http" | "https")
+        {
+            out.push(url.into());
+        }
+        if let Some(children) = node.get("children") {
+            drawn_links(children, out);
+        }
+    }
+
+    /// Every candidate of `content` that parses as an http(s) URL, in order, repeats included.
+    fn candidates(content: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for_each_candidate(content, |raw| {
+            if let Ok(url) = Url::parse(raw)
+                && matches!(url.scheme(), "http" | "https")
+            {
+                out.push(url.into());
+            }
+            ControlFlow::Continue(())
+        });
+        out
+    }
+
+    /// Why the server's candidates for one of `trees.json`'s cases differ from the links both
+    /// clients draw.
+    #[derive(Debug)]
+    enum Difference {
+        /// The clients draw a named link (`[text](url)`) as the text it was written as, its
+        /// address linked as a bare one is; the server reads the destination Markdown gives it.
+        /// They differ where those are not the same text: a destination in angle brackets
+        /// holding a space, or a link whose text holds another's source.
+        NamedLinkSource,
+        /// The clients draw a reference and its `[ref]: url` definition as text, linking the
+        /// address on the definition's line; the server reads a reference's destination from its
+        /// definition, once for each reference, and a definition no reference uses not at all.
+        References,
+        /// The clients link a picture's address (`![alt](url)`) as they link any in text; the
+        /// server previews no picture's address.
+        Pictures,
+        /// The server reads a link's text as well as its destination, so an autolink is read
+        /// twice, and its text may give a second address (`<https://a.example/||x||>`); the
+        /// clients link nothing inside a link.
+        LinkText,
+        /// The clients read a literal `http(s)://` or `www.` address from the text as written,
+        /// before Markdown takes its escapes, character references, and emphasis out; the server
+        /// reads the text Markdown leaves.
+        LiteralLinkMarkup,
+        /// The server reads `http://` and `https://` in lower case alone; the clients in any.
+        ExplicitUrlCase,
+        /// The server takes no explicit URL directly after a letter or digit of any script, `+`,
+        /// `-`, or `.`; the clients take one after anything.
+        ExplicitUrlAfterWord,
+        /// The server ends an explicit URL at Unicode's white space, `"`, and a backtick; the
+        /// clients at JavaScript's `\s`, which leaves out U+0085 and takes U+FEFF, and not at
+        /// quotes.
+        ExplicitUrlEnd,
+        /// The server measures an explicit URL in bytes, the clients in UTF-16 code units, so one
+        /// in Chinese or Japanese is too long for the server at a third of the clients' length.
+        ExplicitUrlLength,
+        /// The clients show a body nested past their `MAX_NESTING` as its plain text, linking
+        /// nothing; the server reads it as any other.
+        PlainPastNesting,
+    }
+
+    /// The cases of `trees.json` whose links the server finds otherwise than both clients draw
+    /// them: each case's name, the server's candidates for it, and why they differ.
+    const DIFFERENCES: &[(&str, &[&str], &[Difference])] = &[
+        (
+            "a link with angle brackets and spaces",
+            &["https://x.example/a%20b"],
+            &[Difference::NamedLinkSource],
+        ),
+        (
+            "collapsed and shortcut references",
+            &["https://x.example/", "https://x.example/"],
+            &[Difference::References],
+        ),
+        ("a definition alone", &[], &[Difference::References]),
+        (
+            "a definition with its title on the next line",
+            &[],
+            &[Difference::References],
+        ),
+        (
+            "a definition defined twice",
+            &["https://one.example/"],
+            &[Difference::References],
+        ),
+        ("a definition in a list", &[], &[Difference::References]),
+        ("a definition's spoiler", &[], &[Difference::References]),
+        ("a picture", &[], &[Difference::Pictures]),
+        (
+            "a picture by reference",
+            &[],
+            &[Difference::Pictures, Difference::References],
+        ),
+        (
+            "spoiler vector: a picture's text",
+            &[],
+            &[Difference::Pictures],
+        ),
+        (
+            "a picture inside a link",
+            &["https://x.example/c"],
+            &[Difference::Pictures, Difference::NamedLinkSource],
+        ),
+        (
+            "a literal link in a link's text",
+            &["https://b.example/", "https://a.example/"],
+            &[Difference::NamedLinkSource, Difference::LinkText],
+        ),
+        (
+            "an autolink",
+            &["https://example.org/a", "https://example.org/a"],
+            &[Difference::LinkText],
+        ),
+        (
+            "spoiler vector: an autolink in a spoiler",
+            &["https://auto.example/a", "https://auto.example/a"],
+            &[Difference::LinkText],
+        ),
+        (
+            "spoiler vector: markers in an autolink's address",
+            &["https://a.example/||x||", "https://a.example/||x"],
+            &[Difference::LinkText],
+        ),
+        (
+            "a literal link with an escape",
+            &["https://x.example/a_b"],
+            &[Difference::LiteralLinkMarkup],
+        ),
+        (
+            "a literal link with a reference",
+            &["https://x.example/a&b"],
+            &[Difference::LiteralLinkMarkup],
+        ),
+        (
+            "a literal link with emphasis inside",
+            &["https://www.example.org/"],
+            &[Difference::LiteralLinkMarkup],
+        ),
+        ("upper case schemes", &[], &[Difference::ExplicitUrlCase]),
+        (
+            "an explicit URL after CJK text",
+            &[],
+            &[Difference::ExplicitUrlAfterWord],
+        ),
+        (
+            "an explicit URL after a letter",
+            &[],
+            &[Difference::ExplicitUrlAfterWord],
+        ),
+        (
+            "a link before a next line character",
+            &["https://x.example/a", "https://y.example/c%EF%BB%BFd"],
+            &[Difference::ExplicitUrlEnd],
+        ),
+        (
+            "an explicit URL holding quotes",
+            &["https://example.com/", "https://example.org/"],
+            &[Difference::ExplicitUrlEnd],
+        ),
+        (
+            "an explicit URL longer in bytes than may be linked",
+            &[],
+            &[Difference::ExplicitUrlLength],
+        ),
+        (
+            "quotes opened past the limit around a spoiler and a link",
+            &["https://e.example/"],
+            &[Difference::PlainPastNesting],
+        ),
+    ];
+
+    /// The server finds, in each of `spec/markup/trees.json`'s cases, which both clients' tests
+    /// run, the http(s) links their trees name, in order, before the cap and the dedupe, but for
+    /// the cases [`DIFFERENCES`] names, where it finds what that says.
+    #[test]
+    fn finds_the_links_both_clients_draw() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/markup/trees.json");
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("trees.json"))
+                .expect("JSON");
+        let vectors = file["vectors"].as_array().expect("vectors");
+        let names: HashSet<&str> = vectors
+            .iter()
+            .map(|vector| vector["name"].as_str().expect("a name"))
+            .collect();
+        for (name, _, _) in DIFFERENCES {
+            assert!(names.contains(name), "no case is named {name:?}");
+        }
+        for vector in vectors {
+            let name = vector["name"].as_str().expect("a name");
+            let content = vector["content"].as_str().expect("content");
+            let mut drawn = Vec::new();
+            drawn_links(&vector["tree"], &mut drawn);
+            let found = candidates(content);
+            match DIFFERENCES.iter().find(|(known, _, _)| *known == name) {
+                None => assert_eq!(found, drawn, "{name}: {content:?}"),
+                Some((_, server, why)) => {
+                    assert_eq!(
+                        found, *server,
+                        "{name}: {content:?}, which differs as {why:?}"
+                    );
+                    assert_ne!(
+                        found, drawn,
+                        "{name}: the server finds what the clients draw; its difference is gone"
+                    );
+                }
+            }
+        }
     }
 
     /// Mirrors the client's `linkify` cases so the two rule sets stay aligned.
@@ -313,7 +625,7 @@ mod tests {
 
     #[test]
     fn long_and_repeated_candidates_are_bounded() {
-        let long = format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES));
+        let long = format!("https://example.com/{}", "a".repeat(MAX_URL_LENGTH));
         assert!(urls_from(&long).is_empty());
         let mut repeated = String::new();
         for _ in 0..MAX_PARSE_ATTEMPTS {

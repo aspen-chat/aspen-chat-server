@@ -4,13 +4,14 @@
 //! choice ([`LANGUAGE`]) replaces it once the account's preferences are read
 //! (`FollowLanguagePreference`). Showing a language sets the catalogue every string is read from,
 //! the languages every request asks servers to write in, and the direction the app is laid out
-//! in.
+//! in, and has spelling checked in it (`spelling`).
 
 use aspen_client_core::i18n::{self, AUTOMATIC, Direction, tr};
 use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::LANGUAGE;
 use aspen_client_core::sync::Sync;
 use gpui_kit::base::LayoutDirection;
+use gpui_kit::component::input::{TextMenuWords, set_text_menu_words};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -26,7 +27,7 @@ struct Chosen {
 impl Global for Chosen {}
 
 /// The system's languages, most preferred first.
-fn platform() -> Vec<String> {
+pub fn platform() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
@@ -69,6 +70,12 @@ pub fn choose(choice: &str, cx: &mut App) {
     crate::background::refresh(cx);
 }
 
+/// Calls `told` now and each time another language may have been shown since.
+pub fn observe(cx: &mut App, told: impl Fn(&mut App) + 'static) {
+    told(cx);
+    cx.observe_global::<Chosen>(told).detach();
+}
+
 /// Shows the account's choice, once its preferences are read; until then this install's stays.
 /// Answers whether they had been read.
 pub fn follow_account(sync: &Sync, cx: &mut App) -> bool {
@@ -93,6 +100,20 @@ fn show(choice: &str, cx: &mut App) {
     direction.set_global(cx);
     // What the kit's own dialogs, sheets, and notifications name their Close buttons.
     gpui_kit::component::set_close_label(tr::close(), cx);
+    set_text_menu_words(
+        TextMenuWords {
+            cut: tr::menu_bar::cut().into(),
+            copy: tr::menu_bar::copy().into(),
+            paste: tr::menu_bar::paste().into(),
+            select_all: tr::menu_bar::select_all().into(),
+            no_guesses: tr::spelling::no_guesses().into(),
+            learn_spelling: tr::spelling::learn().into(),
+            misspelled: Rc::new(|word| tr::spelling::misspelled(word).into()),
+        },
+        cx,
+    );
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    crate::spelling::follow_language(cx);
     // The menu bar's words, which no window draws.
     crate::menu_bar::refresh(cx);
 }

@@ -925,7 +925,13 @@ impl Render for BulkBanDialog {
         {
             self.told_ended = true;
             if let Some(on_ended) = self.on_ended.clone() {
-                window.defer(cx, move |window, cx| on_ended(window, cx));
+                let sync = self.sync.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        sync.bulk_ban_committed(id).await;
+                        let _ = cx.update(|window, cx| on_ended(window, cx));
+                    })
+                    .detach();
             }
         }
         // The step is lent out while it is drawn, as drawing it reads the rest of the dialog.

@@ -89,6 +89,10 @@ impl Sync {
         let generation = self.0.state.borrow().generation;
         let sync = self.clone();
         self.spawn(async move {
+            sync.committed().await;
+            if !sync.current(generation) {
+                return;
+            }
             let since = sync.0.runtime.now_ms();
             let query = GetMessageQuery {
                 include: Some(vec![MessageInclude::Reactions]),

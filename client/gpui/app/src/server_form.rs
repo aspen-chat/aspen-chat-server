@@ -36,8 +36,11 @@ impl EventEmitter<ServerFormEvent> for ServerForm {}
 
 impl ServerForm {
     pub fn new(cancellable: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr::server_placeholder()));
+        let address = cx.new(|cx| {
+            InputState::new(window, cx)
+                .spell_check(false)
+                .placeholder(tr::server_placeholder())
+        });
         let subscription = cx.subscribe_in(
             &address,
             window,

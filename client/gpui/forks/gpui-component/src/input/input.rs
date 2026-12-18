@@ -119,6 +119,48 @@ fn exposes_accessibility_value(content_type: Option<InputContentType>) -> bool {
     )
 }
 
+/// Aspen fork: the words of a text field's menus, the touch edit menu's among them, which the app
+/// gives in its own language with [`set_text_menu_words`]. The kit's own until then, which are in
+/// its locale and read no pseudo-locale of the app's.
+#[derive(Clone)]
+pub struct TextMenuWords {
+    pub cut: SharedString,
+    pub copy: SharedString,
+    pub paste: SharedString,
+    pub select_all: SharedString,
+    /// Shown, disabled, where the spell checker has no guess for the word.
+    pub no_guesses: SharedString,
+    pub learn_spelling: SharedString,
+    /// What a menu opened on the misspelled word given is called to assistive technology.
+    pub misspelled: Rc<dyn Fn(&str) -> SharedString>,
+}
+
+impl Default for TextMenuWords {
+    fn default() -> Self {
+        Self {
+            cut: t!("Input.Cut").into(),
+            copy: t!("Input.Copy").into(),
+            paste: t!("Input.Paste").into(),
+            select_all: t!("Input.Select All").into(),
+            no_guesses: t!("Input.No Guesses Found").into(),
+            learn_spelling: t!("Input.Learn Spelling").into(),
+            misspelled: Rc::new(|word| word.to_owned().into()),
+        }
+    }
+}
+
+impl gpui::Global for TextMenuWords {}
+
+/// Aspen fork: words text fields' menus with `words` from the next one opened.
+pub fn set_text_menu_words(words: TextMenuWords, cx: &mut App) {
+    cx.set_global(words);
+}
+
+/// Aspen fork: what [`set_text_menu_words`] set.
+pub(crate) fn text_menu_words(cx: &App) -> TextMenuWords {
+    cx.try_global::<TextMenuWords>().cloned().unwrap_or_default()
+}
+
 /// Append the input's built-in context menu items to `menu` and return it.
 ///
 /// A custom context menu, which starts from an empty menu, uses this to keep
@@ -127,6 +169,7 @@ fn exposes_accessibility_value(content_type: Option<InputContentType>) -> bool {
 pub fn default_context_menu(
     mut menu: NativeMenu,
     capabilities: InputContextMenuCapabilities,
+    words: &TextMenuWords,
 ) -> NativeMenu {
     let enabled = !capabilities.is_disabled();
     // A read-only input can still navigate the code, it only
@@ -147,12 +190,12 @@ pub fn default_context_menu(
             .separator();
     }
     menu.menu_with_disabled(
-        t!("Input.Cut"),
+        words.cut.clone(),
         !(editable && capabilities.is_copyable()),
         Box::new(gpui_base::input::Cut),
     )
     .menu_with_disabled(
-        t!("Input.Copy"),
+        words.copy.clone(),
         !capabilities.is_copyable(),
         Box::new(gpui_base::input::Copy),
     )
@@ -160,13 +203,13 @@ pub fn default_context_menu(
     // at the clipboard: the synchronous read is always empty
     // on the web, and an empty clipboard pastes nothing.
     .menu_with_disabled(
-        t!("Input.Paste"),
+        words.paste.clone(),
         !editable,
         Box::new(gpui_base::input::Paste),
     )
     .separator()
     .menu(
-        t!("Input.Select All"),
+        words.select_all.clone(),
         Box::new(gpui_base::input::SelectAll),
     )
 }
@@ -180,13 +223,14 @@ pub fn default_context_menu(
 pub fn spelling_context_menu(
     mut menu: NativeMenu,
     misspelling: Option<&gpui_base::input::Misspelling>,
+    words: &TextMenuWords,
 ) -> NativeMenu {
     let Some(misspelling) = misspelling else {
         return menu;
     };
     if misspelling.guesses.is_empty() {
         menu = menu.menu_with_disabled(
-            t!("Input.No Guesses Found"),
+            words.no_guesses.clone(),
             true,
             Box::new(gpui_base::input::LearnSpelling),
         );
@@ -201,7 +245,7 @@ pub fn spelling_context_menu(
     }
     menu.separator()
         .menu(
-            t!("Input.Learn Spelling"),
+            words.learn_spelling.clone(),
             Box::new(gpui_base::input::LearnSpelling),
         )
         .separator()
@@ -588,31 +632,32 @@ impl Input {
                 focus_handle.dispatch_action(action, window, cx);
             }
         };
+        let words = text_menu_words(cx);
         let mut items = Vec::with_capacity(4);
         if editable && copyable {
             let dispatch = dispatch.clone();
-            items.push(EditMenuItem::new(t!("Input.Cut"), move |window, cx| {
+            items.push(EditMenuItem::new(words.cut.clone(), move |window, cx| {
                 dispatch(&gpui_base::input::Cut, window, cx);
             }));
         }
         if copyable {
             let dispatch = dispatch.clone();
             let state = state.clone();
-            items.push(EditMenuItem::new(t!("Input.Copy"), move |window, cx| {
+            items.push(EditMenuItem::new(words.copy.clone(), move |window, cx| {
                 dispatch(&gpui_base::input::Copy, window, cx);
                 state.close_edit_menu(cx);
             }));
         }
         if pasteable {
             let dispatch = dispatch.clone();
-            items.push(EditMenuItem::new(t!("Input.Paste"), move |window, cx| {
+            items.push(EditMenuItem::new(words.paste.clone(), move |window, cx| {
                 dispatch(&gpui_base::input::Paste, window, cx);
             }));
         }
         if selectable {
             let state = state.clone();
             items.push(EditMenuItem::new(
-                t!("Input.Select All"),
+                words.select_all.clone(),
                 move |window, cx| state.select_all_from_edit_menu(window, cx),
             ));
         }
@@ -775,22 +820,6 @@ impl RenderOnce for Input {
         state.set_disabled(self.disabled, cx);
         state.set_readonly(self.readonly, cx);
         state.set_text_align(text_align, cx);
-        let custom = self.context_menu_builder.clone();
-        let misspelling = state.context_menu_misspelling();
-        state.on_context_menu(
-            Rc::new(move |_, capabilities, position, window, cx| {
-                let menu = match custom.as_ref() {
-                    Some(custom) => custom(NativeMenu::new(), window, cx),
-                    None => {
-                        let misspelling = misspelling(cx);
-                        let menu = spelling_context_menu(NativeMenu::new(), misspelling.as_ref());
-                        default_context_menu(menu, capabilities)
-                    }
-                };
-                menu.show(position, window, cx);
-            }),
-            cx,
-        );
         // The engine ignores `Paste` on a read-only or disabled input; the hook
         // must not see a paste the input itself would refuse.
         let paste_handler = self
@@ -886,6 +915,32 @@ impl RenderOnce for Input {
             None if placeholder_is_mask => None,
             None => placeholder.clone(),
         };
+        let custom = self.context_menu_builder.clone();
+        let opened = state.context_menu_opened();
+        let menu_name = aria_label.clone();
+        state.on_context_menu(
+            Rc::new(move |_, capabilities, position, window, cx| {
+                let opened = opened(cx);
+                let words = text_menu_words(cx);
+                let menu = match custom.as_ref() {
+                    Some(custom) => custom(NativeMenu::new(), window, cx),
+                    None => {
+                        let misspelling = opened.misspelling.as_ref();
+                        let menu = spelling_context_menu(NativeMenu::new(), misspelling, &words);
+                        default_context_menu(menu, capabilities, &words)
+                    }
+                };
+                // Aspen fork: named by the misspelled word, or by the field it is of.
+                let name = match opened.misspelling {
+                    Some(misspelling) => Some((words.misspelled)(&misspelling.word)),
+                    None => menu_name.clone(),
+                };
+                menu.accessibility_label(name)
+                    .from_keyboard(opened.from_keyboard)
+                    .show(position, window, cx);
+            }),
+            cx,
+        );
         state.set_accessibility(
             gpui_base::input::InputAccessibility::new(accessibility_role)
                 .with_label(aria_label)
@@ -929,6 +984,16 @@ impl RenderOnce for Input {
                     // before an outer ContextMenu resolves the selection owner;
                     // render-time registration still names the previous input.
                     sync_focused_input_registry(&state, window, cx);
+                }
+            })
+            // Aspen fork: the keyboard's way to the field's menu, at the caret, ahead of the menu
+            // of whatever the field is inside.
+            .on_action({
+                let state = state.clone();
+                move |_: &crate::menu::ShowContextMenu, window, cx| {
+                    if !state.open_context_menu_from_keyboard(window, cx) {
+                        cx.propagate();
+                    }
                 }
             })
             .when(disabled, |this| {

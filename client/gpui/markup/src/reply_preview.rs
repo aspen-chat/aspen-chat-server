@@ -105,6 +105,11 @@ static SHOWN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a valid pattern")
 });
 
+/// Where `text` writes a `:name:`, whether or not an emoji has the name.
+pub fn shortcodes_in(text: &str) -> Vec<std::ops::Range<usize>> {
+    SHOWN.find_iter(text).map(|found| found.range()).collect()
+}
+
 /// Text typed by hand as it is sent: each `:name:` naming one of `emoji` (name and id) as its
 /// reference. A name is looked up as written first, and then ignoring case when exactly one
 /// emoji has it so: which names are the same ignoring case is the server's database's to say,
