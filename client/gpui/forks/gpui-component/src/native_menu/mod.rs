@@ -71,6 +71,10 @@ enum NativeMenuItem {
 #[derive(Default)]
 pub struct NativeMenu {
     items: Vec<NativeMenuItem>,
+    /// Aspen fork: what assistive technology calls the menu.
+    accessibility_label: Option<SharedString>,
+    /// Aspen fork: whether a drawn menu opens on its first item.
+    from_keyboard: bool,
 }
 
 impl NativeMenu {
@@ -188,6 +192,20 @@ impl NativeMenu {
         self
     }
 
+    /// Aspen fork: what assistive technology calls the menu: what it is of. A drawn menu's and
+    /// macOS's; Windows names none.
+    pub fn accessibility_label(mut self, label: Option<SharedString>) -> Self {
+        self.accessibility_label = label;
+        self
+    }
+
+    /// Aspen fork: whether the menu is opened from the keyboard, when one the kit draws opens on
+    /// its first item, as `PopupMenu::select_first_item` says. The system's own menus decide it.
+    pub fn from_keyboard(mut self, from_keyboard: bool) -> Self {
+        self.from_keyboard = from_keyboard;
+        self
+    }
+
     /// Whether the menu has no items.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -218,7 +236,14 @@ impl NativeMenu {
 
         #[cfg(target_os = "macos")]
         {
-            macos::show(self.items, cx.asset_source().clone(), position, window, cx);
+            macos::show(
+                self.items,
+                self.accessibility_label,
+                cx.asset_source().clone(),
+                position,
+                window,
+                cx,
+            );
         }
         #[cfg(target_os = "windows")]
         {
@@ -232,7 +257,7 @@ impl NativeMenu {
             );
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        fallback::show(self.items, position, window, cx);
+        fallback::show(self, position, window, cx);
     }
 }
 

@@ -219,10 +219,7 @@ mod tests {
         assert!(engine.reads_the_line());
         let text = "They definately came";
         let at = text.find("definately").unwrap();
-        let guesses = engine.guesses(&Passage {
-            text: text.to_owned(),
-            words: vec![at..at + "definately".len()],
-        });
+        let guesses = engine.guesses(&Passage::of_word(text, at..at + "definately".len()));
         assert!(
             guesses.iter().any(|guess| guess == "definitely"),
             "{guesses:?}"

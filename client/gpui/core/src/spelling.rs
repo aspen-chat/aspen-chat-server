@@ -280,6 +280,18 @@ pub struct Passage {
 }
 
 impl Passage {
+    /// The one word at `word` of `text`, in its line.
+    pub fn of_word(text: &str, word: Range<usize>) -> Passage {
+        let start = text[..word.start].rfind('\n').map_or(0, |at| at + 1);
+        let end = text[word.end..]
+            .find('\n')
+            .map_or(text.len(), |at| word.end + at);
+        Passage {
+            text: text[start..end].to_owned(),
+            words: std::iter::once(word.start - start..word.end - start).collect(),
+        }
+    }
+
     pub fn written(&self) -> impl Iterator<Item = &str> {
         self.words.iter().map(|word| &self.text[word.clone()])
     }
@@ -590,6 +602,20 @@ mod tests {
         let there: Vec<String> = regions.iter().map(|r| format!("en_{r}")).collect();
         let reader: Vec<String> = regions.iter().map(|r| format!("en-{r}")).collect();
         assert_eq!(dictionaries(&reader, &there).len(), MOST_DICTIONARIES);
+    }
+
+    #[test]
+    fn a_word_is_asked_after_in_its_line() {
+        for (text, word, line) in [
+            ("one\ntwo wrod\nthree", 8..12, "two wrod"),
+            ("wrod", 0..4, "wrod"),
+            ("a\nwrod", 2..6, "wrod"),
+            ("wrod\n", 0..4, "wrod"),
+        ] {
+            let passage = Passage::of_word(text, word);
+            assert_eq!(passage.text, line);
+            assert_eq!(passage.written().collect::<Vec<_>>(), ["wrod"]);
+        }
     }
 
     /// Reads `text`, answering each ask as `wrong` says, and answers what is marked after.

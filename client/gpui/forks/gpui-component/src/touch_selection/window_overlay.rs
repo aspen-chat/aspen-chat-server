@@ -2,7 +2,6 @@ use gpui::{
     App, ClipboardItem, Context, IntoElement, ParentElement as _, Render, Subscription, Window, div,
 };
 use gpui_base::TextSelection;
-use rust_i18n::t;
 
 use super::{EditMenuItem, TouchSelectionOverlay};
 
@@ -48,12 +47,13 @@ impl Render for WindowTouchSelectionOverlay {
         }
         // The handles are painted by the text that owns them, where they
         // are covered by whatever covers the text; only the menu floats.
+        let words = crate::input::text_menu_words(cx);
         let overlay = TouchSelectionOverlay::new("window-touch-selection", |window, cx| {
             TextSelection::touch_selection(window, cx)
         })
         .items([
-            EditMenuItem::new(t!("Input.Copy"), Self::copy),
-            EditMenuItem::new(t!("Input.Select All"), Self::select_all),
+            EditMenuItem::new(words.copy, Self::copy),
+            EditMenuItem::new(words.select_all, Self::select_all),
         ])
         .on_paint(|bounds, window, cx| TextSelection::register_touch_ui(bounds, window, cx));
         div().children(overlay.into_elements(window, cx))

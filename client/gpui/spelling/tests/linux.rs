@@ -67,10 +67,7 @@ fn misspelled(engine: &mut dyn Engine, text: &str) -> Vec<String> {
 }
 
 fn guesses(engine: &mut dyn Engine, word: &str) -> Vec<String> {
-    engine.guesses(&Passage {
-        text: word.to_owned(),
-        words: vec![0..word.len()],
-    })
+    engine.guesses(&Passage::of_word(word, 0..word.len()))
 }
 
 #[test]
@@ -390,10 +387,7 @@ fn the_checkers_thread_keeps_the_one_in_use_where_a_new_choice_is_refused() {
         (in_use, Some(Refusal::Gone), second)
     );
 
-    let passage = Passage {
-        text: "shön".to_owned(),
-        words: vec![0.."shön".len()],
-    };
+    let passage = Passage::of_word("shön", 0.."shön".len());
     speller.check(passage.clone());
     let Answer::Checked {
         passage: of,
