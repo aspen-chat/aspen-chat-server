@@ -27,7 +27,7 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The host of the shell's origin. Twitch's player wants the embedding page's hostname as
 /// `parent`, and in the GPUI client that page is the shell.
@@ -40,6 +40,38 @@ pub const SHELL_ORIGIN: &str = "https://embed.aspen.invalid";
 
 /// The most bytes one message from the shell may hold; [`FromShell::read`] refuses a longer one.
 pub const MAX_FROM_SHELL_BYTES: usize = 1 << 20;
+
+/// The most bytes the files of a view's [`Face`]s may hold in all, so that they fit one message to
+/// the browser helper once written as text.
+pub const MAX_FACES_BYTES: usize = 40 << 20;
+
+/// One of the person's own font faces drawn now, for a plugin's view, which can read none of the
+/// app's files: the theme's `fonts.faces` of `spec/plugins.md`, which the shell gives the page with
+/// `data` as the file's bytes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Face {
+    /// The alias the theme's stacks name its family by.
+    pub family: String,
+    /// As CSS writes `font-weight`: one weight, or a variable face's two bounds.
+    pub weight: String,
+    /// As CSS writes `font-style`.
+    pub style: String,
+    /// The font file, as base64 text.
+    data: Arc<str>,
+}
+
+impl Face {
+    pub fn new(family: String, weight: String, style: String, file: &[u8]) -> Face {
+        Face {
+            family,
+            weight,
+            style,
+            data: base64::engine::general_purpose::STANDARD
+                .encode(file)
+                .into(),
+        }
+    }
+}
 
 /// What a view shows.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -70,6 +102,18 @@ pub struct FrameAttributes {
     /// The permissions policy (`allow`); `None` gives the iframe no `allow` attribute.
     pub allow: Option<String>,
     pub referrer_policy: String,
+}
+
+impl FrameAttributes {
+    /// Whether the page in the frame may make part of itself full screen: whether `allow` delegates
+    /// `fullscreen` to it, without which the browser refuses the page's request.
+    pub fn may_go_full_screen(&self) -> bool {
+        self.allow.as_deref().is_some_and(|allow| {
+            allow
+                .split(';')
+                .any(|feature| feature.split_whitespace().next() == Some("fullscreen"))
+        })
+    }
 }
 
 /// The frames of `spec/embed_frames.json`, which the TypeScript client's iframes have too.
@@ -145,6 +189,9 @@ pub enum ToShell {
     Post { message: serde_json::Value },
     /// For a plugin's view: what the next `hello` says, from now on.
     Context { context: serde_json::Value },
+    /// For a plugin's view: the person's own faces drawn now, which every theme posted and every
+    /// `hello` names from now on.
+    Faces { faces: Vec<Face> },
     /// The view was entered by keyboard (Tab or Shift-Tab): the frame takes the focus, and the
     /// page's own order of focus goes on from there.
     Enter,
@@ -172,25 +219,35 @@ struct Config<'a> {
     allow: Option<&'a str>,
     referrer_policy: &'a str,
     context: Option<&'a serde_json::Value>,
+    faces: &'a [Face],
 }
 
-/// The shell page showing `page`, whose first `hello` (for a plugin's view) says `context` until
-/// a [`ToShell::Context`] replaces it, and which reaches its host through `transport`, the host's
+/// The shell page showing `page`, whose first `hello` (for a plugin's view) says `context`, its
+/// theme naming `faces`, until a [`ToShell::Context`] or a [`ToShell::Faces`] replaces either, and which reaches its host through `transport`, the host's
 /// script defining `globalThis.aspenHost` (see the crate's documentation).
 ///
 /// The page holds every script it runs, so it needs nothing fetched; its Content-Security-Policy
 /// allows those scripts by hash and nothing else. `transport` is the host's own constant, and
 /// must not hold `</script`, which would end it early.
-pub fn page(page: &Page, context: Option<&serde_json::Value>, transport: &str) -> String {
+pub fn page(
+    page: &Page,
+    context: Option<&serde_json::Value>,
+    faces: &[Face],
+    transport: &str,
+) -> String {
     assert!(
         !transport.to_ascii_lowercase().contains("</script"),
         "a transport script cannot be put in the page whole"
     );
     let frame = page.frame();
-    let (kind, src, srcdoc, title, context) = match page {
-        Page::Player { src, title } => ("player", src.as_str(), None, title, None),
-        Page::PluginView { src, title } => ("pluginView", src.as_str(), None, title, context),
-        Page::Mail { html, title } => ("mail", "", Some(mail_document(html)), title, None),
+    let (kind, src, srcdoc, title) = match page {
+        Page::Player { src, title } => ("player", src.as_str(), None, title),
+        Page::PluginView { src, title } => ("pluginView", src.as_str(), None, title),
+        Page::Mail { html, title } => ("mail", "", Some(mail_document(html)), title),
+    };
+    let (context, faces) = match page {
+        Page::PluginView { .. } => (context, faces),
+        Page::Player { .. } | Page::Mail { .. } => (None, &[][..]),
     };
     // A written frame keeps the policy of the page that wrote it, as the TypeScript client's does
     // the web client's: a mail's pictures load from wherever it names them.
@@ -207,6 +264,7 @@ pub fn page(page: &Page, context: Option<&serde_json::Value>, transport: &str) -
         allow: frame.allow.as_deref(),
         referrer_policy: &frame.referrer_policy,
         context,
+        faces,
     };
     // A script element ends at the first `</script>`, which no `<` written as an escape can
     // begin; JSON has `<` only inside its strings, where the escape means the same.
@@ -270,12 +328,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_player_may_go_full_screen() {
+        let frames = frames();
+        assert!(frames.player.may_go_full_screen());
+        assert!(!frames.plugin_view.may_go_full_screen());
+        assert!(!frames.mail.may_go_full_screen());
+    }
+
+    #[test]
     fn an_embedded_page_cannot_close_the_config_early() {
         let page = Page::Player {
             src: "https://example.com/?a=</script><script>alert(1)</script>".into(),
             title: "</script>".into(),
         };
-        let html = super::page(&page, None, TRANSPORT);
+        let html = super::page(&page, None, &[], TRANSPORT);
         assert_eq!(html.matches("</script>").count(), 4, "{html}");
         let config: serde_json::Value =
             serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
@@ -289,26 +355,42 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plugin_view_is_given_context() {
+    fn only_a_plugin_view_is_given_context_and_faces() {
         let context = json!({ "channel": "</script>", "theme": { "bg": "#000" } });
         let plugin_view = Page::PluginView {
             src: "https://chat.example/view".into(),
             title: "Board".into(),
         };
-        let html = page(&plugin_view, Some(&context), TRANSPORT);
+        let faces = [Face::new(
+            "AspenFont1".into(),
+            "100 900".into(),
+            "normal".into(),
+            b"file",
+        )];
+        let html = page(&plugin_view, Some(&context), &faces, TRANSPORT);
         let config: serde_json::Value =
             serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
         assert_eq!(config["context"], context);
         assert_eq!(config["kind"], "pluginView");
+        assert_eq!(
+            config["faces"],
+            json!([{
+                "family": "AspenFont1",
+                "weight": "100 900",
+                "style": "normal",
+                "data": "ZmlsZQ==",
+            }])
+        );
 
         let player = Page::Player {
             src: "https://example.com/".into(),
             title: "Video".into(),
         };
-        let html = page(&player, Some(&context), TRANSPORT);
+        let html = page(&player, Some(&context), &faces, TRANSPORT);
         let config: serde_json::Value =
             serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
         assert_eq!(config["context"], serde_json::Value::Null);
+        assert_eq!(config["faces"], json!([]));
     }
 
     #[test]
@@ -318,7 +400,7 @@ mod tests {
             title: "Preview".into(),
         };
         assert_eq!(mail.frame().sandbox, "");
-        let html = page(&mail, Some(&json!({ "channel": "c" })), TRANSPORT);
+        let html = page(&mail, Some(&json!({ "channel": "c" })), &[], TRANSPORT);
         let config: serde_json::Value =
             serde_json::from_str(script_after(&html, r#"id="aspen-frame">"#)).unwrap();
         assert_eq!(config["kind"], "mail");
@@ -341,6 +423,7 @@ mod tests {
                 title: "Video".into(),
             },
             None,
+            &[],
             TRANSPORT,
         );
         assert!(!player.contains("img-src"));
@@ -354,6 +437,7 @@ mod tests {
                 title: "Video".into(),
             },
             None,
+            &[],
             TRANSPORT,
         );
         let policy = script_after(&page, "Content-Security-Policy\" content=\"");

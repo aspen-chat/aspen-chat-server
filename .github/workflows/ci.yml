@@ -810,11 +810,12 @@ jobs:
       # script does.
       - run: cargo fetch --locked --manifest-path ../packages/desktop/native/capture/Cargo.toml
         working-directory: client/gpui
-      # librsvg2-common is the SVG loader appstreamcli compose reads the app's icon with.
+      # librsvg2-common is the SVG loader appstreamcli compose reads the app's icon with, and
+      # dbus-daemon has the dbus-run-session the Flatpak's pages are checked in.
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder librsvg2-common
+          sudo apt-get install -y --no-install-recommends dbus-daemon flatpak flatpak-builder librsvg2-common
       # Flatpak builds and runs in sandboxes made with user namespaces, which the runner's
       # AppArmor keeps from programs it has no profile for.
       - name: Allow user namespaces

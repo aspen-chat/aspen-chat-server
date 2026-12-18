@@ -7,6 +7,13 @@
 (() => {
   const config = JSON.parse(document.getElementById("aspen-frame").textContent);
   const host = globalThis.aspenHost;
+  // The person's own faces, each with its file as the bytes a page registers it from.
+  const read = (faces) =>
+    faces.map((face) => ({ ...face, data: Uint8Array.fromBase64(face.data).buffer }));
+  // The theme a plugin's view is handed names those faces, whose files come apart from it.
+  const dressed = (theme) =>
+    theme?.fonts ? { ...theme, fonts: { ...theme.fonts, faces } } : theme;
+  let faces = read(config.faces);
   let context = config.context;
   let bridge = null;
   let frame = null;
@@ -24,7 +31,14 @@
     receive(message) {
       switch (message.type) {
         case "post":
-          bridge?.post(message.message);
+          bridge?.post(
+            message.message.type === "theme"
+              ? { ...message.message, theme: dressed(message.message.theme) }
+              : message.message,
+          );
+          return;
+        case "faces":
+          faces = read(message.faces);
           return;
         case "context":
           context = message.context;
@@ -49,7 +63,8 @@
     frame.referrerPolicy = config.referrerPolicy;
     if (config.kind === "pluginView") {
       bridge = globalThis.aspenBridge(frame, {
-        context: () => context,
+        context: () =>
+          context?.theme ? { ...context, theme: dressed(context.theme) } : context,
         // A message that is not JSON (`undefined`, a function) is posted as nothing, which the
         // app does not read as a message.
         send(message) {

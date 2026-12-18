@@ -248,6 +248,7 @@ the other's files or both run the same vectors.
   | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/voice/files.test.ts`                                                                                   |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                       | `packages/app/attributions/plugin.test.ts`                                                                                        |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                                | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
+  | `spec/client_version_vectors.json`              | `app/build/version.rs`                                                                    | `packages/desktop/src/release/releases.test.ts`                                                                                   |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                 | `packages/protocol/test/plugins.test.ts`                                                                                          |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                            | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                         | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
@@ -1158,12 +1159,20 @@ system web view.
   inline, allowed by their hashes alone. What is specific to the host is one small transport script
   (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
   (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Full screen.** A page may go full screen only where its frame's `allow` delegates it, which a
+  player's does and a plugin's view's and a mail's do not; Chromium refuses the others. The helper
+  says so (`Event::FullScreen`), and the app draws the view over the whole window, dialogs and title
+  bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
+  root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
+  the page's own button, the page ending, and the view being dropped leave it too.
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
-  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
-  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
-  deployment's view loads; a framed page may not reach them itself. The app's language is
-  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  permission prompts are refused. The profile is kept in memory; what CEF writes of its own goes in
+  a directory made for the run in the system's temporary directory, locked while the helper runs and
+  swept by the next helper once it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin
+  may let its frame reach loopback and private addresses (Chromium's Local Network Access), so a
+  development deployment's view loads; a framed page may not reach them itself. The app's language
+  is Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
   On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
   macOS the helper is an app bundle of its own inside the app's
@@ -1199,12 +1208,17 @@ The app answers `request` (the plugin's route, called as the person), `users` (a
 people), and `open` (a channel the person holds, which the home navigates to), and passes on the
 plugin's events for the channel, its community, and the person, and every change of theme. An answer
 goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
-the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
-also names are not handed over.
+the app bundles, named by the stylesheet on the view's deployment, and the reader's own faces drawn
+now, as files under the aliases the stacks name (`fonts::chosen_faces`). Those files are read off
+the main thread when the choice changes, and reach the page apart from the theme, which is said and
+compared too often to carry them: the app sends them once (`Command::Faces`), up to
+`MAX_FACES_BYTES`, and the shell lays them, as `ArrayBuffer`s, over each `hello` and `theme` it
+passes on. The per-script Noto faces the TypeScript client's stacks also name are not named.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
-channel list; `--example attachments` plays a video card. Each says how to run it.
+provider's player (and a page going full screen and back, and refused it as a plugin's view), and
+the calendar plugin's view headlessly, the last also opened from the app's channel list;
+`--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 
@@ -2013,8 +2027,12 @@ window is not active until a driver activates it.
   attributions and the deployment's policies, and the reader's rights under the licence with the
   source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
   reads from `client/package.json`, so the one command that sets every package's version
-  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
-  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
+  ([desktop updates](desktop-updates.md)) sets this client's too, and which it refuses unless it is
+  one the client is released as (`X.Y.Z` or `X.Y.Z-beta.N`, `app/build/version.rs`); the GPUI
+  crates' own versions in their manifests are not it. A release build (`desktop/linux/package.py`,
+  `desktop/macos/bundle.py --release`) first runs the Electron release's check of the commit's
+  `client-v<version>` tag, if it has one, against the version the packages carry
+  (`desktop/release_tag.py`). What else a build says of itself is `about::Shipped`, which the
   desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
   none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
@@ -2048,12 +2066,16 @@ window is not active until a driver activates it.
   `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
   resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
   entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
-  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
-  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
-  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
-  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
-  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
-  and needing no display, which the packages' checks run.
+  it a dialog says so in the TypeScript client's words. A development build finds CEF's file beside
+  its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it and
+  every library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes
+  beside the library, which it holds to what the library was compiled from
+  (`docs/development/webrtc-build.md`); both build scripts find the library through
+  `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
+  (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop
+  app prints the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's
+  version, and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening
+  no window and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2688,7 +2710,8 @@ build's own `--attributions` lists, so what ships is what the attributions page 
 entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
 the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
 names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
-Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+Electron, and tells zypak that Chromium is in `libcef.so`, which it must know to start Chromium's
+processes. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
 (`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
 the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
@@ -2702,7 +2725,10 @@ packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in 
 containers, where the app's `--version` must run and `ldd` must find every library; and installs the
 Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
 network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
-finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+finds every library, zypak is on the path, and the capture helper answers. It then builds the
+browser helper's frame tests in the build image and runs them against the helper inside the Flatpak,
+with a session bus of their own (Chromium's sandboxes are asked of Flatpak's portal on it) and the
+network (the pages are served on loopback), so pages are known to draw there. Nothing there opens a
 window: what a desktop must show is checked by hand.
 
 ## macOS

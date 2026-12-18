@@ -14,6 +14,9 @@ The steps, run in this order, all of them when none is named:
     rpm      in it, `<out>/aspen-gpui-<version>-1.x86_64.rpm`
     flatpak  on this machine, `<out>/flatpak/repo/` and `<out>/flatpak/Aspen-GPUI-<version>.flatpak`
 
+A checkout whose commit a release tag names (`client-v<version>`) is refused before the first step
+unless every client package carries that version (`../release_tag.py`).
+
 `<out>` is `client/gpui/targets/packaging/linux` unless named, and the build's own target directory
 is `client/gpui/targets/packaging/debian12`. The build needs, on this machine: Docker; `CEF_PATH`,
 the directory the `cef` crate keeps CEF's binary distribution in (the build fills it when it is
@@ -47,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fallback_fonts  # noqa: E402
+import release_tag  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 DESKTOP = HERE.parent
@@ -659,6 +663,7 @@ def main() -> None:
         return
     if sys.platform != "linux":
         sys.exit("the Linux packages are built on Linux")
+    release_tag.check()
     for step in STEPS:
         if step not in steps:
             continue

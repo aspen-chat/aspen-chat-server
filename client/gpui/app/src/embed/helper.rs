@@ -8,7 +8,7 @@
 //! other reads its events, making each frame an image GPUI can draw, and hands them to a task
 //! on the app's thread, which passes each to its view.
 
-use super::BrowserView;
+use super::{BrowserView, full_screen};
 use aspen_browser_protocol::{Command, Event, VERSION, ViewId};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -274,13 +274,23 @@ impl Link {
 
     /// Passes a key going down to the focused view, if a view of the helper has the focus, so
     /// that the page has every key, as a focused iframe does, before the app's own bindings.
+    /// Escape leaves a page's full screen wherever the focus is, and never reaches the page, as in
+    /// a browser.
     fn intercept(&self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+        let keystroke = &event.keystroke;
+        if keystroke.key == "escape"
+            && !keystroke.modifiers.modified()
+            && full_screen::leave(window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let owners: Vec<_> = self.0.borrow().views.values().cloned().collect();
         for owner in owners {
             let Some(owner) = owner.upgrade() else {
                 continue;
             };
-            let taken = owner.update(cx, |view, _| view.key_down(&event.keystroke, window));
+            let taken = owner.read(cx).key_down(&event.keystroke, window, cx);
             if taken {
                 cx.stop_propagation();
                 return;
@@ -306,6 +316,7 @@ fn event_view(event: &Event) -> ViewId {
         | Event::OpenUrl { view, .. }
         | Event::FocusOut { view, .. }
         | Event::Composition { view, .. }
+        | Event::FullScreen { view, .. }
         | Event::Crashed { view } => *view,
     }
 }

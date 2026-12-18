@@ -847,5 +847,6 @@ impl Render for Root {
                     )
                     .child(crate::announce::announcer(cx)),
             )
+            .children(crate::embed::full_screen_layer(window, cx))
     }
 }
