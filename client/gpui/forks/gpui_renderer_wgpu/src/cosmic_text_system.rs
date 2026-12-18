@@ -19,6 +19,7 @@ use std::{
     borrow::Cow,
     ops::{Range, RangeInclusive},
     sync::Arc,
+    task::Poll,
 };
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
@@ -118,6 +119,8 @@ struct LazyFace {
 
 enum LazyRead {
     Unread,
+    /// Asked for, its bytes on their way; asked again each time text needs it.
+    Waiting,
     /// Read into the font database as these faces.
     Read(SmallVec<[cosmic_text::fontdb::ID; 1]>),
     /// Its bytes could not be read, or were no font; logged once and not asked again.
@@ -339,6 +342,16 @@ impl CosmicTextSystem {
             has_weight_axis: loaded.weight_axis.is_some(),
             size_adjust: loaded.size_adjust,
         })
+    }
+
+    /// Aspen fork: whether a lazy face whose ranges hold `character` is on its way
+    /// ([`gpui::LazyFont::load`]), so that what no face read yet draws is not missing.
+    pub fn is_waiting_for(&self, character: char) -> bool {
+        let mut state = self.0.write();
+        let lazy = &mut state.lazy;
+        lazy.holding(character)
+            .iter()
+            .any(|&ix| matches!(lazy.faces[ix].read, LazyRead::Waiting))
     }
 
     /// Builds reports for unresolved source indices after an outer text system
@@ -952,8 +965,14 @@ impl CosmicTextSystemState {
             if has_slant && self.lazy.faces[ix].font.italic != italic {
                 continue;
             }
-            if matches!(self.lazy.faces[ix].read, LazyRead::Unread) {
-                self.read_lazy_face(ix);
+            if matches!(
+                self.lazy.faces[ix].read,
+                LazyRead::Unread | LazyRead::Waiting
+            ) {
+                if !self.read_lazy_face(ix) {
+                    // As a browser waits for a family's face without fetching the families after it.
+                    return true;
+                }
                 *read_any = true;
             }
             if let LazyRead::Read(ids) = &self.lazy.faces[ix].read
@@ -970,19 +989,24 @@ impl CosmicTextSystemState {
     }
 
     /// Aspen fork: reads lazy face `ix` into the font database under its family's name alone.
-    fn read_lazy_face(&mut self, ix: usize) {
+    /// Answers `false` where its bytes are still on their way.
+    fn read_lazy_face(&mut self, ix: usize) -> bool {
         let font = self.lazy.faces[ix].font.clone();
         let bytes = match (font.load)() {
-            Result::Ok(bytes) => bytes,
-            Err(error) => {
+            Poll::Ready(Result::Ok(bytes)) => bytes,
+            Poll::Ready(Err(error)) => {
                 log::error!("could not read a face of {}: {error:#}", font.family);
                 self.lazy.faces[ix].read = LazyRead::Failed;
-                return;
+                return true;
+            }
+            Poll::Pending => {
+                self.lazy.faces[ix].read = LazyRead::Waiting;
+                return false;
             }
         };
         let db = self.font_system.db_mut();
         let mut ids = SmallVec::new();
-        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(bytes)) {
             let Some(mut info) = db.face(id).cloned() else {
                 continue;
             };
@@ -1008,6 +1032,7 @@ impl CosmicTextSystemState {
         } else {
             LazyRead::Read(ids)
         };
+        true
     }
 
     /// Aspen fork: `font_id`'s face drawn at `requested` where its weight axis allows, loaded once
@@ -1907,9 +1932,11 @@ fn pick_covering_slot(
 
 fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
     loaded_fonts.get(id.0).is_some_and(|loaded| {
-        // Aspen fork: a lazy face draws only what its ranges hold.
+        // Aspen fork: a lazy face draws only what its ranges hold, and the space a mark stands on
+        // by itself (one between words is the primary face's, and is not asked about), which a
+        // script's ranges leave out, so the mark would be in no face with its base.
         loaded.ranges.as_ref().is_none_or(|ranges| {
-            ranges.iter().any(|range| range.contains(&u32::from(ch)))
+            ch == ' ' || ranges.iter().any(|range| range.contains(&u32::from(ch)))
         }) && loaded.font.as_swash().charmap().map(ch) != 0
     })
 }

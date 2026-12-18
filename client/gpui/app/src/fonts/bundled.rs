@@ -1,34 +1,20 @@
-//! The faces text falls back to on the desktop, read from the files the TypeScript client ships:
-//! Fontsource's slices of Noto Sans and of the Noto faces `fallbackFonts.json` names, each read
-//! only once text needs a character in its `unicode-range` (`gpui_kit::LazyFont`), and the
-//! COLRv1 build of Noto Color Emoji `scripts/noto_emoji.py` makes. None of it is built into the
-//! app: the files are found at run time ([`Roots::find`]), and a build that cannot find them
+//! The faces text falls back to on the desktop, read from the files the TypeScript client ships
+//! (`shipped`), each only once text needs a character in its `unicode-range`
+//! (`gpui_kit::LazyFont`). None of them is built into the app: the files are found at run time ([`Roots::find`]), and a build that cannot find them
 //! does not start, rather than draw with whatever faces the system has.
 //!
 //! Each family is registered under a name of Aspen's own (`Aspen Noto Sans Arabic Variable`), so
 //! a system face of the same name is never taken for it.
 
-use super::fontsource::{self, Slice};
-use super::{FALLBACK_FONTS, Han};
-use gpui_kit::{LazyFont, SharedString};
-use std::collections::BTreeMap;
+use super::shipped::{self, Families, NOTO_SANS};
+use gpui_kit::{LazyFont, LazyFontLoad};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::task::Poll;
 
 /// The environment variable naming a directory laid out as [`Roots::find`] says, which is looked
 /// in first.
 pub const FONTS_VARIABLE: &str = "ASPEN_FONTS";
-
-/// The family the emoji face is registered under, as the TypeScript client's `EMOJI_FAMILY`.
-pub const EMOJI_FAMILY: &str = "Aspen Noto Color Emoji";
-
-/// The same face at its own size rather than `emojiScale` times it, for what is sized for the
-/// glyph as drawn at its font size (the emoji picker, a reaction's emoji), as the TypeScript
-/// client's `EMOJI_UNSCALED_FAMILY`.
-pub const EMOJI_UNSCALED_FAMILY: &str = "Aspen Noto Color Emoji Unscaled";
-
-/// The package Noto Sans's slices are in, whose upright and italic faces are both read.
-const NOTO_SANS: &str = "@fontsource-variable/noto-sans";
 
 /// Where the faces are read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,189 +130,32 @@ pub fn packaged_directory(executable: &Path, os: &str) -> Option<PathBuf> {
     })
 }
 
-/// The families the bundle registers, by their registered names.
-#[derive(Debug, Clone)]
-pub struct Bundle {
-    /// Noto Sans, the emoji face, and each script's face, in the order the TypeScript client's
-    /// `--font-sans` tries them.
-    pub before_han: Vec<String>,
-    /// Each regional CJK face's family.
-    pub han: BTreeMap<Han, String>,
-}
-
-/// A package's slices, each with its file.
-struct Package {
-    slices: Vec<(Slice, PathBuf)>,
-}
-
-impl Package {
-    /// The slices of `package`'s `stylesheets`, those `shared` names left out.
-    fn read(
-        roots: &Roots,
-        package: &str,
-        stylesheets: &[&str],
-        shared: &[String],
-    ) -> Result<Self, String> {
-        let directory = roots.fontsource.join(package);
-        let id = package.rsplit('/').next().unwrap_or(package);
-        let mut slices = Vec::new();
-        for stylesheet in stylesheets {
-            let path = directory.join(stylesheet);
-            let css = std::fs::read_to_string(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            for slice in
-                fontsource::slices(&css).map_err(|error| format!("{}: {error}", path.display()))?
-            {
-                let file = directory.join(&slice.url);
-                if shared
-                    .iter()
-                    .any(|subset| Some(subset.as_str()) == subset_of(id, &file))
-                {
-                    continue;
-                }
-                slices.push((slice, file));
-            }
-        }
-        if slices.is_empty() {
-            return Err(format!("{package} has no slices of its own"));
-        }
-        Ok(Self { slices })
-    }
-
-    /// The family its slices are registered under: `Aspen` and the family Fontsource names.
-    fn family(&self) -> String {
-        format!("Aspen {}", self.slices[0].0.family)
-    }
-}
-
-/// The subset a Fontsource file of package `id` holds, as `fallbackFonts.ts` reads it from the
-/// slice's name: `noto-sans-arabic-arabic-wght-normal` holds `arabic`, and
-/// `noto-sans-jp-12-wght-normal` and `noto-sans-mongolian-100-400-normal` numbered slices.
-fn subset_of<'a>(id: &str, file: &'a Path) -> Option<&'a str> {
-    let stem = file
-        .file_stem()?
-        .to_str()?
-        .strip_prefix(id)?
-        .strip_prefix('-')?;
-    let mut parts = stem.rsplitn(3, '-');
-    let (_style, _weight, subset) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(subset)
-}
-
 /// A face read from a WOFF2 file, decompressed, once text needs it.
-fn woff2(path: PathBuf) -> Arc<dyn Fn() -> anyhow::Result<Vec<u8>> + Send + Sync> {
-    Arc::new(move || {
+fn woff2(path: PathBuf) -> LazyFontLoad {
+    let read = move || {
         let bytes =
             std::fs::read(&path).map_err(|error| anyhow::anyhow!("{}: {error}", path.display()))?;
         wuff::decompress_woff2(&bytes)
             .map_err(|error| anyhow::anyhow!("{}: {error:?}", path.display()))
-    })
+    };
+    Arc::new(move || Poll::Ready(read().map(Arc::new)))
 }
 
-/// What `scripts/noto_emoji.py` writes beside the emoji faces.
-#[derive(serde::Deserialize)]
-struct EmojiManifest {
-    colrv1: String,
-}
-
-/// Reads every package's stylesheets and checks every file is there, so a bundle missing a file
-/// fails here rather than when text first needs it. Returns the families and their faces.
-pub fn read(roots: &Roots) -> Result<(Bundle, Vec<LazyFont>), String> {
-    let fonts = &*FALLBACK_FONTS;
-    let mut lazy = Vec::new();
-    let mut files = Vec::new();
-    let mut register = |package: &Package, size_adjust: f32| {
-        let family = SharedString::from(package.family());
-        for (slice, file) in &package.slices {
-            files.push(file.clone());
-            lazy.push(LazyFont {
-                family: family.clone(),
-                italic: slice.italic,
-                ranges: slice.ranges.clone(),
-                size_adjust,
-                load: woff2(file.clone()),
-            });
-        }
-    };
-
-    let noto_sans = Package::read(roots, NOTO_SANS, &["index.css", "wght-italic.css"], &[])?;
-    register(&noto_sans, 1.);
-    let mut before_han = vec![noto_sans.family(), EMOJI_FAMILY.to_owned()];
-
-    let manifest_path = roots.emoji.join("manifest.json");
-    let manifest: EmojiManifest = std::fs::read_to_string(&manifest_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
-    let emoji = roots.emoji.join(manifest.colrv1);
-    // One face with no `unicode-range`, as the TypeScript client's: WebKit draws a sequence (a
-    // family, a skin tone, a flag) apart when its characters come from different slices.
-    let emoji_face = LazyFont {
-        family: EMOJI_FAMILY.into(),
-        italic: false,
-        ranges: vec![fontsource::EVERY_CODE_POINT],
-        size_adjust: fonts.emoji_scale,
-        load: woff2(emoji.clone()),
-    };
-
-    let scripts = fonts
-        .variable
-        .iter()
-        .map(|id| format!("@fontsource-variable/noto-sans-{id}"))
-        .chain(
-            fonts
-                .r#static
-                .iter()
-                .map(|id| format!("@fontsource/noto-sans-{id}")),
-        )
-        .chain(
-            fonts
-                .serif_variable
-                .iter()
-                .map(|id| format!("@fontsource-variable/noto-serif-{id}")),
-        );
-    for package in scripts {
-        let package = Package::read(roots, &package, &["index.css"], &fonts.shared_subsets)?;
-        register(&package, 1.);
-        before_han.push(package.family());
-    }
-    let mut han = BTreeMap::new();
-    for region in &fonts.han {
-        let package = Package::read(
-            roots,
-            &format!("@fontsource-variable/noto-sans-{}", region.id()),
-            &["index.css"],
-            &fonts.shared_subsets,
-        )?;
-        register(&package, 1.);
-        han.insert(*region, package.family());
-    }
-    lazy.push(LazyFont {
-        family: EMOJI_UNSCALED_FAMILY.into(),
-        size_adjust: 1.,
-        ..emoji_face.clone()
-    });
-    lazy.push(emoji_face);
-    files.push(emoji);
-
-    let missing: Vec<String> = files
-        .iter()
-        .filter(|path| !path.is_file())
-        .map(|path| path.display().to_string())
+/// The families of the faces in `roots` and their faces, once every file is found there.
+pub fn read(roots: &Roots) -> Result<(Families, Vec<LazyFont>), String> {
+    let shipped = shipped::read(&roots.fontsource, &roots.emoji)?;
+    let faces = shipped
+        .faces
+        .into_iter()
+        .map(|face| LazyFont {
+            family: face.family.into(),
+            italic: face.italic,
+            ranges: face.ranges,
+            size_adjust: face.size_adjust,
+            load: woff2(face.file),
+        })
         .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "{} of Aspen's font files are missing, among them {}",
-            missing.len(),
-            missing
-                .iter()
-                .take(3)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    Ok((Bundle { before_han, han }, lazy))
+    Ok((shipped.families, faces))
 }
 
 #[cfg(test)]
@@ -398,84 +227,5 @@ mod tests {
         let found = Roots::find_from(None, Some(&bundle.join("MacOS/aspen-desktop")), "macos");
         std::fs::remove_dir_all(bundle.parent().unwrap().parent().unwrap()).unwrap();
         assert_eq!(found, Ok(Roots::packaged(&fonts)));
-    }
-
-    #[test]
-    fn subsets_are_read_from_the_slice_names() {
-        let subset = |id: &str, file: &str| subset_of(id, Path::new(file)).map(str::to_owned);
-        assert_eq!(
-            subset(
-                "noto-sans-arabic",
-                "files/noto-sans-arabic-arabic-wght-normal.woff2"
-            ),
-            Some("arabic".into())
-        );
-        assert_eq!(
-            subset(
-                "noto-sans-arabic",
-                "files/noto-sans-arabic-latin-ext-wght-normal.woff2"
-            ),
-            Some("latin-ext".into())
-        );
-        assert_eq!(
-            subset("noto-sans-jp", "files/noto-sans-jp-12-wght-normal.woff2"),
-            Some("12".into())
-        );
-        assert_eq!(
-            subset(
-                "noto-sans-mongolian",
-                "files/noto-sans-mongolian-100-400-normal.woff2"
-            ),
-            Some("100".into())
-        );
-        assert_eq!(
-            subset(
-                "noto-sans-thai",
-                "files/noto-sans-lao-lao-wght-normal.woff2"
-            ),
-            None
-        );
-    }
-
-    /// Every face the TypeScript client falls back to is read, under Aspen's own names, with none
-    /// of the slices `sharedSubsets` leaves out.
-    #[test]
-    fn every_face_is_registered_under_aspens_names() {
-        let (bundle, faces) = read(&Roots::checkout()).expect("run `pnpm install` in client/");
-        assert_eq!(
-            bundle.before_han[..2],
-            ["Aspen Noto Sans Variable", EMOJI_FAMILY]
-        );
-        let fonts = &*FALLBACK_FONTS;
-        assert_eq!(
-            bundle.before_han.len(),
-            2 + fonts.variable.len() + fonts.r#static.len() + fonts.serif_variable.len()
-        );
-        assert_eq!(bundle.han.len(), fonts.han.len());
-        for face in &faces {
-            assert!(face.family.starts_with("Aspen "), "{}", face.family);
-        }
-        let arabic: Vec<&LazyFont> = faces
-            .iter()
-            .filter(|face| face.family == "Aspen Noto Sans Arabic Variable")
-            .collect();
-        assert!(!arabic.is_empty());
-        for face in arabic {
-            // Arabic's own slice, and nothing Inclusive Sans or Noto Sans draws before it.
-            assert!(
-                !face
-                    .ranges
-                    .iter()
-                    .any(|range| range.contains(&u32::from('A')))
-            );
-        }
-        let noto_sans_italic = faces
-            .iter()
-            .filter(|face| face.family == "Aspen Noto Sans Variable" && face.italic)
-            .count();
-        assert!(
-            noto_sans_italic > 0,
-            "Noto Sans's italic slices are read too"
-        );
     }
 }

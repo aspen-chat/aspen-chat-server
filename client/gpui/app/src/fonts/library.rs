@@ -1,10 +1,9 @@
 //! The reader's font library (`fontLibrary.ts`): the font files they added on this install, kept
-//! whole in a directory of the install's (`install`) and never sent anywhere. Each file is a face,
-//! grouped with the others of its family by the name it gives itself; adding a face of a family,
-//! weight, and style already kept replaces it (`font_library::add`). What each face says of itself
-//! is kept apart from its file, in `faces.json`, so listing the library reads no font data; each
-//! file is `files/<id>`, written before the index names it and removed after the index stops
-//! naming it, so the index never names a file that is not there.
+//! whole on it (`Shelf`: a directory of the install's, or in a browser the page's database) and
+//! never sent anywhere. Each file is a face, grouped with the others of its family by the name it
+//! gives itself; adding a face of a family, weight, and style already kept replaces it
+//! (`font_library::add`). What each face says of itself is kept apart from its file, so listing the
+//! library reads no font data.
 //!
 //! A family is registered with the text system when first drawn, under an alias of its own
 //! (`font_library::alias`), so a name the reader's fonts share with one the system has installed
@@ -13,10 +12,24 @@
 //! again, under a new one, the next time it is drawn.
 //!
 //! The family chosen for text and for code (`FontRole`) is remembered in the install's storage
-//! under the TypeScript client's keys, applied as the app opens (`apply_stored`), before anyone
-//! signs in. A family no longer in the library, or none of whose files the text system can draw,
-//! falls back to Aspen's own font and is forgotten; a library that cannot be read keeps the
-//! choice for the next launch.
+//! under the TypeScript client's keys, applied as the app opens (`apply_stored`; in a browser, whose
+//! database answers later, `install_in_browser`), before anyone signs in. A family no longer in the
+//! library, or none of whose files the text system can draw, falls back to Aspen's own font and is
+//! forgotten; a library that cannot be read keeps the choice for the next launch.
+
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod directory;
+
+#[cfg(target_family = "wasm")]
+use browser::Shelf;
+#[cfg(target_family = "wasm")]
+pub use browser::{Source, install_in_browser};
+#[cfg(not(target_family = "wasm"))]
+use directory::Shelf;
+#[cfg(not(target_family = "wasm"))]
+pub use directory::{Source, apply_stored, install};
 
 use super::FontRole;
 use aspen_client_core::font_file::{self, FontFileProblem, FontFormat};
@@ -25,20 +38,13 @@ use aspen_client_core::net::Storage;
 use aspen_embed_shell::{Face, MAX_FACES_BYTES};
 use gpui_kit::{App, AppContext as _, Global, SharedString, Task};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
-/// The index of the faces kept, beside their files.
-const INDEX: &str = "faces.json";
-/// The directory each face's file is kept in, named by the face's id.
-const FILES: &str = "files";
 
 /// Why the library could not be read or changed, as a person is told it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryError {
-    /// The index could not be read.
+    /// What the faces say of themselves could not be read.
     Read,
-    /// A face's file or the index could not be written.
+    /// A face could not be kept, or forgotten.
     Save,
 }
 
@@ -58,10 +64,10 @@ pub struct Refused {
     pub refusal: Refusal,
 }
 
-/// The library, once `install` has said where it is kept.
+/// The library, once the app has said where it is kept.
 pub struct Library {
-    dir: PathBuf,
-    /// The faces the index holds, or why it could not be read.
+    shelf: Shelf,
+    /// The faces kept, or why they could not be read.
     faces: Result<Vec<StoredFace>, LibraryError>,
     /// Each family registered this run, by its alias; `None` where none of its faces could be
     /// drawn.
@@ -80,21 +86,10 @@ pub struct Library {
 
 impl Global for Library {}
 
-/// Serialises the changes to the files, each of which reads the index afresh under it.
-static WRITING: Mutex<u64> = Mutex::new(0);
-
-/// Keeps the library in `dir`, reading what it holds. Called as the app starts, before the first
-/// window opens.
-pub fn install(dir: PathBuf, cx: &mut App) {
-    let faces = read_index(&dir);
-    if let Err(error) = &faces {
-        log::warn!(
-            "the font library in {} cannot be read: {error:?}",
-            dir.display()
-        );
-    }
+/// Takes in the faces `shelf` was read to hold.
+fn set_library(shelf: Shelf, faces: Result<Vec<StoredFace>, LibraryError>, cx: &mut App) {
     cx.set_global(Library {
-        dir,
+        shelf,
         faces,
         registered: HashMap::new(),
         loading: HashSet::new(),
@@ -104,7 +99,7 @@ pub fn install(dir: PathBuf, cx: &mut App) {
     });
 }
 
-/// Whether this build keeps a library: where `install` was called.
+/// Whether this build keeps a library, and has opened it.
 pub fn installed(cx: &App) -> bool {
     cx.has_global::<Library>()
 }
@@ -136,43 +131,48 @@ pub fn faces_under(aliases: &[SharedString], cx: &App) -> Task<Vec<Face>> {
     let Some(library) = cx.try_global::<Library>() else {
         return Task::ready(Vec::new());
     };
-    let listed: Vec<(SharedString, StoredFace, PathBuf)> = library
+    let listed: Vec<(SharedString, StoredFace)> = library
         .faces
         .iter()
         .flatten()
         .filter_map(|face| {
             let alias = library.registered.get(&face.info.family)?.as_ref()?;
-            aliases.contains(alias).then(|| {
-                let path = file_path(&library.dir, &face.id);
-                (alias.clone(), face.clone(), path)
-            })
+            aliases
+                .contains(alias)
+                .then(|| (alias.clone(), face.clone()))
         })
         .collect();
-    cx.background_spawn(async move {
-        let mut left = MAX_FACES_BYTES;
-        listed
-            .into_iter()
-            .filter_map(|(alias, face, path)| {
-                let file = std::fs::read(&path)
-                    .map_err(|error| log::warn!("{} could not be read: {error}", path.display()))
-                    .ok()?;
-                let Some(after) = left.checked_sub(file.len()) else {
-                    log::warn!(
-                        "{} is too large to hand a plugin's view with the faces before it",
-                        face.file_name
-                    );
-                    return None;
-                };
-                left = after;
-                let info = &face.info;
-                Some(Face::new(
-                    alias.to_string(),
-                    info.weight.css(),
-                    info.style.css().to_owned(),
-                    &file,
-                ))
-            })
-            .collect()
+    let ids = listed.iter().map(|(_, face)| face.id.clone()).collect();
+    let reading = library.shelf.kept(ids, cx);
+    cx.spawn(async move |cx| {
+        let files = reading.await;
+        // Written out for the message to the page, which is work over every byte.
+        cx.background_spawn(async move {
+            let mut left = MAX_FACES_BYTES;
+            listed
+                .into_iter()
+                .zip(files)
+                .filter_map(|((alias, face), file)| {
+                    let file = file?;
+                    let Some(after) = left.checked_sub(file.len()) else {
+                        log::warn!(
+                            "{} is too large to hand a plugin's view with the faces before it",
+                            face.file_name
+                        );
+                        return None;
+                    };
+                    left = after;
+                    let info = &face.info;
+                    Some(Face::new(
+                        alias.to_string(),
+                        info.weight.css(),
+                        info.style.css().to_owned(),
+                        &file,
+                    ))
+                })
+                .collect()
+        })
+        .await
     })
 }
 
@@ -196,31 +196,40 @@ pub fn load(families: Vec<String>, cx: &mut App) -> Task<()> {
     cx.global_mut::<Library>()
         .loading
         .extend(wanted.iter().cloned());
-    read_and_register(wanted, cx)
+    let reading = read_and_register(wanted, cx);
+    cx.spawn(async move |_| {
+        // Said in the log, and shown as the families in Aspen's own face.
+        let _ = reading.await;
+    })
 }
 
 /// Reads `families`' files off the main thread and registers each not registered meanwhile,
 /// unless the library changed while they were read, when the files read may be gone or replaced.
-fn read_and_register(families: Vec<String>, cx: &mut App) -> Task<()> {
+/// A family whose files cannot be read for now is left unregistered, and where `load` asked for it,
+/// not asked for again until the library changes it.
+fn read_and_register(families: Vec<String>, cx: &mut App) -> Task<Result<(), LibraryError>> {
     let library = cx.global::<Library>();
     let written = library.written;
-    let wanted: Vec<(String, Vec<PathBuf>)> = families
+    let wanted: Vec<(String, Vec<String>)> = families
         .into_iter()
         .map(|family| {
-            let files = library.files_of(&family);
-            (family, files)
+            let ids = library.ids_of(&family);
+            (family, ids)
         })
         .collect();
-    let reading = cx.background_spawn(async move {
-        wanted
-            .into_iter()
-            .map(|(family, files)| (family, read_faces(&files)))
-            .collect::<Vec<_>>()
-    });
+    let reading = library.shelf.read(wanted, cx);
     cx.spawn(async move |cx| {
         let read = reading.await;
         cx.update(|cx| {
+            let mut outcome = Ok(());
             for (family, faces) in read {
+                let faces = match faces {
+                    Ok(faces) => faces,
+                    Err(error) => {
+                        outcome = Err(error);
+                        continue;
+                    }
+                };
                 let library = cx.global_mut::<Library>();
                 library.loading.remove(&family);
                 if library.written == written && !library.registered.contains_key(&family) {
@@ -228,36 +237,9 @@ fn read_and_register(families: Vec<String>, cx: &mut App) -> Task<()> {
                 }
             }
             cx.refresh_windows();
-        });
+            outcome
+        })
     })
-}
-
-/// Applies the families remembered in `storage` for this install, before the first window
-/// draws: the files are read on the main thread, as Aspen's own faces are.
-pub fn apply_stored(storage: &dyn Storage, cx: &mut App) {
-    for role in FontRole::ALL {
-        let Some(family) = storage.get(role.storage_key()) else {
-            continue;
-        };
-        let Some(library) = cx.try_global::<Library>() else {
-            return;
-        };
-        if library.faces.is_err() {
-            continue;
-        }
-        if !library.registered.contains_key(&family) {
-            let faces = read_faces(&library.files_of(&family));
-            register(&family, faces, cx);
-        }
-        let alias = alias_of(&family, cx);
-        if alias.is_none() {
-            log::warn!(
-                "the {role:?} font, {family}, cannot be drawn; Aspen's own is drawn instead"
-            );
-            storage.remove(role.storage_key());
-        }
-        super::set_chosen(role, alias, cx);
-    }
 }
 
 /// Where `Library::choosing` counts `role`'s choices.
@@ -308,7 +290,7 @@ pub fn choose(
             (!cx.global::<Library>().registered.contains_key(&family))
                 .then(|| read_and_register(vec![family.clone()], cx))
         }) {
-            reading.await;
+            reading.await?;
         }
         Ok(cx.update(|cx| {
             if cx.global::<Library>().choosing[slot] != mine {
@@ -325,62 +307,21 @@ pub fn choose(
     })
 }
 
-/// Adds the font files at `paths`, refusing each that is not a face the library keeps, with its
+/// Adds the font files of `sources`, refusing each that is not a face the library keeps, with its
 /// reason. A family that gained or lost a face is registered again the next time it is drawn,
 /// and drawn so now where it is chosen (`storage`). Fails, adding nothing, where the library
 /// cannot be read or written.
 pub fn add(
-    paths: Vec<PathBuf>,
+    sources: Vec<Source>,
     storage: std::rc::Rc<dyn Storage>,
     cx: &mut App,
 ) -> Task<Result<Vec<Refused>, LibraryError>> {
     let Some(library) = cx.try_global::<Library>() else {
         return Task::ready(Err(LibraryError::Save));
     };
-    let dir = library.dir.clone();
-    let writing = cx.background_spawn(async move {
-        let mut refused = Vec::new();
-        let mut adding = Vec::new();
-        for path in &paths {
-            let file_name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into(),
-            );
-            let bytes = match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    log::warn!("{} could not be read: {error}", path.display());
-                    refused.push(Refused {
-                        file_name,
-                        refusal: Refusal::Unreadable,
-                    });
-                    continue;
-                }
-            };
-            match font_file::read_font_info(&bytes) {
-                Ok(info) => adding.push((
-                    StoredFace {
-                        id: uuid::Uuid::now_v7().to_string(),
-                        file_name,
-                        info,
-                    },
-                    bytes,
-                )),
-                Err(problem) => refused.push(Refused {
-                    file_name,
-                    refusal: Refusal::Font(problem),
-                }),
-            }
-        }
-        let changed = if adding.is_empty() {
-            None
-        } else {
-            Some(write_added(&dir, adding)?)
-        };
-        Ok((refused, changed))
-    });
+    let adding = library.shelf.add(sources, cx);
     cx.spawn(async move |cx| {
-        let (refused, changed) = writing.await?;
+        let Added { refused, changed } = adding.await?;
         if let Some(changed) = changed {
             cx.update(|cx| settle(changed, storage, cx));
         }
@@ -398,17 +339,60 @@ pub fn remove(
     let Some(library) = cx.try_global::<Library>() else {
         return Task::ready(Err(LibraryError::Save));
     };
-    let dir = library.dir.clone();
-    let writing = cx.background_spawn(async move { write_removed(&dir, &family) });
+    let removing = library.shelf.remove(family, cx);
     cx.spawn(async move |cx| {
-        let changed = writing.await?;
+        let changed = removing.await?;
         cx.update(|cx| settle(changed, storage, cx));
         Ok(())
     })
 }
 
-/// A change written: the faces the index holds after it, and the families it changed.
+/// Each family's faces as the text system reads them, or why its files could not be read for now.
+type Read = Vec<(String, Result<Vec<Vec<u8>>, LibraryError>)>;
+
+/// The faces `sources` hold, each under an id of its own with its file, and those refused.
+fn sort_sources(
+    sources: Vec<(String, Result<Vec<u8>, String>)>,
+) -> (Vec<(StoredFace, Vec<u8>)>, Vec<Refused>) {
+    let mut adding = Vec::new();
+    let mut refused = Vec::new();
+    for (file_name, read) in sources {
+        let refusal = match read {
+            Err(error) => {
+                log::warn!("{file_name} could not be read: {error}");
+                Refusal::Unreadable
+            }
+            Ok(bytes) => match font_file::read_font_info(&bytes) {
+                Ok(info) => {
+                    let id = uuid::Uuid::now_v7().to_string();
+                    adding.push((
+                        StoredFace {
+                            id,
+                            file_name,
+                            info,
+                        },
+                        bytes,
+                    ));
+                    continue;
+                }
+                Err(problem) => Refusal::Font(problem),
+            },
+        };
+        refused.push(Refused { file_name, refusal });
+    }
+    (adding, refused)
+}
+
+/// What adding files came to.
+struct Added {
+    refused: Vec<Refused>,
+    /// `None` where every file was refused.
+    changed: Option<Changed>,
+}
+
+/// A change written: the faces kept after it, and the families it changed.
 struct Changed {
+    /// Counts up in the order the changes were written.
     sequence: u64,
     faces: Vec<StoredFace>,
     families: BTreeSet<String>,
@@ -424,6 +408,7 @@ fn settle(changed: Changed, storage: std::rc::Rc<dyn Storage>, cx: &mut App) {
     }
     for family in &changed.families {
         library.registered.remove(family);
+        library.loading.remove(family);
     }
     for role in FontRole::ALL {
         let Some(family) = storage.get(role.storage_key()) else {
@@ -437,15 +422,15 @@ fn settle(changed: Changed, storage: std::rc::Rc<dyn Storage>, cx: &mut App) {
 }
 
 impl Library {
-    /// The files of `family`'s faces.
-    fn files_of(&self, family: &str) -> Vec<PathBuf> {
+    /// The ids of `family`'s faces.
+    fn ids_of(&self, family: &str) -> Vec<String> {
         self.faces.as_ref().map_or_else(
             |_| Vec::new(),
             |faces| {
                 faces
                     .iter()
                     .filter(|face| face.info.family == family)
-                    .map(|face| file_path(&self.dir, &face.id))
+                    .map(|face| face.id.clone())
                     .collect()
             },
         )
@@ -467,305 +452,17 @@ fn register(family: &str, faces: Vec<Vec<u8>>, cx: &mut App) {
         .insert(family.to_owned(), (added > 0).then(|| alias.into()));
 }
 
-/// The faces of `files` the text system reads: a WOFF file's tables inflated, and a file that
-/// cannot be read or inflated left out.
-fn read_faces(files: &[PathBuf]) -> Vec<Vec<u8>> {
-    files
-        .iter()
-        .filter_map(|path| {
-            let bytes = std::fs::read(path)
-                .map_err(|error| log::warn!("{} could not be read: {error}", path.display()))
-                .ok()?;
-            match font_file::font_format(&bytes) {
-                Ok(FontFormat::Sfnt) => Some(bytes),
-                Ok(FontFormat::Woff) => wuff::decompress_woff1(&bytes)
-                    .map_err(|error| {
-                        log::warn!("{} could not be inflated: {error:?}", path.display());
-                    })
-                    .ok(),
-                Err(problem) => {
-                    log::warn!("{} is not a face: {problem:?}", path.display());
-                    None
-                }
-            }
-        })
-        .collect()
-}
-
-fn file_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(FILES).join(id)
-}
-
-/// The faces the index in `dir` holds; none where there is no index yet.
-fn read_index(dir: &Path) -> Result<Vec<StoredFace>, LibraryError> {
-    match std::fs::read(dir.join(INDEX)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-            log::warn!("{}: {error}", dir.join(INDEX).display());
-            LibraryError::Read
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => {
-            log::warn!("{}: {error}", dir.join(INDEX).display());
-            Err(LibraryError::Read)
-        }
-    }
-}
-
-/// Writes `faces` as the index, whole or not at all: to a file beside it, then moved over it.
-fn write_index(dir: &Path, faces: &[StoredFace]) -> std::io::Result<()> {
-    let json = serde_json::to_vec(faces).map_err(std::io::Error::other)?;
-    let writing = dir.join(format!("{INDEX}.writing"));
-    std::fs::write(&writing, json)?;
-    std::fs::rename(&writing, dir.join(INDEX))
-}
-
-/// Keeps `adding` beside the faces the index holds, each replacing a face of the same family,
-/// weight, and style: their files first, then the index, then the files of the faces replaced.
-fn write_added(dir: &Path, adding: Vec<(StoredFace, Vec<u8>)>) -> Result<Changed, LibraryError> {
-    let mut sequence = WRITING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let kept = read_index(dir).map_err(|_| LibraryError::Save)?;
-    let saving = |error: std::io::Error| {
-        log::warn!(
-            "the font library in {} could not be written: {error}",
-            dir.display()
-        );
-        LibraryError::Save
-    };
-    std::fs::create_dir_all(dir.join(FILES)).map_err(saving)?;
-    let mut faces = Vec::new();
-    for (face, bytes) in adding {
-        std::fs::write(file_path(dir, &face.id), bytes).map_err(saving)?;
-        faces.push(face);
-    }
-    let families: BTreeSet<String> = faces.iter().map(|face| face.info.family.clone()).collect();
-    let (holding, gone) = font_library::add(&kept, faces);
-    write_index(dir, &holding).map_err(saving)?;
-    for id in gone {
-        if let Err(error) = std::fs::remove_file(file_path(dir, &id)) {
-            log::warn!("a replaced font file could not be removed: {error}");
-        }
-    }
-    *sequence += 1;
-    Ok(Changed {
-        sequence: *sequence,
-        faces: holding,
-        families,
-    })
-}
-
-/// Forgets every face of `family`: the index first, then their files.
-fn write_removed(dir: &Path, family: &str) -> Result<Changed, LibraryError> {
-    let mut sequence = WRITING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let kept = read_index(dir).map_err(|_| LibraryError::Save)?;
-    let (gone, holding): (Vec<StoredFace>, Vec<StoredFace>) = kept
-        .into_iter()
-        .partition(|face| face.info.family == family);
-    write_index(dir, &holding).map_err(|error| {
-        log::warn!(
-            "the font library in {} could not be written: {error}",
-            dir.display()
-        );
-        LibraryError::Save
-    })?;
-    for face in gone {
-        if let Err(error) = std::fs::remove_file(file_path(dir, &face.id)) {
-            log::warn!("a removed font file could not be removed: {error}");
-        }
-    }
-    *sequence += 1;
-    Ok(Changed {
-        sequence: *sequence,
-        faces: holding,
-        families: BTreeSet::from([family.to_owned()]),
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use aspen_client_core::net::MemoryStorage;
-    use gpui_kit::TestApp;
-    use gpui_renderer_wgpu::CosmicTextSystem;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    const FACE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../fonts/intelonemono/IntelOneMono[wght].ttf"
-    );
-
-    /// A directory of its own for a library.
-    fn library_dir(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("aspen-fonts-{name}-{}", fastrand::u64(..)))
-    }
-
-    /// An app over the system's faces and Aspen's, as on Linux, its library kept in `dir`.
-    fn app_at(dir: &Path) -> TestApp {
-        let text_system = Arc::new(CosmicTextSystem::new("Noto Sans"));
-        let mut app = TestApp::with_text_system(text_system);
-        app.update(|cx| {
-            gpui_kit::init(cx);
-            super::super::install(cx).unwrap();
-            install(dir.to_owned(), cx);
-        });
-        app
-    }
-
-    /// What `task` comes to, once the app has run it.
-    fn settled<T: 'static>(app: &mut TestApp, task: impl FnOnce(&mut App) -> Task<T>) -> T {
-        let slot = Rc::new(RefCell::new(None));
-        app.update(|cx| {
-            let task = task(cx);
-            let slot = slot.clone();
-            cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
-                .detach();
-        });
-        app.run_until_parked();
-        slot.borrow_mut().take().expect("the task finished")
-    }
-
-    #[::core::prelude::v1::test]
-    fn files_are_kept_chosen_replaced_and_removed() {
-        let dir = library_dir("kept");
-        let mut app = app_at(&dir);
-        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
-        let woff2 = dir.join("picked.woff2");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&woff2, b"wOF2 and the rest of it").unwrap();
-        let missing = dir.join("gone.ttf");
-        let paths = vec![PathBuf::from(FACE), woff2, missing];
-        let refused = settled(&mut app, |cx| add(paths, storage.clone(), cx)).unwrap();
-        assert_eq!(
-            refused,
-            [
-                Refused {
-                    file_name: "picked.woff2".into(),
-                    refusal: Refusal::Font(FontFileProblem::Woff2),
-                },
-                Refused {
-                    file_name: "gone.ttf".into(),
-                    refusal: Refusal::Unreadable,
-                },
-            ]
-        );
-        let kept = app.read(|cx| families(cx).unwrap());
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].name, "Intel One Mono");
-        let first = kept[0].faces[0].id.clone();
-        assert!(file_path(&dir, &first).is_file());
-
-        let chosen = settled(&mut app, |cx| {
-            choose(
-                FontRole::Code,
-                Some("Intel One Mono".into()),
-                storage.clone(),
-                cx,
-            )
-        });
-        assert_eq!(chosen, Ok(Chosen::Applied(Some("Intel One Mono".into()))));
-        assert_eq!(
-            storage.get(FontRole::Code.storage_key()).as_deref(),
-            Some("Intel One Mono")
-        );
-        let alias = app
-            .read(|cx| super::super::chosen(FontRole::Code, cx))
-            .unwrap();
-        assert_eq!(alias, "AspenFont1");
-        app.read(|cx| {
-            assert_eq!(super::super::code(cx).family, alias);
-            assert!(
-                cx.text_system()
-                    .all_font_names()
-                    .iter()
-                    .any(|name| *name == *alias),
-                "the text system has the family under its alias"
-            );
-        });
-
-        // The same face again replaces the first, and the family is drawn under a new alias.
-        let refused = settled(&mut app, |cx| {
-            add(vec![PathBuf::from(FACE)], storage.clone(), cx)
-        });
-        assert_eq!(refused, Ok(Vec::new()));
-        app.run_until_parked();
-        let kept = app.read(|cx| families(cx).unwrap());
-        assert_eq!(kept[0].faces.len(), 1);
-        assert_ne!(kept[0].faces[0].id, first);
-        assert!(!file_path(&dir, &first).exists());
-        assert_eq!(
-            app.read(|cx| super::super::chosen(FontRole::Code, cx))
-                .as_deref(),
-            Some("AspenFont2")
-        );
-
-        let removed = settled(&mut app, |cx| {
-            remove("Intel One Mono".into(), storage.clone(), cx)
-        });
-        assert_eq!(removed, Ok(()));
-        assert!(app.read(|cx| families(cx).unwrap()).is_empty());
-        assert_eq!(std::fs::read_dir(dir.join(FILES)).unwrap().count(), 0);
-        // A family no longer kept falls back to Aspen's own and is forgotten.
-        let chosen = settled(&mut app, |cx| {
-            choose(
-                FontRole::Code,
-                Some("Intel One Mono".into()),
-                storage.clone(),
-                cx,
-            )
-        });
-        assert_eq!(chosen, Ok(Chosen::Applied(None)));
-        assert_eq!(storage.get(FontRole::Code.storage_key()), None);
-        assert_eq!(
-            app.read(|cx| super::super::chosen(FontRole::Code, cx)),
+/// `file`, a face kept as `name`, as the text system reads one: a WOFF file's tables inflated, and
+/// `None` for one that cannot be.
+fn readable(name: &str, file: Vec<u8>) -> Option<Vec<u8>> {
+    match font_file::font_format(&file) {
+        Ok(FontFormat::Sfnt) => Some(file),
+        Ok(FontFormat::Woff) => wuff::decompress_woff1(&file)
+            .map_err(|error| log::warn!("{name} could not be inflated: {error:?}"))
+            .ok(),
+        Err(problem) => {
+            log::warn!("{name} is not a face: {problem:?}");
             None
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// As the app opens, a remembered family is drawn; one no longer kept is forgotten; and while
-    /// the library cannot be read, the choice is kept for the next launch.
-    #[::core::prelude::v1::test]
-    fn stored_choices_are_applied_forgotten_or_kept() {
-        let dir = library_dir("stored");
-        let mut app = app_at(&dir);
-        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
-        settled(&mut app, |cx| {
-            add(vec![PathBuf::from(FACE)], storage.clone(), cx)
-        })
-        .unwrap();
-        storage.set(FontRole::Text.storage_key(), "Intel One Mono");
-        storage.set(FontRole::Code.storage_key(), "A family never added");
-        let mut opened = app_at(&dir);
-        opened.update(|cx| {
-            apply_stored(&*storage, cx);
-            assert_eq!(
-                super::super::chosen(FontRole::Text, cx).as_deref(),
-                Some("AspenFont1")
-            );
-            assert_eq!(super::super::chosen(FontRole::Code, cx), None);
-        });
-        assert_eq!(
-            storage.get(FontRole::Text.storage_key()).as_deref(),
-            Some("Intel One Mono")
-        );
-        assert_eq!(storage.get(FontRole::Code.storage_key()), None);
-
-        std::fs::write(dir.join(INDEX), b"not the index").unwrap();
-        let mut unreadable = app_at(&dir);
-        unreadable.update(|cx| {
-            assert_eq!(families(cx), Err(LibraryError::Read));
-            apply_stored(&*storage, cx);
-            assert_eq!(super::super::chosen(FontRole::Text, cx), None);
-        });
-        assert_eq!(
-            storage.get(FontRole::Text.storage_key()).as_deref(),
-            Some("Intel One Mono")
-        );
-        std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

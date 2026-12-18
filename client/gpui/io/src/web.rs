@@ -1,3 +1,8 @@
+pub mod font_files;
+mod worker;
+
+pub use worker::{decode_picture, unpack_font, work_at};
+
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{
@@ -43,10 +48,9 @@ impl Io {
         Ok(Io)
     }
 
-    /// What earns this device its credential: a search in slices on the page's one thread,
-    /// yielding between them so the page keeps drawing.
+    /// What earns this device its credential: a search across workers.
     pub fn solver(&self) -> Rc<dyn aspen_client_core::net::PuzzleSolver> {
-        Rc::new(aspen_client_core::net::SlicedSolver(Rc::new(self.clone())))
+        Rc::new(worker::WorkerSolver(self.clone()))
     }
 
     /// The page's `localStorage`, which keeps sessions too, and the page's origin.
@@ -459,6 +463,19 @@ async fn fetch(request: Request) -> Result<Response, String> {
     })
 }
 
+/// The file this page's own origin serves at `path`.
+pub async fn own_file(path: &str) -> Result<Vec<u8>, String> {
+    let answer: web_sys::Response = JsFuture::from(window()?.fetch_with_str(path))
+        .await
+        .map_err(said)?
+        .dyn_into()
+        .map_err(said)?;
+    if !answer.ok() {
+        return Err(format!("the server answered {}", answer.status()));
+    }
+    read_body(&answer).await
+}
+
 /// Reads the body a chunk at a time, so an answer past `MAX_ANSWER_BYTES` is refused before the
 /// whole of it is held.
 async fn read_body(answer: &web_sys::Response) -> Result<Vec<u8>, String> {
@@ -586,6 +603,12 @@ async fn pick_files() -> Result<Vec<LocalFile>, String> {
 }
 
 async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
+    download(&read_blob(url).await?, name)
+}
+
+/// Reads the file at `url` from storage, which lets any origin read what it serves, without
+/// credentials.
+async fn read_blob(url: &str) -> Result<web_sys::Blob, crate::SaveFailure> {
     use crate::SaveFailure;
     let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
     let init = RequestInit::new();
@@ -603,12 +626,11 @@ async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
     if !answer.ok() {
         return Err(SaveFailure::Refused(answer.status()));
     }
-    let blob: web_sys::Blob = JsFuture::from(answer.blob().map_err(unwritten)?)
+    JsFuture::from(answer.blob().map_err(unwritten)?)
         .await
         .map_err(|_| SaveFailure::Unreadable)?
         .dyn_into()
-        .map_err(unwritten)?;
-    download(&blob, name)
+        .map_err(unwritten)
 }
 
 /// Hands `blob` to the browser as a download named `name`.
@@ -627,8 +649,112 @@ fn download(blob: &web_sys::Blob, name: &str) -> Result<(), crate::SaveFailure> 
     anchor.set_href(&address);
     anchor.set_download(name);
     anchor.click();
-    let _ = web_sys::Url::revoke_object_url(&address);
+    // The download reads the object after `click` returns, so it is let go of a while later.
+    wasm_bindgen_futures::spawn_local(async move {
+        Io.sleep(RELEASE_DOWNLOAD_AFTER).await;
+        let _ = web_sys::Url::revoke_object_url(&address);
+    });
     Ok(())
+}
+
+impl Io {
+    /// Whether pictures can be put on the clipboard here: on a secure page with the Clipboard
+    /// API.
+    pub fn can_copy_pictures(&self) -> bool {
+        let Ok(window) = window() else {
+            return false;
+        };
+        let has = |target: &JsValue, name: &str| {
+            Reflect::get(target, &name.into())
+                .is_ok_and(|held| !held.is_undefined() && !held.is_null())
+        };
+        window.is_secure_context()
+            && has(&window, "ClipboardItem")
+            && Reflect::get(&window.navigator(), &"clipboard".into())
+                .is_ok_and(|clipboard| clipboard.is_object() && has(&clipboard, "write"))
+    }
+
+    /// Puts the picture at `url` on the clipboard as a PNG, the one picture type every clipboard
+    /// takes. The write is made by the time this returns, with a promise of the picture, since
+    /// Safari takes one only in the press that asked for it.
+    pub fn copy_picture(
+        &self,
+        url: String,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        use crate::SaveFailure;
+        let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
+        // What went wrong before there was a picture to write, which the clipboard's own
+        // rejection does not say.
+        let failed = Rc::new(RefCell::new(None));
+        let png = wasm_bindgen_futures::future_to_promise({
+            let failed = failed.clone();
+            async move {
+                let png = match read_blob(&url).await {
+                    Ok(picture) => as_png(picture).await.map_err(unwritten),
+                    Err(failure) => Err(failure),
+                };
+                png.map(JsValue::from).map_err(|failure| {
+                    *failed.borrow_mut() = Some(failure);
+                    JsValue::from_str("the picture could not be read")
+                })
+            }
+        });
+        let writing = (|| {
+            let types = js_sys::Object::new();
+            Reflect::set(&types, &"image/png".into(), &png)?;
+            let item = web_sys::ClipboardItem::new_with_record_from_str_to_blob_promise(&types)?;
+            let clipboard = window()?.navigator().clipboard();
+            Ok::<_, JsValue>(clipboard.write(&js_sys::Array::of1(&item)))
+        })();
+        async move {
+            let written = match writing {
+                Ok(writing) => JsFuture::from(writing).await,
+                Err(error) => Err(error),
+            };
+            written
+                .map(drop)
+                .map_err(|error| failed.take().unwrap_or_else(|| unwritten(error)))
+        }
+        .boxed_local()
+    }
+}
+
+/// How long what a download reads is kept (`saveFile.ts`).
+const RELEASE_DOWNLOAD_AFTER: Duration = Duration::from_secs(60);
+
+/// `picture` as a PNG, decoded and encoded by the browser.
+async fn as_png(picture: web_sys::Blob) -> Result<web_sys::Blob, JsValue> {
+    if picture.type_() == "image/png" {
+        return Ok(picture);
+    }
+    let window = window()?;
+    let bitmap: web_sys::ImageBitmap =
+        JsFuture::from(window.create_image_bitmap_with_blob(&picture)?)
+            .await?
+            .unchecked_into();
+    let canvas: web_sys::HtmlCanvasElement = window
+        .document()
+        .ok_or("this page has no document")?
+        .create_element("canvas")?
+        .unchecked_into();
+    canvas.set_width(bitmap.width());
+    canvas.set_height(bitmap.height());
+    let context: web_sys::CanvasRenderingContext2d = canvas
+        .get_context("2d")?
+        .ok_or("the browser gives no canvas to draw the picture on")?
+        .unchecked_into();
+    context.draw_image_with_image_bitmap(&bitmap, 0., 0.)?;
+    bitmap.close();
+    let (made, making) = oneshot::channel();
+    let made = Closure::once_into_js(move |png: Option<web_sys::Blob>| {
+        let _ = made.send(png);
+    });
+    canvas.to_blob(made.unchecked_ref())?;
+    making
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "the picture could not be drawn".into())
 }
 
 impl MediaReader for Io {
@@ -738,15 +864,34 @@ struct Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        self.socket.set_onopen(None);
-        self.socket.set_onmessage(None);
-        self.socket.set_onclose(None);
-        let _ = self.socket.close();
+        OPEN.with_borrow_mut(|open| open.retain(|each| *each != self.socket));
+        end(&self.socket);
     }
+}
+
+thread_local! {
+    /// Each socket not yet dropped, for [`hang_up`].
+    static OPEN: RefCell<Vec<WebSocket>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Closes every socket still open, and has none of them call the app again. For the end of a page
+/// whose app panicked: nothing is dropped then, so a socket would keep its reader online.
+pub fn hang_up() {
+    for socket in OPEN.take() {
+        end(&socket);
+    }
+}
+
+fn end(socket: &WebSocket) {
+    socket.set_onopen(None);
+    socket.set_onmessage(None);
+    socket.set_onclose(None);
+    let _ = socket.close();
 }
 
 async fn open(url: String) -> Result<Connected, String> {
     let socket = WebSocket::new(&url).map_err(said)?;
+    OPEN.with_borrow_mut(|open| open.push(socket.clone()));
     socket.set_binary_type(BinaryType::Arraybuffer);
     let (arrived, incoming) = mpsc::unbounded::<Incoming>();
     let (opened, open) = oneshot::channel::<Result<(), String>>();

@@ -2921,6 +2921,12 @@
     "copiedLink": "Copied link",
     "openOriginal": "Open original link"
   },
+  "failure": {
+    "title": "Something went wrong",
+    "stopped": "Aspen stopped working. Reload to carry on where you were.",
+    "notLoaded": "Aspen couldn't be loaded. Check your connection, then reload.",
+    "noGraphics": "This browser offers neither WebGPU nor WebGL 2, which Aspen draws with. Turn on hardware acceleration in its settings, or open Aspen in another browser, then reload."
+  },
   "newRelease": {
     "ready": "A new version of Aspen is ready.",
     "reload": "Reload"

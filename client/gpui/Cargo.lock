@@ -655,11 +655,28 @@ dependencies = [
 name = "aspen-web"
 version = "0.1.0"
 dependencies = [
+ "aspen_attributions",
+ "aspen_client_core",
  "aspen_client_io",
  "aspen_gpui",
  "gpui-kit",
  "log",
+ "serde_json",
+ "unicode-segmentation",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "aspen-worker"
+version = "0.1.0"
+dependencies = [
+ "aspen_client_pictures",
+ "aspen_limits",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wuff",
 ]
 
 [[package]]
@@ -757,6 +774,7 @@ dependencies = [
  "aspen_client_api",
  "aspen_client_core",
  "aspen_client_media",
+ "aspen_client_pictures",
  "aspen_wire",
  "async-trait",
  "base64 0.22.1",
@@ -782,6 +800,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-native-keyring-store",
+ "wuff",
  "zbus-secret-service-keyring-store",
 ]
 
@@ -813,6 +832,16 @@ dependencies = [
  "rubato",
  "symphonia",
  "yuv",
+]
+
+[[package]]
+name = "aspen_client_pictures"
+version = "0.1.0"
+dependencies = [
+ "aspen_client_core",
+ "image",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -853,6 +882,7 @@ dependencies = [
  "aspen_client_io",
  "aspen_client_markup",
  "aspen_client_media",
+ "aspen_client_pictures",
  "aspen_client_webrtc",
  "aspen_embed_shell",
  "aspen_wire",
@@ -878,6 +908,7 @@ dependencies = [
  "js-sys",
  "log",
  "mime_guess",
+ "postcard",
  "proc-macro2",
  "quote",
  "resvg",
@@ -4237,8 +4268,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa"
 dependencies = [
  "anyhow",
  "async-channel",

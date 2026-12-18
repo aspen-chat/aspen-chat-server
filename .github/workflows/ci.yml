@@ -596,7 +596,7 @@ jobs:
       # alone.
       - run: >-
           cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
-          --exclude aspen-browser -- -D warnings
+          --exclude aspen-browser --features aspen-web/automation -- -D warnings
       - run: cargo test --locked --workspace
       # Each fork is a workspace of its own, its tests run from its directory against the client's
       # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build
@@ -624,6 +624,8 @@ jobs:
           (cd forks/accesskit_android && cargo test)
           cp Cargo.lock forks/accesskit_atspi_common/
           (cd forks/accesskit_atspi_common && cargo test)
+          cp Cargo.lock forks/gpui_platform_web/
+          (cd forks/gpui_platform_web && cargo test)
           cp Cargo.lock forks/gpui_platform_linux/
           (cd forks/gpui_platform_linux && cargo update -p windows-capture --precise 1.4.4 \
             && cargo test --features test-support)

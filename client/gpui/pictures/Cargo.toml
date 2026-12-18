@@ -1,0 +1,13 @@
+[package]
+name = "aspen_client_pictures"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Decodes a message's pictures into what GPUI draws: on a background thread natively, and in the web build's worker."
+
+[dependencies]
+aspen_client_core = { path = "../core" }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }

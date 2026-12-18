@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
+use std::task::Poll;
 
 /// The size messages are drawn at, the TypeScript client's base text size.
 const FONT_SIZE: f32 = 16.;
@@ -1290,7 +1291,10 @@ impl Coverage {
                     self.read
                         .borrow_mut()
                         .entry(ix)
-                        .or_insert_with(|| (face.load)().unwrap()),
+                        .or_insert_with(|| match (face.load)() {
+                            Poll::Ready(bytes) => bytes.unwrap().to_vec(),
+                            Poll::Pending => unreachable!("the desktop reads its faces at once"),
+                        }),
                     0,
                 )
             })

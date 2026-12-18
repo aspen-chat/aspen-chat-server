@@ -34,7 +34,7 @@ fn android_main(app: gpui_android::AndroidApp) {
         }
     };
     Application::with_platform(gpui_android::current_platform(false))
-        .with_assets(aspen_gpui::icons::Assets::default())
+        .with_assets(aspen_gpui::icons::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             if let Err(error) = aspen_gpui::fonts::install(cx) {

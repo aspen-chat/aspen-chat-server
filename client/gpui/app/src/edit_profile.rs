@@ -8,13 +8,14 @@ use crate::dialogs::{self, Enter};
 use crate::emoji_picker;
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
-use crate::media::{bgra, limits};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::crop::{Circle, MIN_RADIUS, fit_scale, max_radius};
 use aspen_client_core::i18n::tr;
+use aspen_client_core::media::fit::Want;
 use aspen_client_core::profile::{ProfileForm, patch_is_empty};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
+use aspen_client_pictures::bgra;
 use aspen_wire::message_enum::User;
 use aspen_wire::{IconId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,7 +24,7 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use image::{DynamicImage, ImageDecoder as _, ImageReader, RgbaImage};
+use image::{DynamicImage, RgbaImage};
 use std::cell::Cell;
 use std::io::Cursor;
 use std::rc::Rc;
@@ -551,37 +552,28 @@ pub mod crop {
     pub type OnCropped = Rc<dyn Fn(Cropped, &mut Window, &mut App)>;
 
     /// A picture decoded for cutting: its pixels as it shows, turned as its orientation says,
-    /// and the same scaled to the preview, in the order GPUI draws.
+    /// and the same scaled to the preview, both in the order GPUI draws.
     struct Decoded {
         pixels: RgbaImage,
         preview: Arc<RenderImage>,
     }
 
-    fn decode(bytes: &[u8]) -> Option<Decoded> {
-        let mut reader = ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .ok()?;
-        reader.limits(limits());
-        let mut decoder = reader.into_decoder().ok()?;
-        let orientation = decoder.orientation().ok()?;
-        let mut picture = DynamicImage::from_decoder(decoder).ok()?;
-        picture.apply_orientation(orientation);
-        let pixels = picture.into_rgba8();
-        let (width, height) = pixels.dimensions();
-        let scale = fit_scale(
-            f64::from(width),
-            f64::from(height),
-            PREVIEW_MAX,
-            PREVIEW_MAX,
-        );
-        let shown = image::imageops::resize(
-            &pixels,
-            ((f64::from(width) * scale).round() as u32).max(1),
-            ((f64::from(height) * scale).round() as u32).max(1),
-            image::imageops::FilterType::Triangle,
-        );
-        let preview = Arc::new(RenderImage::new(vec![bgra(image::Frame::new(shown))]));
-        Some(Decoded { pixels, preview })
+    async fn decode(
+        bytes: Arc<[u8]>,
+        scale: f32,
+        background: BackgroundExecutor,
+    ) -> Option<Decoded> {
+        let side = PREVIEW_MAX as f32 * scale;
+        let first = async |want| {
+            let decoded = crate::media::decode(bytes.clone(), want, &background).await?;
+            decoded.frames.into_iter().next()
+        };
+        let pixels = first(Want::whole()).await?.into_buffer();
+        let shown = first(Want::contain(side, side)).await?;
+        Some(Decoded {
+            pixels,
+            preview: Arc::new(RenderImage::new(vec![shown])),
+        })
     }
 
     /// The square around `circle`, scaled to the icon's size, as a PNG.
@@ -602,6 +594,7 @@ pub mod crop {
         } else {
             image::imageops::resize(&cut, size, size, image::imageops::FilterType::Lanczos3)
         };
+        let icon = bgra(image::Frame::new(icon)).into_buffer();
         let mut png = Vec::new();
         DynamicImage::ImageRgba8(icon)
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
@@ -664,7 +657,11 @@ pub mod crop {
                         }
                     }),
                 ];
-            let decoding = cx.background_spawn(async move { decode(&bytes) });
+            let decoding = decode(
+                bytes.into(),
+                window.scale_factor(),
+                cx.background_executor().clone(),
+            );
             cx.spawn_in(window, async move |dialog, cx| {
                 let decoded = decoding.await.map(Rc::new);
                 let _ = dialog.update_in(cx, |dialog, window, cx| {

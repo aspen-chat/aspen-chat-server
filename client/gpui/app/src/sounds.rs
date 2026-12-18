@@ -8,7 +8,8 @@
 //! is for, so its echo canceller hears the sound and takes it out of what the microphone sends,
 //! and otherwise through a factory kept for these sounds alone, whose playout runs only while
 //! they play (`aspen_client_core::sounds::KEEP_AWAKE`). On the web a sound plays through Web
-//! Audio, to the system's default speaker. The phones' builds play none yet.
+//! Audio, to the speaker chosen where the browser can be told one. The phones' builds play none
+//! yet.
 //!
 //! The media players' sound (`crate::players`) takes the same path, as a stream mixed into the
 //! cues (`WebRtc::media_speaker`), to the voice chat's speaker ([`media_output`]): through the
@@ -23,6 +24,11 @@ use gpui_kit::App;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Mutex, OnceLock, PoisonError};
+
+/// Whether this build lets the user choose the speaker notification sounds play through: in a
+/// browser, and wherever the call engine, which plays them natively, lets one be chosen.
+pub const CHOOSES_SPEAKER: bool =
+    cfg!(target_family = "wasm") || crate::calls::CAPABILITIES.audio_device_choice;
 
 /// The rate every recording is made at, which `WebRtc::play` takes.
 const RATE: u32 = 48_000;
@@ -307,7 +313,7 @@ mod speaker {
     }
 }
 
-/// The web's speaker: Web Audio, to the system's default.
+/// The web's speaker: Web Audio.
 #[cfg(target_family = "wasm")]
 mod speaker {
     pub use super::web_speaker::play;
@@ -327,6 +333,8 @@ mod speaker {
 
 #[cfg(target_family = "wasm")]
 mod web_speaker;
+#[cfg(target_family = "wasm")]
+pub(crate) mod web_speakers;
 
 /// The number a speaker knows `sound` by, which no other sound shares: its place in
 /// `Sound::ALL`.

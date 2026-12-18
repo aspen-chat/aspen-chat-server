@@ -6,13 +6,15 @@
 //! [`Want`], so one decoding serves every place that draws it: the largest of each. A decoding
 //! that no longer covers what is asked ([`Want::covered_by`]) is made again, larger.
 
+use serde::{Deserialize, Serialize};
+
 /// Each side of a box is rounded up to a multiple of this many device pixels before a picture
 /// is fitted to it, so a pane dragged wider decodes a picture again once per step, not once per
 /// pixel. A picture decoded for a rounded box is at most this much wider than it is drawn.
 pub const BOX_STEP: u32 = 32;
 
 /// A box in device pixels, each side rounded up to [`BOX_STEP`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct DrawnBox {
     width: u32,
     height: u32,
@@ -47,7 +49,7 @@ impl DrawnBox {
 }
 
 /// Every way a picture is asked to be drawn, merged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Want {
     /// The largest box it is drawn within, whole, at its own proportions (`object-fit: contain`).
     contain: Option<DrawnBox>,

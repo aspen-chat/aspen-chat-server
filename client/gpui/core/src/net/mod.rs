@@ -33,7 +33,8 @@ pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, S
 pub use device::ThreadSolver;
 pub use device::{
     DEVICE_HEADER, DeviceCredentialStore, MAX_PUZZLE_BITS, MemoryDeviceCredentialStore,
-    PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver,
+    PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver, puzzle_ranges,
+    puzzle_thread_count,
 };
 pub use handoff::{
     Authenticator, FLOW_KEPT_MS, FLOW_KEY, HANDOFF_TIMEOUT, HandoffOutcome, HandoffReturn,

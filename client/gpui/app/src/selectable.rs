@@ -184,7 +184,7 @@ pub(crate) mod tests {
     pub(crate) fn headless() -> HeadlessAppContext {
         let mut cx = HeadlessAppContext::with_platform(
             Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
-            Arc::new(crate::icons::Assets::default()),
+            Arc::new(crate::icons::Assets),
             || Ok(None),
         );
         cx.update(|cx| {
