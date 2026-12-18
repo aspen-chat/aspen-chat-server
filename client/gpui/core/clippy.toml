@@ -1,0 +1,6 @@
+disallowed-methods = [
+    { path = "aspen_wire::federation::Protocol::ours", reason = "the server's protocol range: the client's is `protocol::client_protocol`" },
+]
+disallowed-fields = [
+    { path = "aspen_wire::message_enum::User::name", reason = "a person is called by the display-name rule (`identity::shown_name`, `displayNameOf`) and handled by `identity::handle_of`: read the username itself, where it is meant, through `identity::username`" },
+]

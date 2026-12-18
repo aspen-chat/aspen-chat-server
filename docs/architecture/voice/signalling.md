@@ -59,7 +59,8 @@ The server is the only side that offers. Whatever the client wants changed is a 
 
 - Every `offer` names its connection (`call` or `capture`), a revision, the SDP, and what every
   section carries (`sections`): a source the client sends, an audio slot, another participant's
-  video, or a share's sound. A section is named with the offer that adds it, never after.
+  video, or a share's sound. A section is named with the offer that adds it, never after; only
+  whether its video can play (`unplayable`, see Forwarding) is restated in a `sections` frame.
 - A connection never has two offers outstanding. Changes made while one waits are gathered into the
   next, offered as soon as the answer is applied. So neither side handles a collision.
 - An answer is to the revision it names. An answer to a revision the connection no longer waits on
@@ -212,7 +213,15 @@ What a client receives is bounded whatever the size of the call, so an offer's s
   server's sender reports to each receiver follow those times, so a receiver synchronizes a person's
   streams by them, whatever the network and the sender's encoders add to each. Before a stream's
   first sender report, its packets' arrival stands in.
-- Payload types are mapped to the receiving connection's own.
+- Payload types are mapped to the receiving connection's own. A packet in a codec the receiving
+  connection's answers did not accept (H.264 to a client with no H.264 decoder) is not sent: its
+  WebRTC would drop it as of an unknown payload type, and the link would carry it for nothing. A
+  video section whose video arrives in such a codec says so in its `unplayable` (the codec, as
+  `VideoCodec` names it), restated in a `sections` frame whenever that changes, once no offer is
+  outstanding (`tell_unplayable` in `voice_media/src/thread.rs`); the next video in a codec it
+  accepts clears it. The client says, in the video's place, what it is missing. A section's
+  `unplayable` is `null` before any of its video has arrived, and absent from a voice server that
+  predates it, which sends the video on regardless, and the client sees none of it.
 - NACK and retransmission are per leg, video only. A retransmission from before a source began on a
   section is dropped. A sending stream resends from its last three seconds, up to 1,024 packets, and
   resends may be up to half of what it sends in a second (`RESEND_SHARE_CAP` in
@@ -387,7 +396,7 @@ A panic inside one connection's str0m calls is caught instead, and fails that co
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
 | `ready {session, user, participants, audioSlots, maxWatchedVideo, resume, offers, links, transfers}`         | The reply to `identify` and `resume`; each participant with what they send (`sources`)                                         |
 | `offer {connection, revision, sdp, sections}`                                                                | An offer to answer, and what each of its sections carries                                                                      |
-| `sections {connection, sections}`                                                                            | What each section carries, after a `resume` where no offer is outstanding                                                      |
+| `sections {connection, sections}`                                                                            | What each section carries, where no offer is outstanding: after a `resume`, and when a section's `unplayable` changes          |
 | `sending {source}`                                                                                           | A source the client asked to send carries media at the server, and is sent on                                                  |
 | `sources {user, sources}`                                                                                    | What a participant sends now, each source with whether it is paused                                                            |
 | `slots {assignments}`                                                                                        | Whom the client's audio slots carry from now on, those that changed                                                            |

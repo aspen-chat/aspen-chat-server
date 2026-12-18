@@ -141,7 +141,7 @@ fn main() -> ExitCode {
     views::listen(input);
     cef::run_message_loop();
     cef::shutdown();
-    drop(profile);
+    profile.remove();
     ExitCode::SUCCESS
 }
 

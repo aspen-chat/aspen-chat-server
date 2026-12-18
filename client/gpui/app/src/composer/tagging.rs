@@ -237,7 +237,12 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<H>,
     ) {
-        let Some(name) = self.sync.store().user(user).map(|user| user.name.clone()) else {
+        let Some(name) = self
+            .sync
+            .store()
+            .user(user)
+            .map(|user| aspen_client_core::identity::username(user).to_owned())
+        else {
             return;
         };
         let end = self.written.text.len();

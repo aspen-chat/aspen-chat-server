@@ -1,8 +1,9 @@
 //! voice_client's platform traits over the shim (`shim/shim.h`, which says what crosses).
 
 use crate::{
-    Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
-    ScreenContent, ShareEvents, ShareState, Shareable, SourceId, SourceKind, Speaker, VideoFrame,
+    Audio, CameraChoice, CameraError, Device, FrameSink, H264Library, PlayedLevel, Playing,
+    ScreenChoice, ScreenContent, ShareEvents, ShareState, Shareable, SourceId, SourceKind, Speaker,
+    VideoCodecs, VideoFrame,
 };
 use aspen_client_media::output::{Ring, Speaker as MediaSpeaker};
 use aspen_client_media::player::OpenSpeaker;
@@ -114,6 +115,8 @@ mod ffi {
     pub const AWR_AUDIO_SYSTEM: i32 = 0;
     pub const AWR_AUDIO_TONE: i32 = 1;
     pub const AWR_AUDIO_ROOM: i32 = 2;
+    pub const AWR_VIDEO_ALL: i32 = 0;
+    pub const AWR_VIDEO_H264_ALONE: i32 = 1;
 
     pub const AWR_SCREEN_SYSTEM: i32 = 0;
     pub const AWR_SCREEN_PATTERN: i32 = 1;
@@ -157,6 +160,8 @@ mod ffi {
             played: *mut c_void,
             cues_played: *mut c_void,
             speaker: AwrSpeaker,
+            h264: *mut c_void,
+            video: i32,
         ) -> *mut AwrFactory;
         pub fn awr_factory_destroy(factory: *mut AwrFactory);
         pub fn awr_factory_microphone(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
@@ -729,6 +734,8 @@ struct Factory {
     raw: *mut ffi::AwrFactory,
     /// What its call and its cues would have played is told to, for a tone factory.
     _played: Option<(Box<Played>, Box<Played>)>,
+    /// The OpenH264 its H.264 goes through (`awr_h264_*`), on Linux.
+    _h264: Box<H264Library>,
 }
 
 // SAFETY: the shim's factory is WebRTC's, which is called from any thread through its proxies;
@@ -854,7 +861,7 @@ pub fn shareable_sources() -> Option<Vec<Shareable>> {
 }
 
 impl WebRtc {
-    pub fn new(audio: Audio, speaker: Speaker) -> Result<Arc<Self>, String> {
+    pub fn new(audio: Audio, speaker: Speaker, video: VideoCodecs) -> Result<Arc<Self>, String> {
         let (mode, hz, played) = match audio {
             Audio::System => (ffi::AWR_AUDIO_SYSTEM, 0.0, None),
             Audio::Tone { hz, played, cues } => (
@@ -881,7 +888,16 @@ impl WebRtc {
             start_limit_ms: millis(speaker.start_limit),
             end_grace_ms: millis(speaker.end_grace),
         };
-        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr, speaker) };
+        let (h264, video) = match video {
+            VideoCodecs::All(h264) => (h264, ffi::AWR_VIDEO_ALL),
+            VideoCodecs::H264Alone(h264) => (h264, ffi::AWR_VIDEO_H264_ALONE),
+        };
+        let h264 = Box::new(h264);
+        let h264_ptr = (&raw const *h264).cast_mut().cast::<c_void>();
+        // SAFETY: as `played`, `h264` outlives the factory, which keeps it.
+        let raw = unsafe {
+            ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr, speaker, h264_ptr, video)
+        };
         if raw.is_null() {
             return Err("WebRTC could not start".into());
         }
@@ -889,6 +905,7 @@ impl WebRtc {
             call: Arc::new(Factory {
                 raw,
                 _played: played,
+                _h264: h264,
             }),
             tracks: Arc::default(),
             microphones: AtomicU64::new(0),

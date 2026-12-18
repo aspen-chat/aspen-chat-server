@@ -34,6 +34,7 @@ use crate::manage::settings::open_settings;
 use crate::motion::{self, Appear, Glides};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
+use crate::tip::Tip as _;
 use crate::waiting;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
@@ -59,7 +60,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
 };
@@ -768,12 +768,11 @@ impl Home {
     fn add_community_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let label: SharedString = tr::add_community().into();
-        let tooltip = label.clone();
         div()
             .id("rail-add-community")
             .test_support()
             .role(Role::Button)
-            .aria_label(label)
+            .named_tip(label)
             .mt_1()
             .flex()
             .flex_none()
@@ -788,7 +787,6 @@ impl Home {
             .cursor_pointer()
             .hover(|tile| tile.border_color(tokens.accent).text_color(tokens.accent))
             .focusable()
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(
                 cx.listener(|home, _: &ClickEvent, window, cx| home.add_community(window, cx)),
             )

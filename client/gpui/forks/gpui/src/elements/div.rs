@@ -1524,6 +1524,16 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Aspen fork: hide this element and everything in it from assistive technology, as
+    /// `aria-hidden="true"` does, while it is still drawn: for text that repeats what assistive
+    /// technology already reads elsewhere (a window's title drawn in its title bar). The element
+    /// stands in the tree as a hidden node, with the role given it or else a group, so the
+    /// platform adapters leave out its whole subtree.
+    fn aria_hidden(mut self, hidden: bool) -> Self {
+        self.interactivity().aria.hidden = hidden;
+        self
+    }
+
     /// Set the heading level of this element.
     fn aria_level(mut self, level: usize) -> Self {
         self.interactivity().aria.level = Some(level);
@@ -2034,6 +2044,13 @@ impl Element for Div {
         self.interactivity
             .override_role
             .filter(|role| *role != accesskit::Role::GenericContainer)
+            // Aspen fork: a hidden element needs a node of its own to carry `hidden`, which hides
+            // its children with it.
+            .or(self
+                .interactivity
+                .aria
+                .hidden
+                .then_some(accesskit::Role::Group))
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
@@ -2236,6 +2253,8 @@ pub(crate) struct AriaProperties {
     pub(crate) sort: Option<accesskit::SortDirection>,
     /// Aspen fork: see `aria_busy`.
     pub(crate) busy: bool,
+    /// Aspen fork: see `aria_hidden`.
+    pub(crate) hidden: bool,
     pub(crate) level: Option<usize>,
     pub(crate) position_in_set: Option<usize>,
     pub(crate) size_of_set: Option<usize>,
@@ -3787,6 +3806,9 @@ impl Interactivity {
         if self.aria.busy {
             node.set_busy();
         }
+        if self.aria.hidden {
+            node.set_hidden();
+        }
         if let Some(level) = self.aria.level {
             node.set_level(level);
         }
@@ -4803,6 +4825,78 @@ mod tests {
                 .aria_busy(true)
         ));
         assert!(!busy(div().id("shown").role(accesskit::Role::Status)));
+    }
+
+    struct HiddenTitleView;
+
+    impl Render for HiddenTitleView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("strip")
+                        .aria_hidden(true)
+                        .child(crate::text!("Drawn title")),
+                )
+                .child(
+                    div()
+                        .id("shown")
+                        .role(accesskit::Role::Group)
+                        .aria_hidden(false)
+                        .child(crate::text!("Read text")),
+                )
+        }
+    }
+
+    /// Aspen fork: `aria_hidden` gives an element without a role a node of its own, marked
+    /// hidden, that holds the text drawn in it, so the platform adapters leave that text out;
+    /// `aria_hidden(false)` changes nothing.
+    #[gpui::test]
+    fn test_aspen_a11y_hidden_holds_its_text_out_of_the_tree(cx: &mut TestAppContext) {
+        let window = AnyWindowHandle::from(cx.add_window(|_, _| HiddenTitleView));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        let callbacks = Rc::new(RefCell::new(None));
+        cx.update_window(window, |_, window, _| {
+            let (callbacks, updates) = (callbacks.clone(), updates.clone());
+            assert!(window.attach_a11y_adapter(move |given| {
+                *callbacks.borrow_mut() = Some(given);
+                Box::new(move |update| updates.borrow_mut().push(update))
+            }));
+        })
+        .unwrap();
+        assert!((callbacks.borrow().as_ref().unwrap().activation)().is_some());
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let updates = updates.borrow();
+        let nodes: std::collections::HashMap<accesskit::NodeId, &accesskit::Node> = updates
+            .iter()
+            .flat_map(|update| update.nodes.iter())
+            .map(|(id, node)| (*id, node))
+            .collect();
+        let holding = |text: &str| {
+            nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.children().iter().any(|child| {
+                        nodes
+                            .get(child)
+                            .is_some_and(|child| child.value() == Some(text))
+                    })
+                })
+                .map(|(_, node)| *node)
+                .unwrap_or_else(|| panic!("a node holds {text:?}"))
+        };
+        let strip = holding("Drawn title");
+        assert_eq!(strip.role(), accesskit::Role::Group);
+        assert!(strip.is_hidden());
+        assert!(!holding("Read text").is_hidden());
     }
 
     struct FarClickView {

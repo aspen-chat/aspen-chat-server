@@ -35,7 +35,7 @@ pub struct Peer {
     client: Client,
     /// The game capture helper's client, made with the first capture offer.
     capture: Option<Client>,
-    /// The sections of the latest offer of each connection.
+    /// The sections of each connection, as its latest offer or `Event::Sections` told them.
     pub sections: Vec<Section>,
     pub capture_sections: Vec<Section>,
     pub slots: HashMap<u8, Option<Uuid>>,
@@ -44,22 +44,31 @@ pub struct Peer {
 
 impl Peer {
     pub fn join(media: &Media, call: CallId, id: u64) -> Self {
-        Self::join_over(media, call, id, false)
+        Self::join_with(media, call, id, PeerOptions::default())
     }
 
     /// Joins with a client that reaches the server over TCP alone, as one whose network blocks
     /// UDP does.
     pub fn join_over_tcp(media: &Media, call: CallId, id: u64) -> Self {
-        Self::join_over(media, call, id, true)
+        Self::join_with(
+            media,
+            call,
+            id,
+            PeerOptions {
+                tcp: true,
+                ..PeerOptions::default()
+            },
+        )
     }
 
-    fn join_over(media: &Media, call: CallId, id: u64, tcp: bool) -> Self {
+    /// Joins with a client made with `options`, which always hands over every packet it receives
+    /// (`detail`).
+    pub fn join_with(media: &Media, call: CallId, id: u64, options: PeerOptions) -> Self {
         let (events_tx, events) = mpsc::unbounded_channel();
         let user = Uuid::now_v7();
         let client = Client::start(PeerOptions {
-            tcp,
             detail: true,
-            ..PeerOptions::default()
+            ..options
         });
         assert!(media.send(
             0,
@@ -130,6 +139,14 @@ impl Peer {
                         },
                     ));
                 }
+                Event::Sections {
+                    connection,
+                    sections,
+                    ..
+                } => match connection {
+                    ConnectionKind::Call => self.sections = sections.clone(),
+                    ConnectionKind::Capture => self.capture_sections = sections.clone(),
+                },
                 Event::Slots { assignments, .. } => {
                     for SlotAssignment { slot, user } in assignments {
                         self.slots.insert(*slot, *user);

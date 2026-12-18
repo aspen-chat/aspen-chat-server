@@ -209,6 +209,29 @@ impl HeadlessAppContext {
         test_window(&self.app, window).simulate_scale_factor_change(scale_factor);
     }
 
+    /// Aspen fork: simulates the platform resizing the window to `size`, as
+    /// `TestAppContext::simulate_window_resize` does.
+    pub fn simulate_window_resize(&mut self, window: AnyWindowHandle, size: Size<Pixels>) {
+        test_window(&self.app, window).simulate_resize(size);
+    }
+
+    /// Aspen fork: simulates the platform changing how the window is decorated, as
+    /// `TestAppContext::simulate_window_decorations_change` does: a desktop answering a request
+    /// for decorations with the other kind, or drawing none.
+    pub fn simulate_window_decorations_change(
+        &mut self,
+        window: AnyWindowHandle,
+        decorations: crate::Decorations,
+    ) {
+        test_window(&self.app, window).simulate_decorations_change(decorations);
+    }
+
+    /// Aspen fork: how many times `window` was asked to start a move (`Window::start_window_move`),
+    /// as a title bar pressed and dragged asks.
+    pub fn window_moves_started(&self, window: AnyWindowHandle) -> usize {
+        test_window(&self.app, window).window_moves_started()
+    }
+
     /// Advances the simulated clock.
     pub fn advance_clock(&self, duration: Duration) {
         self.dispatcher.advance_clock(duration);

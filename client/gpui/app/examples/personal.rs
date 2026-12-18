@@ -252,6 +252,57 @@ fn main() {
     unsaved(&mut cx, window, &directory);
     settings_search(&mut cx, window, &directory);
     community_settings_search(&mut cx, window, &directory);
+    one_pane_filters(&mut cx, window, &seeded, &directory);
+}
+
+/// On one pane, where the rail runs above the feed, the activity page opens with its filters
+/// folded away, as `ActivityFilters.tsx` opens them; beside the feed they open unfolded, as
+/// `activity` found them.
+fn one_pane_filters(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    // Away from the personal pages, so the activity page opens afresh.
+    support::drive::open_app_link(
+        cx,
+        window,
+        &format!(
+            "aspen://app/communities/{}/channels/{}",
+            seeded.community.0, seeded.channel.0
+        ),
+    );
+    settle(cx, window, "general", |window| shows_box(window, "general"));
+    cx.simulate_window_resize(window, size(px(600.), px(720.)));
+    settle(cx, window, "the pane alone", |window| {
+        shows(window, &tr::back_to_channels())
+    });
+    // Back to the channels, where the rail shows on one pane.
+    click_where(cx, window, &tr::back_to_channels(), |_| true);
+    settle(cx, window, "the rail", |window| {
+        !found(window, &tr::activity::open(), |element| {
+            within(element, "rail")
+        })
+        .is_empty()
+    });
+    click_where(cx, window, &tr::activity::open(), |element| {
+        within(element, "rail")
+    });
+    let toggle = |window: &Window| {
+        window
+            .try_find("activity-filters-toggle")
+            .and_then(|toggle| toggle.expanded())
+    };
+    settle(cx, window, "the filters' toggle", |window| {
+        toggle(window).is_some()
+    });
+    save(cx, window, directory, "activity-one-pane");
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(toggle(window), Some(false), "the filters open on one pane");
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, support::drive::WINDOW);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -824,6 +875,16 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     settle(cx, window, "settings", |window| {
         shows(window, &tr::sign_out())
     });
+    // Settings' sections in one column, as a narrow window lays them out, so the setting looked
+    // for lies below the fold: in columns it may not.
+    cx.simulate_window_resize(window, size(px(600.), px(720.)));
+    settle(cx, window, "settings in one column", |window| {
+        let lefts: std::collections::BTreeSet<i32> = (0..)
+            .map_while(|at| window.try_find(SharedString::from(format!("plane-{at}"))))
+            .map(|plane| f32::from(plane.bounds().left()).round() as i32)
+            .collect();
+        lefts.len() == 1
+    });
     let announce = tr::settings::announce_messages();
     let below = cx
         .update_window(window, |_, window, _| {
@@ -941,6 +1002,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     settle(cx, window, "settings closed", |window| {
         !shows(window, &tr::sign_out())
     });
+    cx.simulate_window_resize(window, support::drive::WINDOW);
 }
 
 /// Community settings' search, as the community's owner: what an owner cannot do (leave) is

@@ -12,13 +12,21 @@
 //! `shim/shim.cc` and its platform's part (`shim/platform.h`): `linux.cc`, or on macOS `mac.mm`,
 //! Objective-C++ over WebRTC's Objective-C SDK.
 
-use std::path::{Path, PathBuf};
+mod library;
+
+use std::path::Path;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(webrtc_linked)");
-    println!("cargo::rerun-if-env-changed=ASPEN_WEBRTC_DIR");
-    println!("cargo::rerun-if-env-changed=ASPEN_WEBRTC_REQUIRED");
-    for file in ["shim.h", "shim.cc", "platform.h", "linux.cc", "mac.mm"] {
+    println!("cargo::rerun-if-changed=library.rs");
+    for file in [
+        "shim.h",
+        "shim.cc",
+        "platform.h",
+        "beside.h",
+        "linux.cc",
+        "mac.mm",
+    ] {
         println!("cargo::rerun-if-changed=shim/{file}");
     }
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -26,9 +34,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         return;
     }
-    let required = std::env::var_os("ASPEN_WEBRTC_REQUIRED").is_some();
-    let Some(library) = library(&target_os) else {
-        if required {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let Some(library) = library::library(&workspace) else {
+        if library::required() {
             panic!(
                 "no WebRTC library for {target_os}: {}, or name it with ASPEN_WEBRTC_DIR",
                 how_to_build(&target_os)
@@ -190,22 +198,4 @@ fn how_to_build(target_os: &str) -> &'static str {
         "macos" => "build it with `scripts/webrtc_build.py build --platform macos`",
         _ => "`scripts/webrtc_build.py` builds it for Linux and macOS alone",
     }
-}
-
-/// The library built for `target_os`, if it is here: what `scripts/webrtc_build.py` packs for Linux
-/// on x86-64 and macOS on arm64, the platforms it builds.
-fn library(target_os: &str) -> Option<PathBuf> {
-    let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let artifact = match (target_os, target_arch.as_str()) {
-        ("linux", "x86_64") => "linux-x64",
-        ("macos", "aarch64") => "macos-arm64",
-        _ => return None,
-    };
-    let dir = match std::env::var_os("ASPEN_WEBRTC_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../target/webrtc")
-            .join(artifact),
-    };
-    dir.join("build.json").is_file().then_some(dir)
 }

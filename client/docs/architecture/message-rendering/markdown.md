@@ -81,9 +81,12 @@ Rules:
 
 **Keep in step with the server.** The server's preview extractor
 (`server/app/src/link_preview/urls.rs`, list in `tlds.txt` beside it) applies the same rules, so
-what renders as a link is what gets a preview. Change both together. `linkify.test.ts` reads
-`tlds.txt` and fails when the `tlds` package's list differs from it, as it may after the lockfile
-moves.
+what renders as a link is what gets a preview. It finds a bare domain inside a run of text as this
+tokenizer does, its letters ASCII's alone, so one against text in another script links and is
+previewed (`見てexample.comです`). Its test reads `spec/markup/trees.json` and finds, in each case,
+the `http(s)` links the tree draws, in order; the cases where it does not are listed with their
+reasons in its `DIFFERENCES`. Change both together. `linkify.test.ts` reads `tlds.txt` and fails
+when the `tlds` package's list differs from it, as it may after the lockfile moves.
 
 ## Code highlighting
 

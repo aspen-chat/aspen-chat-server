@@ -40,8 +40,8 @@ pub async fn faces() -> Result<Vec<String>, String> {
     .await
 }
 
-/// The file kept under each of `ids`, leaving out one that is not there.
-pub async fn files(ids: Vec<String>) -> Result<Vec<Vec<u8>>, String> {
+/// The file kept under each of `ids`, in their order, `None` for one that is not there.
+pub async fn files(ids: Vec<String>) -> Result<Vec<Option<Vec<u8>>>, String> {
     on_the_pages_queue(async move {
         let database = open().await?;
         let mut files = Vec::new();
@@ -49,9 +49,10 @@ pub async fn files(ids: Vec<String>) -> Result<Vec<Vec<u8>>, String> {
             let transaction = begin(&database, FILES.into(), IdbTransactionMode::Readonly)?;
             let store = transaction.object_store(FILES).map_err(said)?;
             let file = settled(store.get(&id.into()).map_err(said)?).await?;
-            if let Some(file) = file.dyn_ref::<ArrayBuffer>() {
-                files.push(Uint8Array::new(file).to_vec());
-            }
+            files.push(
+                file.dyn_ref::<ArrayBuffer>()
+                    .map(|file| Uint8Array::new(file).to_vec()),
+            );
         }
         Ok(files)
     })

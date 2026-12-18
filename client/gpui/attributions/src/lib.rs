@@ -30,9 +30,13 @@ pub fn draws_fallback_fonts(target_os: &str) -> bool {
 /// names to the reader.
 pub const CHROMIUM_NOTICES: &str = "LICENSES.chromium.html";
 
+/// What CEF's distribution calls [`CHROMIUM_NOTICES`], the name Cargo's build of the browser
+/// helper leaves them under beside the executables it makes.
+pub const CEF_NOTICES: &str = "CREDITS.html";
+
 /// Where a build for `target_os` that ships the browser helper keeps [`CHROMIUM_NOTICES`], from
 /// the directory of the app's executable: beside it, as the Linux packages lay it out
-/// (`desktop/linux/package.py`) and CEF's build leaves its files, and on macOS among the app
+/// (`desktop/linux/package.py`), and on macOS among the app
 /// bundle's resources (`desktop/macos/bundle.py`). `None` where no build ships the helper.
 pub fn chromium_notices_from_executable(target_os: &str) -> Option<&'static str> {
     match target_os {

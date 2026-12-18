@@ -10,6 +10,7 @@ description = "The desktop client's embedded Chromium: a helper process the app 
 aspen_browser_protocol = { path = "../browser_protocol" }
 aspen_embed_shell = { path = "../embed_shell" }
 serde_json = "1"
+tempfile = "3"
 url = "2"
 
 # CEF's sandbox needs, on Windows, a bootstrap executable that loads the helper as a library, which

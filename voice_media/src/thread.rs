@@ -33,7 +33,7 @@ use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, SeqNo};
 use str0m::{Event as RtcEvent, IceConnectionState, Input};
 use uuid::Uuid;
 use voice_protocol::signal::{
-    ConnectionKind, MediaKind, MediaSource, SectionContent, SlotAssignment,
+    ConnectionKind, MediaKind, MediaSource, Section, SectionContent, SlotAssignment, VideoCodec,
 };
 
 /// How long an offer may go unanswered before its connection counts as failed.
@@ -231,6 +231,10 @@ struct Out {
     /// receiver's SRTP refuses numbers below those it has had on an SSRC as replays, so a
     /// section numbered from the start again would be dropped until it caught up.
     idle: bool,
+    /// The codec the video for it arrives in, where the receiver's answers did not accept it:
+    /// none of it is sent, and the receiver is told so (`Section::unplayable`). `None` while its
+    /// video is sent, and before any has arrived.
+    unplayable: Option<VideoCodec>,
 }
 
 struct Sending {
@@ -271,6 +275,9 @@ struct Participant {
     /// arrived. One for every connection of the participant, so its streams keep their timing
     /// against each other.
     clock: Option<(SystemTime, Instant)>,
+    /// Some section's `unplayable` changed since the participant was last told its call
+    /// connection's sections, by an offer or by `Event::Sections` (`Thread::tell_unplayable`).
+    sections_untold: bool,
 }
 
 impl Participant {
@@ -337,7 +344,6 @@ struct Forwarded {
     sequence: u64,
     timestamp: u32,
     marker: bool,
-    payload_type: u8,
     codec: Option<Codec>,
     keyframe: bool,
     audio_level: Option<i8>,
@@ -392,6 +398,18 @@ fn send_on(
     now: Instant,
 ) -> Sent {
     let audio = out.kind == MediaKind::Audio;
+    // A codec the receiver did not accept is never sent on: its WebRTC would drop every packet
+    // as of an unknown payload type, and the link carry them for nothing.
+    let Some(codec) = forwarded.codec else {
+        return Sent::Not;
+    };
+    let Some(payload_type) = conn.payload_type(mid, codec) else {
+        if !audio {
+            out.unplayable = Some(video_codec(codec));
+        }
+        return Sent::Not;
+    };
+    out.unplayable = None;
     if out.source != Some(forwarded.key) {
         if !audio && !forwarded.keyframe {
             return Sent::WantsKeyframe;
@@ -419,10 +437,6 @@ fn send_on(
         out.last_ts = out_timestamp;
         out.last_at = Some(now);
     }
-    let payload_type = forwarded
-        .codec
-        .and_then(|c| conn.payload_type(c))
-        .unwrap_or(forwarded.payload_type);
     let mut write = RtpWrite::new(
         payload_type.into(),
         SeqNo::from(out_sequence),
@@ -446,6 +460,42 @@ fn send_on(
     } else {
         Sent::Not
     }
+}
+
+/// A video codec as the signal names it.
+fn video_codec(codec: Codec) -> VideoCodec {
+    match codec {
+        Codec::Vp8 => VideoCodec::Vp8,
+        Codec::Vp9 => VideoCodec::Vp9,
+        Codec::H264 => VideoCodec::H264,
+        Codec::H265 => VideoCodec::H265,
+        Codec::Av1 => VideoCodec::Av1,
+        Codec::Opus
+        | Codec::PCMU
+        | Codec::PCMA
+        | Codec::G722
+        | Codec::CN
+        | Codec::AmrWb
+        | Codec::H266
+        | Codec::Tele
+        | Codec::Rtx
+        | Codec::Red
+        | Codec::Null
+        | Codec::Unknown => VideoCodec::Other,
+        // str0m's `Codec` is non-exhaustive: one it adds is one the signal cannot name yet.
+        _ => VideoCodec::Other,
+    }
+}
+
+/// `sections`, a call connection's (`Connection::sections_for_client`), each with whether the
+/// video it carries is playable, as `outs` hold it.
+fn told(mut sections: Vec<Section>, outs: &HashMap<Mid, Out>) -> Vec<Section> {
+    for section in &mut sections {
+        section.unplayable = outs
+            .get(&Mid::from(section.mid.as_str()))
+            .and_then(|out| out.unplayable);
+    }
+    sections
 }
 
 /// `Thread::mark`, on the two fields it changes, for a caller that holds others borrowed.
@@ -753,6 +803,7 @@ impl Thread {
                 silenced_voices: HashSet::new(),
                 silenced_shares: HashSet::new(),
                 clock: None,
+                sections_untold: false,
             },
         );
         self.counted
@@ -858,14 +909,18 @@ impl Thread {
     }
 
     fn restate(&mut self, participant: ParticipantId) {
-        let Some(p) = self.participants.get(&participant) else {
+        let Some(p) = self.participants.get_mut(&participant) else {
             return;
         };
         for index in [Some(p.conn), p.capture].into_iter().flatten() {
             let Some(conn) = self.conns[index].as_ref() else {
                 continue;
             };
-            let sections = conn.sections_for_client();
+            let mut sections = conn.sections_for_client();
+            if conn.kind == ConnectionKind::Call {
+                sections = told(sections, &p.outs);
+                p.sections_untold = false;
+            }
             p.tell(match &conn.offered_sdp {
                 Some(sdp) => Event::Offer {
                     participant,
@@ -983,6 +1038,31 @@ impl Thread {
         // What its sections held for the offer goes on, then changes made meanwhile go out.
         self.release_held(participant);
         self.settle(participant);
+        self.tell_unplayable(participant);
+    }
+
+    /// Tells `participant` its call connection's sections where one's `unplayable` changed since
+    /// it was last told them; while an offer is outstanding, its answer's turn tells them, since
+    /// a client takes `Event::Sections` as what its connection holds now.
+    fn tell_unplayable(&mut self, participant: ParticipantId) {
+        let Some(p) = self.participants.get_mut(&participant) else {
+            return;
+        };
+        if !p.sections_untold {
+            return;
+        }
+        let Some(conn) = self.conns[p.conn].as_ref() else {
+            return;
+        };
+        if conn.offered_sdp.is_some() {
+            return;
+        }
+        p.sections_untold = false;
+        p.tell(Event::Sections {
+            participant,
+            connection: ConnectionKind::Call,
+            sections: told(conn.sections_for_client(), &p.outs),
+        });
     }
 
     // --- Negotiation ------------------------------------------------------------------------
@@ -1137,6 +1217,7 @@ impl Thread {
                         out.idle = true;
                         out.source = None;
                         out.held.clear();
+                        out.unplayable = None;
                     }
                 }
                 for (mid, kind, content) in offered {
@@ -1158,6 +1239,7 @@ impl Thread {
                         revision,
                         held: VecDeque::new(),
                         idle: false,
+                        unplayable: None,
                     });
                     if restarted.contains(&mid) {
                         out.content = content;
@@ -1165,9 +1247,16 @@ impl Thread {
                         out.revision = revision;
                         out.held.clear();
                         out.idle = false;
+                        out.unplayable = None;
                     }
                 }
             }
+            let sections = if kind == ConnectionKind::Call {
+                p.sections_untold = false;
+                told(sections, &p.outs)
+            } else {
+                sections
+            };
             p.tell(Event::Offer {
                 participant,
                 connection: kind,
@@ -1834,7 +1923,6 @@ impl Thread {
             sequence: *packet.seq_no,
             timestamp: packet.header.timestamp,
             marker: packet.header.marker,
-            payload_type: *packet.header.payload_type,
             codec,
             keyframe: codec.is_some_and(|c| is_keyframe(c, &packet.payload)),
             audio_level: packet.header.ext_vals.audio_level,
@@ -1856,6 +1944,7 @@ impl Thread {
         };
         let now = Instant::now();
         let mut want_keyframe = false;
+        let mut untold = Vec::new();
         for route in routes {
             let Some(receiver) = participants.get_mut(&route.receiver) else {
                 continue;
@@ -1883,14 +1972,22 @@ impl Thread {
             let Some(target_conn) = conns[target].as_mut() else {
                 continue;
             };
+            let unplayable = out.unplayable;
             match send_on(out, target_conn, route.mid, &forwarded, now) {
                 Sent::Written => mark_in(marked, dirty, target),
                 Sent::WantsKeyframe => want_keyframe = true,
                 Sent::Not => {}
             }
+            if out.unplayable != unplayable {
+                receiver.sections_untold = true;
+                untold.push(route.receiver);
+            }
         }
         if want_keyframe {
             self.request_keyframe(key, KeyframeRequestKind::Pli);
+        }
+        for receiver in untold {
+            self.tell_unplayable(receiver);
         }
     }
 

@@ -1,4 +1,10 @@
-//! Who a user is across deployments.
+//! Who a user is across deployments, and what they are called: the one module that reads a
+//! user's username (`User::name`), which `clippy.toml` refuses elsewhere, so a person is named
+//! by the display-name rule everywhere else.
+#![expect(
+    clippy::disallowed_fields,
+    reason = "the module that holds the display-name rule and the username's other uses"
+)]
 
 use crate::store::RecordStore;
 use crate::sync::Sync;
@@ -104,6 +110,12 @@ pub fn name_shown<'a>(display_name: Option<&'a str>, name: &'a str) -> &'a str {
         Some(display) if !display.is_empty() => display,
         _ => name,
     }
+}
+
+/// A user's username itself, where that and not what they are called is meant: what a person
+/// types to find or tag them, and what a page told of them reads as their `name`.
+pub fn username(user: &aspen_wire::message_enum::User) -> &str {
+    &user.name
 }
 
 /// A user's handle (`handleOf`): `@name` for this deployment's own users, and `@name@domain`

@@ -52,7 +52,7 @@ use crate::message_text::{self, MessageText};
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::{LengthNote, message_length};
-use aspen_client_core::deployments::Deployments;
+use aspen_client_core::deployments::{Deployments, DeploymentsSubscription};
 use aspen_client_core::dms::dm_title_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Runtime as _;
@@ -136,6 +136,9 @@ pub struct Composer {
     _hidden: Subscription,
     _quitting: Subscription,
     _text_size: [Subscription; 2],
+    /// The account's other deployments, followed so a command's deployment arguments offered
+    /// while the list is open change with them.
+    _deployments: (DeploymentsSubscription<Sync>, Task<()>),
 }
 
 impl Composer {
@@ -193,6 +196,7 @@ impl Composer {
             .as_deref()
             .and_then(|me| drafts.read(me, &draft_place(channel, starts_thread_of)))
             .unwrap_or_default();
+        let deployments_followed = follow_deployments(&deployments, cx);
         let field = Field::new(
             sync.clone(),
             channel,
@@ -277,6 +281,7 @@ impl Composer {
                 composer.text = MessageText::current(cx);
                 cx.notify();
             }),
+            _deployments: deployments_followed,
         };
         composer.files_of_draft(draft.attachments);
         composer
@@ -673,6 +678,32 @@ impl Writes for Composer {
         cx.notify();
         true
     }
+}
+
+/// Redraws the box when the account's other deployments change while it holds a command line,
+/// whose deployment arguments are offered from them.
+fn follow_deployments(
+    deployments: &Deployments<Sync>,
+    cx: &mut Context<Composer>,
+) -> (DeploymentsSubscription<Sync>, Task<()>) {
+    let (changed, mut heard) = futures::channel::mpsc::unbounded();
+    let subscription = deployments.subscribe(Rc::new(move || {
+        let _ = changed.unbounded_send(());
+    }));
+    let redraw = cx.spawn(async move |composer, cx| {
+        use futures::StreamExt as _;
+        while heard.next().await.is_some() {
+            let followed = composer.update(cx, |composer, cx| {
+                if composer.field.command_line() {
+                    cx.notify();
+                }
+            });
+            if followed.is_err() {
+                break;
+            }
+        }
+    });
+    (subscription, redraw)
 }
 
 /// Where a box's posts wait while the deployment holds them.

@@ -95,9 +95,10 @@ release (`release`).
   the Electron app's Flatpak uses, the base app at the commit `sources.json` pins. Then
   `client/gpui/desktop/linux/check.py` checks each package's files, desktop entry, metadata, and
   attributions, installs the `.deb` and `.rpm` in Debian, Ubuntu, and Fedora containers, where the
-  app must start with every library found, and runs the Flatpak with no display, sound, or network.
-  The packages are kept as an artifact, unsigned ([Distribution](distribution.md)). Its Rust cache
-  is the release build's target directory, `client/gpui/targets/packaging/debian12`.
+  app must start with every library found, and runs the Flatpak with no display, sound, or network,
+  then the browser helper's frame tests against the helper inside it, with the network. The packages
+  are kept as an artifact, unsigned ([Distribution](distribution.md)). Its Rust cache is the release
+  build's target directory, `client/gpui/targets/packaging/debian12`.
 - The GPUI client for macOS (`gpui-macos`), on `macos-26`: `cargo clippy -- -D warnings` and its
   library, binary, and integration tests (its text checks among them), built without debug
   information to fit a Mac runner's disk; the doc tests are `gpui-client`'s, and the drivers are

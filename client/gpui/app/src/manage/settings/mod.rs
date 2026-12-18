@@ -22,7 +22,6 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use std::collections::HashMap;
 
 fn tab_name(tab: CommunityTab) -> String {
     match tab {
@@ -52,12 +51,10 @@ pub struct CommunitySettings {
     io: Io,
     community: CommunityId,
     tab: CommunityTab,
-    views: HashMap<CommunityTab, AnyView>,
-    /// The tabs that hold what is typed until it is saved, once made, for the guard to ask.
-    overview: Option<Entity<overview::Overview>>,
-    roles: Option<Entity<roles::Roles>>,
-    emoji: Option<Entity<emoji::Emoji>>,
-    plugins: Option<Entity<plugins::Plugins>>,
+    /// The tab shown, made as it is shown and dropped, with what its form held, when another is,
+    /// as the TypeScript client's tabs unmount the panels not shown: a form put away withdraws
+    /// from the guard (`useUnsavedChanges`) and opens afresh from the record.
+    shown: Option<ShownTab>,
     search: Entity<InputState>,
     /// The panel's scroller, which a setting the search picked is scrolled to the middle of.
     scroll: ScrollHandle,
@@ -65,26 +62,38 @@ pub struct CommunitySettings {
     _searching: Subscription,
 }
 
-/// What the Overview's name, the Roles editor, an emoji's rename, and the plugins' settings hold
-/// unsaved, as the TypeScript client's `useUnsavedChanges` in each tab reports it.
+/// Whether a tab's form holds what is typed and not saved.
+type UnsavedForm = Box<dyn Fn(&App) -> bool>;
+
+struct ShownTab {
+    tab: CommunityTab,
+    view: AnyView,
+    /// `None` for a tab with no form.
+    unsaved: Option<UnsavedForm>,
+}
+
+/// What the shown tab's form holds unsaved (the Overview's name, the Roles editor, an emoji's
+/// rename, the plugins' settings), as the TypeScript client's `useUnsavedChanges` in each tab
+/// reports it.
 impl crate::unsaved::Unsaved for CommunitySettings {
     fn unsaved(&self, cx: &App) -> bool {
-        self.overview
+        self.shown
             .as_ref()
-            .is_some_and(|overview| overview.read(cx).unsaved(cx))
-            || self
-                .roles
-                .as_ref()
-                .is_some_and(|roles| roles.read(cx).unsaved(cx))
-            || self
-                .emoji
-                .as_ref()
-                .is_some_and(|emoji| emoji.read(cx).unsaved(cx))
-            || self
-                .plugins
-                .as_ref()
-                .is_some_and(|plugins| plugins.read(cx).unsaved(cx))
+            .and_then(|shown| shown.unsaved.as_ref())
+            .is_some_and(|unsaved| unsaved(cx))
     }
+}
+
+/// `form`'s view, and whether it holds what is unsaved, as `unsaved` says of it.
+fn with_form<F: Render>(
+    form: Entity<F>,
+    unsaved: fn(&F, &App) -> bool,
+) -> (AnyView, Option<UnsavedForm>) {
+    let asked = form.clone();
+    (
+        form.into(),
+        Some(Box::new(move |cx: &App| unsaved(asked.read(cx), cx))),
+    )
 }
 
 impl CommunitySettings {
@@ -105,41 +114,44 @@ impl CommunitySettings {
         Reveal::go(setting, self.scroll.clone(), &self.surface, window, cx);
     }
 
+    /// `tab`'s view, made now where another tab was shown, which is dropped.
     fn view(&mut self, tab: CommunityTab, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
-        if let Some(view) = self.views.get(&tab) {
-            return view.clone();
+        if let Some(shown) = self.shown.as_ref().filter(|shown| shown.tab == tab) {
+            return shown.view.clone();
         }
-        let (sync, community) = (self.sync.clone(), self.community);
-        let view: AnyView = match tab {
-            CommunityTab::Overview => {
-                let overview = cx.new(|cx| {
-                    overview::Overview::new(sync, self.io.clone(), community, window, cx)
-                });
-                self.overview = Some(overview.clone());
-                overview.into()
-            }
-            CommunityTab::Layout => cx.new(|_| layout::Layout::new(sync, community)).into(),
-            CommunityTab::Roles => {
-                let roles = cx.new(|cx| roles::Roles::new(sync, community, window, cx));
-                self.roles = Some(roles.clone());
-                roles.into()
-            }
-            CommunityTab::Members => cx
-                .new(|cx| members::Members::new(sync, self.io.clone(), community, window, cx))
-                .into(),
-            CommunityTab::Plugins => {
-                let plugins = cx.new(|_| plugins::Plugins::new(sync, community));
-                self.plugins = Some(plugins.clone());
-                plugins.into()
-            }
-            CommunityTab::Emoji => {
-                let emoji =
-                    cx.new(|cx| emoji::Emoji::new(sync, self.io.clone(), community, window, cx));
-                self.emoji = Some(emoji.clone());
-                emoji.into()
-            }
+        let (sync, io, community) = (self.sync.clone(), self.io.clone(), self.community);
+        let (view, unsaved) = match tab {
+            CommunityTab::Overview => with_form(
+                cx.new(|cx| overview::Overview::new(sync, io, community, window, cx)),
+                overview::Overview::unsaved,
+            ),
+            CommunityTab::Layout => (
+                cx.new(|_| layout::Layout::new(sync, community)).into(),
+                None,
+            ),
+            CommunityTab::Roles => with_form(
+                cx.new(|cx| roles::Roles::new(sync, community, window, cx)),
+                roles::Roles::unsaved,
+            ),
+            CommunityTab::Members => (
+                cx.new(|cx| members::Members::new(sync, io, community, window, cx))
+                    .into(),
+                None,
+            ),
+            CommunityTab::Plugins => with_form(
+                cx.new(|_| plugins::Plugins::new(sync, community)),
+                <plugins::Plugins as crate::unsaved::Unsaved>::unsaved,
+            ),
+            CommunityTab::Emoji => with_form(
+                cx.new(|cx| emoji::Emoji::new(sync, io, community, window, cx)),
+                emoji::Emoji::unsaved,
+            ),
         };
-        self.views.insert(tab, view.clone());
+        self.shown = Some(ShownTab {
+            tab,
+            view: view.clone(),
+            unsaved,
+        });
         view
     }
 }
@@ -230,11 +242,7 @@ pub fn open_settings(
             io: io.clone(),
             community,
             tab: CommunityTab::Overview,
-            views: HashMap::new(),
-            overview: None,
-            roles: None,
-            emoji: None,
-            plugins: None,
+            shown: None,
             search,
             scroll: ScrollHandle::new(),
             surface: Surface::default(),

@@ -100,7 +100,9 @@ impl MemberSearch {
                 .filter(|user| {
                     lower.is_empty()
                         || shown_name(user).to_lowercase().contains(&lower)
-                        || user.name.to_lowercase().contains(&lower)
+                        || aspen_client_core::identity::username(user)
+                            .to_lowercase()
+                            .contains(&lower)
                 })
                 .map(|user| user.id)
                 .collect();

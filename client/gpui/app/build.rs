@@ -4,7 +4,8 @@
 //! builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and WebRTC (a
 //! build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
 //! version, which every package of `client/` carries in its `package.json` and
-//! `client/packages/desktop/src/release/version.ts` sets in one commit. The GPUI crates' own
+//! `client/packages/desktop/src/release/version.ts` sets in one commit, refusing one the client is
+//! not released as (see `build/version.rs`). The GPUI crates' own
 //! versions in their manifests are not it.
 
 #[path = "src/fonts/fontsource.rs"]
@@ -18,6 +19,8 @@ mod served;
 #[path = "src/fonts/shipped.rs"]
 #[allow(dead_code, reason = "the order of the families is the app's alone")]
 mod shipped;
+#[path = "build/version.rs"]
+mod version;
 #[path = "build/view_fonts.rs"]
 mod view_fonts;
 #[path = "build/web_fonts.rs"]
@@ -55,6 +58,13 @@ fn main() {
         .get("version")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_else(|| panic!("{} names no version", package.display()));
+    println!("cargo::rerun-if-changed=build/version.rs");
+    assert!(
+        version::is_release(version),
+        "{} names {version:?}, which is not a release version (X.Y.Z or X.Y.Z-beta.N); set one \
+         with `node src/release/version.ts set` in client/packages/desktop",
+        package.display()
+    );
     println!("cargo::rustc-env=ASPEN_CLIENT_VERSION={version}");
 
     let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../icons");

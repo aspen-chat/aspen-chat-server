@@ -74,6 +74,7 @@ mod person_chip;
 mod person_menu;
 mod personal;
 mod pins;
+mod plane_columns;
 #[cfg(calls)]
 mod players;
 pub mod plugin_channel;
@@ -106,6 +107,7 @@ mod system_contrast;
 pub mod system_text_size;
 pub mod theme;
 mod threads;
+mod tip;
 pub mod title_bar;
 mod unread;
 mod unsaved;

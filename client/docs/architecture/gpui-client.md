@@ -216,7 +216,7 @@ the other's files or both run the same vectors.
   | Vectors                                         | The GPUI client                                                                           | The TypeScript client                                                                                                             |
   | ----------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                                                             | `packages/protocol/test/storeVectors.test.ts`                                                                                     |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/markupVectors.test.ts`                                                                        |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/markupVectors.test.ts` (and the server's `link_preview::urls`, over `trees.json`)             |
   | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/links.test.ts` (and the server's `message_link`)                                              |
   | `spec/message_link_vectors.json`                | none: the server's `message_link` reads them                                              | none                                                                                                                              |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                                                                 | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`)                             |
@@ -253,6 +253,7 @@ the other's files or both run the same vectors.
   | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                                                                  | `packages/app/src/features/voice/files.test.ts`                                                                                   |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                                                       | `packages/app/attributions/plugin.test.ts`                                                                                        |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                                                                | `packages/desktop/src/main/autostartEntry.test.ts`                                                                                |
+  | `spec/client_version_vectors.json`              | `app/build/version.rs`                                                                    | `packages/desktop/src/release/releases.test.ts`                                                                                   |
   | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                                                                 | `packages/protocol/test/plugins.test.ts`                                                                                          |
   | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                                                            | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                                                        |
   | `spec/notification_vectors.json`                | `core/src/notifications.rs`, `core/src/sounds.rs`                                         | `packages/app/src/features/notifications/notificationVectors.test.ts`                                                             |
@@ -262,6 +263,31 @@ the other's files or both run the same vectors.
   | `spec/send_refusal_vectors.json`                | the call engine's `voice_client/tests/send_refusal_vectors.rs`, at the repository's root  | `packages/protocol/test/sendRefusalVectors.test.ts`                                                                               |
   | `spec/file_transfer_vectors.json`               | the call engine's `voice_client/tests/file_transfer_vectors.rs`, at the repository's root | `packages/protocol/src/transfers.test.ts`                                                                                         |
   | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                          | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
+
+## Reads an event asks for
+
+The deployment announces a change just before committing it
+([Reads that land after events](server-connection.md#reads-that-land-after-events)), so a read sent
+as its event arrives may answer with what stood before the change, and nothing would ask again.
+Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
+first: a community's access, the tags left in a channel read partway on another device, what a block
+changes, a reaction summary's next name, the account's preferences, report cases, and the email and
+security panels. A channel's bot commands are let go of as the event arrives and once more after the
+wait.
+
+A commit may take longer than that, so where an answer shows that it came too early the read is made
+again, up to `ANNOUNCED_READ_ATTEMPTS` times: a community that is not found though the caller is a
+member of it (`Sync::read_access`), preferences older than the write announced, and a bulk ban still
+running though its event said it ended (`Sync::bulk_ban_committed`), which the users directory waits
+for before it reads its rows again. `core/src/sync/tests/committed.rs` holds these.
+
+An event may also update a record the store does not hold while a read is bringing it: a community
+made on another device is read after the event of the caller's membership, and the update naming its
+default channel may arrive before the answer. The store keeps the updates of a user, community,
+channel, or category it lacks (`RecordStore::touch_unheld`, at most `UNAPPLIED_UPDATES_MAX` of each
+for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them over it
+(`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
+read is not installed, as `spec/store/polls.json` has both clients do.
 
 ## Text
 
@@ -715,7 +741,19 @@ since Cisco's licence asks that the reader can turn it off. The download shows i
 the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
 again. A video handed to the browser for want of a library says, in a notice, where Settings
-downloads one. Linux's attributions list Cisco's licence for its binary
+downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
+it is there. A call joined without one does not accept H.264, so the voice server sends none of a
+video sent in it and marks the video's section `unplayable` with the codec
+([Signalling and media](../../../docs/architecture/voice/signalling.md#forwarding)). The call screen
+then says, under the shared screens, whose camera or screen is sent in which codec and that Aspen
+cannot play it here (`calls::screen`'s `unplayable`); a shared screen says the same where its
+picture would be, so nothing stays black, and a camera's tile keeps the person's avatar. Where the
+codec is H.264 and Cisco's build is offered, the notice holds the same offer and download as
+Settings (`h264::Entry::in_call`), which once the library is there says to leave the call and join
+again, since a connection's codecs are fixed as it is made. A voice server that predates
+`unplayable` sends the video on, which WebRTC drops unseen, and the tile keeps the avatar with no
+notice. `--example calls` joins once with no library and requires the notice and the offer for a
+camera sent as H.264 alone. Linux's attributions list Cisco's licence for its binary
 (`media/openh264/BINARY_LICENSE.txt`), as its last condition asks.
 
 **VideoToolbox** on macOS (`media::videotoolbox`) is the system's decoder, in hardware where the Mac
@@ -815,16 +853,17 @@ browser's own `<audio>` and `<video>`; the phones play neither.
   communities with their pictures and deployments with a globe, each remembered as a pick (a
   deployment's by its domain); the box's `Field` holds the home's `Deployments` for this, passed
   down from `Home` through each `Conversation`, `ThreadPanel`, and `Personal` to its `Composer`, and
-  the editor, where no command is written, holds none. Sending reads the line again with its files
-  (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
-  it as a message. A command posted at once arrives by its event, as the TypeScript client leaves
-  it, the answer installing nothing; one held waits above the box. A command's and a parameter's
-  description is the reader's language's (`describe`), which `spec/command_description_vectors.json`
-  holds to the TypeScript client's choice. A `regex` parameter's pattern is compiled as the server
-  compiles a published one (`compile_pattern`), with the same engine, so the client never rewrites
-  it; which patterns may be published is the server's to decide, and the vectors' refused patterns
-  are its alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names
-  no description.
+  the editor, where no command is written, holds none. The box follows them, so the deployments
+  offered change while the list is open. Sending reads the line again with its files (`invocation`)
+  and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends it as a message.
+  A command posted at once arrives by its event, as the TypeScript client leaves it, the answer
+  installing nothing; one held waits above the box. A command's and a parameter's description is the
+  reader's language's (`describe`), which `spec/command_description_vectors.json` holds to the
+  TypeScript client's choice. A `regex` parameter's pattern is compiled as the server compiles a
+  published one (`compile_pattern`), with the same engine, so the client never rewrites it; which
+  patterns may be published is the server's to decide, and the vectors' refused patterns are its
+  alone. The form is a group read whole, since the box (gpui-component's `Textarea`) names no
+  description.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -839,8 +878,10 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   the same on every device and in both clients. A drag or Alt+Up and Alt+Down moves a community or a
   folder (`rail::move_in_rail`, `rail::step_in_rail`); a move between the user's own communities
   also writes the deployment's order of them (`reorderCommunities`), as the TypeScript client does.
-  A folder's menu renames, tints, and ungroups it. Until the preferences answer, the rail shows the
-  move it asked for, so a drop does not spring back while it is written.
+  A folder's menu renames, tints, and ungroups it. Each row's drag handle, there for screen readers,
+  picks it up for the arrows, and Enter puts it down (`--example sidebar` presses one). Until the
+  preferences answer, the rail shows the move it asked for, so a drop does not spring back while it
+  is written.
 - **Community pictures** are read and kept by `app::media`, the cache a message's pictures use, with
   a skeleton while one is on its way and the community's initials when it has none.
 - **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
@@ -921,10 +962,12 @@ checks every request itself.
   through the member picker (`manage::picker`, over `manage::search`). A channel's menu is in
   `ChannelMenu.tsx`'s order: Mark unread, Mute, Notifications (its submenu naming the level in force
   beside its name), Copy link, then Who can use this, Channel mana, Rename, and Delete for those
-  allowed. Channel mana, on a text channel for a holder of Manage channels, sets how much mana the
-  channel earns back a second and holds (`manage::mana`, `ChannelManaDialog`), each left empty to
-  follow the deployment's, which each field's placeholder names and is also the most it may be
-  (`core::mana::channel_setting`).
+  allowed. Opened from a row's options button, it hangs below the button at its start, and on one
+  pane, where the row spans the window, below it at its end, as `ChannelMenu` places it there
+  (`--example sidebar` checks both). Channel mana, on a text channel for a holder of Manage
+  channels, sets how much mana the channel earns back a second and holds (`manage::mana`,
+  `ChannelManaDialog`), each left empty to follow the deployment's, which each field's placeholder
+  names and is also the most it may be (`core::mana::channel_setting`).
 - **Community settings** open from the community's name in the channel list's head, a click or a
   right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name
   and picture, the reader's notification level for the community, their own nickname there, leaving,
@@ -1124,12 +1167,20 @@ system web view.
   inline, allowed by their hashes alone. What is specific to the host is one small transport script
   (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
   (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Full screen.** A page may go full screen only where its frame's `allow` delegates it, which a
+  player's does and a plugin's view's and a mail's do not; Chromium refuses the others. The helper
+  says so (`Event::FullScreen`), and the app draws the view over the whole window, dialogs and title
+  bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
+  root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
+  the page's own button, the page ending, and the view being dropped leave it too.
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
-  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
-  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
-  deployment's view loads; a framed page may not reach them itself. The app's language is
-  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  permission prompts are refused. The profile is kept in memory; what CEF writes of its own goes in
+  a directory made for the run in the system's temporary directory, locked while the helper runs and
+  swept by the next helper once it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin
+  may let its frame reach loopback and private addresses (Chromium's Local Network Access), so a
+  development deployment's view loads; a framed page may not reach them itself. The app's language
+  is Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
   Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
   On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
   macOS the helper is an app bundle of its own inside the app's
@@ -1165,12 +1216,17 @@ The app answers `request` (the plugin's route, called as the person), `users` (a
 people), and `open` (a channel the person holds, which the home navigates to), and passes on the
 plugin's events for the channel, its community, and the person, and every change of theme. An answer
 goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
-the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
-also names are not handed over.
+the app bundles, named by the stylesheet on the view's deployment, and the reader's own faces drawn
+now, as files under the aliases the stacks name (`fonts::chosen_faces`). Those files are read off
+the main thread when the choice changes, and reach the page apart from the theme, which is said and
+compared too often to carry them: the app sends them once (`Command::Faces`), up to
+`MAX_FACES_BYTES`, and the shell lays them, as `ArrayBuffer`s, over each `hello` and `theme` it
+passes on. The per-script Noto faces the TypeScript client's stacks also name are not named.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
-channel list; `--example attachments` plays a video card. Each says how to run it.
+provider's player (and a page going full screen and back, and refused it as a plugin's view), and
+the calendar plugin's view headlessly, the last also opened from the app's channel list;
+`--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 
@@ -1291,14 +1347,16 @@ state.
 The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,
 `Destination::Activity` and `Destination::Saved`): the activity feed and their saved messages, shown
 in place of the channels and the conversation until something else opens. The sidebar becomes the
-page's rail, its heading, the links between the two pages, the feed's filters on the activity page,
-and the user bar at its foot; the page scrolls only downwards, in a column of at most 48rem. Both
-list messages out of their channels through `app/src/listed.rs`, whose row shows the author, the
-time, where it was said (`aspen_client_core::place`), a way to it, the row's own actions, and the
-message drawn as its channel draws it, its text, poll, files, and link cards (`Bodies`, which keeps
-what the reader revealed and the gallery they opened). Right-clicking a row offers the same by name,
-with copying its text and its link. A message by someone the reader blocked is not quoted, and one
-the deployment says is gone or not theirs leaves its list.
+page's rail, its heading, the links between the two pages, the feed's filters on the activity page
+(open as the page opens beside the feed, folded away on one pane, where the rail runs above it, as
+`ActivityFilters.tsx` opens them), and the user bar at its foot; the page scrolls only downwards, in
+a column of at most 48rem. Both list messages out of their channels through `app/src/listed.rs`,
+whose row shows the author, the time, where it was said (`aspen_client_core::place`), a way to it,
+the row's own actions, and the message drawn as its channel draws it, its text, poll, files, and
+link cards (`Bodies`, which keeps what the reader revealed and the gallery they opened).
+Right-clicking a row offers the same by name, with copying its text and its link. A message by
+someone the reader blocked is not quoted, and one the deployment says is gone or not theirs leaves
+its list.
 
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
@@ -1337,11 +1395,11 @@ channel and DM headers' pin control (`app/src/pins.rs`) opens the channel's pins
 through the same rows, with Unpin for those who may pin there; going to one closes the list. The
 list is the store's, read the first time it shows and kept by `pin` events; a pin of a message the
 store lacks drops every held list, and the list shown reads its own again as it is drawn.
-`--example personal` drives the feed's tabs, its filters, Mark all read, the saved page, the saved
-mark and where it stands after a message's words and picture, the mark on a saved message in the
-feed, the saved page, and the pins, and none on an unsaved pin, the pins list with Unpin and going
-to a pin, and a thread's starter heading its replies, checking what the deployment holds after each;
-`--example a11y` audits the pins, the feed, and the saved page.
+`--example personal` drives the feed's tabs, its filters (folded on one pane), Mark all read, the
+saved page, the saved mark and where it stands after a message's words and picture, the mark on a
+saved message in the feed, the saved page, and the pins, and none on an unsaved pin, the pins list
+with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
+deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
 
 ## Message search
 
@@ -1462,15 +1520,16 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
-in); every other link is held until a deployment is signed in to, an invite naming its deployment
-saying it opens once signed in, as `SignedOut` says for any `?at=`. Then `Home::open_app_link` opens
-it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
-link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
-TypeScript client gives a bare path; a sign-in code opens on a screen of its own in the channel's
-place, whose leaving goes home (`device_link::LinkPage`, as `DeviceLinkRoute` is a route of its
-own); another deployment's link, an invite among them, opens on that deployment, signing in there
-first as a route there does; and a link naming no route of the app says there is nothing there, with
-a way home, as `NotFound` does.
+in); every other link is held until a deployment is signed in to, as the TypeScript client's router
+keeps its path behind the sign-in screen (`--example links` checks a channel's), an invite naming
+its deployment saying it opens once signed in, as `SignedOut` says for any `?at=`. Then
+`Home::open_app_link` opens it: a channel, DM, invite, or registration link of the home opens its
+screen, as does a bot's add link (`core::route::app_bot_add_destination`), which this client shares
+under the scheme where the TypeScript client gives a bare path; a sign-in code opens on a screen of
+its own in the channel's place, whose leaving goes home (`device_link::LinkPage`, as
+`DeviceLinkRoute` is a route of its own); another deployment's link, an invite among them, opens on
+that deployment, signing in there first as a route there does; and a link naming no route of the app
+says there is nothing there, with a way home, as `NotFound` does.
 
 Registering the scheme with the system is packaging's. The macOS bundle claims it in its
 `Info.plist` (see macOS), and Launch Services hands each link to the app as an open-URL event,
@@ -1643,8 +1702,11 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   nickname), a file's description, a folder's name, a channel's or category's name, community
   settings (the Overview's name and nickname, the role being edited, and an emoji being renamed),
   and a channel's or category's access (a preset or roles not applied, Advanced's settings not
-  saved). `--example personal` types in the profile editor, closes it, keeps it, and discards it;
-  `--example a11y` audits the question.
+  saved). Community settings keeps only the tab shown, as the web client's tabs unmount the panels
+  not shown, so a form put away with its tab withdraws, its draft gone, and is not asked about.
+  `--example personal` types in the profile editor, closes it, keeps it, and discards it;
+  `--example profiles` closes community settings on a nickname typed in the Overview, then on one
+  put away with its tab; `--example a11y` audits the question.
 - **Enter in a dialog** does what the web client's form submission does there, and never closes a
   dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and
   `app/clippy.toml` refuses gpui-kit's `open_dialog` and `Dialog::on_ok` everywhere else, so none
@@ -1665,20 +1727,23 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   for notification sounds alone), notifications, the language, appearance (palette, colour scheme,
   contrast, zoom, message text size, line spacing, animation speed, name colours), messages,
   accessibility, privacy, the people blocked, and developer mode, with About and Sign out at its
-  foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and contrast on the
-  install (`theme::Choices`), the device's preferences with the device, and the account's with the
-  account. Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG
-  desktop portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed
-  as it changes, a desktop with no portal or one that refuses the read drawing Standard; in a
-  browser `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no
-  contrast setting, so System draws Standard there. Text follows the system's text size where the
-  platform reports one (see The message list). Fonts, after accessibility, is Linux's and FreeBSD's
-  (see The fonts). Blocked users open in a dialog of their own, drawn a row at a time as the list
-  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
-  The zoom, the message text size, the line spacing, and the animation speed are sliders
-  (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the
-  sizes', and the spacings' uneven steps, the slider's value is the step's position and its words
-  (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
+  foot. Each section is a raised plane, and the planes stand in balanced columns as `PlaneColumns`
+  lays them out (`app::plane_columns`): two from 42rem of room, three from 64rem, in order down each
+  column, the dialog as wide as 72rem within the window, as `columnPlanesModalClass` is. Each is
+  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
+  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
+  Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG desktop
+  portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it
+  changes, a desktop with no portal or one that refuses the read drawing Standard; in a browser
+  `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no contrast
+  setting, so System draws Standard there. Text follows the system's text size where the platform
+  reports one (see The message list). Fonts, after accessibility, is on Linux, FreeBSD, macOS, and
+  the web (see The reader's fonts). Blocked users open in a dialog of their own, drawn a row at a
+  time as the list scrolls and searched by name or handle without regard to case or accents
+  (`core::profile::finds`). The zoom, the message text size, the line spacing, and the animation
+  speed are sliders (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the
+  zoom's, the sizes', and the spacings' uneven steps, the slider's value is the step's position and
+  its words (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
   `Slider::accessibility_value_text`); the speed is read out as a share of the normal, as the
   TypeScript client's is. Each is chosen when its thumb is let go, or with each key press, one write
   at a time, the value chosen while one is unanswered going after it, so a key held down leaves the
@@ -1972,8 +2037,12 @@ window is not active until a driver activates it.
   attributions and the deployment's policies, and the reader's rights under the licence with the
   source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
   reads from `client/package.json`, so the one command that sets every package's version
-  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
-  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
+  ([desktop updates](desktop-updates.md)) sets this client's too, and which it refuses unless it is
+  one the client is released as (`X.Y.Z` or `X.Y.Z-beta.N`, `app/build/version.rs`); the GPUI
+  crates' own versions in their manifests are not it. A release build (`desktop/linux/package.py`,
+  `desktop/macos/bundle.py --release`) first runs the Electron release's check of the commit's
+  `client-v<version>` tag, if it has one, against the version the packages carry
+  (`desktop/release_tag.py`). What else a build says of itself is `about::Shipped`, which the
   desktop app's and the web build's build scripts write and each installs as the app starts; a build
   that installs none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
@@ -2007,12 +2076,16 @@ window is not active until a driver activates it.
   `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
   resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
   entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
-  it a dialog says so in the TypeScript client's words. A development build keeps CEF's file under
-  CEF's own name, so there the button finds nothing. The libraries the call engine links (WebRTC)
-  are not crates and are not listed yet. Started with `--attributions` alone, the desktop app prints
-  the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's version,
-  and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening no window
-  and needing no display, which the packages' checks run.
+  it a dialog says so in the TypeScript client's words. A development build finds CEF's file beside
+  its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it and
+  every library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes
+  beside the library, which it holds to what the library was compiled from
+  (`docs/development/webrtc-build.md`); both build scripts find the library through
+  `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
+  (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop
+  app prints the list as JSON and exits, with `--version` alone its id, version, commit, and GPUI's
+  version, and with `--chromium-notices` alone the file it looks for Chromium's notices at, opening
+  no window and needing no display, which the packages' checks run.
 - **The deployment's documents** (`app::documents`) are read when the page opens through the client
   the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
   drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
@@ -2024,9 +2097,13 @@ window is not active until a driver activates it.
   by gpui-kit's `TitleBar`, which places the window's buttons and drags the window. Windows and
   macOS always draw it; on Linux the reader may keep the desktop's title bar instead
   (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
-  gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
-  `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
-  and never under 28 on screen. Settings' Appearance offers the choice on Linux.
+  gets the strip whatever the choice, as Chromium draws a frame of its own for the Electron app
+  there. The strip is hidden from assistive technology, window buttons and all (see Accessibility).
+  The kit's overlays start below it (the `gpui-component` fork's `set_title_bar_height`), so a
+  dialog leaves it undimmed, and a menu drawn over it takes a press there, which moves no window;
+  `--example shell` checks both, and each choice with the desktop drawing its decorations or none.
+  It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings' Appearance offers
+  the choice on Linux.
 - **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
   whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
   `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
@@ -2062,7 +2139,10 @@ window is not active until a driver activates it.
   Mute microphone during a call under any account, on any deployment (ticked while muted, greyed
   where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
   would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
-  deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
+  deployment, waits for files still uploading, and choosing to keep uploading ends the quit.
+  SIGTERM, which the session's end and a shutdown send on Linux and macOS, quits the app at once
+  without asking (`desktop/src/terminated.rs`, `background::terminated`), as Chromium quits on it,
+  and a close after it closes rather than hides; logind's `PrepareForShutdown` is not followed. A
   second launch, or a link the system hands the app, shows the hidden window. The window carries the
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
@@ -2215,16 +2295,30 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
   checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
   as upright BGRA, mirrored for a preview of oneself. Video is encoded and decoded by WebRTC's own
-  VP8, VP9, and AV1, and on macOS H.264 too, by VideoToolbox through the SDK's encoder and decoder
-  factories, offered after WebRTC's own (`shim/mac.mm`'s `Beside`); the voice server prefers VP8 for
-  a call and H.264 for a capture connection. H.264 is offered and encoded at level 5.2
-  (`kH264Level`, `AtLevel` in `shim/mac.mm`), whatever was negotiated: the SDK names 3.1 on macOS,
-  at which a 1080p camera or screen would be held to 13 frames a second, and VideoToolbox refuses
-  such a session. The loopback test `h264_is_encoded_and_decoded_by_video_toolbox` offers H.264
-  alone and requires VideoToolbox named as both sides' implementation. Lip sync is WebRTC's: a
-  receiver plays the audio and video of one stream (`{user}-camera`, as the voice server names them)
-  in step, as a browser does. The loopback test sends the pattern and requires it drawn the right
-  way round on the other side and counted in the receiver's `framesDecoded`.
+  VP8, VP9, and AV1, and H.264 too, offered after WebRTC's own (`shim/beside.h`'s `Beside`): on
+  macOS by VideoToolbox through the SDK's encoder and decoder factories, and on Linux by OpenH264
+  (`shim/linux.cc`'s `OpenH264Encoders` and `OpenH264Decoders`, which call Rust's
+  `media::openh264::call` through `webrtc/src/h264.rs`), the library `app::h264` loaded at run time,
+  never one linked in (see H.264 under Media). Linux offers H.264 only while that library is there:
+  the factory holds `app::h264::library`, the shared handle the download and the removal change
+  (`openh264::Current`), and WebRTC reads a connection's codecs when the connection is made, so a
+  call joined after the library arrives offers H.264 and one joined before goes on without it (the
+  loopback test `h264_is_offered_while_a_library_is_there_and_not_otherwise`). A decoder or encoder
+  already open keeps the library it opened, so removing Cisco's build mid-call stops nothing already
+  playing. The voice server offers VP8 before H.264 on a call connection, and the desktop answers as
+  Chromium does, in the offer's order, so the desktop and the TypeScript client both send VP8 on a
+  call; H.264 reaches a viewer from the game capture helper and the phones, whose capture
+  connections prefer it. The encoder is there for a peer that accepts H.264 alone (the loopback test
+  `h264_is_encoded_and_decoded_by_openh264`, and `--example calls`, whose third account joins
+  offering H.264 alone and whose camera the app must draw, on Linux with OpenH264 there). H.264 is
+  offered and encoded at level 5.2 (`kH264Level`, and `AtLevel` in `shim/mac.mm`), whatever was
+  negotiated: the SDK names 3.1 on macOS, at which a 1080p camera or screen would be held to 13
+  frames a second, and VideoToolbox refuses such a session. The loopback tests
+  `h264_is_encoded_and_decoded_by_video_toolbox` and `h264_is_encoded_and_decoded_by_openh264` offer
+  H.264 alone on the sender and require that implementation named on both sides. Lip sync is
+  WebRTC's: a receiver plays the audio and video of one stream (`{user}-camera`, as the voice server
+  names them) in step, as a browser does. The loopback test sends the pattern and requires it drawn
+  the right way round on the other side and counted in the receiver's `framesDecoded`.
 - **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
   ScreenCast on Linux, ScreenCaptureKit's `SCContentSharingPicker` on macOS 14 and later), and what
   the user picks arrives over PipeWire or ScreenCaptureKit through WebRTC's capturer, up to 60
@@ -2517,7 +2611,18 @@ client's axe audit holds by construction where it can:
 - **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
   as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
   differ or where it has neither; a hint is its `accessibility_description`, as the thread's follow
-  button's is.
+  button's is. Everything else with a tooltip gives it through `tip::Tip`: `named_tip` names an
+  element that draws no words of its own (a mark, a tile) by its tooltip's text, and `described_tip`
+  makes a tooltip that adds to an element's own words its description, as a browser reads a `title`.
+  `app/clippy.toml` refuses GPUI's own `tooltip` elsewhere; the rail's DMs entry is the one
+  exception, its name adding the marks drawn on it to its tooltip, as the TypeScript client's
+  `placeLabel` does.
+- **A person is called by the display-name rule** (`core::identity::shown_name`, `displayNameOf`)
+  and handled by `identity::handle_of`. The username itself, where it is meant (matching what is
+  typed, writing a tag, a page told of a person), is read through `identity::username`;
+  `clippy.toml` in `app` and `core` refuses `User::name` anywhere else, and the client's protocol
+  range is `core::protocol::client_protocol`, never the server's `Protocol::ours`, which About Aspen
+  shows beside the deployment's.
 - **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
   scroll, as a text attachment's lines are (a code block's only while it scrolls,
   `reached_while_scrolling`), and which a pointer scrolls along the axis its gesture moves on, so a
@@ -2561,10 +2666,14 @@ screen may expect more: a named node of a role, a landmark's kind, or a heading'
 a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
 level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
 AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
-reader's own is not, and that nothing is heard while the setting is off. It checks the tree is the
-same in every palette, scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's
-contrast. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
-the reason, and the run fails when one is no longer found.
+reader's own is not, and that nothing is heard while the setting is off. It checks the
+conversation's tree, and that of community settings' Emoji tab, is the same in every palette,
+scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar
+Linux's window draws where the app decorates it, it audits the conversation again and checks nothing
+of the strip, its window buttons included, is in the tree: the strip is hidden from assistive
+technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is,
+since the window's title says what it shows. A violation the kit causes and this client does not
+fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
 
 ## Forks
 
@@ -2615,7 +2724,8 @@ build's own `--attributions` lists, so what ships is what the attributions page 
 entry and the AppStream metadata are made from the Electron app's (`packages/desktop/flatpak/`), and
 the icons are its exported PNGs and SVG (`scripts/export_icons.py`). In the Flatpak, `ASPEN_BROWSER`
 names a script that starts the browser helper through zypak, as the Electron app's Flatpak starts
-Electron. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
+Electron, and tells zypak that Chromium is in `libcef.so`, which it must know to start Chromium's
+processes. `scripts/check_lockstep.py gpui-linux-packages` holds the packaging's names to the app's
 (`APP_ID`, the profile's directory, the background portal's id), its Flatpak runtime and base app to
 the Electron app's manifest, and the zypak version the attributions name to the one the Electron app
 lists.
@@ -2629,7 +2739,10 @@ packages, each install, and the Flatpak; then installs the `.deb` and `.rpm` in 
 containers, where the app's `--version` must run and `ldd` must find every library; and installs the
 Flatpak bundle in the user's installation and runs it with no display, sound, session bus, or
 network (`flatpak run --command=`), where the app's `--version` and `--attributions` run, `ldd`
-finds every library, zypak is on the path, and the capture helper answers. Nothing there opens a
+finds every library, zypak is on the path, and the capture helper answers. It then builds the
+browser helper's frame tests in the build image and runs them against the helper inside the Flatpak,
+with a session bus of their own (Chromium's sandboxes are asked of Flatpak's portal on it) and the
+network (the pages are served on loopback), so pages are known to draw there. Nothing there opens a
 window: what a desktop must show is checked by hand.
 
 ## macOS

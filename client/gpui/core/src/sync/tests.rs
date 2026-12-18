@@ -102,6 +102,12 @@ impl Harness {
         assert!(self.runtime.end_waits(wait) > 0, "nothing waited {wait:?}");
         self.run();
     }
+
+    /// Lets the change an event just told of be committed, which ends the wait of whatever is
+    /// read because of the event.
+    fn commit(&mut self) {
+        self.pass(500, COMMIT_ALLOWANCE);
+    }
 }
 
 /// What a client told the stream on its latest connection through `connector`, past
@@ -368,7 +374,7 @@ fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() 
     h.run();
     assert_eq!(h.asked("/api/v1/users/@me"), 2);
     assert_eq!(
-        h.sync.store().me().map(|me| me.name.as_str()),
+        h.sync.store().me().map(crate::identity::username),
         Some("renamed")
     );
     assert!(h.sync.store().community(community_id()).is_some());
@@ -1928,9 +1934,8 @@ fn a_named_reactor_leaving_while_others_go_unnamed_reads_the_summary_again() {
     let mut h = live(reacted_to(5, REACTORS), vec![]);
     assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
     h.sync.on_event(reaction_taken_back(REACTORS[0]));
-    // The read starts after the event, as it does on any clock that moves.
-    h.runtime.now.set(h.runtime.now.get() + 1);
     h.run();
+    h.commit();
     assert_eq!(h.asked(&message_path()), 2, "the summary is read again");
     let named: Vec<UserId> = REACTORS[1..]
         .iter()
@@ -2164,6 +2169,7 @@ fn account_preferences_are_read_with_the_bootstrap_and_again_only_when_written_s
         .unwrap(),
     );
     h.run();
+    h.commit();
     assert_eq!(reads.get(), 2);
     assert_eq!(
         h.sync
@@ -2627,7 +2633,7 @@ fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
         .unwrap();
     let names: Vec<Option<String>> = found
         .into_iter()
-        .map(|user| user.map(|user| user.name))
+        .map(|user| user.map(|user| crate::identity::username(&user).to_owned()))
         .collect();
     assert_eq!(
         names,
@@ -2972,6 +2978,7 @@ fn a_communitys_notification_level_is_set_and_reset_and_held_at_once() {
     assert_eq!(level(&h), None);
 }
 
+mod committed;
 mod joining;
 mod uploads;
 
@@ -3037,6 +3044,7 @@ fn a_block_reads_again_the_read_state_of_every_dm_held() {
     blocked.set(true);
     h.sync.on_event(blocked_event(true));
     h.run();
+    h.commit();
     assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(0), Some(0)));
 }
 
@@ -3050,6 +3058,7 @@ fn a_block_whose_reread_fails_for_a_while_tries_again_after_a_spread_wait() {
     blocked.set(true);
     h.sync.on_event(blocked_event(true));
     h.run();
+    h.commit();
     // Nothing is kept of a read that failed, and nothing claims it was read.
     assert_eq!(mentions(&h, 0), Some(3));
     assert_eq!(h.sync.status(), Status::Live);
@@ -3070,6 +3079,7 @@ fn a_block_whose_reread_is_refused_reads_everything_again() {
     blocked.set(true);
     h.sync.on_event(blocked_event(true));
     h.run();
+    h.commit();
     assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
     assert_eq!(h.asked("/api/v1/users/@me"), bootstraps + 1);
 }

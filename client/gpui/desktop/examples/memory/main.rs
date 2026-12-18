@@ -115,7 +115,7 @@ fn main() {
     };
     let Options { scenario, size, .. } = options;
     gpui_kit::application()
-        .with_assets(aspen_gpui::icons::Assets::default())
+        .with_assets(aspen_gpui::icons::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             if let Err(error) = aspen_gpui::fonts::install(cx) {

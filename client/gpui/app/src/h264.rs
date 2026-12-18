@@ -24,7 +24,7 @@ use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::{OPENH264_QUESTION, PreferenceStore};
 use aspen_client_io::{DownloadFailure, Io};
 use aspen_client_media::openh264::{
-    self, CISCO_FILE, Found, MOST_COMPRESSED_BYTES, OpenH264, Origin, Refusal,
+    self, CISCO_FILE, Current, MOST_COMPRESSED_BYTES, OpenH264, Origin, Refusal,
 };
 use aspen_client_media::video::VideoDecoders;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -75,7 +75,8 @@ struct H264 {
     io: Io,
     /// The install's preferences, which keep the question's answer.
     preferences: PreferenceStore,
-    found: Option<Found>,
+    /// The library found, which calls' WebRTC factories hold too ([`library`]).
+    found: Current,
     fetching: Fetching,
     /// Why Cisco's build could not be removed, as last tried.
     unremoved: Option<String>,
@@ -155,7 +156,7 @@ pub fn install(setup: Setup, io: Io, storage: Rc<dyn Storage>, cx: &mut App) {
         setup,
         io,
         preferences: PreferenceStore::new(storage),
-        found,
+        found: Current::new(found),
         fetching: Fetching::Idle,
         unremoved: None,
     });
@@ -165,20 +166,28 @@ pub fn install(setup: Setup, io: Io, storage: Rc<dyn Storage>, cx: &mut App) {
 /// or Cisco builds one for this machine.
 pub fn has_entry(cx: &App) -> bool {
     cx.try_global::<H264>()
-        .is_some_and(|h264| h264.found.is_some() || h264.setup.release.is_some())
+        .is_some_and(|h264| h264.found.get().is_some() || h264.setup.release.is_some())
 }
 
 /// The decoder of H.264 where a library is there.
 pub fn decoders(cx: &App) -> Option<Arc<dyn VideoDecoders>> {
-    let found = cx.try_global::<H264>()?.found.as_ref()?;
-    Some(Arc::new(OpenH264::of(found)))
+    let found = cx.try_global::<H264>()?.found.get()?;
+    Some(Arc::new(OpenH264::of(&found)))
+}
+
+/// The library calls encode and decode H.264 with, which follows a download or a removal; none
+/// where [`install`] was not called.
+pub fn library(cx: &App) -> Current {
+    cx.try_global::<H264>()
+        .map(|h264| h264.found.clone())
+        .unwrap_or_default()
 }
 
 /// Whether no library is there and Cisco's build is offered, so an H.264 video opens in the
 /// browser for want of one the reader can download.
 pub fn missing(cx: &App) -> bool {
     cx.try_global::<H264>()
-        .is_some_and(|h264| h264.found.is_none() && h264.setup.release.is_some())
+        .is_some_and(|h264| h264.found.get().is_none() && h264.setup.release.is_some())
 }
 
 /// Asks once on the install, after a sign-in completes, where no library is there: the
@@ -188,7 +197,7 @@ pub fn ask_once(window: &mut Window, cx: &mut App) {
         return;
     };
     let question = h264.preferences.device(&OPENH264_QUESTION);
-    if h264.setup.release.is_none() || !question.asks(h264.found.is_some()) {
+    if h264.setup.release.is_none() || !question.asks(h264.found.get().is_some()) {
         return;
     }
     answer(Question::Asked, cx);
@@ -220,7 +229,7 @@ fn answer(question: Question, cx: &mut App) {
 fn accept(cx: &mut App) {
     answer(Question::Accepted, cx);
     let h264 = cx.global_mut::<H264>();
-    if h264.found.is_some() || matches!(h264.fetching, Fetching::Running { .. }) {
+    if h264.found.get().is_some() || matches!(h264.fetching, Fetching::Running { .. }) {
         return;
     }
     let Some((url, total)) = h264.setup.release.clone() else {
@@ -255,7 +264,7 @@ fn accept(cx: &mut App) {
                 Ok(found) => {
                     log::info!("Cisco's OpenH264 {} is kept", found.version);
                     let h264 = cx.global_mut::<H264>();
-                    h264.found = Some(found);
+                    h264.found.set(Some(found));
                     h264.fetching = Fetching::Done;
                     tr::openh264::done()
                 }
@@ -280,7 +289,8 @@ fn remove(cx: &mut App) {
         Ok(()) => {
             h264.unremoved = None;
             h264.fetching = Fetching::Idle;
-            h264.found = openh264::find(&h264.setup.system_root, &cisco);
+            h264.found
+                .set(openh264::find(&h264.setup.system_root, &cisco));
         }
         Err(why) => {
             log::warn!("Cisco's OpenH264 at {} stays: {why}", cisco.display());
@@ -310,6 +320,9 @@ enum Place {
     Question,
     /// Settings' Audio and video, which also says which library plays H.264.
     Settings,
+    /// A call showing a video sent in H.264 that its connection could not accept, for want of a
+    /// library when the call was joined (`calls::screen`'s notice).
+    Call,
 }
 
 /// What the reader is offered, as things stand: the offer and its button, the download's
@@ -329,6 +342,14 @@ impl Entry {
     pub fn in_settings(cx: &App) -> Option<Entry> {
         has_entry(cx).then(|| Entry::new(Place::Settings))
     }
+
+    /// A call's, beside a video sent in H.264 the call cannot play, where the app looks for
+    /// OpenH264 and has a library or Cisco's build to offer. A library that arrives serves calls
+    /// joined from then on, since a connection's codecs are fixed as it is made, so the entry
+    /// then says to join again.
+    pub fn in_call(cx: &App) -> Option<Entry> {
+        has_entry(cx).then(|| Entry::new(Place::Call))
+    }
 }
 
 impl RenderOnce for Entry {
@@ -336,7 +357,7 @@ impl RenderOnce for Entry {
         let h264 = cx.global::<H264>();
         let size = h264.setup.release.as_ref().map(|(_, bytes)| *bytes);
         let (found, fetching, unremoved) = (
-            h264.found.clone(),
+            h264.found.get(),
             h264.fetching.clone(),
             h264.unremoved.clone(),
         );
@@ -345,6 +366,9 @@ impl RenderOnce for Entry {
         match (&found, &fetching) {
             (Some(_), Fetching::Done) if self.place == Place::Question => {
                 body.child(status("openh264-done", tr::openh264::done(), cx))
+            }
+            (Some(_), _) if self.place == Place::Call => {
+                body.child(status("openh264-rejoin", tr::openh264::rejoin(), cx))
             }
             (Some(found), _) => {
                 let version = found.version.to_string();
@@ -393,12 +417,14 @@ impl RenderOnce for Entry {
                     Fetching::Idle | Fetching::Done | Fetching::Running { .. } => None,
                 };
                 let again = failure.is_some();
-                body.child(
-                    div()
-                        .text_sm()
-                        .child(tr::openh264::offer(figures::size(size.unwrap_or_default()))),
-                )
-                .child(hint(tr::openh264::without_it(), cx))
+                let size = figures::size(size.unwrap_or_default());
+                body.child(div().text_sm().child(match self.place {
+                    Place::Call => tr::openh264::in_call(size),
+                    Place::Question | Place::Settings => tr::openh264::offer(size),
+                }))
+                .when(self.place != Place::Call, |body| {
+                    body.child(hint(tr::openh264::without_it(), cx))
+                })
                 .child(notice())
                 .children(failed("openh264-failed", failure, cx))
                 .child(

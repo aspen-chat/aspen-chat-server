@@ -128,13 +128,20 @@ impl Reports {
     /// What the sync told: a change to what awaits review reads the list again.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if topics.contains(&Topic::Reports) {
-            self.reload(cx);
+            let committed = self.sync.committed();
+            self.reload_after(committed, cx);
         }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_after(std::future::ready(()), cx);
+    }
+
+    /// Reads the list and its counts once `ready` ends.
+    fn reload_after(&mut self, ready: impl Future<Output = ()> + 'static, cx: &mut Context<Self>) {
         let (sync, status, pages) = (self.sync.clone(), self.status, self.pages);
         self._read = Some(cx.spawn(async move |reports, cx| {
+            ready.await;
             let counts = sync.report_counts();
             let list = sync.report_cases(status, pages).await;
             let counts = counts.await;
@@ -780,7 +787,7 @@ impl Reports {
             .rev()
             .find_map(|report| report.profile.clone());
         let now = named.user(case.subject).map(|user| ProfileSnapshot {
-            name: user.name.clone(),
+            name: aspen_client_core::identity::username(user).to_owned(),
             display_name: user.display_name.clone(),
             icon: user.icon,
             status: user.status.clone(),

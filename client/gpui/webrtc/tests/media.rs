@@ -7,7 +7,9 @@
 use aspen_client_media::player::Status;
 use aspen_client_media::testing::{fixture_player, is_white, opened, sync_offsets, wait_for};
 use aspen_client_media::video::NoVideo;
-use aspen_client_webrtc::{Audio, LibraryDecoders, PlayedLevel, Speaker, WebRtc};
+use aspen_client_webrtc::{
+    Audio, H264Library, LibraryDecoders, PlayedLevel, Speaker, VideoCodecs, WebRtc,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -53,6 +55,7 @@ fn a_sound_plays_through_a_factorys_speakers_to_its_end() {
             cues,
         },
         SPEAKER,
+        VideoCodecs::All(H264Library::default()),
     )
     .unwrap();
     let player = fixture_player("tone.opus", Some(webrtc.media_speaker()), Arc::new(NoVideo));

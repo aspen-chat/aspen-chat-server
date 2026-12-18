@@ -394,6 +394,7 @@ pub fn slot(mid: &str, slot: u8) -> Section {
         mid: mid.to_string(),
         kind: voice_protocol::signal::MediaKind::Audio,
         content: SectionContent::AudioSlot { slot },
+        unplayable: None,
     }
 }
 
@@ -402,6 +403,7 @@ pub fn sending(mid: &str, source: MediaSource) -> Section {
         mid: mid.to_string(),
         kind: source.kind(),
         content: SectionContent::Sending { source },
+        unplayable: None,
     }
 }
 
@@ -410,6 +412,7 @@ pub fn video(mid: &str, user: Uuid, source: MediaSource) -> Section {
         mid: mid.to_string(),
         kind: voice_protocol::signal::MediaKind::Video,
         content: SectionContent::Video { user, source },
+        unplayable: None,
     }
 }
 
@@ -418,6 +421,7 @@ pub fn share_audio(mid: &str, user: Uuid) -> Section {
         mid: mid.to_string(),
         kind: voice_protocol::signal::MediaKind::Audio,
         content: SectionContent::ShareAudio { user },
+        unplayable: None,
     }
 }
 

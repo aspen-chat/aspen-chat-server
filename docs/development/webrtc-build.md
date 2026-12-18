@@ -26,6 +26,8 @@ scripts/webrtc_build.py build --platform macos --jobs 3
 scripts/webrtc_build.py package           pack the Android archive again from the last build
 scripts/webrtc_build.py package --platform linux|macos
                                           pack a desktop library again from the last build
+scripts/webrtc_build.py notices --platform linux|macos
+                                          write the licences of a desktop library packaged already
 scripts/webrtc_build.py status [--platform linux|macos]
 ```
 
@@ -58,6 +60,16 @@ and a half on 24 jobs here. `target/webrtc/linux-x64/` then holds:
   screen capture modules (`CAPTURE_MODULES`) are compiled with beyond those (PipeWire's, GIO's, and
   X11's). A header read with other definitions lays its classes out differently, so whatever
   compiles against the library takes its definitions from here.
+- `notices.json`: the licence of WebRTC and of every library built into it, which the GPUI client's
+  build lists on its Open Source Attributions page. They are what WebRTC's own licence generator
+  (`tools_webrtc/libs/generate_licenses.py`) gives for the targets, which names some the build only
+  runs or might have linked (nasm, protobuf), and `FURTHER_NOTICES`, what it leaves out: code
+  vendored inside a library it names, and PipeWire's headers. `write_notices` holds the list to the
+  library: the archive must be this build's objects, byte for byte, and each third-party directory
+  an object lies in or was compiled from a file of, by the build's own record of what it read, must
+  be named, so a library a new milestone brings fails the packaging until its licence is listed.
+  `package` writes it, and `notices` alone, without a build, for a library packaged before from the
+  build still in the checkout.
 
 The GPUI client's `aspen_client_webrtc` crate compiles its C shim against these with the system's
 clang and links the archive (`client/docs/architecture/gpui-client.md`, Calls). The shim speaks C to

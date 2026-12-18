@@ -23,6 +23,9 @@ const CRATE_DEPTH: usize = 3;
 /// this to).
 const ZYPAK_VERSION: &str = "693a71c5ffa8";
 
+/// What the notices beside the library call WebRTC itself, as its own licence generator does.
+const WEBRTC: &str = "webrtc";
+
 /// The crate that links CEF's library, which is Chromium.
 const CEF_CRATE: &str = "cef-dll-sys";
 
@@ -61,6 +64,10 @@ pub struct Shipped<'a> {
     /// Whether the app offers to download Cisco's build of OpenH264 (Linux's, `aspen_gpui::h264`),
     /// whose licence asks its text be shown where licensing information is.
     pub openh264: bool,
+    /// The notices of Google's WebRTC and what is built into it, where the app links it
+    /// (`client/gpui/webrtc/library.rs`): the `notices.json` `scripts/webrtc_build.py` writes
+    /// beside the library, checked there against what the library was compiled from.
+    pub webrtc: Option<&'a Path>,
     /// The programs shipped beside the app ([`crate::helpers`]), whose crates are listed as
     /// [`PartKind::Desktop`].
     pub beside: &'a [Helper],
@@ -136,6 +143,10 @@ pub fn list(
     if !desktop.is_empty() {
         parts.push((PartKind::Desktop, desktop));
     }
+    let mut webrtc = match shipped.webrtc {
+        Some(notices) => webrtc_packages(notices, &mut texts, &mut read)?,
+        None => Vec::new(),
+    };
     let parts = parts
         .into_iter()
         .map(|(kind, found)| {
@@ -143,8 +154,10 @@ pub fn list(
                 .into_iter()
                 .map(|found| attribute(found, &places, &mut texts))
                 .collect::<Result<Vec<_>, _>>()?;
-            if kind == PartKind::Desktop && chromium {
-                packages.push(chromium_package());
+            match kind {
+                PartKind::App => packages.append(&mut webrtc),
+                PartKind::Desktop if chromium => packages.push(chromium_package()),
+                PartKind::Desktop => {}
             }
             packages.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
             Ok(Part { kind, packages })
@@ -422,6 +435,60 @@ fn chromium_package() -> Package {
     }
 }
 
+/// What `scripts/webrtc_build.py` writes of a library's notices.
+#[derive(Deserialize)]
+struct WebrtcNotices {
+    milestone: String,
+    libraries: Vec<WebrtcLibrary>,
+}
+
+#[derive(Deserialize)]
+struct WebrtcLibrary {
+    name: String,
+    text: String,
+}
+
+/// WebRTC and each library built into it, as the notices at `path` list them. Only WebRTC has a
+/// version, its milestone, which pins every other's; none declares its licence but by its text.
+fn webrtc_packages(
+    path: &Path,
+    texts: &mut Texts,
+    read: &mut Vec<PathBuf>,
+) -> Result<Vec<Package>, String> {
+    let notices = read_json(path, read)?;
+    let notices: WebrtcNotices =
+        serde_json::from_value(notices).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !notices
+        .libraries
+        .iter()
+        .any(|library| library.name == WEBRTC)
+    {
+        return Err(format!("{} lacks {WEBRTC} itself", path.display()));
+    }
+    notices
+        .libraries
+        .into_iter()
+        .map(|library| {
+            if library.text.trim().is_empty() {
+                return Err(format!("{}: {} has no text", path.display(), library.name));
+            }
+            let itself = library.name == WEBRTC;
+            Ok(Package {
+                version: itself.then(|| notices.milestone.clone()),
+                license: String::new(),
+                url: itself.then(|| "https://webrtc.org".to_owned()),
+                texts: vec![LicenseFile {
+                    file: library.name.clone(),
+                    text: texts.add(&library.text),
+                }],
+                name: library.name,
+                standard_text: false,
+                chromium: false,
+            })
+        })
+        .collect()
+}
+
 /// zypak, with its licence as the Electron app's attributions keep it.
 fn zypak(places: &Places, read: &mut Vec<PathBuf>) -> Found {
     let dir = places
@@ -663,6 +730,43 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(texts.list, ["MIT License\n\nCopyright"]);
         assert_ne!(texts.add("Apache License"), first);
+    }
+
+    #[test]
+    fn webrtc_is_listed_with_every_library_built_into_it() {
+        let path = std::env::temp_dir().join(format!("aspen-notices-{}.json", std::process::id()));
+        let list = |libraries: &str| {
+            std::fs::write(
+                &path,
+                format!(r#"{{"milestone": "M157", "libraries": [{libraries}]}}"#),
+            )
+            .expect("the temporary directory is writable");
+            let mut texts = Texts::default();
+            webrtc_packages(&path, &mut texts, &mut Vec::new()).map(|found| (found, texts.list))
+        };
+        let webrtc = r#"{"name": "webrtc", "text": "The WebRTC project authors\n"}"#;
+        let opus = r#"{"name": "opus", "text": "Xiph.Org Foundation"}"#;
+        let (found, texts) = list(&format!("{opus}, {webrtc}")).expect("the notices read");
+        let listed = found
+            .iter()
+            .map(|package| {
+                (
+                    package.name.as_str(),
+                    package.version.as_deref(),
+                    texts[package.texts[0].text].as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            listed,
+            [
+                ("opus", None, "Xiph.Org Foundation"),
+                ("webrtc", Some("M157"), "The WebRTC project authors"),
+            ]
+        );
+        assert!(list(opus).is_err(), "a list without WebRTC is damaged");
+        assert!(list(&format!(r#"{webrtc}, {{"name": "opus", "text": ""}}"#)).is_err());
+        std::fs::remove_file(&path).expect("the file was just written");
     }
 
     #[test]

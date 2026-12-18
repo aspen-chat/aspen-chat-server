@@ -72,12 +72,24 @@ typedef struct {
   int64_t end_grace_ms;
 } AwrSpeaker;
 
+// Which video codecs a factory's connections offer.
+enum {
+  // The library's own (VP8, VP9, and AV1), and H.264 beside them where the platform has it.
+  AWR_VIDEO_ALL = 0,
+  // H.264 alone, so a peer must send it and be sent it: for checks.
+  AWR_VIDEO_H264_ALONE = 1,
+};
+
 // `played` and `cues_played` are told what a tone factory's call and its cues would have played.
+// `h264` is handed back to the `awr_h264_*` functions Rust exports, which Linux's H.264 goes
+// through; `video` is an `AWR_VIDEO_*`.
 AwrFactory* awr_factory_create(int32_t audio,
                                double tone_hz,
                                void* played,
                                void* cues_played,
-                               AwrSpeaker speaker);
+                               AwrSpeaker speaker,
+                               void* h264,
+                               int32_t video);
 void awr_factory_destroy(AwrFactory* factory);
 
 // A new audio track of the factory's microphone, with echo cancellation, noise suppression, and
@@ -398,6 +410,45 @@ void awr_stream_pull(void* context, float* samples, size_t frames, size_t channe
 void awr_share_state(void* events, int32_t state);
 // A share's source is gone: `events` is named no more.
 void awr_share_done(void* events);
+// One picture's planes, 4:2:0: `width` by `height`, and half that rounded up, with their strides
+// in bytes.
+typedef struct {
+  int32_t width;
+  int32_t height;
+  const uint8_t* y;
+  int32_t y_stride;
+  const uint8_t* u;
+  int32_t u_stride;
+  const uint8_t* v;
+  int32_t v_stride;
+} AwrPlanes;
+// An encoded access unit, Annex B, and whether it is an IDR picture.
+typedef struct {
+  const uint8_t* data;
+  size_t len;
+  int32_t keyframe;
+} AwrEncoded;
+// H.264 on Linux, through the OpenH264 the factory's `h264` names. Whether a library is there
+// now, which the factories' formats follow, so what is offered can be decoded and encoded.
+int32_t awr_h264_available(void* h264);
+// A decoder, or null where the library will not make one; used from one thread at a time.
+void* awr_h264_decoder_open(void* h264);
+// Decodes one access unit (Annex B): 1 with its picture in `out`, read until the decoder's next
+// call; 0 where it gave none; -1 where it was refused.
+int32_t awr_h264_decode(void* decoder, const uint8_t* data, size_t len, AwrPlanes* out);
+void awr_h264_decoder_close(void* decoder);
+// An encoder of a stream that spends up to `max_bps` and `start_bps` from the start, at up to
+// `max_fps`, a shared screen where `screen` is set; or null where the library will not make one.
+void* awr_h264_encoder_open(void* h264,
+                            uint32_t max_bps,
+                            uint32_t start_bps,
+                            double max_fps,
+                            int32_t screen);
+// Encodes `frame`, an IDR picture where `keyframe` is set: 1 with it in `out`, read until the
+// encoder's next call; 0 where the rate control skipped it; -1 where it was refused.
+int32_t awr_h264_encode(void* encoder, const AwrPlanes* frame, int32_t keyframe, AwrEncoded* out);
+void awr_h264_encoder_rates(void* encoder, uint32_t bps, double fps);
+void awr_h264_encoder_close(void* encoder);
 // A frame of a watched track: `len` bytes of BGRA, `width * 4` to a row, top row first.
 // `timestamp_us` is when it is to be shown (a received frame) or was captured (one sent), on
 // WebRTC's monotonic clock.

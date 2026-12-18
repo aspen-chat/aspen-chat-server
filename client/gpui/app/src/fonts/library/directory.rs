@@ -87,6 +87,13 @@ impl Shelf {
         })
     }
 
+    /// The file kept under each of `ids`, as it was added, `None` for one that cannot be read; read
+    /// off the main thread.
+    pub(super) fn kept(&self, ids: Vec<String>, cx: &App) -> Task<Vec<Option<Vec<u8>>>> {
+        let dir = self.0.clone();
+        cx.background_spawn(async move { ids.iter().map(|id| read_file(&dir, id)).collect() })
+    }
+
     /// Keeps the faces `sources` hold.
     pub(super) fn add(&self, sources: Vec<Source>, cx: &App) -> Task<Result<Added, LibraryError>> {
         let dir = self.0.clone();
@@ -120,15 +127,16 @@ impl Shelf {
 /// The faces of `dir` that `ids` name and the text system reads, leaving out the rest.
 fn read_faces(dir: &Path, ids: &[String]) -> Vec<Vec<u8>> {
     ids.iter()
-        .filter_map(|id| {
-            let path = file_path(dir, id);
-            let name = path.display().to_string();
-            let file = std::fs::read(path)
-                .map_err(|error| log::warn!("{name} could not be read: {error}"))
-                .ok()?;
-            readable(&name, file)
-        })
+        .filter_map(|id| readable(id, read_file(dir, id)?))
         .collect()
+}
+
+/// The file `dir` keeps under `id`, `None` for one that cannot be read.
+fn read_file(dir: &Path, id: &str) -> Option<Vec<u8>> {
+    let path = file_path(dir, id);
+    std::fs::read(&path)
+        .map_err(|error| log::warn!("{} could not be read: {error}", path.display()))
+        .ok()
 }
 
 fn file_path(dir: &Path, id: &str) -> PathBuf {

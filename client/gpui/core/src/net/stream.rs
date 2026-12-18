@@ -6,7 +6,8 @@ use super::{Runtime, backoff, server_delay};
 use crate::i18n;
 use aspen_wire::ephemeral::{EphemeralEvent, EphemeralEventKind};
 use aspen_wire::event_stream::{
-    ClientMessage, EventStreamErrorCode, Payload, ServerMessage, ServerMessageKind,
+    ClientMessage, EventStreamErrorCode, GOING_AWAY_CLOSE_CODE, Payload, ServerMessage,
+    ServerMessageKind,
 };
 use aspen_wire::message_enum::server_event::{ServerEvent, ServerEventKind};
 use aspen_wire::{ChannelId, CommunityId, UserId};
@@ -26,6 +27,11 @@ pub const RECONNECT_CAP: Duration = Duration::from_secs(30);
 
 /// How many recent event ids are remembered for dropping repeated copies.
 const SEEN_EVENT_IDS: usize = 4096;
+
+const UNAUTHORIZED: u16 = EventStreamErrorCode::Unauthorized.close_code();
+const BANNED: u16 = EventStreamErrorCode::Banned.close_code();
+const ENROLLMENT_REQUIRED: u16 = EventStreamErrorCode::TwoFactorEnrollmentRequired.close_code();
+const VERIFICATION_REQUIRED: u16 = EventStreamErrorCode::EmailVerificationRequired.close_code();
 
 /// How long to wait before reconnecting after `attempt` failed attempts in a row: anywhere in a
 /// window of [`RECONNECT_BASE`], doubling with each attempt up to [`RECONNECT_CAP`]. Each wait
@@ -318,17 +324,21 @@ impl EventStream {
         Some(self.closed(1006, String::new()))
     }
 
+    /// What the close with `code` asks of the next connection, which follows every close; why
+    /// the connection ended, for [`StreamHandler::connection_lost`].
     fn closed(&self, code: u16, reason: String) -> String {
-        if code == EventStreamErrorCode::Unauthorized.close_code()
-            || code == EventStreamErrorCode::Banned.close_code()
-        {
-            self.state.borrow_mut().token_refused = true;
-        }
-        if code == EventStreamErrorCode::TwoFactorEnrollmentRequired.close_code() {
-            self.handler.enrollment_required();
-        }
-        if code == EventStreamErrorCode::EmailVerificationRequired.close_code() {
-            self.handler.verification_required();
+        match code {
+            UNAUTHORIZED | BANNED => self.state.borrow_mut().token_refused = true,
+            ENROLLMENT_REQUIRED => self.handler.enrollment_required(),
+            VERIFICATION_REQUIRED => self.handler.verification_required(),
+            // The deployment's server is stopping. The session stands: the stream comes back
+            // after the spread wait a dropped connection takes, so a whole deployment's clients
+            // do not return at once, and resumes on whichever server takes it.
+            GOING_AWAY_CLOSE_CODE => {}
+            // A drop, the deployment's other refusals, whose `error` frame said how long to
+            // wait, and a code a newer deployment closes with are reconnected after as they
+            // come.
+            _ => {}
         }
         if reason.is_empty() {
             format!("connection closed ({code})")

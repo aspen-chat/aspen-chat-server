@@ -203,8 +203,10 @@ impl SecurityPanel {
                     let _ = told.unbounded_send(());
                 }
             }));
+            let sync = sync.clone();
             let following = cx.spawn(async move |panel, cx| {
                 while heard.next().await.is_some() {
+                    sync.committed().await;
                     while heard.try_recv().is_ok() {}
                     if panel.update(cx, |panel, cx| panel.reload(cx)).is_err() {
                         break;

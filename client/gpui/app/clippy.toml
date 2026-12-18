@@ -6,10 +6,15 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::overflow_scroll", reason = "a region scrolling sideways is reached and scrolled by the keyboard: use `sideways::Sideways`, or `#[expect]` with the reason for a row of controls Tab reaches one by one" },
     { path = "gpui_component::WindowExt::open_dialog", reason = "a dialog says what Enter does in it: open it with `dialogs::open` and an `Enter`" },
     { path = "gpui_component::dialog::Dialog::on_ok", reason = "a dialog's Confirm is its Enter: give `dialogs::open` an `Enter`" },
+    { path = "gpui::StatefulInteractiveElement::tooltip", reason = "a tooltip and what assistive technology reads of its element come from one string: use `tip::Tip`'s `named_tip` or `described_tip`, or a gpui-kit Button's `tooltip`" },
+    { path = "aspen_wire::federation::Protocol::ours", reason = "the server's protocol range: the client's is `aspen_client_core::protocol::client_protocol`" },
     { path = "gpui_component::skeleton::Skeleton::new", reason = "a region standing in skeletons says it is busy and what it waits for: use `waiting::skeleton` inside `waiting::waiting`" },
 ]
 # Checked in the web build alone (`src/lib.rs`): natively `web_time`'s are these.
 disallowed-types = [
     { path = "std::time::Instant", reason = "a browser has no such clock and reading it panics: use `web_time::Instant`" },
     { path = "std::time::SystemTime", reason = "a browser has no such clock and reading it panics: use `web_time::SystemTime`, or the clock `Io` gives" },
+]
+disallowed-fields = [
+    { path = "aspen_wire::message_enum::User::name", reason = "a person is called by the display-name rule (`identity::shown_name`, `displayNameOf`) and handled by `identity::handle_of`: read the username itself, where it is meant, through `identity::username`" },
 ]

@@ -9,6 +9,7 @@
 //! to the page carries `aspen: 1`, as every message from it must.
 
 use crate::i18n::{self, Direction};
+use crate::identity::username;
 use crate::net::{Error, PluginAnswer, PluginRouteCall};
 use crate::sync::{PluginEvent, Sync};
 use aspen_client_api::{PluginChannelType, PluginInfo};
@@ -49,12 +50,12 @@ pub const THEME_TOKENS: [&str; 16] = [
     "away",
 ];
 
-/// The stack a view's text is drawn in: the faces `VIEW_FONTS` names that the app draws its own
+/// The stack a view's text is drawn in, after the family the person chose: the faces `VIEW_FONTS` names that the app draws its own
 /// text in, then the system's.
 pub const SANS_STACK: &str = "\"Inclusive Sans Variable\", \"Noto Sans Variable\", \
      \"Aspen Noto Color Emoji\", ui-sans-serif, system-ui, sans-serif";
 
-/// The stack a view's code is drawn in, the system's monospace faces before Noto Sans, which is
+/// The stack a view's code is drawn in, after the family the person chose, the system's monospace faces before Noto Sans, which is
 /// proportional.
 pub const MONO_STACK: &str = "\"Intel One Mono Variable\", \"Aspen Noto Color Emoji\", \
      ui-monospace, SFMono-Regular, Menlo, Consolas, \"Noto Sans Variable\", monospace";
@@ -82,15 +83,37 @@ pub struct Fonts {
     pub mono: String,
     /// The address of [`VIEW_FONTS`] on the view's deployment.
     pub stylesheet: String,
-    /// The person's own faces, as files. This client draws in the faces it bundles alone, so
-    /// there are none.
-    pub faces: Vec<Value>,
+    /// The person's own faces drawn now, as files. They can run to megabytes, which this says and
+    /// compares too often to carry, so there are none here: the shell holding the view lays the
+    /// files over it (`aspen_embed_shell::Face`).
+    pub faces: [Value; 0],
+}
+
+/// The families the person chose, by the alias each is registered under.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChosenFonts {
+    pub text: Option<String>,
+    pub code: Option<String>,
+}
+
+/// `stack` with the family registered as `chosen` ahead of it, if there is one, so that the stack
+/// still draws what that family lacks.
+fn stack_after(chosen: Option<&str>, stack: &str) -> String {
+    match chosen {
+        Some(alias) => format!("\"{alias}\", {stack}"),
+        None => stack.to_owned(),
+    }
 }
 
 impl Theme {
     /// The theme of a view of the deployment at `api_base` (an origin, as `Client::base_url`
-    /// gives it), drawn in `colors` (by token) and `scheme`.
-    pub fn new(colors: BTreeMap<&'static str, String>, scheme: Scheme, api_base: &str) -> Theme {
+    /// gives it), drawn in `colors` (by token), `scheme`, and the families `chosen`.
+    pub fn new(
+        colors: BTreeMap<&'static str, String>,
+        scheme: Scheme,
+        chosen: &ChosenFonts,
+        api_base: &str,
+    ) -> Theme {
         let stylesheet = url::Url::parse(api_base)
             .and_then(|base| base.join(&format!("/{VIEW_FONTS}")))
             .map(String::from)
@@ -98,10 +121,10 @@ impl Theme {
         Theme {
             colors,
             fonts: Fonts {
-                sans: SANS_STACK.to_owned(),
-                mono: MONO_STACK.to_owned(),
+                sans: stack_after(chosen.text.as_deref(), SANS_STACK),
+                mono: stack_after(chosen.code.as_deref(), MONO_STACK),
                 stylesheet,
-                faces: Vec::new(),
+                faces: [],
             },
             scheme,
         }
@@ -154,7 +177,7 @@ pub fn context(
 
 /// A person as a view is told of them.
 fn person(user: &User) -> Value {
-    json!({ "id": user.id, "name": user.name, "displayName": user.display_name })
+    json!({ "id": user.id, "name": username(user), "displayName": user.display_name })
 }
 
 /// What a view's page may ask the app.
@@ -514,7 +537,11 @@ mod tests {
             .into_iter()
             .map(|token| (token, css_color(1.0, 0.5, 0.0, 1.0)))
             .collect();
-        let theme = Theme::new(colors, Scheme::Dark, "http://127.0.0.1:8000");
+        let chosen = ChosenFonts {
+            text: Some("AspenFont1".into()),
+            code: None,
+        };
+        let theme = Theme::new(colors, Scheme::Dark, &chosen, "http://127.0.0.1:8000");
         let told = theme_message(&theme);
         assert_eq!(told["type"], "theme");
         assert_eq!(told["theme"]["scheme"], "dark");
@@ -524,6 +551,11 @@ mod tests {
             "http://127.0.0.1:8000/view-fonts.css"
         );
         assert_eq!(told["theme"]["fonts"]["faces"], json!([]));
+        assert_eq!(
+            told["theme"]["fonts"]["sans"],
+            format!("\"AspenFont1\", {SANS_STACK}")
+        );
+        assert_eq!(told["theme"]["fonts"]["mono"], MONO_STACK);
     }
 
     #[test]

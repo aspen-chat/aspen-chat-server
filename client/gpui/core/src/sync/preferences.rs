@@ -3,6 +3,7 @@
 //! views as `Topic::Preference` of each key whose value changed.
 
 use super::Sync;
+use super::reads::ANNOUNCED_READ_ATTEMPTS;
 use crate::net::Error;
 use crate::preferences::{AccountValue, DevicePreference, PreferenceStore, TYPING_NOTICES};
 use crate::store::Topic;
@@ -75,12 +76,30 @@ impl Sync {
         let generation = self.0.state.borrow().generation;
         let sync = self.clone();
         self.spawn(async move {
-            let me = String::from("@me");
-            match sync.0.client.call(ops::get_preferences(&me)).await {
-                Ok(read) if sync.current(generation) => sync.install_account_preferences(read),
-                Ok(_) => {}
-                // The next write announced, or the next bootstrap, reads them again.
-                Err(error) => log::warn!("reading the account's preferences failed: {error}"),
+            // What a read answers says when it was written, so one older than the write
+            // announced is known to have come before its commit, and is made again.
+            for _ in 0..ANNOUNCED_READ_ATTEMPTS {
+                sync.committed().await;
+                if !sync.current(generation) || !sync.0.preferences.store.borrow().stale_at(written)
+                {
+                    return;
+                }
+                let me = String::from("@me");
+                match sync.0.client.call(ops::get_preferences(&me)).await {
+                    Ok(read) if sync.current(generation) => {
+                        sync.install_account_preferences(read);
+                        if !sync.0.preferences.store.borrow().stale_at(written) {
+                            return;
+                        }
+                    }
+                    Ok(_) => return,
+                    Err(error) => {
+                        log::warn!("reading the account's preferences failed: {error}");
+                        if !error.passes() {
+                            return;
+                        }
+                    }
+                }
             }
         });
     }

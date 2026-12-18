@@ -5,10 +5,10 @@
 //! What they do not draw falls back, where the build draws and credits them
 //! ([`aspen_attributions::draws_fallback_fonts`]: Linux, FreeBSD, and macOS), to the faces the
 //! TypeScript client ships, read as it reads them (`bundled`), and elsewhere to the system's Noto
-//! faces; code to the system's monospace faces first
-//! ([`system_monospace`]). On Linux, FreeBSD, and macOS, and in a browser, the reader may choose a
-//! family of their own for either (`library`, `section`), drawn ahead of Aspen's face, which with the rest of the
-//! stack still draws what the chosen family lacks ([`font_for`]).
+//! faces; code to the system's monospace faces first ([`system_monospace`]). On Linux, FreeBSD,
+//! and macOS, and in a browser, the reader may choose a family of their own for either (`library`,
+//! `section`), drawn ahead of Aspen's face, which with the rest of the stack still draws what the
+//! chosen family lacks ([`font_for`]).
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub mod bundled;
@@ -38,9 +38,11 @@ mod shipped;
 pub mod web;
 
 pub use aspen_client_core::font_library::FontRole;
+use aspen_embed_shell::Face;
 use gpui_kit::component::Theme;
 use gpui_kit::{
-    App, Font, FontFallbacks, Global, SharedString, Styled, TextStyleRefinement, Window,
+    App, Font, FontFallbacks, Global, SharedString, Styled, Subscription, Task,
+    TextStyleRefinement, Window,
 };
 pub use shipped::Han;
 use shipped::{FALLBACK_FONTS, Families};
@@ -197,6 +199,39 @@ pub fn chosen(role: FontRole, cx: &App) -> Option<SharedString> {
     match role {
         FontRole::Text => chosen.text.clone(),
         FontRole::Code => chosen.code.clone(),
+    }
+}
+
+/// Runs `changed` whenever a family is chosen, or Aspen's own again.
+pub fn observe_chosen(cx: &mut App, changed: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<Chosen>(changed)
+}
+
+/// The files of the faces the reader chose for text and for code, read off the main thread, for a
+/// page that cannot read the library (a plugin's view); none where this build keeps no library.
+pub fn chosen_faces(cx: &App) -> Task<Vec<Face>> {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_family = "wasm"
+    ))]
+    {
+        let aliases: Vec<_> = FontRole::ALL
+            .into_iter()
+            .filter_map(|role| chosen(role, cx))
+            .collect();
+        library::faces_under(&aliases, cx)
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_family = "wasm"
+    )))]
+    {
+        let _ = cx;
+        Task::ready(Vec::new())
     }
 }
 

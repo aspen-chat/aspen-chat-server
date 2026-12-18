@@ -36,6 +36,7 @@ fn main() {
             openh264: false,
             beside: &[],
             zypak: false,
+            webrtc: None,
         },
     )
     .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));
@@ -96,6 +97,7 @@ fn holds_the_workers(page: &Attributions, workspace: &Path) {
             openh264: false,
             beside: &[],
             zypak: false,
+            webrtc: None,
         },
     )
     .unwrap_or_else(|error| panic!("listing what the worker ships: {error}"));

@@ -14,6 +14,7 @@ use aspen_wire::federation::Protocol;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
+use std::path::{Path, PathBuf};
 
 /// The Mozilla Public License 2.0, which Aspen is under.
 const LICENSE_URL: &str = "https://www.mozilla.org/en-US/MPL/2.0/";
@@ -67,13 +68,25 @@ pub fn shipped(cx: &App) -> Option<&'static Shipped> {
 }
 
 /// Where this copy of the app keeps Chromium's notices, if its build ships Chromium: the path
-/// [`Shipped::chromium_notices`] names, from the directory of the running executable.
-pub fn chromium_notices(shipped: &Shipped) -> Option<std::path::PathBuf> {
+/// [`Shipped::chromium_notices`] names, from the directory of the running executable, or where no
+/// package was laid out around it, the file Cargo left there with the rest of CEF's. What
+/// [`Shipped::chromium_notices`] names is answered even where neither is there.
+pub fn chromium_notices(shipped: &Shipped) -> Option<PathBuf> {
     let from_executable = shipped.chromium_notices?;
     let executable = std::env::current_exe()
         .inspect_err(|error| log::error!("the app's executable cannot be found: {error}"))
         .ok()?;
-    Some(executable.parent()?.join(from_executable))
+    Some(notices_from(executable.parent()?, from_executable))
+}
+
+fn notices_from(directory: &Path, shipped: &str) -> PathBuf {
+    let shipped = directory.join(shipped);
+    let built = directory.join(aspen_attributions::CEF_NOTICES);
+    if !shipped.is_file() && built.is_file() {
+        built
+    } else {
+        shipped
+    }
 }
 
 /// The app's version as the Aspen app row shows it: with the commit and whether it had changes,
@@ -175,7 +188,7 @@ impl Render for About {
                 .child(div().text_color(tokens.ink_muted).child(label))
                 .child(div().text_right().child(value))
         };
-        let ours = Protocol::ours();
+        let ours = aspen_client_core::protocol::client_protocol();
         let (server, protocol) = match &self.server {
             None => (tr::loading(), tr::loading()),
             Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),
@@ -310,6 +323,26 @@ mod tests {
             attributions: &[],
             chromium_notices: None,
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_notices_are_the_shipped_file_or_the_one_cargo_left() {
+        let directory =
+            std::env::temp_dir().join(format!("aspen-chromium-notices-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("the temporary directory is writable");
+        let shipped = directory.join(aspen_attributions::CHROMIUM_NOTICES);
+        let built = directory.join(aspen_attributions::CEF_NOTICES);
+        let found = || notices_from(&directory, aspen_attributions::CHROMIUM_NOTICES);
+        assert_eq!(
+            found(),
+            shipped,
+            "a copy with neither says where they belong"
+        );
+        std::fs::write(&built, "cargo's").expect("the directory is writable");
+        assert_eq!(found(), built);
+        std::fs::write(&shipped, "a package's").expect("the directory is writable");
+        assert_eq!(found(), shipped);
+        std::fs::remove_dir_all(&directory).expect("the directory was just made");
     }
 
     #[::core::prelude::v1::test]

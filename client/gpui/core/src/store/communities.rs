@@ -84,7 +84,7 @@ impl RecordStore {
     }
 
     pub(super) fn remove_community(&mut self, id: CommunityId) {
-        self.touch_record(Touched::Community(id));
+        self.touch_removed(Touched::Community(id));
         let channels: Vec<ChannelId> = self
             .channels
             .values()

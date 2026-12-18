@@ -63,6 +63,7 @@ impl Shelf {
                 let faces = match font_files::files(ids).await {
                     Ok(files) => Ok(files
                         .into_iter()
+                        .flatten()
                         .filter_map(|file| readable(&family, file))
                         .collect()),
                     Err(error) => {
@@ -73,6 +74,17 @@ impl Shelf {
                 read.push((family, faces));
             }
             read
+        })
+    }
+
+    /// The file kept under each of `ids`, as it was added, `None` for one that cannot be read.
+    pub(super) fn kept(&self, ids: Vec<String>, cx: &App) -> Task<Vec<Option<Vec<u8>>>> {
+        cx.foreground_executor().spawn(async move {
+            let wanted = ids.len();
+            font_files::files(ids).await.unwrap_or_else(|error| {
+                log::warn!("the font library's files could not be read: {error}");
+                vec![None; wanted]
+            })
         })
     }
 

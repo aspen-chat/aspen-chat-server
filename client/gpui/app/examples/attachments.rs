@@ -1,7 +1,8 @@
 //! Drives what a message shows besides its text headlessly against a running deployment and saves
 //! each state as a PNG: pictures with and without the server's smaller copies, more than fit
 //! inline, a spoiler, text and code files, other files, an SVG, a video, custom emoji in text and
-//! in reactions, link previews, and a video card played in the desktop's browser view.
+//! in reactions, link previews, and a video card played in the desktop's browser view, full
+//! screen among it.
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example attachments --
 //! http://127.0.0.1:18820 <directory>`; the helper is `ASPEN_BROWSER`, or the one cargo built
 //! beside this example's directory.
@@ -37,7 +38,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, save, settle, shows_box};
+use support::drive::{click, click_label, find_with_role, linger, save, settle, shows_box};
 use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
@@ -304,6 +305,34 @@ fn main() {
         });
         linger(&mut cx, window, Duration::from_secs(5));
         save(&mut cx, window, &directory, "video-playing");
+        // The player's own key takes it full screen over the whole app, and Escape gives its place
+        // in the message back.
+        cx.update_window(window, |_, window, cx| {
+            let frame = find_with_role(window, &title, Role::Iframe);
+            click(window, &frame, cx);
+        })
+        .unwrap();
+        linger(&mut cx, window, Duration::from_millis(200));
+        let place = cx
+            .update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("f").unwrap(), cx);
+                find_with_role(window, &title, Role::Iframe).bounds()
+            })
+            .unwrap();
+        until(&mut cx, window, "the player over the whole app", |window| {
+            let whole = Bounds::new(Point::default(), window.viewport_size());
+            window.is_fullscreen() && find_with_role(window, &title, Role::Iframe).bounds() == whole
+        });
+        linger(&mut cx, window, Duration::from_secs(2));
+        save(&mut cx, window, &directory, "video-full-screen");
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)
+        })
+        .unwrap();
+        until(&mut cx, window, "the player back in its card", |window| {
+            !window.is_fullscreen()
+                && find_with_role(window, &title, Role::Iframe).bounds() == place
+        });
     } else {
         println!("the deployment made no video card in time; is the internet reachable?");
     }

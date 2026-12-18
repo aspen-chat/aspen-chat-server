@@ -327,6 +327,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "config",
  "console-subscriber",
  "ctrlc",
  "diesel",
@@ -345,6 +346,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-stream",
+ "tokio-tungstenite 0.28.0",
  "tower",
  "tracing",
  "tracing-panic",
@@ -6529,6 +6531,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdp"
+version = "0.17.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a262bf963c539d6cd4d07af705bb5a7e0f9f278f30e26f1ade4e007803768e82"
+dependencies = [
+ "rand 0.9.5",
+ "substring",
+ "thiserror 1.0.69",
+ "url",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7175,6 +7189,15 @@ dependencies = [
  "tokio",
  "url",
  "webrtc-util",
+]
+
+[[package]]
+name = "substring"
+version = "1.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42ee6433ecef213b2e72f587ef64a2f5943e7cd16fbd82dbe8bc07486c534c86"
+dependencies = [
+ "autocfg",
 ]
 
 [[package]]
@@ -8427,6 +8450,7 @@ dependencies = [
  "async-trait",
  "humantime",
  "schemars 1.2.1",
+ "sdp",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
