@@ -398,7 +398,7 @@ struct Video;
 
 #[cfg(not(calls))]
 impl Video {
-    fn camera(&self, _user: UserId) -> Option<Picture> {
+    fn camera(&self, _user: UserId) -> Option<std::convert::Infallible> {
         None
     }
 }
