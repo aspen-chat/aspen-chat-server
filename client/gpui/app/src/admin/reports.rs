@@ -570,6 +570,7 @@ impl Reports {
             mentions: &message.mentions,
             channel: Some(message.channel_id),
             pointed: None,
+            selectable: true,
             links: markdown::vouched(&store, message.author),
         };
         let body = (!message.content.trim().is_empty()).then(|| {

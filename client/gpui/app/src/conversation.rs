@@ -13,12 +13,14 @@ mod unsent;
 
 use crate::announce::Arrivals;
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
+use crate::bottom_sheet;
 use crate::composer::Composer;
 use crate::composer::editor::{Done as EditorDone, MessageEditor};
 use crate::contained::{self, contained};
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
+use crate::hold::{self, Hold, Takes};
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
@@ -68,8 +70,9 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use hearing::Hearing;
@@ -2494,9 +2497,11 @@ impl Conversation {
             poll.is_some(),
         );
         let focused_in = self.focused_in(id, starter);
+        // A finger held on the message opens them in a sheet instead (`open_actions`).
         let shows_actions =
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
-                && editing.is_none();
+                && editing.is_none()
+                && !touch;
         let sent_at = self.io.local_time(message.timestamp.timestamp_millis());
         // A continuation's time, which its header would show, follows what it ends with on a
         // computer (`MessageItem`'s `trailing`), seen while the pointer is over it or focus is in
@@ -2546,6 +2551,7 @@ impl Conversation {
                     mentions: &message.mentions,
                     channel: Some(self.channel),
                     pointed: Some(self.pointed.clone()),
+                    selectable: !crate::layout::touch_only(),
                     links: markdown::vouched(&store, message.author),
                 };
                 let body = div()
@@ -2645,7 +2651,8 @@ impl Conversation {
         // goes on to the first of them, or to the last from after them (`reach_actions`), so
         // Tab and Shift+Tab meet the actions in one order whether they were drawn or not, and a
         // screen reader moving through the messages without moving focus comes upon it in every
-        // row. The pointer never meets it, as hovering draws the actions.
+        // row. The pointer never meets it, as hovering draws the actions. On a touch screen it
+        // opens the sheet of them when pressed, for whoever cannot hold a finger on the message.
         let stand_in = (!shows_actions && editing.is_none() && !starter).then(|| {
             let focus = self
                 .stand_ins
@@ -2667,7 +2674,11 @@ impl Conversation {
                 .size(px(1.))
                 .on_click(move |_, window, cx| {
                     let _ = this.update(cx, |conversation, cx| {
-                        conversation.reach_actions(id, ActionsEnd::First, window, cx)
+                        if touch {
+                            conversation.open_actions(id, starter, window, cx);
+                        } else {
+                            conversation.reach_actions(id, ActionsEnd::First, window, cx);
+                        }
                     });
                 })
         });
@@ -2676,7 +2687,11 @@ impl Conversation {
             .aria_label(heard_as(&author, &sent))
             .relative()
             .w_full()
-            .on_hover(self.on_pointer(Under::Row, id))
+            .when(!touch, |row| row.on_hover(self.on_pointer(Under::Row, id)))
+            .when(touch && editing.is_none(), |row| {
+                row.aria_description(tr::long_press_for_actions())
+                    .child(self.hold(id, starter, &target))
+            })
             .when(tags_me, |row| row.child(tagged_mark(cx)))
             .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
@@ -2725,6 +2740,89 @@ impl Conversation {
             }
             None => row,
         }
+    }
+
+    /// What has a finger held on message `id`'s row, and on nothing in it that a press opens
+    /// something of its own on, open the message's actions. The reader's most used emoji are read
+    /// as the finger goes down, so the quick reactions have them by the time they show.
+    fn hold(&self, id: MessageId, starter: bool, target: &Target) -> impl IntoElement + use<> {
+        let frequent = target
+            .actions
+            .react
+            .then(|| (self.sync.clone(), target.community));
+        let this = self.this.clone();
+        hold::listening(Hold {
+            takes: Takes::Last,
+            began: move |_: &mut Window, _: &mut App| {
+                if let Some((sync, community)) = &frequent
+                    && sync.store().frequent_emoji(*community).is_none()
+                {
+                    // The read runs on its own.
+                    drop(sync.load_frequent_emoji(*community));
+                }
+            },
+            held: move |_, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |conversation, cx| {
+                    conversation.open_actions(id, starter, window, cx)
+                });
+            },
+        })
+    }
+
+    /// Opens message `id`'s actions in a sheet (`message_actions::sheet`), drawn afresh as the
+    /// store changes and put away once the message is gone.
+    fn open_actions(
+        &mut self,
+        id: MessageId,
+        starter: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.entity().downgrade();
+        let opened: Rc<Cell<Option<DialogId>>> = Rc::default();
+        let sheet = opened.clone();
+        let opening = bottom_sheet::open(
+            window,
+            cx,
+            tr::message_actions_label(),
+            move |dialog, window, cx| {
+                let held = this
+                    .upgrade()
+                    .and_then(|conversation| conversation.read(cx).actions_sheet(id, starter, cx));
+                match held {
+                    Some(actions) => dialog.children(actions),
+                    None => {
+                        let sheet = sheet.clone();
+                        window.defer(cx, move |window, cx| {
+                            if let Some(sheet) = sheet.get() {
+                                window.close_dialog_by_id(sheet, cx);
+                            }
+                        });
+                        dialog
+                    }
+                }
+            },
+        );
+        opened.set(Some(opening));
+    }
+
+    /// What the sheet of message `id`'s actions holds; `None` once the message is gone.
+    fn actions_sheet(&self, id: MessageId, starter: bool, cx: &App) -> Option<Vec<AnyElement>> {
+        let store = self.sync.store();
+        let message = store.message(id)?;
+        let community = store
+            .channel(self.channel)
+            .and_then(|channel| channel.community);
+        let target = self.target(message, community, starter, &store);
+        let sent_at = self.sent(message);
+        drop(store);
+        Some(message_actions::sheet(
+            &target,
+            &sent_at,
+            &self.on_chosen,
+            &self.sync,
+            cx,
+        ))
     }
 
     /// What `message`'s actions are offered for, in this conversation, drawn in its row or, for
@@ -2848,8 +2946,12 @@ impl Conversation {
             .clone()
     }
 
-    /// The message whose stand-in for its actions holds focus.
+    /// The message whose stand-in for its actions holds focus, to hand on to them: none on a
+    /// touch screen, whose stand-in opens them itself.
     fn stand_in_focused(&self, window: &Window) -> Option<MessageId> {
+        if crate::layout::touch_only() {
+            return None;
+        }
         self.stand_ins
             .borrow()
             .iter()
@@ -2936,6 +3038,7 @@ impl Conversation {
             mentions: &held.mentions,
             channel: Some(held.channel_id),
             pointed: None,
+            selectable: !crate::layout::touch_only(),
             links: markdown::vouched(store, held.author),
         };
         let this = self.this.clone();

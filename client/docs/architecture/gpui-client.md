@@ -1561,6 +1561,17 @@ client does there ([Layout and touch](layout.md#touch)).
   from anywhere on it unless what is under the finger can still scroll up, as what a sheet scrolls
   itself says, and a list of its own inside it through `bottom_sheet_scrolls_up`. The module's tests
   hold each of these over touches of exact timing.
+- **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
+  in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
+  finger goes down, when it was sent, and everything the right-click menu offers, from the one list
+  both are drawn from. The device taps the hand as the press takes, in a browser that lets a page
+  ask; GPUI has no way to ask a phone for it, so the phone builds do not. The finger's lift presses
+  nothing. Each choice puts the sheet away first, so what it opens is in the sheet's place. Held on
+  a reaction's chip, a finger shows who reacted with it. The row of actions a pointer hovers up is
+  not drawn there, a message's text is not selected, and a finger shows no tooltip (`tip::Tip`). A
+  screen reader hears how to reach the actions in the row's description, and finds them behind the
+  same unseen button that reaches the row of them elsewhere, which opens the sheet.
+  `conversation/tests/touch.rs` holds these.
 
 ## Activity and saved messages
 

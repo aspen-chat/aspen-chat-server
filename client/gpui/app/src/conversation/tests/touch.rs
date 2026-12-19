@@ -1,0 +1,278 @@
+//! What a finger does to a conversation on a touch screen.
+
+use super::{CHANNEL, ME, Open, STARTER, deployment, id, open, open_on};
+use crate::conversation::row_id;
+use crate::hold::testing::felt;
+use crate::layout::testing::TouchOnly;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::{Method, Request, Response};
+use aspen_client_core::testing::{json, path};
+use aspen_wire::MessageId;
+use gpui_kit::base::TextSelection;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AppContext as _, Bounds, InputEvent as _, Pixels, Point, TestAppContext, TouchEvent, TouchId,
+    TouchPhase, point, px,
+};
+use serde_json::Value;
+use std::time::Duration;
+
+impl Open {
+    /// A finger's touch at `at`, `after` milliseconds from the one before it.
+    fn touch(&self, phase: TouchPhase, at: Point<Pixels>, after: u64, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(Duration::from_millis(after));
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| {
+            let event = TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        })
+        .unwrap();
+        self.settle(cx);
+        self.draw(cx);
+        self.draw(cx);
+    }
+
+    /// Puts a finger down at `at` and holds it there for longer than a long press takes.
+    fn hold(&self, at: Point<Pixels>, cx: &mut TestAppContext) {
+        self.touch(TouchPhase::Started, at, 0, cx);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        self.settle(cx);
+        self.draw(cx);
+        self.draw(cx);
+    }
+
+    fn tap(&self, at: Point<Pixels>, cx: &mut TestAppContext) {
+        self.touch(TouchPhase::Started, at, 0, cx);
+        self.touch(TouchPhase::Ended, at, 50, cx);
+    }
+
+    /// Where the message's text is, or near enough: the middle of its row.
+    fn row(&self, message: &str, cx: &mut TestAppContext) -> Bounds<Pixels> {
+        self.draw(cx);
+        cx.update_window(self.window, |_, window, _| {
+            window.find(row_id(id::<MessageId>(message))).bounds()
+        })
+        .unwrap()
+    }
+
+    /// Where the one thing named `label` is.
+    fn labelled(&self, label: &str, cx: &mut TestAppContext) -> Bounds<Pixels> {
+        let found = self.all_labelled(label, cx);
+        assert_eq!(found.len(), 1, "{label} is named {} times", found.len());
+        found[0]
+    }
+
+    fn all_labelled(&self, label: &str, cx: &mut TestAppContext) -> Vec<Bounds<Pixels>> {
+        self.draw(cx);
+        cx.update_window(self.window, |_, window, _| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .map(|found| found.bounds())
+                .collect()
+        })
+        .unwrap()
+    }
+
+    fn is_open(&self, cx: &mut TestAppContext) -> bool {
+        cx.update_window(self.window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    }
+}
+
+/// Where the reader's most used emoji are read.
+const FREQUENT: &str = "/api/v1/users/@me/frequent-emoji";
+
+/// [`deployment`], whose community is the reader's own, so they may do anything in it, whose
+/// message has one reaction, and which deletes what it is told to.
+fn owned(request: &Request) -> Response {
+    if request.method == Method::Delete {
+        return json(204, Value::Null);
+    }
+    let mut response = deployment(request);
+    if path(request) == "/api/v1/users/@me/communities" {
+        let mut read: Value = serde_json::from_slice(&response.body).unwrap();
+        read["data"][0]["owner"] = ME.into();
+        response = json(200, read);
+    }
+    if path(request) == format!("/api/v1/channels/{CHANNEL}/messages") {
+        let mut read: Value = serde_json::from_slice(&response.body).unwrap();
+        read["included"]["reactions"] = serde_json::json!([{
+            "messageId": STARTER, "emoji": "\u{1f44d}", "count": 1, "me": true, "users": [ME],
+        }]);
+        response = json(200, read);
+    }
+    response
+}
+
+/// A conversation on a touch screen of a device that reduces motion, so that what opens is in its
+/// place at once.
+fn touched(cx: &mut TestAppContext) -> (TouchOnly, Open) {
+    let touch = TouchOnly::new();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    (touch, open_on(owned, None, false, cx))
+}
+
+#[gpui_kit::test]
+fn holding_a_message_opens_its_actions(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    let at = open.row(STARTER, cx).center();
+    let before = felt();
+
+    open.touch(TouchPhase::Started, at, 0, cx);
+    assert_eq!(
+        open.asked(FREQUENT),
+        1,
+        "its quick reactions are read as the press begins"
+    );
+    assert!(!open.is_open(cx));
+    cx.executor().advance_clock(Duration::from_millis(600));
+    open.settle(cx);
+    assert!(open.is_open(cx), "it opens while the finger is down");
+    assert_eq!(felt(), before + 1);
+
+    // Wherever the finger lifts, over one of the sheet's rows too, it presses nothing.
+    let copy = open.labelled(&tr::copy_message_text(), cx).center();
+    open.touch(TouchPhase::Ended, copy, 100, cx);
+    assert!(open.is_open(cx));
+    assert!(cx.read_from_clipboard().is_none());
+
+    // What the message offers its author, each by name, and above them the quick reactions.
+    let quick = open.labelled(&tr::quick_reactions(), cx);
+    let mut above = quick.bottom();
+    for label in [
+        tr::threads::reply_in_thread(),
+        tr::saved::save(),
+        tr::edit_message(),
+        tr::copy_message_text(),
+        tr::reports::copy_link(),
+        tr::delete_message(),
+    ] {
+        let row = open.labelled(&label, cx);
+        assert!(row.top() >= above, "{label} is out of its order");
+        above = row.bottom();
+    }
+
+    open.tap(copy, cx);
+    assert!(!open.is_open(cx), "a choice puts the sheet away");
+    let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+    assert_eq!(copied.as_deref(), Some("what starts it"));
+}
+
+#[gpui_kit::test]
+fn a_tap_on_a_message_opens_nothing(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    open.tap(open.row(STARTER, cx).center(), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    open.draw(cx);
+    assert!(!open.is_open(cx));
+}
+
+#[gpui_kit::test]
+fn a_finger_that_moves_on_holds_nothing(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    let at = open.row(STARTER, cx).center();
+    let before = felt();
+    open.touch(TouchPhase::Started, at, 0, cx);
+    let moved = at + point(px(0.), px(30.));
+    open.touch(TouchPhase::Moved, moved, 100, cx);
+    open.touch(TouchPhase::Ended, moved, 800, cx);
+    assert!(!open.is_open(cx));
+    assert_eq!(felt(), before);
+}
+
+#[gpui_kit::test]
+fn holding_a_reaction_shows_who_reacted(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    let chip = open
+        .labelled(&tr::you_reacted_with("\u{1f44d}"), cx)
+        .center();
+    open.hold(chip, cx);
+    open.touch(TouchPhase::Ended, chip, 0, cx);
+    assert!(open.is_open(cx));
+    assert!(
+        open.all_labelled(&tr::copy_message_text(), cx).is_empty(),
+        "the message's actions opened as well"
+    );
+
+    // The lift left the reader's reaction alone, which a tap takes back.
+    let taken_back = || {
+        let mut paths = open.script.paths().into_iter();
+        paths.any(|sent| sent.contains("/reactions/") && sent.ends_with("/@me"))
+    };
+    assert!(!taken_back());
+    cx.update_window(open.window, |_, window, cx| window.close_dialog(cx))
+        .unwrap();
+    open.settle(cx);
+    open.draw(cx);
+    open.tap(chip, cx);
+    assert!(taken_back());
+}
+
+/// What opens something of its own opens it once the sheet is away, so one layer is open at a
+/// time and Back leaves it for the conversation.
+#[gpui_kit::test]
+fn deleting_is_asked_about_in_the_sheets_place(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    open.hold(open.row(STARTER, cx).center(), cx);
+    let delete = open.labelled(&tr::delete_message(), cx).center();
+    open.touch(TouchPhase::Ended, delete, 0, cx);
+    open.tap(delete, cx);
+    assert!(open.is_open(cx));
+    assert!(
+        open.all_labelled(&tr::copy_message_text(), cx).is_empty(),
+        "the sheet is gone"
+    );
+    cx.update_window(open.window, |_, window, cx| window.close_dialog(cx))
+        .unwrap();
+    open.settle(cx);
+    assert!(!open.is_open(cx), "nothing was open beneath it");
+}
+
+#[gpui_kit::test]
+fn the_actions_of_a_message_that_goes_are_put_away(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    open.hold(open.row(STARTER, cx).center(), cx);
+    assert!(open.is_open(cx));
+    let sync = open.sync.clone();
+    cx.foreground_executor()
+        .spawn(async move { sync.delete_message(id(STARTER)).await.unwrap() })
+        .detach();
+    open.settle(cx);
+    open.draw(cx);
+    open.settle(cx);
+    assert!(!open.is_open(cx));
+}
+
+/// Text under a finger is held for its message's actions, Copy text among them, never to be
+/// selected, while a mouse selects it and its row draws its actions.
+#[gpui_kit::test]
+fn a_finger_selects_no_text(cx: &mut TestAppContext) {
+    for touch_only in [true, false] {
+        let _touch = touch_only.then(TouchOnly::new);
+        let open = open(None, false, cx);
+        let row = open.row(STARTER, cx);
+        let selectable = cx
+            .update_window(open.window, |_, window, cx| {
+                window.pointer_move(row.center(), None, cx);
+                (0..row.size.height.as_f32() as usize).any(|down| {
+                    let at = row.origin + point(px(90.), px(down as f32));
+                    TextSelection::is_selectable_at(at, window, cx)
+                })
+            })
+            .unwrap();
+        assert_eq!(selectable, !touch_only);
+        assert_eq!(
+            open.all_labelled(&tr::more_message_actions(), cx)
+                .is_empty(),
+            touch_only
+        );
+    }
+}

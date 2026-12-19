@@ -29,5 +29,10 @@ impl<E: StatefulInteractiveElement> Tip for E {}
     reason = "the one place the app builds a tooltip on an element"
 )]
 fn tip<E: StatefulInteractiveElement>(element: E, text: SharedString) -> E {
+    // A finger hovers nothing, and held on the element would have the tooltip in place of what
+    // holding it opens.
+    if crate::layout::touch_only() {
+        return element;
+    }
     element.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }

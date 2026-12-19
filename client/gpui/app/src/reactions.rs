@@ -2,8 +2,8 @@
 //! message, most popular first, at most `VISIBLE_REACTIONS`, then a chip counting the rest, and,
 //! where the reader may react, one that adds a reaction. A chip shows the emoji and how many
 //! reacted with it, names who in its tooltip, and adds or takes back the reader's own reaction
-//! when pressed; a right click on it shows everyone who reacted with it, as the count of the rest
-//! shows everyone who reacted at all ([`open_reactions`]). A custom emoji shows its picture.
+//! when pressed; a right click on it, or a finger held on it, shows everyone who reacted with it, as
+//! the count of the rest shows everyone who reacted at all ([`open_reactions`]). A custom emoji shows its picture.
 //!
 //! The quick reactions ([`quick_row`]) are the reader's most used emoji topped up with the
 //! defaults, each a toggle of their reaction, then the button that opens the picker.
@@ -17,6 +17,7 @@ use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::fonts;
+use crate::hold::{self, Hold, Takes};
 use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
@@ -245,21 +246,26 @@ impl Chips<'_> {
             .on_click(move |_, window, cx| {
                 toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)
             });
-        // A right click shows who reacted rather than the message's menu.
-        let chip = div().id(("reaction-chip", at)).child(chip).on_mouse_down(
-            MouseButton::Right,
-            move |_, window, cx| {
+        // A right click, or a finger held on it, shows who reacted rather than the message's
+        // actions.
+        let show_who: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+            let emoji = Some(who_emoji.clone());
+            open_reactions(message, community, emoji, &who_sync, window, cx)
+        });
+        let held = show_who.clone();
+        let chip = div()
+            .id(("reaction-chip", at))
+            .relative()
+            .child(hold::listening(Hold {
+                takes: Takes::Last,
+                began: |_: &mut Window, _: &mut App| {},
+                held: move |_, window: &mut Window, cx: &mut App| held(window, cx),
+            }))
+            .child(chip)
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 cx.stop_propagation();
-                open_reactions(
-                    message,
-                    community,
-                    Some(who_emoji.clone()),
-                    &who_sync,
-                    window,
-                    cx,
-                )
-            },
-        );
+                show_who(window, cx)
+            });
         arrived.draw(chip).into_any_element()
     }
 }
@@ -326,13 +332,26 @@ fn toggle_reaction(
         .detach();
 }
 
+/// How large the quick reactions are drawn (`QuickReactions`' `compact`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuickSize {
+    /// For a pointer, in a message's menu.
+    Pointer,
+    /// For a finger, in a message's sheet, which pressing one puts away.
+    Finger,
+}
+
+/// How wide a button for a finger is.
+const FINGER: Pixels = px(48.);
+
 /// The quick reactions to `message`, the reader's most used emoji where it is topped up with
 /// the defaults, each a toggle of their reaction; until the reader's most used are read, the room
-/// they will take. `then` runs after one is pressed.
+/// they will take.
 fn quick_buttons(
     message: MessageId,
     community: Option<CommunityId>,
     sync: &Sync,
+    size: QuickSize,
     cx: &App,
 ) -> Vec<AnyElement> {
     let store = sync.store();
@@ -342,15 +361,17 @@ fn quick_buttons(
         drop(sync.load_frequent_emoji(community));
     }
     let Some(frequent) = frequent else {
+        let row = waiting::loading("quick-reactions-loading").flex_row();
+        let (row, room) = match size {
+            QuickSize::Pointer => (row.gap_0p5(), px(28.)),
+            QuickSize::Finger => (row.flex_1().justify_between().gap_2(), FINGER),
+        };
         return vec![
-            waiting::loading("quick-reactions-loading")
-                .flex_row()
-                .gap_0p5()
-                .children(
-                    (0..QUICK_REACTIONS)
-                        .map(|_| waiting::skeleton().size(px(28.)).flex_none().rounded_full()),
-                )
-                .into_any_element(),
+            row.children(
+                (0..QUICK_REACTIONS)
+                    .map(|_| waiting::skeleton().size(room).flex_none().rounded_full()),
+            )
+            .into_any_element(),
         ];
     };
     let usable: HashSet<CustomEmojiId> = community
@@ -372,10 +393,15 @@ fn quick_buttons(
                 .is_some_and(|reactions| reactions.me);
             let (shown, spoken) = emoji_key(&emoji, community, &store, sync, cx);
             let sync = sync.clone();
-            Button::new(("quick-reaction", at))
-                .ghost()
-                .small()
-                .selected(reacted)
+            let id = ("quick-reaction", at);
+            let button = match size {
+                QuickSize::Pointer => Button::new(id).ghost().small().selected(reacted),
+                QuickSize::Finger => finger_button(id, cx)
+                    .text_size(rems(CHIP_EMOJI))
+                    .toggled(reacted)
+                    .when(reacted, |button| button.border_color(cx.tokens().ink_faint)),
+            };
+            button
                 .child(shown)
                 .accessibility_label(if reacted {
                     tr::you_reacted_with(&spoken)
@@ -383,6 +409,11 @@ fn quick_buttons(
                     tr::react_with(&spoken)
                 })
                 .on_click(move |_, window, cx| {
+                    match size {
+                        // The menu it is in closes itself.
+                        QuickSize::Pointer => {}
+                        QuickSize::Finger => window.close_dialog(cx),
+                    }
                     toggle_reaction(&sync, message, emoji.clone(), reacted, window, cx)
                 })
                 .into_any_element()
@@ -405,7 +436,13 @@ pub fn quick_row(
         .aria_label(tr::quick_reactions())
         .items_center()
         .gap_0p5()
-        .children(quick_buttons(message, community, sync, cx))
+        .children(quick_buttons(
+            message,
+            community,
+            sync,
+            QuickSize::Pointer,
+            cx,
+        ))
         .child(
             Button::new("quick-add-reaction")
                 .ghost()
@@ -422,6 +459,59 @@ pub fn quick_row(
                 }),
         )
         .into_any_element()
+}
+
+/// [`quick_row`], as a touch screen's sheet of the message's actions draws it: each a finger's
+/// size, spread over the sheet's width. Pressing one puts the sheet away.
+pub fn finger_quick_row(
+    message: MessageId,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    cx: &App,
+) -> AnyElement {
+    let picking = sync.clone();
+    h_flex()
+        .id("quick-reactions")
+        .role(Role::Group)
+        .aria_label(tr::quick_reactions())
+        .test_support()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px_4()
+        .pt_1()
+        .pb_2()
+        .children(quick_buttons(
+            message,
+            community,
+            sync,
+            QuickSize::Finger,
+            cx,
+        ))
+        .child(
+            finger_button("quick-add-reaction", cx)
+                .icon(Icon::Smiley)
+                .accessibility_label(tr::add_reaction())
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    pick_reaction(message, community, &picking, window, cx)
+                }),
+        )
+        .into_any_element()
+}
+
+/// A round button of a finger's size, for the quick reactions of a sheet.
+fn finger_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    Button::new(id)
+        .ghost()
+        .flex_none()
+        .size(FINGER)
+        .p_0()
+        .rounded(px(999.))
+        .border_1()
+        .border_color(transparent_black())
+        .bg(cx.tokens().surface_hover)
 }
 
 /// Opens the emoji picker for `message` in a dialog, its search taking the keyboard, and
