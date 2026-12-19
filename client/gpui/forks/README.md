@@ -123,7 +123,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     stands in its place, and the caller is told (`src/window/contain.rs`). With it, an entity, a
     window, or a global whose update panics is given back, the layout engine too, and
     `App::update`'s count of pending updates lowered. 0.3.0 loses each of them to a panic that is
-    caught, and carries out no effect afterwards.
+    caught, and carries out no effect afterwards. `Window::attempt` does the same for what is built
+    on the way rather than drawn as an element. What the window draws by itself, the picture of a
+    drag and a tooltip, is contained too: the drag is let go of, and the tooltip is not drawn.
   - `List::unseen_items` tells assistive technology of the items a list has not laid out, each by a
     node its caller makes (`UnseenItem`: a node and the nodes within it), in order around those it
     has, with no height, along the edge of the list they lie past; a request to focus or scroll to
@@ -200,11 +202,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `TextSystem::add_lazy_fonts`), each a member of a family under a name of the caller's, for the
     characters of its ranges, with a load that reads its bytes and a size adjustment, as a CSS
     `@font-face` rule with `unicode-range` and `size-adjust` gives a browser one. The bytes
-    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may answer
-    that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the application
-    calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid out again. A
-    platform text system that does not read faces so answers false, and the platform's own faces are
-    used as before. 0.3.0 loads every face it is given at once.
+    (`FontBytes`) may be shared, so one face standing in two families is held once. A load may
+    answer that its bytes are on their way (`Poll::Pending`), as a browser's fetch is; the
+    application calls `TextSystem::lazy_fonts_arrived` once any are here, which has every line laid
+    out again. A platform text system that does not read faces so answers false, and the platform's
+    own faces are used as before. 0.3.0 loads every face it is given at once.
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
@@ -689,7 +691,11 @@ rm Cargo.lock
   Upstream's popups appear in place and go the moment they close. `Popup::beside` (and
   `Popover::beside`) stands a popup beside its trigger, at its end with their tops level, turning to
   its start where there is no room; upstream hangs one only from its trigger's edge, by an anchor
-  that never turns.
+  that never turns. `TooltipOverlay::discard` and `ToastManager::remove` drop a tooltip and a toast
+  at once, with no exit, which would draw them again: ones that failed to draw. `Dialog::stacked_at`
+  (and `AlertDialog`'s) gives a dialog its place among those open, which it is drawn by; upstream
+  draws a dialog by the index that names it, which gpui-component numbers over every dialog the
+  window ever opened, so after some ninety a dialog is drawn over the popups opened from it.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -952,8 +958,17 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     card does (`placement="end"`). 1.0.0 places every dialog in the window's middle over a dim.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
     it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
-    channel's messages; while none is drawn they show in the window's layer. 1.0.0 shows them only
-    at the window's edges.
+    channel's messages; while none is drawn, or a dialog or sheet is open over it, they show in the
+    window's layer. 1.0.0 shows them only at the window's edges. The window's layer stays over the
+    dialogs however many the window has opened (gpui-base's `stacked_at`, above), where 1.0.0 comes
+    to draw dialogs over it as a window opens more of them. A press on them leaves the focus where
+    it is, so a dialog beneath still hears Escape; 1.0.0 gives them the focus.
+  - Each dialog, sheet, notification, tooltip, fallback native menu, and touch selection menu is
+    drawn in the `gpui` fork's `contained`, and each dialog's and sheet's builder run by its
+    `Window::attempt`, so a panic in one closes it alone (`WindowState::dialog_failed`,
+    `sheet_failed`, `NotificationList::discard`): at once, giving back the focus and calling its
+    `on_close` as closing it does, and, for a dialog or a sheet, calling what the application set
+    with `on_layer_failed`. 1.0.0's end the application.
   - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
     copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
     chooses the item.
@@ -997,60 +1012,31 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
   opened it, shows its notifications within a region the app draws, stops a skeleton's pulse where
   the system reduces motion, slides a sheet its whole size in and out, and moves its popups in from
-  the side they open on and fades them out as they close, as above.
+  the side they open on and fades them out as they close, and goes on when a dialog, a sheet, or a
+  notification fails to draw, as above.
 
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's changed sources, and gpui-base's changes they call, laid
-over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain. gpui-base's window selection
-calls the `gpui` fork and does not compile over gpui-kit's own `gpui` whole, so the changes the
-context menu and the sheet's accessibility need in it are applied as patches, from the commits that
-made them; the sheet follows the device's reduced motion through `reduce_motion.rs`, copied whole
-with its new name exported:
+not compile here. Run them with the fork's sources and gpui-base's laid over a checkout of gpui-kit
+at `9c586e3a`, whose own `gpui` the forks here replace, with the client's toolchain:
 
 ```sh
-cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
-  client/gpui/forks/gpui-component/src/{root.rs,window_border.rs} <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
-cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
-cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-component/src/dock/tab_panel.rs <gpui-kit>/crates/component/src/dock/
-cp client/gpui/forks/gpui-component/src/input/{input.rs,textarea.rs,search.rs} \
-  <gpui-kit>/crates/component/src/input/
-cp client/gpui/forks/gpui-component/src/sidebar/mod.rs <gpui-kit>/crates/component/src/sidebar/
-cp client/gpui/forks/gpui-component/locales/ui.yml <gpui-kit>/crates/component/locales/
-cp client/gpui/forks/gpui-component/src/menu/{dropdown_menu.rs,popup_menu.rs,context_menu.rs} \
-  <gpui-kit>/crates/component/src/menu/
-cp client/gpui/forks/gpui-component/src/{slider.rs,skeleton.rs} <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-base/src/{popover.rs,global_state.rs,slider.rs,reduce_motion.rs} \
-  <gpui-kit>/crates/base/src/
-sed -i 's/    ReduceMotionPreference, apply_system_reduce_motion,/    ReduceMotionPreference, SystemReducedMotion, apply_system_reduce_motion,/' \
-  <gpui-kit>/crates/base/src/lib.rs
-git show ':/GPUI client: context menus open where' -- client/gpui/forks/gpui-base/src/text_selection.rs \
-  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
-git show ':/GPUI client: slide sheets' -- client/gpui/forks/gpui-base/src/text_selection.rs \
-  | sed 's|client/gpui/forks/gpui-base/|crates/base/|g' | (cd <gpui-kit> && patch -p1)
-cp client/gpui/forks/gpui-base/src/{positioner.rs,tooltip.rs,popup.rs} <gpui-kit>/crates/base/src/
-cp client/gpui/forks/gpui-component/src/tooltip.rs <gpui-kit>/crates/component/src/
-cp client/gpui/forks/gpui-component/src/touch_selection/edit_menu.rs \
-  <gpui-kit>/crates/component/src/touch_selection/
-# The speed and fade of popups arriving and leaving are the gpui fork's; the tests here see
-# where popups are drawn, and for how long.
-sed -e 's/\.div_f32(cx\.motion_scale())//' \
-  -e 's/window\.with_element_opacity(\*opacity, |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
-  -e 's/window\.with_element_opacity(Some(opacity), |window| self\.child\.paint(window, cx));/self.child.paint(window, cx);/' \
-  client/gpui/forks/gpui-base/src/arrival.rs > <gpui-kit>/crates/base/src/arrival.rs
-perl -0pi -e 's/window\.with_element_opacity\(opacity, \|window\| \{\n(.*?)\n        \}\);/$1/s' \
-  <gpui-kit>/crates/base/src/positioner.rs
-sed -i -e 's/^pub mod animation;/pub mod animation;\nmod arrival;/' \
-  -e 's/^pub use popup::{/pub use arrival::{Arriving, Departing, Departure, PopupArrival, PopupDeparture};\npub use popup::{/' \
-  <gpui-kit>/crates/base/src/lib.rs
-(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib)
+forks="$PWD/client/gpui/forks"
+rsync -a --delete "$forks/gpui-base/src/" <gpui-kit>/crates/base/src/
+rsync -a --delete "$forks/gpui-component/src/" <gpui-kit>/crates/component/src/
+cp "$forks/gpui-component/locales/ui.yml" <gpui-kit>/crates/component/locales/
+patches=()
+for fork in gpui gpui_renderer_wgpu gpui_platform_linux cosmic-text harfrust accesskit_atspi_common; do
+  patches+=(--config "patch.crates-io.$fork.path=\"$forks/$fork\"")
+done
+(cd <gpui-kit> && cargo +1.100.0 "${patches[@]}" test -p gpui-component --features test-support \
+  --lib -- --skip a_press_on_the_bar_itself_still_moves_the_window)
 ```
 
 The whole set runs, since the assertion on unnamed icon-only buttons reaches every test that draws
-one.
+one. The test skipped expects the panic of a test window that cannot be moved, which the `gpui`
+fork's can.
 
 ## `gpui_platform_linux`
 

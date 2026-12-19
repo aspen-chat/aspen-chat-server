@@ -10,13 +10,17 @@ use crate::{
     window_border,
 };
 use gpui::{
-    App, AppContext, Bounds, Context, DefiniteLength, DispatchPhase, ElementId, Entity,
-    FocusHandle, GlobalElementId, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, RenderOnce, Styled, Subscription, WeakEntity,
-    WeakFocusHandle, Window, canvas, deferred, div, prelude::FluentBuilder as _,
+    App, AppContext, Bounds, ClickEvent, Context, DefiniteLength, DispatchPhase, ElementId, Empty,
+    Entity, FocusHandle, GlobalElementId, InteractiveElement, IntoElement, MouseDownEvent,
+    MouseMoveEvent, ParentElement as _, Pixels, Render, RenderOnce, Styled, Subscription,
+    WeakEntity, WeakFocusHandle, Window, canvas, deferred, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{TextSelection, TextSelectionScopeId, motion::Presence};
-use std::{any::TypeId, cell::Cell, rc::Rc};
+use std::{
+    any::TypeId,
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(crate) fn init(cx: &mut App) {
     gpui_base::Root::register_plugin::<WindowStateHost>(cx, WindowStateHost::new);
@@ -107,6 +111,24 @@ pub(crate) struct WindowState {
     _focus_lost: Subscription,
 }
 
+/// Aspen fork: the `on_close` a dialog's or sheet's builder last gave it, called when it goes
+/// because it failed to draw, so what the application keeps of it goes too.
+#[derive(Clone, Default)]
+struct OnClose(Rc<RefCell<Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>>);
+
+impl OnClose {
+    fn set(&self, on_close: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>) {
+        *self.0.borrow_mut() = on_close;
+    }
+
+    fn call(&self, window: &mut Window, cx: &mut App) {
+        let on_close = self.0.borrow().clone();
+        if let Some(on_close) = on_close {
+            on_close(&ClickEvent::default(), window, cx);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ActiveSheet {
     /// Aspen fork: stable for the sheet's lifetime, keying its slide in and out.
@@ -117,6 +139,7 @@ pub(crate) struct ActiveSheet {
     placement: Placement,
     selection_scope: TextSelectionScopeId,
     builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
+    on_close: OnClose,
 }
 
 #[derive(Clone)]
@@ -128,6 +151,7 @@ pub(crate) struct ActiveDialog {
     previous_focused_handle: Option<WeakFocusHandle>,
     selection_scope: TextSelectionScopeId,
     builder: Rc<dyn Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static>,
+    on_close: OnClose,
     /// Whether closing plays an exit transition, refreshed on every render.
     ///
     /// `DialogEntrance::None`, reduced motion, and a zero theme duration all
@@ -161,6 +185,7 @@ impl ActiveDialog {
             previous_focused_handle,
             selection_scope,
             builder: Rc::new(builder),
+            on_close: OnClose::default(),
             exit_enabled: Rc::new(Cell::new(false)),
             initial_focus_pending: Rc::new(Cell::new(true)),
             closing: false,
@@ -244,6 +269,133 @@ impl WindowState {
             .find(|dialog| !dialog.closing)
             .map(|dialog| &dialog.focus_handle)
             .or_else(|| self.active_sheet.as_ref().map(|sheet| &sheet.focus_handle))
+    }
+
+    /// Aspen fork: whether a dialog or sheet that is not closing is open over the application.
+    pub(crate) fn has_open_modal(&self) -> bool {
+        self.modal_focus_container().is_some()
+    }
+
+    /// Aspen fork: `layer`, drawn so that a panic in it stays in it: nothing shows in its place,
+    /// and `failed`, called once the frame is done, has it gone from the next.
+    fn contained(
+        layer: impl IntoElement,
+        state: &Entity<Self>,
+        window: &Window,
+        failed: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Contained {
+        let (state, window) = (state.downgrade(), window.window_handle());
+        gpui::contained(
+            layer,
+            |_, _| Empty.into_any_element(),
+            move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    state.update(cx, |state, cx| failed(state, window, cx))
+                });
+            },
+        )
+    }
+
+    /// Aspen fork: calls `failed`, for a dialog or sheet that could not be built, once the frame
+    /// being drawn is done.
+    fn defer_failed(
+        state: &Entity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+        failed: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let state = state.clone();
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |state, cx| failed(state, window, cx))
+        });
+    }
+
+    /// Aspen fork: unmounts the dialog `id`, which failed to draw, at once, since its exit would
+    /// draw it again. It gives back the focus and calls its `on_close` as a dialog that is closed
+    /// does, and the application is told ([`crate::on_layer_failed`]), unless it was closing
+    /// already.
+    fn dialog_failed(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self
+            .active_dialogs
+            .iter()
+            .position(|dialog| dialog.id == id)
+        else {
+            return;
+        };
+        log::error!("a dialog could not be drawn, and is closed");
+        let failed = self.active_dialogs.remove(ix);
+        cx.notify();
+        if failed.closing {
+            return;
+        }
+        // As in `close_dialog_by_id`: a dialog above keeps the focus, and the way back.
+        if let Some(above) = self.active_dialogs[ix..]
+            .iter_mut()
+            .find(|dialog| !dialog.closing)
+        {
+            above.previous_focused_handle = failed.previous_focused_handle;
+        } else {
+            self.focused_input = None;
+            self.focus_beneath(failed.previous_focused_handle, window, cx);
+        }
+        Self::tell_failed(failed.on_close, window, cx);
+    }
+
+    /// Aspen fork: what [`WindowState::dialog_failed`] does, for the sheet `id`.
+    fn sheet_failed(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.closing_sheet.take_if(|sheet| sheet.id == id);
+        cx.notify();
+        let Some(failed) = self.active_sheet.take_if(|sheet| sheet.id == id) else {
+            return;
+        };
+        log::error!("a sheet could not be drawn, and is closed");
+        if let Some(above) = self
+            .active_dialogs
+            .iter_mut()
+            .find(|dialog| !dialog.closing)
+        {
+            // A dialog opened from within the sheet gives the focus back where the sheet would.
+            let from_sheet = above
+                .previous_focused_handle
+                .as_ref()
+                .and_then(|handle| handle.upgrade())
+                .is_some_and(|handle| failed.focus_handle.contains(&handle, window));
+            if from_sheet {
+                above.previous_focused_handle = failed.previous_focused_handle;
+            }
+        } else {
+            self.focused_input = None;
+            self.focus_beneath(failed.previous_focused_handle, window, cx);
+        }
+        Self::tell_failed(failed.on_close, window, cx);
+    }
+
+    /// Aspen fork: calls what is told of a dialog or sheet that failed to draw, deferred since
+    /// either may change the window state, which is being updated.
+    fn tell_failed(on_close: OnClose, window: &mut Window, cx: &mut Context<Self>) {
+        gpui_base::TextSelection::clear(window, cx);
+        window.defer(cx, move |window, cx| {
+            on_close.call(window, cx);
+            crate::tell_layer_failed(window, cx);
+        });
+    }
+
+    /// Aspen fork: focuses `previous`, where what was closed was opened from, or, when that is no
+    /// longer drawn, the dialog or sheet open beneath it, or nothing.
+    fn focus_beneath(
+        &self,
+        previous: Option<WeakFocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = previous
+            .and_then(|handle| handle.upgrade())
+            .filter(|handle| handle.is_rendered(window))
+            .or_else(|| self.modal_focus_container().cloned());
+        match target {
+            Some(target) => window.focus(&target, cx),
+            None => window.blur(cx),
+        }
     }
 
     pub(crate) fn entity(window: &Window, cx: &App) -> Option<Entity<Self>> {
@@ -369,8 +521,16 @@ impl WindowState {
                 .transition(Sheet::motion_transition(cx))
                 .sample(window, cx);
             if sample.should_render() {
-                let sheet = Self::built_sheet(&closing_sheet, sample.progress, true, window, cx);
-                layer = layer.child(div().id(sheet_presence_id(closing_sheet.id)).child(sheet));
+                let sheet =
+                    Self::built_sheet(&root, &closing_sheet, sample.progress, true, window, cx);
+                layer = layer.children(sheet.map(|sheet| {
+                    Self::sheet_contained(
+                        div().id(sheet_presence_id(closing_sheet.id)).child(sheet),
+                        closing_sheet.id,
+                        &root,
+                        window,
+                    )
+                }));
             } else {
                 Self::schedule_sheet_removal(&root, closing_sheet.id, window, cx);
             }
@@ -379,27 +539,53 @@ impl WindowState {
             let sample = Presence::new(sheet_presence_id(active_sheet.id), true)
                 .transition(Sheet::motion_transition(cx))
                 .sample(window, cx);
-            let sheet = Self::built_sheet(&active_sheet, sample.progress, false, window, cx);
-            let size = sheet.size;
-            layer = layer.child(
-                div()
+            if let Some(sheet) =
+                Self::built_sheet(&root, &active_sheet, sample.progress, false, window, cx)
+            {
+                let size = sheet.size;
+                let state = root.clone();
+                let sheet = div()
                     .id(sheet_presence_id(active_sheet.id))
                     .child(sheet)
-                    .on_prepaint(move |_, _, cx| root.update(cx, |r, _| r.sheet_size = Some(size))),
-            );
+                    .on_prepaint(move |_, _, cx| {
+                        state.update(cx, |state, _| state.sheet_size = Some(size))
+                    });
+                layer = layer.child(Self::sheet_contained(sheet, active_sheet.id, &root, window));
+            }
         }
         Some(layer)
     }
 
+    fn sheet_contained(
+        sheet: impl IntoElement,
+        id: usize,
+        root: &Entity<WindowState>,
+        window: &Window,
+    ) -> gpui::Contained {
+        Self::contained(sheet, root, window, move |state, window, cx| {
+            state.sheet_failed(id, window, cx)
+        })
+    }
+
+    /// The sheet its builder makes; Aspen fork: `None` when that panics, and the sheet then goes.
     fn built_sheet(
+        root: &Entity<WindowState>,
         active_sheet: &ActiveSheet,
         visibility: f32,
         closing: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Sheet {
-        let mut sheet = Sheet::new(window, cx);
-        sheet = (active_sheet.builder)(sheet, window, cx);
+    ) -> Option<Sheet> {
+        let sheet = Sheet::new(window, cx);
+        let built = window.attempt(cx, |window, cx| (active_sheet.builder)(sheet, window, cx));
+        let Some(mut sheet) = built else {
+            let id = active_sheet.id;
+            Self::defer_failed(root, window, cx, move |state, window, cx| {
+                state.sheet_failed(id, window, cx)
+            });
+            return None;
+        };
+        active_sheet.on_close.set(Some(sheet.on_close.clone()));
         sheet.focus_handle = active_sheet.focus_handle.clone();
         sheet.placement = crate::sheet::physical_placement(
             active_sheet.placement,
@@ -410,7 +596,7 @@ impl WindowState {
             visibility,
             closing,
         });
-        sheet
+        Some(sheet)
     }
 
     /// Aspen fork: forgets the sheet last closed once it has slid out, deferred as a dialog's
@@ -451,9 +637,21 @@ impl WindowState {
         let mut stack_depth = 0;
 
         for (index, active_dialog) in active_dialogs.iter().enumerate() {
-            let mut dialog = Dialog::new(cx);
+            let dialog = Dialog::new(cx);
 
-            dialog = (active_dialog.builder)(dialog, window, cx);
+            // Aspen fork: a builder that panics makes none, and the dialog goes.
+            let built =
+                window.attempt(cx, |window, cx| (active_dialog.builder)(dialog, window, cx));
+            let Some(mut dialog) = built else {
+                let id = active_dialog.id;
+                Self::defer_failed(root, window, cx, move |state, window, cx| {
+                    state.dialog_failed(id, window, cx)
+                });
+                continue;
+            };
+            active_dialog
+                .on_close
+                .set(dialog.button_props.on_close.clone());
 
             // Give the dialog the focus handle, because `dialog` is a temporary value, is not possible to
             // keep the focus handle in the dialog.
@@ -522,17 +720,27 @@ impl WindowState {
             .map(|dialog| dialog.focus_handle.clone())
             .collect();
 
+        // Aspen fork: each fails to draw alone.
+        let rendered: Vec<_> = rendered
+            .into_iter()
+            .map(|(_, dialog)| {
+                let id = dialog.id;
+                Self::contained(
+                    div().id(("dialog-instance", id)).child(dialog),
+                    root,
+                    window,
+                    move |state, window, cx| state.dialog_failed(id, window, cx),
+                )
+            })
+            .collect();
+
         // Named so a test can assert the layer actually reached the screen. A
         // dialog that opens into a root which never renders this layer looks
         // exactly like one that does not open.
         Some(
             div()
                 .debug_selector(|| "dialog-layer".to_string())
-                .children(
-                    rendered
-                        .into_iter()
-                        .map(|(_, dialog)| div().id(("dialog-instance", dialog.id)).child(dialog)),
-                )
+                .children(rendered)
                 .when(!closing_scopes.is_empty(), |layer| {
                     layer.on_prepaint(move |_, window, cx| {
                         // Skip every exiting scope, including when close-all
@@ -843,6 +1051,7 @@ impl WindowState {
             placement,
             selection_scope,
             builder: Rc::new(build),
+            on_close: OnClose::default(),
         });
         // Opening a modal confines selection to it; drop any background
         // selection so it cannot linger (or be copied) under the modal.
@@ -1110,15 +1319,46 @@ impl gpui_base::RootPlugin for WindowStateHost {
 }
 
 impl Render for WindowState {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = cx.entity();
+        // Aspen fork: each of what floats over the application fails to draw alone, and is
+        // dropped.
+        let touch_selection = Self::contained(
+            self.touch_selection_overlay.clone(),
+            &root,
+            window,
+            |_, window, cx| gpui_base::TextSelection::clear(window, cx),
+        );
+        let tooltip = Self::contained(
+            self.tooltip_overlay.clone(),
+            &root,
+            window,
+            |state, _, cx| {
+                log::error!("a tooltip could not be drawn, and is gone");
+                state
+                    .tooltip_overlay
+                    .update(cx, |overlay, cx| overlay.discard(cx));
+            },
+        );
+        let menu = Self::contained(
+            self.native_menu_overlay.clone(),
+            &root,
+            window,
+            |state, window, cx| {
+                log::error!("a menu could not be drawn, and is gone");
+                state
+                    .native_menu_overlay
+                    .update(cx, |overlay, cx| overlay.discard(window, cx));
+            },
+        );
         div()
             .absolute()
             .inset_0()
-            .child(WindowStateLayers { root: cx.entity() })
-            .child(self.touch_selection_overlay.clone())
-            .child(self.tooltip_overlay.clone())
+            .child(WindowStateLayers { root })
+            .child(touch_selection)
+            .child(tooltip)
             .child(self.tooltip_press_listener(cx))
-            .child(self.native_menu_overlay.clone())
+            .child(menu)
     }
 }
 
@@ -1444,6 +1684,321 @@ mod tests {
                 });
             }
             assert_eq!(renders.get(), rendered, "the page was built again");
+        }
+    }
+
+    /// Aspen fork: a notification takes a press over the dialogs open, however many the window has
+    /// opened before them.
+    #[gpui::test]
+    fn a_notification_shows_over_every_dialog(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            crate::Theme::update(cx, |theme| theme.motion.duration_normal = Duration::ZERO)
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let base = cx.focus_handle();
+            let view = cx.new(|_| FocusHost { base });
+            crate::Root::new(view, window, cx)
+        });
+        for _ in 0..120 {
+            cx.update(|window, cx| window.open_dialog(cx, |dialog, _, _| dialog));
+            settle(cx);
+            cx.update(|window, cx| window.close_dialog(cx));
+            settle(cx);
+        }
+        let pressed = Rc::new(Cell::new(0));
+        cx.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| dialog);
+            let pressed = pressed.clone();
+            let note = crate::notification::Notification::new().content(move |_, _, _| {
+                let pressed = pressed.clone();
+                div()
+                    .debug_selector(|| "note".into())
+                    .size(px(40.))
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                        pressed.set(pressed.get() + 1)
+                    })
+                    .into_any_element()
+            });
+            window.push_notification(note, cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+        let note = cx.debug_bounds("note").expect("the notification is drawn");
+        cx.simulate_click(note.center(), gpui::Modifiers::none());
+        assert_eq!(pressed.get(), 1, "the dialog lies over the notification");
+        cx.update(|window, cx| {
+            let dialog = WindowState::read(window, cx).active_dialogs[0].focus_handle();
+            assert!(
+                dialog.contains_focused(window, cx),
+                "the press took the focus"
+            );
+        });
+    }
+
+    /// Aspen fork: what fails to draw over the application goes alone.
+    mod failing {
+        use super::{FocusHost, WindowState, settle};
+        use crate::{Placement, WindowExt as _, dialog::DialogId, notification::Notification};
+        use gpui::{
+            AnyElement, App, AppContext as _, Bounds, FocusHandle, InteractiveElement as _,
+            IntoElement as _, ParentElement as _, Styled as _, TestAppContext, VisualTestContext,
+            Window, canvas, div, point, px, size,
+        };
+        use std::{cell::Cell, rc::Rc, time::Duration};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum At {
+            Nowhere,
+            Build,
+            Prepaint,
+            Paint,
+        }
+
+        const FAILING: [At; 3] = [At::Build, At::Prepaint, At::Paint];
+
+        /// Holds `inner`'s focus, and fails at what `at` holds when it is drawn.
+        fn content(inner: &FocusHandle, at: &Rc<Cell<At>>) -> AnyElement {
+            assert!(at.get() != At::Build, "this build fails");
+            let (prepaint, paint) = (at.clone(), at.clone());
+            div()
+                .track_focus(inner)
+                .child(
+                    canvas(
+                        move |_, _, _| assert!(prepaint.get() != At::Prepaint, "this fails"),
+                        move |_, _, _, _| assert!(paint.get() != At::Paint, "this fails"),
+                    )
+                    .size(px(10.)),
+                )
+                .into_any_element()
+        }
+
+        /// A window with `base` focused, where what fails is counted, as is each `on_close`.
+        struct Rig<'a> {
+            base: FocusHandle,
+            told: Rc<Cell<usize>>,
+            closed: Rc<Cell<usize>>,
+            cx: &'a mut VisualTestContext,
+        }
+
+        impl<'a> Rig<'a> {
+            fn new(cx: &'a mut TestAppContext) -> Self {
+                let told = Rc::new(Cell::new(0));
+                let base = cx.update(|cx| {
+                    crate::init(cx);
+                    let told = told.clone();
+                    crate::on_layer_failed(move |_, _| told.set(told.get() + 1), cx);
+                    cx.focus_handle()
+                });
+                let (_, cx) = cx.add_window_view({
+                    let base = base.clone();
+                    move |window, cx| {
+                        let view = cx.new(|_| FocusHost { base });
+                        crate::Root::new(view, window, cx)
+                    }
+                });
+                cx.update(|window, cx| base.focus(window, cx));
+                settle(cx);
+                Rig {
+                    base,
+                    told,
+                    closed: Rc::default(),
+                    cx,
+                }
+            }
+
+            fn open(&mut self, at: At) -> (DialogId, FocusHandle, Rc<Cell<At>>) {
+                let (inner, at) = (
+                    self.cx.update(|_, cx| cx.focus_handle()),
+                    Rc::new(Cell::new(at)),
+                );
+                let (focus, fails, closed) = (inner.clone(), at.clone(), self.closed.clone());
+                let id = self.cx.update(|window, cx| {
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        let closed = closed.clone();
+                        dialog
+                            .on_close(move |_, _, _| closed.set(closed.get() + 1))
+                            .child(content(&focus, &fails))
+                    })
+                });
+                settle(self.cx);
+                (id, inner, at)
+            }
+
+            fn focus(&mut self, inner: &FocusHandle) {
+                self.cx.update(|window, cx| inner.focus(window, cx));
+                settle(self.cx);
+            }
+
+            fn dialogs(&mut self) -> usize {
+                self.read(|state, _, _| state.active_dialogs.len())
+            }
+
+            fn read<R>(&mut self, read: impl FnOnce(&WindowState, &Window, &App) -> R) -> R {
+                self.cx
+                    .update(|window, cx| read(WindowState::read(window, cx), window, cx))
+            }
+
+            fn is_focused(&mut self, handle: &FocusHandle) -> bool {
+                self.cx.update(|window, _| handle.is_focused(window))
+            }
+        }
+
+        /// A dialog that fails as it opens closes each time, once told of each time, and one that
+        /// fails while it is open gives back the focus and calls its `on_close`.
+        #[gpui::test]
+        fn a_dialog_that_fails_to_draw_closes(cx: &mut TestAppContext) {
+            let mut rig = Rig::new(cx);
+            for (opened, at) in FAILING.into_iter().enumerate() {
+                rig.open(at);
+                assert_eq!(rig.dialogs(), 0, "{at:?}");
+                assert_eq!(rig.told.get(), 2 * opened + 1, "{at:?}");
+                let base = rig.base.clone();
+                assert!(rig.is_focused(&base), "{at:?}");
+
+                let (_, inner, fails) = rig.open(At::Nowhere);
+                rig.focus(&inner);
+                assert_eq!(rig.dialogs(), 1, "{at:?}");
+                let closed = rig.closed.get();
+                fails.set(at);
+                settle(rig.cx);
+                assert_eq!(rig.dialogs(), 0, "{at:?}");
+                assert_eq!(rig.told.get(), 2 * opened + 2, "{at:?}");
+                assert_eq!(rig.closed.get(), closed + 1, "{at:?}");
+                assert!(rig.is_focused(&base), "{at:?}");
+                assert!(!rig.read(|state, _, _| state.has_open_modal()));
+            }
+        }
+
+        /// The dialog beneath one that fails stays, focused where it was; one that fails beneath
+        /// another leaves that other the focus and the way back.
+        #[gpui::test]
+        fn each_dialog_of_a_stack_fails_alone(cx: &mut TestAppContext) {
+            let mut rig = Rig::new(cx);
+            let base = rig.base.clone();
+            for at in FAILING {
+                let (_, under, under_fails) = rig.open(At::Nowhere);
+                rig.focus(&under);
+                let (_, over, over_fails) = rig.open(At::Nowhere);
+                rig.focus(&over);
+                over_fails.set(at);
+                settle(rig.cx);
+                assert_eq!(rig.dialogs(), 1, "{at:?}");
+                assert!(rig.is_focused(&under), "{at:?}");
+
+                let (over_id, over, _) = rig.open(At::Nowhere);
+                rig.focus(&over);
+                under_fails.set(at);
+                settle(rig.cx);
+                assert_eq!(rig.dialogs(), 1, "{at:?}");
+                assert!(rig.is_focused(&over), "{at:?}");
+                rig.cx
+                    .update(|window, cx| window.close_dialog_by_id(over_id, cx));
+                rig.cx.executor().advance_clock(Duration::from_secs(1));
+                settle(rig.cx);
+                settle(rig.cx);
+                assert_eq!(rig.dialogs(), 0, "{at:?}");
+                assert!(rig.is_focused(&base), "{at:?}");
+            }
+        }
+
+        /// A sheet goes as a dialog does, and one that fails while it slides out just goes.
+        #[gpui::test]
+        fn a_sheet_that_fails_to_draw_closes(cx: &mut TestAppContext) {
+            let mut rig = Rig::new(cx);
+            let base = rig.base.clone();
+            for at in FAILING {
+                for closing in [false, true] {
+                    let (told, closed) = (rig.told.get(), rig.closed.get());
+                    let fails = Rc::new(Cell::new(At::Nowhere));
+                    let inner = rig.cx.update(|_, cx| cx.focus_handle());
+                    let (focus, failing, closes) =
+                        (inner.clone(), fails.clone(), rig.closed.clone());
+                    rig.cx.update(|window, cx| {
+                        window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
+                            let closes = closes.clone();
+                            sheet
+                                .on_close(move |_, _, _| closes.set(closes.get() + 1))
+                                .child(content(&focus, &failing))
+                        })
+                    });
+                    settle(rig.cx);
+                    rig.focus(&inner);
+                    if closing {
+                        rig.cx.update(|window, cx| window.close_sheet(cx));
+                    }
+                    fails.set(at);
+                    settle(rig.cx);
+                    let (open, leaving) = rig.read(|state, _, _| {
+                        (state.active_sheet.is_some(), state.closing_sheet.is_some())
+                    });
+                    assert_eq!((open, leaving), (false, false), "{at:?}, {closing}");
+                    let expected = usize::from(!closing);
+                    assert_eq!(rig.told.get(), told + expected, "{at:?}, {closing}");
+                    assert_eq!(rig.closed.get(), closed + expected, "{at:?}, {closing}");
+                    assert!(rig.is_focused(&base), "{at:?}, {closing}");
+                }
+            }
+        }
+
+        /// A notification that fails to draw is dropped and told of by nothing, so one that says
+        /// a dialog failed is not followed by another; those beside it stay.
+        #[gpui::test]
+        fn a_notification_that_fails_to_draw_is_dropped(cx: &mut TestAppContext) {
+            let mut rig = Rig::new(cx);
+            struct Failing;
+            struct Well;
+            let shown = |rig: &mut Rig| {
+                rig.read(|state, _, cx| state.notification.read(cx).notifications().len())
+            };
+            let pushed = Rc::new(Cell::new(0));
+            let push = {
+                let pushed = pushed.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    pushed.set(pushed.get() + 1);
+                    let note = Notification::new().id::<Failing>().content(|_, _, _| {
+                        canvas(|_, _, _| panic!("this fails"), |_, _, _, _| {}).into_any_element()
+                    });
+                    window.push_notification(note, cx);
+                }
+            };
+            rig.cx.update(|window, cx| {
+                window.push_notification(Notification::info("well").id::<Well>(), cx);
+                crate::on_layer_failed(push, cx);
+            });
+            settle(rig.cx);
+            for opened in 1..=3 {
+                rig.open(At::Prepaint);
+                settle(rig.cx);
+                assert_eq!(rig.dialogs(), 0);
+                assert_eq!(pushed.get(), opened, "each failure is told of once");
+                assert_eq!(shown(&mut rig), 1, "the one that is well stays");
+            }
+        }
+
+        /// A tooltip of the kit's that fails to draw goes, and is not tried again by itself.
+        #[gpui::test]
+        fn a_tooltip_that_fails_to_draw_goes(cx: &mut TestAppContext) {
+            let rig = Rig::new(cx);
+            let built = Rc::new(Cell::new(0));
+            for shown in 1..=2 {
+                let built = built.clone();
+                let builds = built.clone();
+                rig.cx.update(|window, cx| {
+                    let overlay = WindowState::tooltip_overlay(window, cx).unwrap();
+                    let trigger = Bounds::new(point(px(10.), px(10.)), size(px(9.), px(9.)));
+                    let request = gpui_base::TooltipRequest::new(trigger, move |_, _| {
+                        builds.set(builds.get() + 1);
+                        panic!("this tooltip fails")
+                    })
+                    .with_show_delay(Duration::ZERO);
+                    overlay.update(cx, |overlay, cx| overlay.request_show(request, window, cx));
+                });
+                settle(rig.cx);
+                settle(rig.cx);
+                assert_eq!(built.get(), shown);
+            }
+            assert_eq!(rig.told.get(), 0);
         }
     }
 }

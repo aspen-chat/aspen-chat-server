@@ -11,7 +11,7 @@ use crate::{
     AppContext, Arena, Asset, AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile,
     AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
     CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
-    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    DispatchTree, DisplayId, Edges, Effect, Empty, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
     Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
     IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
@@ -4908,7 +4908,18 @@ impl Window {
             prompt_element = Some(element);
             self.prompt = Some(prompt);
         } else if let Some(active_drag) = cx.active_drag.take() {
-            let mut element = active_drag.view.clone().into_any_element();
+            // Aspen fork: one that fails to draw is let go of, the rest of the window going on.
+            let window = self.handle;
+            let mut element = contained(
+                active_drag.view.clone(),
+                |_, _| Empty.into_any_element(),
+                move |cx| {
+                    window
+                        .update(cx, |_, window, cx| cx.stop_active_drag(window))
+                        .ok();
+                },
+            )
+            .into_any_element();
             let offset = self.mouse_position() - active_drag.cursor_offset;
             element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
             active_drag_element = Some(element);
@@ -4989,7 +5000,13 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            // Aspen fork: one that fails to draw is not seen, the rest of the window going on.
+            let mut element = contained(
+                tooltip_request.tooltip.view.clone(),
+                |_, _| Empty.into_any_element(),
+                |_| {},
+            )
+            .into_any_element();
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
 

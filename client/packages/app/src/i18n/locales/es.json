@@ -1066,6 +1066,7 @@
   "retry": "Reintentar",
   "notFoundHeading": "Aquí no hay nada.",
   "routeErrorHeading": "Esto no se pudo mostrar. Intenta de nuevo o vuelve a tus comunidades.",
+  "closedByFailure": "Se cerró porque no se pudo mostrar. Intenta abrirlo de nuevo.",
   "backHome": "Volver a tus comunidades",
   "communitiesLabel": "Comunidades",
   "unreadLabel": "{name}, no leído",
