@@ -261,6 +261,7 @@ the other's files or both run the same vectors.
   | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                                                         | `packages/app/src/features/dms/mergeDms.test.ts`                                                                                  |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                                                       | `packages/app/src/i18n/messages.test.ts`                                                                                          |
   | `spec/font_file_vectors.json`                   | `core/src/font_file.rs`                                                                   | `packages/app/src/theme/fontFile.test.ts`                                                                                         |
+  | `spec/touch_vectors.json`                       | `core/src/touch.rs`, `core/src/gallery_zoom.rs`                                           | `packages/app/src/features/messages/touchVectors.test.ts`                                                                         |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                                                       | `packages/app/src/features/admin/chartScale.test.ts`                                                                              |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/pattern.test.ts`                                                                              |
   | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/commandLine.test.ts`                                                                          |
@@ -1094,9 +1095,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   to, and a mark when the reader blocked them, here or on another deployment the account uses
   (`RecordStore::silenced`); it opens their card and their menu. On a large window
   (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
-  below that, the button opens it as a drawer at the inline end. A change to a role shown apart, or
-  a role shown apart given or taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the
-  TypeScript client does.
+  below that, the button opens it as a drawer at the inline end, and a finger draws it out and puts
+  it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
+  sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`).
 - **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
