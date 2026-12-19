@@ -1290,6 +1290,10 @@ it was.
     has the pointer where it shows uncovered, the scrolling it has a use for, and the keyboard by a
     press or by Tab. The canvas takes no pointer itself: an element over it does, in pieces around
     what the views have. 0.3.0 has no native views outside macOS.
+  - The window says it has or lost the focus once what the page is doing is done
+    (`refresh_active_status_soon`). The browser says so as it moves the focus, which may be while
+    the application handles the key that moved it; 0.3.0 tells the application then, which cannot
+    hear it, so the window is taken to be as it was.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates
