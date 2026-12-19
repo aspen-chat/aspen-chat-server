@@ -5,7 +5,8 @@
 
 use crate::draw::Document;
 use crate::limits;
-use crate::syntax::{self, Extent, Kind, Node};
+use crate::parsed_addresses;
+use crate::syntax::{self, Extent, Kind, Named, Node};
 use markdown::mdast;
 use std::collections::HashMap;
 
@@ -29,6 +30,8 @@ pub fn document_tree(source: &str) -> Node {
         definitions_of(tree, &mut definitions);
         resolved(tree, &definitions);
     });
+    parsed_addresses::link(&mut tree, source);
+    described_pictures(&mut tree);
     lowered_headings(&mut tree);
     tree
 }
@@ -45,9 +48,8 @@ fn definitions_of(node: &mdast::Node, out: &mut HashMap<String, (String, Option<
     }
 }
 
-/// `node` with each picture its description, each reference the link its definition makes, and
-/// each definition gone, as `mdast-util-to-hast` makes them before `DocumentText`'s components
-/// draw them.
+/// `node` with each reference the link its definition makes, and each definition gone, as
+/// `mdast-util-to-hast` makes them before `DocumentText`'s components draw them.
 fn resolved(node: &mut mdast::Node, definitions: &HashMap<String, (String, Option<String>)>) {
     let Some(children) = node.children_mut() else {
         return;
@@ -55,13 +57,6 @@ fn resolved(node: &mut mdast::Node, definitions: &HashMap<String, (String, Optio
     children.retain(|child| !matches!(child, mdast::Node::Definition(_)));
     for child in children.iter_mut() {
         let replacement = match child {
-            mdast::Node::Image(mdast::Image { alt, position, .. })
-            | mdast::Node::ImageReference(mdast::ImageReference { alt, position, .. }) => {
-                Some(mdast::Node::Text(mdast::Text {
-                    value: std::mem::take(alt),
-                    position: position.take(),
-                }))
-            }
             mdast::Node::LinkReference(reference) => {
                 definitions.get(&reference.identifier).map(|(url, title)| {
                     mdast::Node::Link(mdast::Link {
@@ -78,6 +73,18 @@ fn resolved(node: &mut mdast::Node, definitions: &HashMap<String, (String, Optio
             *child = replacement;
         }
         resolved(child, definitions);
+    }
+}
+
+/// `node` with each picture its description, in which no address is a link.
+fn described_pictures(node: &mut Node) {
+    for child in &mut node.children {
+        if let Kind::Named(Named::Image | Named::ImageReference) = child.kind
+            && let Some(description) = child.children.pop()
+        {
+            *child = description;
+        }
+        described_pictures(child);
     }
 }
 
@@ -139,6 +146,15 @@ mod tests {
             ]
         );
         assert!(!text(&tree).contains("[desk]:"), "{}", text(&tree));
+    }
+
+    #[test]
+    fn an_address_after_an_open_bracket_is_a_link_and_one_in_a_description_is_not() {
+        let tree = document_tree("[see https://a.example/b) ![c@d.example](https://e.example)");
+        let mut found = Vec::new();
+        links(&tree, &mut found);
+        let address = "https://a.example/b".to_owned();
+        assert_eq!(found, [(address.clone(), address)]);
     }
 
     #[test]

@@ -11363,6 +11363,344 @@
       ]
     },
     {
+      "name": "an email address right after a letter outside ASCII, after an open bracket",
+      "content": "[ªa@b.example and (c@d.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[ªa@b.example and ("},
+            {
+              "type": "link",
+              "url": "mailto:c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "c@d.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address's domain running into a web address, after an open bracket",
+      "content": "[é@b.example@a.b-https://d.example/e]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[é@b.example@a.b-"},
+            {
+              "type": "link",
+              "url": "https://d.example/e]",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/e]"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address starting within a refused domain, after an open bracket",
+      "content": "[https://_www.a/b.c@d.example and https://http://e.example/f.g@h.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://_www.a/b.c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://_www.a/b.c@d.example"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://http://e.example/f.g@h.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://http://e.example/f.g@h.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address after an escape and a character reference, after an open bracket",
+      "content": "[\\*a@b.example &eacute;c@d.example e\\_f@g.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[*"},
+            {
+              "type": "link",
+              "url": "mailto:a@b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "a@b.example"}
+              ]
+            },
+            {"type": "text", "value": " éc@d.example "},
+            {
+              "type": "link",
+              "url": "mailto:e_f@g.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "e_f@g.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address after an escaped underscore",
+      "content": "\\_a@b.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:_a@b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "_a@b.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis marks in and around email addresses",
+      "content": "_a@b.example_ _c@d.example e@f.g_h*i*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "emphasis",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "mailto:a@b.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "a@b.example"}
+                  ]
+                }
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "mailto:_c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "_c@d.example"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "mailto:e@f.g_h",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "e@f.g_h"}
+              ]
+            },
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "i"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address before another and before a web address",
+      "content": "a@b.c_d@e.example f@g.h_www.i.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:a@b.c_d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "a@b.c_d"}
+              ]
+            },
+            {"type": "text", "value": "@e.example "},
+            {
+              "type": "link",
+              "url": "mailto:f@g.h_www.i.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "f@g.h_www.i.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address whose domain starts with punctuation, before an escape",
+      "content": "https://.a.example/b\\*c https://-d.example/&amp;e",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://.a.example/b*c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://.a.example/b*c"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "https://-d.example/&e",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://-d.example/&e"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address before the end of a table's cell",
+      "content": "|https://a.example/b&amp;|www.c.example.|\n|-|-|",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null, null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {
+                          "type": "link",
+                          "url": "https://a.example/b&",
+                          "title": null,
+                          "children": [
+                            {"type": "text", "value": "https://a.example/b&"}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "www.c.example."}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address right after the mark of a quote in a quote",
+      "content": "> > a\n>www.b.example",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "blockquote",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a\nwww.b.example"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis right after the mark of a quote",
+      "content": ">*'a/**",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "emphasis",
+                  "children": [
+                    {"type": "text", "value": "'a/"}
+                  ]
+                },
+                {"type": "text", "value": "*"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis beside an emoji",
+      "content": "a😀_b_ *😀**!",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a😀_b_ "},
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "😀"}
+              ]
+            },
+            {"type": "text", "value": "*!"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "spoiler vector: Reddit's markers",
       "content": ">!hidden!< and >!also hidden!<",
       "tree": [

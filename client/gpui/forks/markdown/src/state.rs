@@ -153,6 +153,9 @@ pub enum Name {
     FrontmatterCloseSequence,
     FrontmatterCloseAfter,
 
+    GfmAutolinkLiteralEmailStart,
+    GfmAutolinkLiteralEmailInside,
+
     GfmAutolinkLiteralProtocolStart,
     GfmAutolinkLiteralProtocolAfter,
     GfmAutolinkLiteralProtocolPrefixInside,
@@ -590,6 +593,8 @@ pub fn call(tokenizer: &mut Tokenizer, name: Name) -> State {
         Name::FrontmatterCloseSequence => construct::frontmatter::close_sequence,
         Name::FrontmatterCloseAfter => construct::frontmatter::close_after,
 
+        Name::GfmAutolinkLiteralEmailStart => construct::gfm_autolink_literal::email_start,
+        Name::GfmAutolinkLiteralEmailInside => construct::gfm_autolink_literal::email_inside,
         Name::GfmAutolinkLiteralProtocolStart => construct::gfm_autolink_literal::protocol_start,
         Name::GfmAutolinkLiteralProtocolAfter => construct::gfm_autolink_literal::protocol_after,
         Name::GfmAutolinkLiteralProtocolPrefixInside => {

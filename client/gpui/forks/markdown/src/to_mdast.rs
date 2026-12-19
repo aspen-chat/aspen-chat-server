@@ -342,10 +342,8 @@ fn enter(context: &mut CompileContext) -> Result<(), message::Message> {
         Name::Emphasis => on_enter_emphasis(context),
         Name::Frontmatter => on_enter_frontmatter(context),
         Name::GfmAutolinkLiteralEmail
-        | Name::GfmAutolinkLiteralMailto
         | Name::GfmAutolinkLiteralProtocol
-        | Name::GfmAutolinkLiteralWww
-        | Name::GfmAutolinkLiteralXmpp => on_enter_gfm_autolink_literal(context),
+        | Name::GfmAutolinkLiteralWww => on_enter_gfm_autolink_literal(context),
         Name::GfmFootnoteCall => on_enter_gfm_footnote_call(context),
         Name::GfmFootnoteDefinition => on_enter_gfm_footnote_definition(context),
         Name::GfmStrikethrough => on_enter_gfm_strikethrough(context),
@@ -441,10 +439,8 @@ fn exit(context: &mut CompileContext) -> Result<(), message::Message> {
         Name::DefinitionTitleString => on_exit_definition_title_string(context),
         Name::Frontmatter => on_exit_frontmatter(context)?,
         Name::GfmAutolinkLiteralEmail
-        | Name::GfmAutolinkLiteralMailto
         | Name::GfmAutolinkLiteralProtocol
-        | Name::GfmAutolinkLiteralWww
-        | Name::GfmAutolinkLiteralXmpp => on_exit_gfm_autolink_literal(context)?,
+        | Name::GfmAutolinkLiteralWww => on_exit_gfm_autolink_literal(context)?,
         Name::GfmFootnoteCall | Name::Image | Name::Link => on_exit_media(context)?,
         Name::GfmTable => on_exit_gfm_table(context)?,
         Name::GfmTaskListItemValueUnchecked | Name::GfmTaskListItemValueChecked => {
@@ -627,7 +623,7 @@ fn on_enter_emphasis(context: &mut CompileContext) {
     }));
 }
 
-/// Handle [`Enter`][Kind::Enter]:{[`GfmAutolinkLiteralEmail`][Name::GfmAutolinkLiteralEmail],[`GfmAutolinkLiteralMailto`][Name::GfmAutolinkLiteralMailto],[`GfmAutolinkLiteralProtocol`][Name::GfmAutolinkLiteralProtocol],[`GfmAutolinkLiteralWww`][Name::GfmAutolinkLiteralWww],[`GfmAutolinkLiteralXmpp`][Name::GfmAutolinkLiteralXmpp]}.
+/// Handle [`Enter`][Kind::Enter]:{[`GfmAutolinkLiteralEmail`][Name::GfmAutolinkLiteralEmail],[`GfmAutolinkLiteralProtocol`][Name::GfmAutolinkLiteralProtocol],[`GfmAutolinkLiteralWww`][Name::GfmAutolinkLiteralWww]}.
 fn on_enter_gfm_autolink_literal(context: &mut CompileContext) {
     on_enter_autolink(context);
     on_enter_data(context);
@@ -1244,7 +1240,7 @@ fn on_exit_frontmatter(context: &mut CompileContext) -> Result<(), message::Mess
     Ok(())
 }
 
-/// Handle [`Exit`][Kind::Exit]:{[`GfmAutolinkLiteralEmail`][Name::GfmAutolinkLiteralEmail],[`GfmAutolinkLiteralMailto`][Name::GfmAutolinkLiteralMailto],[`GfmAutolinkLiteralProtocol`][Name::GfmAutolinkLiteralProtocol],[`GfmAutolinkLiteralWww`][Name::GfmAutolinkLiteralWww],[`GfmAutolinkLiteralXmpp`][Name::GfmAutolinkLiteralXmpp]}.
+/// Handle [`Exit`][Kind::Exit]:{[`GfmAutolinkLiteralEmail`][Name::GfmAutolinkLiteralEmail],[`GfmAutolinkLiteralProtocol`][Name::GfmAutolinkLiteralProtocol],[`GfmAutolinkLiteralWww`][Name::GfmAutolinkLiteralWww]}.
 fn on_exit_gfm_autolink_literal(context: &mut CompileContext) -> Result<(), message::Message> {
     on_exit_data(context)?;
 
@@ -1256,7 +1252,7 @@ fn on_exit_gfm_autolink_literal(context: &mut CompileContext) -> Result<(), mess
     let prefix = match &context.events[context.index].name {
         Name::GfmAutolinkLiteralEmail => Some("mailto:"),
         Name::GfmAutolinkLiteralWww => Some("http://"),
-        // `GfmAutolinkLiteralMailto`, `GfmAutolinkLiteralProtocol`, `GfmAutolinkLiteralXmpp`.
+        // `GfmAutolinkLiteralProtocol`.
         _ => None,
     };
 

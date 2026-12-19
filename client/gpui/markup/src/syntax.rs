@@ -107,9 +107,9 @@ pub enum Kind {
 /// The syntax `remarkLiteralLinks` writes out as text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Named {
-    /// `![alt](url)`.
+    /// `![alt](url)`, its description a text it holds.
     Image,
-    /// `![alt][ref]`.
+    /// `![alt][ref]`, its description a text it holds.
     ImageReference,
     /// `[text][ref]`, `[ref][]`, and `[ref]`.
     LinkReference,
@@ -242,9 +242,7 @@ pub(crate) fn parsed_with(
         return (as_plain_text(source), Vec::new());
     }
     prepare(&mut tree);
-    let mut tree = converted(tree, source, None);
-    split_protocol_emails(&mut tree, source);
-    (tree, parts)
+    (converted(tree, source, None), parts)
 }
 
 /// What `remarkLimits` makes of a tree too deep to draw: one paragraph of the source as text.
@@ -331,6 +329,13 @@ fn converted(node: mdast::Node, source: &str, before: Option<usize>) -> Node {
     };
     let parent = |kind, children| parent_at(extent, kind, children);
     let block_parent = |kind, children| parent_at(block, kind, children);
+    let picture = |named, alt| {
+        Node::new(
+            Kind::Named(named),
+            extent,
+            vec![Node::text(without_nul(alt))],
+        )
+    };
     match node {
         mdast::Node::Root(root) => parent(Kind::Root, root.children),
         mdast::Node::Paragraph(paragraph) => block_parent(Kind::Paragraph, paragraph.children),
@@ -437,8 +442,8 @@ fn converted(node: mdast::Node, source: &str, before: Option<usize>) -> Node {
             },
             link.children,
         ),
-        mdast::Node::Image(_) => leaf(Kind::Named(Named::Image)),
-        mdast::Node::ImageReference(_) => leaf(Kind::Named(Named::ImageReference)),
+        mdast::Node::Image(image) => picture(Named::Image, image.alt),
+        mdast::Node::ImageReference(image) => picture(Named::ImageReference, image.alt),
         mdast::Node::LinkReference(reference) => {
             parent(Kind::Named(Named::LinkReference), reference.children)
         }
@@ -568,93 +573,6 @@ fn escape_start(source: &str, start: usize, before: Option<usize>, value: &str) 
     if escapes { start - 1 } else { start }
 }
 
-/// What markdown-rs makes of an email address after `mailto:` or `xmpp:` in text, as micromark
-/// makes it: markdown-rs links the whole (`xmpp:` with its resource) as one literal link to
-/// it, and micromark links the address alone, over `mailto:`, leaving the rest text.
-fn split_protocol_emails(node: &mut Node, source: &str) {
-    let mut children: Vec<Node> = Vec::with_capacity(node.children.len());
-    for mut child in std::mem::take(&mut node.children) {
-        match protocol_email(&child, source) {
-            Some(pieces) => {
-                for piece in pieces {
-                    push_joined(&mut children, piece);
-                }
-            }
-            None => {
-                split_protocol_emails(&mut child, source);
-                push_joined(&mut children, child);
-            }
-        }
-    }
-    node.children = children;
-}
-
-/// Adds `node` to `children`, joining a text written right after a text to it, as the parser
-/// makes one text of them.
-fn push_joined(children: &mut Vec<Node>, node: Node) {
-    if let (Some(before), Kind::Text(here)) = (children.last_mut(), &node.kind)
-        && before.extent.end.is_some()
-        && before.extent.end == node.extent.start
-        && let Kind::Text(text) = &mut before.kind
-    {
-        text.value.push_str(&here.value);
-        before.extent.end = node.extent.end;
-        return;
-    }
-    children.push(node);
-}
-
-/// The pieces micromark reads a literal link to an email address after `mailto:` or `xmpp:` as:
-/// the protocol as text, the address linked over `mailto:`, and what follows it as text; `None`
-/// for any other node.
-fn protocol_email(node: &Node, source: &str) -> Option<Vec<Node>> {
-    let Kind::Link { url, .. } = &node.kind else {
-        return None;
-    };
-    let (start, end) = (node.extent.start?, node.extent.end?);
-    let written = &source[start..end];
-    let [only] = node.children.as_slice() else {
-        return None;
-    };
-    if only.as_text()?.value != written {
-        return None;
-    }
-    let lower = written.to_ascii_lowercase();
-    let protocol = ["mailto:", "xmpp:"].into_iter().find(|protocol| {
-        lower.starts_with(protocol) && url.to_ascii_lowercase().starts_with(protocol)
-    })?;
-    let address_start = start + protocol.len();
-    // An address ends where its domain does: an `xmpp:` link's resource follows a `/`.
-    let address_end = source[address_start..end]
-        .find('/')
-        .map_or(end, |at| address_start + at);
-    let address = &source[address_start..address_end];
-    let text = |from: usize, to: usize| {
-        let mut text = Node::text(&source[from..to]);
-        text.extent = Extent {
-            start: Some(from),
-            end: Some(to),
-        };
-        text
-    };
-    let mut pieces = vec![text(start, address_start)];
-    pieces.push(Node::new(
-        Kind::Link {
-            url: format!("mailto:{address}"),
-            title: None,
-        },
-        Extent {
-            start: Some(address_start),
-            end: Some(address_end),
-        },
-        vec![text(address_start, address_end)],
-    ));
-    if address_end < end {
-        pieces.push(text(address_end, end));
-    }
-    Some(pieces)
-}
-
 /// Calls `visit` on every node of `node`'s, `node` first and each before what it holds.
 pub fn visit_mut(node: &mut Node, visit: &mut impl FnMut(&mut Node)) {
     visit(node);
@@ -690,7 +608,7 @@ pub fn split_texts(
 }
 
 /// The length of the text `node` was written as: its own, or what it holds.
-fn written_length(node: &Node) -> usize {
+pub(crate) fn written_length(node: &Node) -> usize {
     match node.as_text() {
         Some(text) => text.value.len(),
         None => node.children.iter().map(written_length).sum(),

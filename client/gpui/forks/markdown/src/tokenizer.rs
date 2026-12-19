@@ -273,15 +273,13 @@ pub struct TokenizeState<'a> {
     ///
     /// Used when tokenizing [text content][crate::construct::text].
     pub labels: Vec<Label>,
-    /// Aspen fork: the bytes after a label start with no end yet, as ranges in order.
+    /// Aspen fork: whether email addresses are looked for, as they are in
+    /// [text content][crate::construct::text] and in no string.
+    pub emails: bool,
+    /// Aspen fork: where the email address being read ends.
     ///
     /// Used when tokenizing [text content][crate::construct::text].
-    pub unbalanced: Vec<(usize, usize)>,
-    /// Aspen fork: where the last run of the characters an email address's name may have ended,
-    /// and whether an address with it as its name follows.
-    ///
-    /// Used when tokenizing [text content][crate::construct::text].
-    pub atext: (usize, bool),
+    pub email_end: usize,
     /// Aspen fork: what was looked for to the end of the text and is not there.
     ///
     /// Used when tokenizing [text content][crate::construct::text].
@@ -448,8 +446,8 @@ impl<'a> Tokenizer<'a> {
                 end: 0,
                 label_starts: vec![],
                 label_starts_loose: vec![],
-                unbalanced: vec![],
-                atext: (0, false),
+                emails: false,
+                email_end: 0,
                 missing: Missing::default(),
                 html_start: 0,
                 title_start: 0,
@@ -635,11 +633,16 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Move (virtual) bytes.
+    ///
+    /// Aspen fork: what is passed is not this tokenizer’s, such as the `>` of a quote before text, so
+    /// the byte before here stays the last one read, such as the line ending.
     fn move_to(&mut self, to: (usize, usize)) {
         let (to_index, to_vs) = to;
+        let previous = self.previous;
         while self.point.index < to_index || self.point.index == to_index && self.point.vs < to_vs {
             self.move_one();
         }
+        self.previous = previous;
     }
 
     /// Mark the start of a semantic label.
