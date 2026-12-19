@@ -10,7 +10,7 @@
 //! client leaves it out.
 
 use super::Composer;
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;
@@ -194,6 +194,7 @@ impl Composer {
                 false => tr::scheduled::list_heading(),
             };
             dialog
+                .large()
                 .title(
                     h_flex()
                         .gap_1()

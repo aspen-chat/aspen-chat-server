@@ -13,7 +13,7 @@
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::custom_emoji::{Glyph, TEXT_BOX};
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::emoji_picker::{
     self, EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement,
 };
@@ -593,6 +593,7 @@ pub fn open_reactions(
         modal
             .title(tr::reactions_heading())
             .w(px(480.))
+            .large()
             .child(dialog.clone())
     });
 }

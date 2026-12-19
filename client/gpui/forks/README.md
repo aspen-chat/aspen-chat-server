@@ -1129,6 +1129,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     on its first control. The kit's own `Sheet` opens beneath every dialog, one at a time, and
     follows no finger. A dialog opening over another or in its place dims the window at least as
     much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
+  - `Dialog::fills` has a dialog fill the window, with no margin, border, or rounded corners, clear
+    only of the window's insets, and open with the focus on itself rather than on its first control.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
     it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
     channel's messages; while none is drawn, or a dialog or sheet is open over it, they show in the

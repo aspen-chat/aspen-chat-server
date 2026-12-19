@@ -10,10 +10,12 @@ pub mod offers;
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{CopyIdButton, IdThing};
+use crate::dialogs::LargeDialog as _;
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
+use crate::layout::medium_window;
 use crate::manage::{failed, hint};
 use crate::people_picker::{self, Choosing, Host};
 use crate::security::reauth::with_reauth;
@@ -55,6 +57,7 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
         move |dialog, _, _| {
             dialog
                 .w(px(780.))
+                .large()
                 .title(tr::bots::heading())
                 .child(bots.clone())
         },
@@ -983,20 +986,27 @@ impl Render for BotsDialog {
         let form = self.create_form(cx);
         let editor = current.map(|bot| self.editor(&bot, window, cx));
         // The editor grows with what it shows (a token, the link's permissions), so the dialog
-        // scrolls within the window rather than running past it.
+        // scrolls within the window rather than running past it, by its own body where it fills a
+        // touch screen.
         div()
             .id("bots")
             .test_support()
             .role(Role::ScrollView)
-            .max_h(window.viewport_size().height * 0.75)
-            .overflow_y_scroll()
+            .when(!crate::layout::touch_only(), |bots| {
+                bots.max_h(window.viewport_size().height * 0.75)
+                    .overflow_y_scroll()
+            })
             .child(
-                h_flex()
-                    .items_start()
+                div()
+                    .flex()
+                    .map(|panes| match medium_window(window) {
+                        true => panes.flex_row().items_start(),
+                        false => panes.flex_col(),
+                    })
                     .gap_4()
                     .child(
                         v_flex()
-                            .w(px(240.))
+                            .when(medium_window(window), |list| list.w(px(240.)))
                             .flex_none()
                             .gap_4()
                             .child(list)

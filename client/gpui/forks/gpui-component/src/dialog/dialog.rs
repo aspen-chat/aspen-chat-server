@@ -222,6 +222,8 @@ pub(crate) struct DialogProps {
     /// Aspen fork: see [`Dialog::beside`] and [`Dialog::beside_end`].
     beside: Option<(Bounds<Pixels>, Beside)>,
     close_button: bool,
+    /// Aspen fork: see [`Dialog::fills`].
+    fills: bool,
     /// Aspen fork: see [`Dialog::bottom_sheet`].
     bottom_sheet: Option<bottom_sheet::BottomSheetProps>,
 
@@ -249,6 +251,7 @@ impl Default for DialogProps {
             overlay_visible: false,
             overlay_beneath: 0.,
             close_button: true,
+            fills: false,
             bottom_sheet: None,
             overlay_closable: true,
             entrance: DialogEntrance::default(),
@@ -596,6 +599,17 @@ impl Dialog {
         self
     }
 
+    /// Aspen fork: the dialog fills the window, with no margin, border, or
+    /// rounded corners, clear only of what the system draws over the window's
+    /// edges: one that holds enough to fill a phone's screen. Its width and
+    /// margins say nothing then. It opens on no control, since a field would
+    /// raise the on-screen keyboard over it; content that is to be written in
+    /// at once focuses its field itself.
+    pub fn fills(mut self) -> Self {
+        self.props.fills = true;
+        self
+    }
+
     /// Sets the width of the dialog, defaults to 448px.
     ///
     /// The dialog is never wider than the viewport minus a margin on each side.
@@ -693,7 +707,7 @@ impl Dialog {
     /// Aspen fork: whether focus moves to the first control as the dialog opens, rather than
     /// staying on the dialog.
     pub(crate) fn focuses_its_first_control(&self) -> bool {
-        self.props.bottom_sheet.is_none()
+        self.props.bottom_sheet.is_none() && !self.props.fills
     }
 
     /// Whether it is the newest dialog still open, which owns Escape, the backdrop, and the
@@ -880,6 +894,28 @@ impl RenderOnce for Dialog {
             .min((view_size.width - margin * 2.).max(px(0.)));
         let x = (view_size.width - width) / 2.;
         let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
+        // Aspen fork: one that fills the window is laid out between the system's insets.
+        let fills = self.props.fills.then(|| {
+            let insets = crate::window_border::window_safe_insets(window);
+            Bounds::from_corners(
+                point(
+                    window_paddings.left.max(insets.left),
+                    window_paddings.top.max(insets.top),
+                ),
+                point(
+                    window.viewport_size().width - window_paddings.right.max(insets.right),
+                    window.viewport_size().height - window_paddings.bottom.max(insets.bottom),
+                ),
+            )
+        });
+        let (anchor, margin) = match fills {
+            Some(_) => (Anchor::TopLeft, px(0.)),
+            None => (anchor, margin),
+        };
+        let corner = match fills {
+            Some(filled) => filled.origin,
+            None => point(window_paddings.left + x, window_paddings.top + y),
+        };
 
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
@@ -942,10 +978,7 @@ impl RenderOnce for Dialog {
                                             .align(gpui_base::Align::Center)
                                             .offset(px(8.))
                                     }
-                                    None => gpui_base::Positioner::corner(
-                                        anchor,
-                                        point(window_paddings.left + x, window_paddings.top + y),
-                                    ),
+                                    None => gpui_base::Positioner::corner(anchor, corner),
                                 }
                                 .margin(margin)
                                 .child(
@@ -968,6 +1001,14 @@ impl RenderOnce for Dialog {
                                         .w(width)
                                         .when_some(self.props.max_width, |this, w| this.max_w(w))
                                         .max_h(max_height)
+                                        .when_some(fills, |this, filled| {
+                                            this.w(filled.size.width)
+                                                .max_w(filled.size.width)
+                                                .h(filled.size.height)
+                                                .max_h(filled.size.height)
+                                                .border_0()
+                                                .rounded_none()
+                                        })
                                         .child(
                                             // Both this and the body clip their content. The
                                             // matching padding and negative margin leave room

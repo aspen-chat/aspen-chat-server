@@ -9,6 +9,7 @@
 //! closes on Enter: a form closes itself once what it sent is done, and an alert's OK, which is
 //! its main button, is the alert's own (`open_alert_dialog`).
 
+use crate::layout::touch_only;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::{Dialog, DialogId};
 use gpui_kit::*;
@@ -76,4 +77,165 @@ pub fn open(
             false
         })
     })
+}
+
+/// A dialog that holds enough to fill a phone's screen anyway (`touchFullScreenClass`): Settings,
+/// or a list of results. On a touch-only screen it takes the whole of it, edge to edge but for what
+/// the system draws over the edges; elsewhere it is the dialog it is.
+pub trait LargeDialog {
+    fn large(self) -> Self;
+
+    /// [`LargeDialog::large`], around what scrolls within itself rather than by the dialog's own
+    /// body, as what a settings search moves to must: each part of `content` down to its scroller
+    /// takes what height it is given ([`InLargeDialog`]).
+    fn large_around(self, content: impl Fn() -> AnyElement + 'static) -> Self;
+}
+
+impl LargeDialog for Dialog {
+    fn large(self) -> Self {
+        if touch_only() { self.fills() } else { self }
+    }
+
+    fn large_around(self, content: impl Fn() -> AnyElement + 'static) -> Self {
+        if touch_only() {
+            self.fills()
+                .content(move |room, _, _| room.min_h_0().child(content()))
+        } else {
+            self.child(content())
+        }
+    }
+}
+
+/// The parts of what a dialog is [`LargeDialog::large_around`].
+pub trait InLargeDialog: Styled + Sized {
+    /// What holds the scroller among other things, a column.
+    fn fills_large(self) -> Self {
+        if touch_only() {
+            self.flex_1().min_h_0()
+        } else {
+            self
+        }
+    }
+
+    /// The scroller: the rest of a screen the dialog fills, and as tall as its contents up to
+    /// `at_most` in any other.
+    fn scrolls_in_large(self, at_most: impl Into<Length> + Clone) -> Self {
+        if touch_only() {
+            self.fills_large()
+        } else {
+            self.max_h(at_most)
+        }
+    }
+}
+
+impl<E: Styled> InLargeDialog for E {}
+
+#[cfg(test)]
+mod tests {
+    use super::{Enter, InLargeDialog as _, LargeDialog as _, open};
+    use crate::layout::testing::TouchOnly;
+    use gpui_kit::component::{Root, WindowExt as _, v_flex};
+    use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        AppContext as _, Bounds, Context, Empty, InteractiveElement as _, IntoElement,
+        ParentElement as _, Pixels, Point, Render, Size, StatefulInteractiveElement as _,
+        Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+    };
+
+    const PHONE: Size<Pixels> = size(px(400.), px(800.));
+
+    struct Beneath;
+
+    impl Render for Beneath {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Empty
+        }
+    }
+
+    /// A phone's window.
+    fn phone(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let beneath = cx.new(|_| Beneath);
+            Root::new(beneath, window, cx)
+        });
+        cx.simulate_resize(PHONE);
+        cx
+    }
+
+    /// Where the open dialog is, and what the element of id `inner` in it is.
+    fn drawn(inner: &'static str, cx: &mut VisualTestContext) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.update(|window, cx| window.render_frame(cx));
+        }
+        let inner = cx.update(|window, _| window.find(inner).bounds());
+        (cx.debug_bounds("dialog-0").expect("an open dialog"), inner)
+    }
+
+    #[gpui_kit::test]
+    fn a_large_dialog_fills_a_touch_screen_alone(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        for (large, touch) in [(true, true), (true, false), (false, true)] {
+            let _touch = touch.then(TouchOnly::new);
+            cx.update(|window, cx| {
+                open(window, cx, Enter::Nothing, move |dialog, _, _| {
+                    let dialog = if large { dialog.large() } else { dialog };
+                    dialog
+                        .title("A dialog")
+                        .child(div().id("inner").size_4().test_support())
+                })
+            });
+            let (dialog, inner) = drawn("inner", cx);
+            if large && touch {
+                assert_eq!(dialog, Bounds::new(Point::default(), PHONE));
+            } else {
+                assert!(dialog.left() > px(0.) && dialog.right() < PHONE.width);
+                assert!(dialog.size.height < px(200.));
+            }
+            assert!(dialog.contains(&inner.center()));
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+        }
+    }
+
+    /// What scrolls within itself has the rest of the screen, and its last line can be reached.
+    #[gpui_kit::test]
+    fn what_a_large_dialog_is_around_takes_the_rest_of_the_screen(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        for (touch, rows) in [(true, 2), (true, 40), (false, 40)] {
+            let _touch = touch.then(TouchOnly::new);
+            cx.update(|window, cx| {
+                open(window, cx, Enter::Nothing, move |dialog, _, _| {
+                    dialog.title("A dialog").large_around(move || {
+                        v_flex()
+                            .fills_large()
+                            .child(div().flex_none().h(px(40.)).w_full())
+                            .child(
+                                v_flex()
+                                    .id("scroller")
+                                    .scrolls_in_large(px(300.))
+                                    .overflow_y_scroll()
+                                    .children((0..rows).map(|_| div().flex_none().h(px(50.))))
+                                    .test_support(),
+                            )
+                            .into_any_element()
+                    })
+                })
+            });
+            let (dialog, scroller) = drawn("scroller", cx);
+            if touch {
+                let margin = dialog.bottom() - scroller.bottom();
+                assert!(margin >= px(0.) && margin < px(40.), "{margin} are left");
+                assert!(scroller.size.height > px(500.));
+            } else {
+                assert_eq!(scroller.size.height, px(300.));
+            }
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+        }
+    }
 }

@@ -10,7 +10,7 @@
 //! (`preferences.md`).
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
@@ -113,7 +113,10 @@ pub fn open(
         dialog
             .w(window.rem_size() * 72.)
             .title(tr::settings::title())
-            .child(settings.clone())
+            .large_around({
+                let settings = settings.clone();
+                move || settings.clone().into_any_element()
+            })
     });
 }
 
@@ -1563,6 +1566,7 @@ impl Render for Settings {
         // dialog's margins and title.
         let room = (window.viewport_size().height - px(260.)).max(px(240.));
         v_flex()
+            .fills_large()
             .gap_3()
             .child(crate::settings_search::field(&self.search))
             .child(
@@ -1570,7 +1574,7 @@ impl Render for Settings {
                     .id("settings")
                     .role(Role::ScrollView)
                     .gap_3()
-                    .max_h(room)
+                    .scrolls_in_large(room)
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .map(|sections| match found {
@@ -1654,6 +1658,7 @@ fn open_blocked(sync: &Sync, window: &mut Window, cx: &mut App) {
     dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .w(px(440.))
+            .large()
             .title(tr::blocking::blocked_users())
             .child(list.clone())
     });

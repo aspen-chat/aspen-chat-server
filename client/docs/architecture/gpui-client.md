@@ -1588,6 +1588,14 @@ client does there ([Layout and touch](layout.md#touch)).
   a tap on a video that fills the screen brings its controls back. The handle that drags a channel
   stays with the keyboard's focus. `web/drive`'s `reaching` holds the options and the lock, and
   `chart.rs`'s test the chart.
+- **A large dialog fills the screen** (`dialogs::LargeDialog`), as the modals of
+  [Filling a touch-only screen](modals.md#filling-a-touch-only-screen) do: edge to edge, clear only
+  of what the system draws over the edges and of its keyboard, and opening on no field but one that
+  is there to be written in at once (a search's words, a poll's question, a display name), since a
+  focused field raises that keyboard. Its contents scroll beneath its title, by the dialog's own
+  body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
+  where something moves that scroller, as a settings search does. A small dialog keeps its margins.
+  `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
 
 ## Activity and saved messages
 

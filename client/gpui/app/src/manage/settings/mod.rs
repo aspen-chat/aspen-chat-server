@@ -10,7 +10,7 @@ mod overview;
 mod plugins;
 mod roles;
 
-use crate::dialogs::Enter;
+use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _};
 use crate::settings_search::index::{COMMUNITY_SETTINGS, CommunityContext};
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -174,13 +174,14 @@ impl Render for CommunitySettings {
                 cx,
             );
             return v_flex()
+                .fills_large()
                 .gap_4()
                 .child(crate::settings_search::field(&self.search))
                 .child(
                     div()
                         .id("community-settings-panel")
                         .role(Role::ScrollView)
-                        .max_h(rems(34.))
+                        .scrolls_in_large(rems(34.))
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
                         .child(results)
@@ -196,6 +197,7 @@ impl Render for CommunitySettings {
         let shown = anchor(tab_setting(self.tab), shown, cx);
         let picks = tabs.clone();
         v_flex()
+            .fills_large()
             .gap_4()
             .child(crate::settings_search::field(&self.search))
             .child(
@@ -215,7 +217,7 @@ impl Render for CommunitySettings {
                     .id("community-settings-panel")
                     .role(Role::TabPanel)
                     .aria_label(tab_name(self.tab))
-                    .max_h(rems(34.))
+                    .scrolls_in_large(rems(34.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .child(shown)
@@ -276,6 +278,9 @@ pub fn open_settings(
         dialog
             .title(tr::community_settings::heading(name))
             .w(wanted.min(room))
-            .child(settings.clone())
+            .large_around({
+                let settings = settings.clone();
+                move || settings.clone().into_any_element()
+            })
     });
 }
