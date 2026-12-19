@@ -251,7 +251,7 @@ impl Chips<'_> {
             });
         // A right click, or a finger held on it, shows who reacted rather than the message's
         // actions.
-        let show_who: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+        let show_who = Rc::new(move |window: &mut Window, cx: &mut App| {
             let emoji = Some(who_emoji.clone());
             open_reactions(message, community, emoji, &who_sync, window, cx)
         });

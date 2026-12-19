@@ -339,7 +339,7 @@ impl RenderOnce for LineChart {
 
         let hover_state = state.clone();
         let read_state = state.clone();
-        let read_at: Rc<dyn Fn(Point<Pixels>, &mut App)> = Rc::new(move |at, cx| {
+        let read_at = Rc::new(move |at: Point<Pixels>, cx: &mut App| {
             read_state.update(cx, |state, cx| {
                 let drawn = state.bounds.get();
                 let plot = Plot::of(drawn, lone, count, &scale);

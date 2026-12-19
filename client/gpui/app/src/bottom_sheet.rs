@@ -26,7 +26,7 @@ pub fn open(
 }
 
 /// What a choice of a sheet does, once the sheet is on its way out.
-type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One choice of a sheet of them, as a row: its icon, then its name, across the sheet's width.
 /// Pressing it puts the sheet away before it does anything, so what it opens opens in the

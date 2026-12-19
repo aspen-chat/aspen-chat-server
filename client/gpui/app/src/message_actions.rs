@@ -6,7 +6,7 @@
 //! the sheet offer everything, from one list ([`actions`]), the quick reactions first and deleting
 //! last, which the menu sets away from the rest.
 
-use crate::bottom_sheet::Choice;
+use crate::bottom_sheet::{self, Choice};
 use crate::copy_id::IdThing;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
@@ -354,7 +354,7 @@ struct Action {
     waits: bool,
     /// Whether it destroys something, which sets it apart from the rest.
     destroys: bool,
-    run: Rc<dyn Fn(&mut Window, &mut App)>,
+    run: bottom_sheet::OnPress,
 }
 
 impl Action {
