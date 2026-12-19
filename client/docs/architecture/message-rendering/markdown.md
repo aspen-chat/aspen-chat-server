@@ -105,14 +105,16 @@ Rules:
   itself is drawn again only when its content, tags, or community change.
 
 **Keep in step with the server.** The server's preview extractor
-(`server/app/src/link_preview/urls.rs`, list in `tlds.txt` beside it) applies the same rules, so
-what renders as a link is what gets a preview. It finds a bare domain inside a run of text as this
-tokenizer does, beside another script's letters as beside the Latin script's. Its test reads
-`spec/markup/trees.json` and finds, in each case, the `http(s)` links the tree draws, in order; the
-cases where it does not are listed with their reasons in its `DIFFERENCES`. The GPUI client's
-tokenizer (`client/gpui/markup/src/linkify.rs`) and this one link alike, held to it by the same
-file. Change the three together. `linkify.test.ts` reads `tlds.txt` and fails when the `tlds`
-package's list differs from it, as it may after the lockfile moves.
+(`server/app/src/link_preview/urls.rs`, list in `tlds.txt` beside it) applies the same rules to the
+same tree (`server/app/src/markdown/tree.rs`), so what renders as a link is what gets a preview: an
+address as it was typed, in any case, after any text, up to the same end, and those in the source of
+a named link, a picture, or a definition; footnotes' last, as they are drawn. Its test reads
+`spec/markup/trees.json` and finds, in each case, the `http(s)` links the tree draws, in order. The
+server's Markdown parser is another (pulldown-cmark), so a few texts are read otherwise; each kind
+has a case, listed with its reason in the test's `DIFFERENCES`. The GPUI client's tokenizer
+(`client/gpui/markup/src/linkify.rs`) and this one link alike, held to it by the same file. Change
+the three together. `linkify.test.ts` reads `tlds.txt` and fails when the `tlds` package's list
+differs from it, as it may after the lockfile moves.
 
 ## Code highlighting
 

@@ -1,19 +1,25 @@
-//! Which links in a message body get previews: explicit markdown links, bare `http(s)://` URLs,
-//! and bare domains whose TLD IANA delegates (`tlds.txt`), found where both clients link them
-//! (`spec/markup/trees.json`, which their tests and this module's run).
+//! Which links in a message get previews: those both clients show as links, in order
+//! (`spec/markup/trees.json`, which their tests and this module's run). The clients show a link
+//! named by its author's words, a picture, and a definition as the text it was written as, and link
+//! the addresses in it, so those are found here by the same rules: `http(s)://` URLs, and bare
+//! domains whose TLD IANA delegates (`tlds.txt`), in the text of the message's tree
+//! ([`crate::markdown::tree`]) and never in code.
 
 use super::MAX_LINK_PREVIEWS_PER_MESSAGE;
-use pulldown_cmark::{Event, Tag, TagEnd, TextMergeStream};
+use crate::markdown::tree::{Child, Holds, Kind, Parent, Piece, Text, Tree, footnote_label};
+use crate::markdown::{emails_in_parsed, is_js_whitespace};
+use crate::mention::everyone_in;
+use crate::message::notification::spoilers;
+use crate::message::tokens;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::{ControlFlow, Range};
 use std::sync::LazyLock;
 use url::Url;
 
-/// The longest candidate that is parsed; a longer one is skipped. A link's destination and an
-/// explicit URL are measured in bytes, once trimmed; a bare domain as the clients measure the
-/// candidates they leave as text (`MAX_LINK_LENGTH` in `linkify.ts`), in UTF-16 code units, with
-/// its port, its path, and the punctuation after it.
+/// The longest candidate the clients link, with the punctuation after it, in UTF-16 code units
+/// (`MAX_LINK_LENGTH` in `linkify.ts`); a longer one is text. An autolink (`<https://…>`) has no
+/// limit but the message's.
 const MAX_URL_LENGTH: usize = 2048;
 
 /// The most candidate URLs one message's text has parsed; the search stops after them. A
@@ -50,42 +56,211 @@ pub fn extract_urls(content: &str, limit: usize, mut keep: impl FnMut(&Url) -> b
     urls
 }
 
-/// Hands `found` each candidate link of a markdown body, unparsed, in the order the text names
-/// them, repeats included, until it breaks.
-///
-/// Walks the `pulldown-cmark` event stream:
-/// - explicit links (`[text](url)`, `<url>` autolinks) contribute their destination;
-/// - text is read by [`scan_text`] for bare `http(s)://` URLs and bare domains;
-/// - URLs inside `Event::Code` or fenced code blocks are skipped so pasted example snippets
-///   don't count;
-/// - candidates longer than [`MAX_URL_LENGTH`] are skipped.
+/// Hands `found` each link the clients show in a markdown body, in the order the text names them,
+/// repeats included, until it breaks. One may still be none [`Url`] parses (`https://`).
 fn for_each_candidate(content: &str, mut found: impl FnMut(&str) -> ControlFlow<()>) {
-    let mut code_block_depth: u32 = 0;
-    // The parser gives one run of text as several events wherever a character might have been
-    // markup and was not (the `_` and `[` of an address), so runs are merged to read each
-    // address whole.
-    for event in TextMergeStream::new(crate::markdown::parser(content)) {
-        let flow = match event {
-            Event::Start(Tag::CodeBlock(_)) => {
-                code_block_depth += 1;
-                ControlFlow::Continue(())
+    // Every link has one of these.
+    if !content.contains(['.', ':']) {
+        return;
+    }
+    let mut tree = Tree::read(content);
+    if tree.is_parsed {
+        spoilers::find(&mut tree, content);
+        let _ = links_in(&tree.root, content, &mut found);
+    }
+}
+
+/// Hands `found` the links of a message's tree. Its footnotes come after the rest, in the order
+/// they are first referred to; one nothing refers to is not shown.
+fn links_in(
+    root: &Parent,
+    content: &str,
+    found: &mut impl FnMut(&str) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let mut footnotes = Footnotes::default();
+    if content.contains("[^") {
+        footnotes.define_all_in(root, content);
+    }
+    links_under(root, content, &mut footnotes, found)?;
+    // A footnote's text may refer to others, which come after it.
+    while let Some(footnote) = footnotes.referred_to.pop_front() {
+        links_under(footnote, content, &mut footnotes, found)?;
+    }
+    ControlFlow::Continue(())
+}
+
+#[derive(Default)]
+struct Footnotes<'a> {
+    /// The first definition of each label nothing read so far refers to ([`footnote_label`]).
+    definitions: HashMap<String, &'a Parent>,
+    /// Those referred to, in order, whose own text is yet to be read.
+    referred_to: VecDeque<&'a Parent>,
+}
+
+impl<'a> Footnotes<'a> {
+    fn define_all_in(&mut self, parent: &'a Parent, content: &str) {
+        for child in &parent.children {
+            if let Child::Parent(child) = child {
+                if child.kind == Kind::Footnote {
+                    self.definitions
+                        .entry(footnote_label(content, child.start))
+                        .or_insert(child);
+                }
+                self.define_all_in(child, content);
             }
-            Event::End(TagEnd::CodeBlock) => {
-                code_block_depth = code_block_depth.saturating_sub(1);
-                ControlFlow::Continue(())
-            }
-            _ if code_block_depth > 0 => ControlFlow::Continue(()),
-            Event::Start(Tag::Link { dest_url, .. }) if dest_url.len() <= MAX_URL_LENGTH => {
-                found(dest_url.as_ref())
-            }
-            Event::Text(text) => scan_text(text.as_ref(), &mut found),
-            // Inline code (`Event::Code`) is skipped, so "`curl https://…`" doesn't count.
-            _ => ControlFlow::Continue(()),
-        };
-        if flow.is_break() {
-            return;
         }
     }
+
+    fn refer_to(&mut self, label: &str) {
+        self.referred_to.extend(self.definitions.remove(label));
+    }
+}
+
+fn links_under<'a>(
+    parent: &'a Parent,
+    content: &str,
+    footnotes: &mut Footnotes<'a>,
+    found: &mut impl FnMut(&str) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    for child in &parent.children {
+        match child {
+            Child::Text(text) => links_in_text(text, found)?,
+            Child::Parent(parent) if parent.kind == Kind::Autolink => {
+                let address = content[parent.start + 1..]
+                    .split('>')
+                    .next()
+                    .unwrap_or_default();
+                if scheme_length(address).is_some() {
+                    found(address)?;
+                }
+            }
+            Child::Parent(parent) if parent.kind == Kind::Footnote => {}
+            Child::Parent(parent) => links_under(parent, content, footnotes, found)?,
+            Child::FootnoteReference(source) => {
+                footnotes.refer_to(&footnote_label(content, source.start));
+            }
+            Child::Leaf(_) => {}
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+/// Hands `found` the links of one run of text. The clients cut it where a spoiler's markers, an
+/// email address, a tag, and a custom emoji are before they look for links, and read each part of a named
+/// link alone.
+fn links_in_text(text: &Text, found: &mut impl FnMut(&str) -> ControlFlow<()>) -> ControlFlow<()> {
+    let mut cuts = emails(text);
+    cuts.extend(text.spoiler_markers.iter().cloned());
+    cuts.sort_unstable_by_key(|cut| cut.start);
+    cuts.push(text.value.len()..text.value.len());
+    let mut from = 0;
+    let mut pieces = text.pieces.as_slice();
+    for cut in cuts {
+        let start = from;
+        let stretch = &text.value[start..cut.start];
+        let mut ends: Vec<_> = everyone_in(stretch)
+            .chain(tokens::places(stretch).map(|(_, place)| place))
+            .map(|place| start + place.start..start + place.end)
+            .collect();
+        ends.sort_unstable_by_key(|end| end.start);
+        ends.push(cut);
+        for end in ends {
+            links_between(text, from..end.start, &mut pieces, found)?;
+            from = end.end;
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+/// Hands `found` the links of `range` of a text's value, `pieces` being the text's from the one
+/// `range` starts in on.
+fn links_between(
+    text: &Text,
+    range: Range<usize>,
+    pieces: &mut &[Piece],
+    found: &mut impl FnMut(&str) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let mut at = range.start;
+    while at < range.end {
+        // The piece `at` is in.
+        while pieces.get(1).is_some_and(|next| next.at <= at) {
+            *pieces = &pieces[1..];
+        }
+        let end_of = |index: usize| {
+            pieces
+                .get(index + 1)
+                .map_or(text.value.len(), |next| next.at)
+        };
+        let is_alone = |holds: Holds| match holds {
+            Holds::Typed | Holds::AsWritten | Holds::Email => false,
+            Holds::Words | Holds::Destination | Holds::Code => true,
+        };
+        let first = &pieces[0];
+        let joined = if is_alone(first.holds) {
+            0
+        } else {
+            pieces
+                .iter()
+                .take_while(|piece| !is_alone(piece.holds) && piece.at < range.end)
+                .count()
+                - 1
+        };
+        let whole = first.at..end_of(joined);
+        let part = at..whole.end.min(range.end);
+        let written = &text.value[part.clone()];
+        match first.holds {
+            Holds::Code => {}
+            Holds::Destination if part == whole => scan_destination(written, found)?,
+            Holds::Typed | Holds::AsWritten | Holds::Email | Holds::Words | Holds::Destination => {
+                scan_text(written, found)?
+            }
+        }
+        at = part.end;
+    }
+    ControlFlow::Continue(())
+}
+
+/// Where the email addresses of `text` are in its value, each of which the clients make a `mailto:`
+/// link of. They look for them in each stretch of typed text alone, and in none of an address.
+fn emails(text: &Text) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut search = |typed: Range<usize>| {
+        // What was written as an escape or a character reference and could spell a spoiler's marker
+        // is a text of its own to them.
+        let markers = &text.markers[typed.clone()];
+        let mut from = 0;
+        for (at, _) in markers.match_indices('\0').chain([(markers.len(), "")]) {
+            let stretch = typed.start + from..typed.start + at;
+            found.extend(
+                emails_in_parsed(&text.value[stretch.clone()])
+                    .into_iter()
+                    .map(|email| stretch.start + email.start..stretch.start + email.end),
+            );
+            from = at + 1;
+        }
+    };
+    let mut typed = 0..0;
+    for (index, piece) in text.pieces.iter().enumerate() {
+        let end = text
+            .pieces
+            .get(index + 1)
+            .map_or(text.value.len(), |next| next.at);
+        if piece.holds == Holds::Typed {
+            if typed.end != piece.at {
+                search(std::mem::replace(&mut typed, piece.at..piece.at));
+            }
+            typed.end = end;
+        }
+    }
+    search(typed);
+    found.extend(text.pieces.iter().enumerate().filter_map(|(index, piece)| {
+        let end = text
+            .pieces
+            .get(index + 1)
+            .map_or(text.value.len(), |next| next.at);
+        (piece.holds == Holds::Email).then_some(piece.at..end)
+    }));
+    found
 }
 
 fn push_url(
@@ -107,32 +282,21 @@ fn push_url(
     true
 }
 
-/// Hands `found` the links in a plain-text span, leftmost first, as both clients' `linkify`
-/// reads one: at each position an explicit `http(s)://` URL ([`explicit_url_end`]), else a bare
-/// domain ([`bare_domain_at`]), and the search goes on after whichever is found, so neither is
-/// found inside the other. An email address ([`email_addresses`]) holds no bare domain, and one
-/// before it ends where it begins.
+/// Hands `found` the links in `text`, leftmost first, as both clients' `linkify` reads one: at each
+/// position an explicit `http(s)://` URL ([`explicit_url_end`]), else a bare domain
+/// ([`bare_domain_at`]), and the search goes on after whichever is found, so neither is found
+/// inside the other.
 fn scan_text(text: &str, found: &mut impl FnMut(&str) -> ControlFlow<()>) -> ControlFlow<()> {
-    let emails = email_addresses(text);
-    let mut emails = emails.iter().peekable();
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
-        while emails.next_if(|email| email.end <= at).is_some() {}
-        let before_email = emails
-            .peek()
-            .map_or(text.len(), |email| email.start.max(at));
         if let Some(end) = explicit_url_end(text, at) {
-            let url = trim_trailing(&text[at..end]);
-            let has_more_than_scheme = url
-                .split_once("://")
-                .is_some_and(|(_, rest)| !rest.is_empty());
-            if has_more_than_scheme && url.len() <= MAX_URL_LENGTH {
-                found(url)?;
+            if is_short_enough(&text[at..end]) {
+                found(trim_trailing(&text[at..end]))?;
             }
             at = end;
-        } else if let Some(bare) = bare_domain_at(&text[..before_email], at) {
+        } else if let Some(bare) = bare_domain_at(text, at) {
             let whole = &text[at..bare.end];
-            if whole.encode_utf16().count() <= MAX_URL_LENGTH && bare.is_linkable() {
+            if bare.is_linkable() && is_short_enough(whole) {
                 found(&format!("https://{}", trim_trailing(whole)))?;
             }
             at = bare.end;
@@ -143,25 +307,60 @@ fn scan_text(text: &str, found: &mut impl FnMut(&str) -> ControlFlow<()>) -> Con
     ControlFlow::Continue(())
 }
 
+/// Hands `found` the link a named link's destination is, as the clients' `linkifyDestination`
+/// reads one: Markdown has said where it ends, so one that begins as an address is a link whole,
+/// its spaces and tabs percent-encoded. Any other is read as text.
+fn scan_destination(
+    written: &str,
+    found: &mut impl FnMut(&str) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let is_explicit = explicit_url_end(written, 0).is_some();
+    let is_address = is_explicit
+        || bare_domain_at(written, 0)
+            .is_some_and(|bare| bare.is_linkable() && (bare.has_path || bare.end == written.len()));
+    if !is_address {
+        return scan_text(written, found);
+    }
+    if !is_short_enough(written) {
+        return ControlFlow::Continue(());
+    }
+    let scheme = if is_explicit { "" } else { "https://" };
+    let encoded = written.replace(' ', "%20").replace('\t', "%09");
+    found(&format!("{scheme}{encoded}"))
+}
+
+fn is_short_enough(candidate: &str) -> bool {
+    candidate.len() <= MAX_URL_LENGTH || candidate.encode_utf16().count() <= MAX_URL_LENGTH
+}
+
+/// How long the `http:` or `https:` that `text` starts with is, in either case.
+fn scheme_length(text: &str) -> Option<usize> {
+    ["https:", "http:"]
+        .into_iter()
+        .map(str::len)
+        .find(|length| {
+            text.get(..*length).is_some_and(|start| {
+                start.eq_ignore_ascii_case("https:") || start.eq_ignore_ascii_case("http:")
+            })
+        })
+}
+
 /// Where the explicit `http://` or `https://` URL starting at `at` ends, before its trailing
-/// punctuation is trimmed: at white space or one of `<>"` and a backtick. `None` when no such
-/// URL starts there, or when it would be part of a longer token (`xhttps://`, a file path).
+/// punctuation is trimmed: at white space, `<`, or `>`. `None` when no such URL starts there.
 fn explicit_url_end(text: &str, at: usize) -> Option<usize> {
     let rest = &text[at..];
-    if !rest.starts_with("https://") && !rest.starts_with("http://") {
+    let start = scheme_length(rest)? + "//".len();
+    if !rest.get(..start)?.ends_with("//") {
         return None;
     }
-    if text[..at]
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    {
-        return None;
-    }
-    let length = rest
-        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
-        .unwrap_or(rest.len());
-    Some(at + length)
+    let length = end_of_address(&rest[start..]);
+    (length > 0).then_some(at + start + length)
+}
+
+/// Where the first character of `text` that no address holds is.
+fn end_of_address(text: &str) -> usize {
+    text.find(|c: char| is_js_whitespace(c) || matches!(c, '<' | '>'))
+        .unwrap_or(text.len())
 }
 
 /// Trailing characters we trim off a naked URL match: the punctuation that usually belongs to
@@ -233,48 +432,6 @@ impl BareDomain<'_> {
     }
 }
 
-/// Where the email addresses in `text` are, in order. The clients' Markdown makes a `mailto:`
-/// link of each before `linkify` looks for domains in the text left, so this finds what its
-/// `tokenizeEmailAutolink` (`micromark-extension-gfm-autolink-literal`) does: a local part of
-/// ASCII letters, digits, and `+-._`, not after a `/`, then `@` and a domain that has a dot and
-/// ends in a letter. `example.com@` and `example.com@localhost` are none, and their
-/// `example.com` is a bare domain.
-fn email_addresses(text: &str) -> Vec<Range<usize>> {
-    let bytes = text.as_bytes();
-    let in_domain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-    let mut found: Vec<Range<usize>> = Vec::new();
-    for (sign, _) in text.match_indices('@') {
-        let after_last = found.last().map_or(0, |email| email.end);
-        if sign < after_last {
-            continue;
-        }
-        let local = bytes[after_last..sign]
-            .iter()
-            .rev()
-            .take_while(|b| in_domain(**b) || matches!(b, b'+' | b'.'))
-            .count();
-        let start = sign - local;
-        // What follows an address at once is no local part: it would begin inside a word.
-        if local == 0 || (start == after_last && start > 0) || bytes[..start].ends_with(b"/") {
-            continue;
-        }
-        let mut end = sign + 1;
-        let mut dotted = false;
-        while let Some(&b) = bytes.get(end) {
-            if b == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric) {
-                dotted = true;
-            } else if !in_domain(b) {
-                break;
-            }
-            end += 1;
-        }
-        if dotted && bytes[end - 1].is_ascii_alphabetic() {
-            found.push(start..end);
-        }
-    }
-    found
-}
-
 /// A letter of the Latin script, which the bare domains [`bare_domain_at`] finds are written in.
 static LATIN_LETTER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\p{Script=Latin}&&\p{L}]$").expect("a valid pattern"));
@@ -339,9 +496,7 @@ fn bare_domain_at(text: &str, at: usize) -> Option<BareDomain<'_>> {
     }
     let has_path = bytes.get(end) == Some(&b'/');
     if has_path {
-        end += text[end..]
-            .find(|c: char| is_js_whitespace(c) || matches!(c, '<' | '>'))
-            .unwrap_or(text.len() - end);
+        end += end_of_address(&text[end..]);
     }
     Some(BareDomain {
         name,
@@ -382,23 +537,6 @@ fn goes_on_in_latin(text: &str, end: usize) -> bool {
     }
 }
 
-/// Whether `c` is white space as the clients' pattern reads it, JavaScript's `\s`: Unicode's
-/// White_Space but for U+0085, and U+FEFF besides, where [`char::is_whitespace`] is White_Space
-/// exactly. A bare domain's path ends at one.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,23 +551,58 @@ mod tests {
         assert_eq!(trim_trailing(&many), "example.com/");
     }
 
-    /// Every http(s) link of `node`, a tree as `trees.json` writes it, in order, parsed.
-    fn drawn_links(node: &serde_json::Value, out: &mut Vec<String>) {
-        if let Some(children) = node.as_array() {
-            for child in children {
-                drawn_links(child, out);
+    /// The http(s) links under `node`, part of a tree as `trees.json` writes it, in order, parsed,
+    /// but for those of footnotes' definitions, which go in `definitions` by their labels; the
+    /// labels referred to go in `referred_to`.
+    fn links_drawn_under<'a>(
+        node: &'a serde_json::Value,
+        definitions: &mut HashMap<&'a str, &'a serde_json::Value>,
+        referred_to: &mut VecDeque<&'a str>,
+        out: &mut Vec<String>,
+    ) {
+        match node["type"].as_str() {
+            Some("footnoteDefinition") => {
+                let label = node["identifier"].as_str().expect("a label");
+                definitions.entry(label).or_insert(&node["children"]);
+                let mut elsewhere = Vec::new();
+                links_drawn_under(
+                    &node["children"],
+                    definitions,
+                    &mut VecDeque::new(),
+                    &mut elsewhere,
+                );
+                return;
             }
-            return;
+            Some("footnoteReference") => {
+                referred_to.push_back(node["identifier"].as_str().expect("a label"));
+            }
+            Some("link") => {
+                if let Some(url) = node["url"].as_str().and_then(|url| Url::parse(url).ok())
+                    && matches!(url.scheme(), "http" | "https")
+                {
+                    out.push(url.into());
+                }
+            }
+            _ => {}
         }
-        if node["type"] == "link"
-            && let Some(url) = node["url"].as_str().and_then(|url| Url::parse(url).ok())
-            && matches!(url.scheme(), "http" | "https")
-        {
-            out.push(url.into());
+        let children = node.get("children").unwrap_or(node);
+        for child in children.as_array().into_iter().flatten() {
+            links_drawn_under(child, definitions, referred_to, out);
         }
-        if let Some(children) = node.get("children") {
-            drawn_links(children, out);
+    }
+
+    /// The http(s) links of `tree` in the order the clients show them: those of its footnotes last,
+    /// each footnote once, as they are first referred to.
+    fn drawn_links(tree: &serde_json::Value) -> Vec<String> {
+        let (mut definitions, mut referred_to) = (HashMap::new(), VecDeque::new());
+        let mut out = Vec::new();
+        links_drawn_under(tree, &mut definitions, &mut referred_to, &mut out);
+        while let Some(label) = referred_to.pop_front() {
+            if let Some(footnote) = definitions.remove(label) {
+                links_drawn_under(footnote, &mut HashMap::new(), &mut referred_to, &mut out);
+            }
         }
+        out
     }
 
     /// Every candidate of `content` that parses as an http(s) URL, in order, repeats included.
@@ -447,287 +620,78 @@ mod tests {
     }
 
     /// Why the server's candidates for one of `trees.json`'s cases differ from the links both
-    /// clients draw.
+    /// clients draw: where pulldown-cmark reads Markdown otherwise than the clients' parser. Of
+    /// random messages of links and markup one in five thousand met one of these.
     #[derive(Debug)]
     enum Difference {
-        /// The clients draw a named link (`[text](url)`) as the characters written, linking the
-        /// addresses in its text, its destination, and its title in that order, each as it was
-        /// written; the server reads the destination Markdown gives it, which must name its
-        /// scheme, then its text, and no title. So their order differs, and so does a
-        /// destination with an escape, a character reference, white space at its end, or a tag
-        /// or a spoiler within.
-        NamedLinkSource,
-        /// The clients draw a reference and its `[ref]: url` definition as text, linking the
-        /// addresses in them where they were written; the server reads a reference's destination from its
-        /// definition, once for each reference, and a definition no reference uses not at all.
-        References,
-        /// The clients link a picture's address (`![alt](url)`) as they link any in text; the
-        /// server previews no picture's address.
-        Pictures,
-        /// The server reads a link's text as well as its destination, so an autolink is read
-        /// twice, and its text may give a second address (`<https://a.example/||x||>`); the
-        /// clients link nothing inside a link.
-        LinkText,
-        /// The clients read a literal `http(s)://` or `www.` address from the text as written,
-        /// before Markdown takes its escapes, character references, and emphasis out; the server
-        /// reads the text Markdown leaves.
-        LiteralLinkMarkup,
-        /// The clients' Markdown takes an email address after brackets out of the explicit URL
-        /// that runs on from inside them; the server reads the URL whole.
-        EmailInExplicitUrl,
-        /// The server reads `http://` and `https://` in lower case alone; the clients in any.
-        ExplicitUrlCase,
-        /// The server takes no explicit URL directly after a letter or digit of any script, `+`,
-        /// `-`, or `.`; the clients take one after anything.
-        ExplicitUrlAfterWord,
-        /// The server ends an explicit URL at Unicode's white space, `"`, and a backtick; the
-        /// clients at JavaScript's `\s`, which leaves out U+0085 and takes U+FEFF, and not at
-        /// quotes.
-        ExplicitUrlEnd,
-        /// The server measures an explicit URL in bytes, the clients in UTF-16 code units, so one
-        /// in Chinese or Japanese is too long for the server at a third of the clients' length.
-        ExplicitUrlLength,
-        /// The clients show a body nested past their `MAX_NESTING` as its plain text, linking
-        /// nothing; the server reads it as any other.
-        PlainPastNesting,
+        /// pulldown-cmark leaves out the cells a table's row has past its head's, which the clients
+        /// draw.
+        CellPastTheHead,
+        /// The two end a paragraph, a quote, or a table at different lines: pulldown-cmark takes a
+        /// table without outer pipes as more of the paragraph before it, an indented line after a
+        /// table as its row and not as code, and a lone tag after a quote as more of the quote.
+        BlocksEnd,
+        /// A footnote defined within another's definition is within it to the clients' parser, and
+        /// after it to pulldown-cmark. So only the clients find such footnotes nested too deeply to
+        /// draw, and show the message as text with no Markdown.
+        NestedFootnotes,
+        /// The clients' parser takes a definition whose title in parentheses holds another, or whose
+        /// address closes one it does not open. CommonMark and pulldown-cmark take neither.
+        LaxDefinition,
+        /// pulldown-cmark starts strikethrough with `~~` between a letter and punctuation.
+        Strikethrough,
+        /// A line that starts with three backticks is text when more are on it. Those in an address
+        /// are hidden from pulldown-cmark, which takes the line as the start of a code block.
+        BackticksBeforeAddress,
     }
 
     /// The cases of `trees.json` whose links the server finds otherwise than both clients draw
     /// them: each case's name, the server's candidates for it, and why they differ.
-    const DIFFERENCES: &[(&str, &[&str], &[Difference])] = &[
+    const DIFFERENCES: &[(&str, &[&str], Difference)] = &[
         (
-            "collapsed and shortcut references",
-            &["https://x.example/", "https://x.example/"],
-            &[Difference::References],
-        ),
-        ("a definition alone", &[], &[Difference::References]),
-        (
-            "a definition with its title on the next line",
+            "an address in a table cell past its head's width",
             &[],
-            &[Difference::References],
+            Difference::CellPastTheHead,
         ),
         (
-            "a definition defined twice",
-            &["https://one.example/"],
-            &[Difference::References],
-        ),
-        ("a definition in a list", &[], &[Difference::References]),
-        ("a definition's spoiler", &[], &[Difference::References]),
-        ("a picture", &[], &[Difference::Pictures]),
-        (
-            "a picture by reference",
+            "a table without outer pipes right after a line of text",
             &[],
-            &[Difference::Pictures, Difference::References],
+            Difference::BlocksEnd,
         ),
         (
-            "spoiler vector: a picture's text",
-            &[],
-            &[Difference::Pictures],
-        ),
-        (
-            "a picture inside a link",
-            &["https://x.example/c"],
-            &[Difference::Pictures, Difference::NamedLinkSource],
-        ),
-        (
-            "a literal link in a link's text",
-            &["https://b.example/", "https://a.example/"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a link whose title holds an address",
-            &["https://x.example/a", "https://y.example/c%20d"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a link whose title has a space before its line's end",
-            &["https://x.example/a"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a link's address with white space at its end",
-            &[
-                "https://x.example/a",
-                "https://x.example/b",
-                "https://x.example/c",
-            ],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a link's address with an escape and a reference",
-            &["https://x.example/a_b", "https://x.example/a&b%20c%3Ed"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a bare domain as a link's address",
-            &[],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a bare domain in a link's text",
-            &[
-                "https://b.example/",
-                "https://example.com/",
-                "https://b.example/c%20d",
-                "https://docs.rs/serde",
-            ],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "an address in a link's text ending in punctuation",
-            &[
-                "https://b.example/",
-                "https://a.example/a",
-                "https://b.example/",
-                "https://a.example/b",
-            ],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a link's text holding code",
-            &[
-                "https://b.example/",
-                "https://c.example/",
-                "https://a.example/",
-                "https://d.example/",
-            ],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a picture whose description holds an address",
+            "an indented line right after a table",
             &["https://a.example/"],
-            &[Difference::Pictures],
-        ),
-        ("a picture inside a picture", &[], &[Difference::Pictures]),
-        (
-            "pictures inside a link",
-            &["https://x.example/c%20d", "https://y.example/"],
-            &[
-                Difference::Pictures,
-                Difference::NamedLinkSource,
-                Difference::References,
-            ],
+            Difference::BlocksEnd,
         ),
         (
-            "a link in a picture inside a link",
-            &["https://x.example/a", "https://x.example/c"],
-            &[Difference::Pictures],
+            "a line of a lone tag right after a quote's text",
+            &["https://a.example/"],
+            Difference::BlocksEnd,
         ),
         (
-            "a definition with angle brackets and spaces",
-            &["https://x.example/a%20b", "https://x.example/a%20b"],
-            &[Difference::References],
-        ),
-        (
-            "a reference whose label is an address",
-            &[
-                "https://b.example/",
-                "https://a.example/",
-                "https://b.example/",
-                "https://a.example/",
-            ],
-            &[Difference::References],
-        ),
-        (
-            "a reference whose text and label are addresses",
-            &["https://c.example/", "https://a.example/a"],
-            &[Difference::References],
-        ),
-        (
-            "a footnote around a link",
-            &["https://b.example/c%20d", "https://a.example/"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a spoiler in a link's address",
-            &["https://x.example/||b%20c||", "https://x.example/b%20||c||"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a spoiler around a link whose address holds a space",
-            &["https://x.example/a%20b", "https://a.example/"],
-            &[Difference::Pictures],
-        ),
-        (
-            "a tag in a link's address",
-            &["https://x.example/%20@everyone"],
-            &[Difference::NamedLinkSource],
-        ),
-        (
-            "a line of spoiler that begins with a picture",
+            "footnotes nested one deeper than is drawn around text",
             &[],
-            &[Difference::Pictures],
+            Difference::NestedFootnotes,
         ),
         (
-            "an email address after brackets that held an address",
-            &["https://a.example%5D%5Ba%5D%C3%A9kate@example.com/"],
-            &[Difference::EmailInExplicitUrl],
+            "a definition whose title in parentheses holds another",
+            &["https://a.example/d", "https://e.example/"],
+            Difference::LaxDefinition,
         ),
         (
-            "a link's address beside a letter with a diacritic",
-            &[],
-            &[Difference::NamedLinkSource],
+            "a definition whose address closes a parenthesis it does not open",
+            &["https://a.example/b)c"],
+            Difference::LaxDefinition,
         ),
         (
-            "an autolink",
-            &["https://example.org/a", "https://example.org/a"],
-            &[Difference::LinkText],
+            "strikethrough between a word and a bracket",
+            &["https://a.example/c"],
+            Difference::Strikethrough,
         ),
         (
-            "spoiler vector: an autolink in a spoiler",
-            &["https://auto.example/a", "https://auto.example/a"],
-            &[Difference::LinkText],
-        ),
-        (
-            "spoiler vector: markers in an autolink's address",
-            &["https://a.example/||x||", "https://a.example/||x"],
-            &[Difference::LinkText],
-        ),
-        (
-            "a literal link with an escape",
-            &["https://x.example/a_b"],
-            &[Difference::LiteralLinkMarkup],
-        ),
-        (
-            "a literal link with a reference",
-            &["https://x.example/a&b"],
-            &[Difference::LiteralLinkMarkup],
-        ),
-        (
-            "a literal link with emphasis inside",
-            &["https://www.example.org/"],
-            &[Difference::LiteralLinkMarkup],
-        ),
-        ("upper case schemes", &[], &[Difference::ExplicitUrlCase]),
-        (
-            "an explicit URL after CJK text",
-            &[],
-            &[Difference::ExplicitUrlAfterWord],
-        ),
-        (
-            "an explicit URL after a letter",
-            &[],
-            &[Difference::ExplicitUrlAfterWord],
-        ),
-        (
-            "a link before a next line character",
-            &["https://x.example/a", "https://y.example/c%EF%BB%BFd"],
-            &[Difference::ExplicitUrlEnd],
-        ),
-        (
-            "an explicit URL holding quotes",
-            &["https://example.com/", "https://example.org/"],
-            &[Difference::ExplicitUrlEnd],
-        ),
-        (
-            "an explicit URL longer in bytes than may be linked",
-            &[],
-            &[Difference::ExplicitUrlLength],
-        ),
-        (
-            "quotes opened past the limit around a spoiler and a link",
-            &["https://e.example/"],
-            &[Difference::PlainPastNesting],
+            "backticks that start a line before an address with more",
+            &["https://a.example/"],
+            Difference::BackticksBeforeAddress,
         ),
     ];
 
@@ -751,8 +715,7 @@ mod tests {
         for vector in vectors {
             let name = vector["name"].as_str().expect("a name");
             let content = vector["content"].as_str().expect("content");
-            let mut drawn = Vec::new();
-            drawn_links(&vector["tree"], &mut drawn);
+            let drawn = drawn_links(&vector["tree"]);
             let found = candidates(content);
             match DIFFERENCES.iter().find(|(known, _, _)| *known == name) {
                 None => assert_eq!(found, drawn, "{name}: {content:?}"),
@@ -899,9 +862,25 @@ mod tests {
     }
 
     #[test]
-    fn extracts_reference_links() {
-        let md = "See [the ref][foo] page.\n\n[foo]: https://ref.example.com/";
-        assert_eq!(urls_from(md), vec!["https://ref.example.com/".to_string()],);
+    fn extracts_the_addresses_of_definitions_and_pictures() {
+        let md = "See [the ref][foo] ![page](HTTPS://picture.example.com/a).\n\n\
+                  [foo]: https://ref.example.com/";
+        assert_eq!(
+            urls_from(md),
+            vec![
+                "https://picture.example.com/a".to_string(),
+                "https://ref.example.com/".to_string()
+            ],
+        );
+    }
+
+    #[test]
+    fn a_link_named_by_its_own_address_is_one_candidate() {
+        assert_eq!(
+            candidates("[https://a.example](https://a.example)"),
+            ["https://a.example/", "https://a.example/"],
+        );
+        assert_eq!(candidates("<https://a.example>"), ["https://a.example/"]);
     }
 
     #[test]

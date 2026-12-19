@@ -26,13 +26,11 @@
 //! together.
 //!
 //! The two parsers do not build the same tree of every text, and where they differ a spoiler
-//! may be shown here as it was written:
-//!
-//! - What pulldown-cmark reports nothing of is not read: a definition of a label defined
-//!   already, and a table cell past its table's width. The client shows both.
-//! - A table too large for the client to draw is code to it and a table here.
+//! may be shown here as it was written: what pulldown-cmark reports nothing of is not read, a table
+//! cell past its table's width, which the client shows.
 
-use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
+use crate::markdown::is_js_whitespace;
+use crate::markdown::tree::{Child, Kind, Parent, Text, Tree};
 use std::ops::Range;
 
 /// A spelling of spoiler: what opens one and what closes it.
@@ -53,10 +51,6 @@ const MARKERS: [Marker; 2] = [
     },
 ];
 
-/// How deeply the client lets a message's syntax tree nest (`MAX_NESTING` in its
-/// `markdownLimits.ts`) before it shows the message as text with no Markdown.
-const MAX_NESTING: usize = 32;
-
 /// Where a message's code and spoilers are, as byte ranges of its text, each list in order
 /// with no range inside another.
 #[derive(Debug, Default, PartialEq)]
@@ -69,10 +63,11 @@ pub(super) struct Reading {
 
 /// Reads `content` as a message.
 pub(super) fn read(content: &str) -> Reading {
-    let tree = Tree::read(content);
+    let mut tree = Tree::read(content);
+    let spoilers = find(&mut tree, content);
     Reading {
         code: tree.code,
-        spoilers: outermost(tree.spoilers),
+        spoilers: outermost(spoilers),
     }
 }
 
@@ -92,7 +87,7 @@ fn outermost(mut spoilers: Vec<Spoiler>) -> Vec<Range<usize>> {
 }
 
 /// One spoiler, as byte ranges of the message's text.
-struct Spoiler {
+pub(crate) struct Spoiler {
     /// From the start of its opening marker to the end of its closing one.
     whole: Range<usize>,
     /// What stands between the markers.
@@ -103,447 +98,18 @@ struct Spoiler {
     inner: Range<usize>,
 }
 
-/// A stretch of a run of text that came from one stretch of the source.
-struct Piece {
-    /// Where the stretch starts in the run.
-    at: usize,
-    source: Range<usize>,
-    /// Whether the stretch is its source byte for byte. One that is not (an entity, a line
-    /// break) is placed in the source only as a whole.
-    verbatim: bool,
-}
-
-/// How a stretch of text was written, which decides whether its characters can spell a
-/// marker.
-#[derive(Clone, Copy, PartialEq)]
-enum Written {
-    /// As itself, byte for byte.
-    Plain,
-    /// As itself after a backslash that escapes its first character.
-    Escaped,
-    /// As something else: a character reference, a line break.
-    Otherwise,
-}
-
-/// The characters the markers are spelled with.
-const MARKER_CHARACTERS: [char; 4] = ['|', '>', '!', '<'];
-/// What stands in [`Text::markers`] for a character that opens and closes nothing.
-const LITERAL: &str = "\0";
-
-/// A run of text as the reader is shown it, with where each byte of it was written.
-#[derive(Default)]
-struct Text {
-    value: String,
-    /// `value` as markers are looked for in it, byte for byte: a character that can spell a
-    /// marker and was not written as itself is U+0000 here.
-    markers: String,
-    pieces: Vec<Piece>,
-}
-
-impl Text {
-    fn push(&mut self, value: &str, source: Range<usize>, written: Written) {
-        self.pieces.push(Piece {
-            at: self.value.len(),
-            source,
-            verbatim: written != Written::Otherwise,
-        });
-        self.value.push_str(value);
-        let literal = match written {
-            Written::Plain => 0,
-            Written::Escaped => value.chars().next().map_or(0, char::len_utf8),
-            Written::Otherwise => value.len(),
-        };
-        let (literal, plain) = value.split_at(literal);
-        self.markers
-            .push_str(&literal.replace(MARKER_CHARACTERS, LITERAL));
-        self.markers.push_str(plain);
+/// The spoilers in `tree`, which `content` was read as, those inside others too. Each text is left
+/// with its markers ([`Text::spoiler_markers`]).
+pub(crate) fn find(tree: &mut Tree, content: &str) -> Vec<Spoiler> {
+    let mut found = Vec::new();
+    if tree.is_parsed {
+        find_under(&mut tree.root, content, &mut found);
     }
-
-    /// Puts `value` before the rest.
-    fn prefix(&mut self, value: &str, source: Range<usize>) {
-        for piece in &mut self.pieces {
-            piece.at += value.len();
-        }
-        self.pieces.insert(
-            0,
-            Piece {
-                at: 0,
-                source,
-                verbatim: true,
-            },
-        );
-        self.value.insert_str(0, value);
-        self.markers.insert_str(0, value);
-    }
-
-    /// The index of the piece holding the byte at `at`.
-    fn piece(&self, at: usize) -> usize {
-        self.pieces.partition_point(|piece| piece.at <= at) - 1
-    }
-
-    /// Where in `content` the byte at `at` starts, with the backslash that escapes it.
-    fn source_start(&self, at: usize, content: &str) -> usize {
-        let index = self.piece(at);
-        let piece = &self.pieces[index];
-        if piece.verbatim && at > piece.at {
-            return piece.source.start + (at - piece.at);
-        }
-        let start = piece.source.start;
-        let before = index
-            .checked_sub(1)
-            .map_or(0, |index| self.pieces[index].source.end);
-        // An escaped character is a piece of its own that starts after its backslash.
-        if start > before && content.as_bytes()[start - 1] == b'\\' {
-            start - 1
-        } else {
-            start
-        }
-    }
-
-    /// Where in the source the one-byte character at `at` ends.
-    fn source_end(&self, at: usize) -> usize {
-        let piece = &self.pieces[self.piece(at)];
-        if piece.verbatim {
-            piece.source.start + (at - piece.at) + 1
-        } else {
-            piece.source.end
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Paragraph,
-    Quote,
-    /// A list item, whose text pulldown-cmark gives with no paragraph around it when its list
-    /// has no blank lines.
-    Item,
-    /// What stands in a line of text and holds more of it: emphasis, an autolink.
-    Inline,
-    /// A table cell, where a pipe is written `\|`.
-    Cell,
-    Other,
-}
-
-/// A node of the syntax tree that holds others.
-struct Parent {
-    kind: Kind,
-    /// Where it starts in the source.
-    start: usize,
-    /// Whether it is a paragraph pulldown-cmark left out, around a list item's text.
-    implied: bool,
-    children: Vec<Child>,
-}
-
-enum Child {
-    Text(Text),
-    Parent(Parent),
-    /// Anything that is neither text nor holds any: code, a line break, HTML.
-    Leaf(
-        #[cfg_attr(
-            not(test),
-            expect(dead_code, reason = "the tests place what is not text by it")
-        )]
-        Range<usize>,
-    ),
-}
-
-/// A message's syntax tree, read through.
-struct Tree {
-    root: Parent,
-    code: Vec<Range<usize>>,
-    /// Every spoiler, those inside others too.
-    spoilers: Vec<Spoiler>,
-}
-
-impl Tree {
-    fn read(content: &str) -> Self {
-        if opens_too_deeply(content) {
-            return Tree::flat(content);
-        }
-        let mut tree = Builder::build(content).unwrap_or_else(|| Tree::flat(content));
-        find(&mut tree.root, content, &mut tree.spoilers);
-        tree
-    }
-
-    /// `content` as one paragraph of text with no Markdown.
-    fn flat(content: &str) -> Self {
-        let mut text = Text::default();
-        text.push(content, 0..content.len(), Written::Plain);
-        let mut paragraph = Parent::new(Kind::Paragraph, 0);
-        paragraph.children.push(Child::Text(text));
-        let mut root = Parent::new(Kind::Other, 0);
-        root.children.push(Child::Parent(paragraph));
-        Tree {
-            root,
-            code: Vec::new(),
-            spoilers: Vec::new(),
-        }
-    }
-}
-
-impl Parent {
-    fn new(kind: Kind, start: usize) -> Self {
-        Parent {
-            kind,
-            start,
-            implied: false,
-            children: Vec::new(),
-        }
-    }
-}
-
-/// Events being passed over, up to the end of the element they are in.
-struct Skipping {
-    /// How many elements inside that one are open.
-    open: usize,
-    /// Whether what is passed over counts toward the tree's depth: a link's text does, since
-    /// the client measures depth before it turns the link into text.
-    counted: bool,
-}
-
-/// Builds the tree from pulldown-cmark's events.
-struct Builder<'a> {
-    content: &'a str,
-    /// The parents open, the root first.
-    stack: Vec<Parent>,
-    code: Vec<Range<usize>>,
-    skipping: Option<Skipping>,
-    /// Where the last text, code, or break read ended in the source.
-    read_to: usize,
-}
-
-impl<'a> Builder<'a> {
-    /// The tree of `content`, or `None` when it nests deeper than [`MAX_NESTING`].
-    fn build(content: &'a str) -> Option<Tree> {
-        let mut builder = Builder {
-            content,
-            stack: vec![Parent::new(Kind::Other, 0)],
-            code: Vec::new(),
-            skipping: None,
-            read_to: 0,
-        };
-        let events = crate::markdown::parser(content).into_offset_iter();
-        // A definition makes no event; the client shows it as the paragraph it was written as.
-        let mut definitions: Vec<Range<usize>> = events
-            .reference_definitions()
-            .iter()
-            .map(|(_, definition)| definition.span.clone())
-            .collect();
-        for (event, range) in events {
-            if !builder.take(event, range) {
-                return None;
-            }
-        }
-        while builder.stack.len() > 1 {
-            builder.close();
-        }
-        let mut root = builder.stack.pop()?;
-        definitions.sort_by_key(|span| span.start);
-        for span in definitions {
-            let mut text = Text::default();
-            text.push(&content[span.clone()], span.clone(), Written::Plain);
-            let mut paragraph = Parent::new(Kind::Paragraph, span.start);
-            paragraph.children.push(Child::Text(text));
-            root.children.push(Child::Parent(paragraph));
-        }
-        Some(Tree {
-            root,
-            code: builder.code,
-            spoilers: Vec::new(),
-        })
-    }
-
-    fn top(&mut self) -> &mut Parent {
-        self.stack.last_mut().expect("the root is never closed")
-    }
-
-    /// Closes the innermost open parent into the one around it.
-    fn close(&mut self) {
-        if let Some(closed) = self.stack.pop() {
-            self.top().children.push(Child::Parent(closed));
-        }
-    }
-
-    /// Makes ready for something inline: in a list item, inside the paragraph it implies.
-    fn inline(&mut self, at: usize) {
-        if self.top().kind == Kind::Item {
-            let mut paragraph = Parent::new(Kind::Paragraph, at);
-            paragraph.implied = true;
-            self.stack.push(paragraph);
-        }
-    }
-
-    /// Makes ready for a block, which ends the paragraph a list item's text implied.
-    fn block(&mut self) {
-        if self.top().implied {
-            self.close();
-        }
-    }
-
-    /// Whether a node added now, `inside` levels below the innermost open parent, is within
-    /// the depth the client draws.
-    fn fits(&self, inside: usize) -> bool {
-        self.stack.len() + inside <= MAX_NESTING
-    }
-
-    /// Adds text an event gave. Its first character was escaped when a backslash stands
-    /// right before it that is part of nothing read before: pulldown-cmark starts a new text
-    /// after each escape's backslash. In a table cell an escaped pipe is a pipe written the
-    /// only way a cell can.
-    fn text(&mut self, value: &str, source: Range<usize>) {
-        let written = if self.content.get(source.clone()) != Some(value) {
-            Written::Otherwise
-        } else if source.start > self.read_to
-            && self.content.as_bytes()[source.start - 1] == b'\\'
-            && !(value.starts_with('|') && self.stack.iter().any(|open| open.kind == Kind::Cell))
-        {
-            Written::Escaped
-        } else {
-            Written::Plain
-        };
-        self.add_text(value, source, written);
-    }
-
-    fn add_text(&mut self, value: &str, source: Range<usize>, written: Written) {
-        if value.is_empty() {
-            return;
-        }
-        self.inline(source.start);
-        self.read_to = source.end;
-        let children = &mut self.top().children;
-        if !matches!(children.last(), Some(Child::Text(_))) {
-            children.push(Child::Text(Text::default()));
-        }
-        if let Some(Child::Text(text)) = children.last_mut() {
-            text.push(value, source, written);
-        }
-    }
-
-    fn leaf(&mut self, source: Range<usize>) {
-        self.read_to = source.end;
-        self.top().children.push(Child::Leaf(source));
-    }
-
-    /// Adds `event` to the tree. `false` when the tree has grown too deep.
-    fn take(&mut self, event: Event<'_>, range: Range<usize>) -> bool {
-        if let Some(skipping) = &mut self.skipping {
-            let inside = match event {
-                Event::Start(_) => {
-                    skipping.open += 1;
-                    skipping.open
-                }
-                Event::End(_) if skipping.open == 0 => {
-                    self.skipping = None;
-                    return true;
-                }
-                Event::End(_) => {
-                    skipping.open -= 1;
-                    return true;
-                }
-                _ => skipping.open + 1,
-            };
-            return !skipping.counted || self.fits(inside);
-        }
-        match event {
-            Event::Start(tag) => return self.open(tag, range),
-            Event::End(end) => {
-                if matches!(end, TagEnd::Item) {
-                    self.block();
-                }
-                self.close();
-                return true;
-            }
-            Event::Text(text) => self.text(&text, range),
-            Event::SoftBreak => self.text("\n", range),
-            Event::Code(_) => {
-                self.inline(range.start);
-                self.code.push(range.clone());
-                self.leaf(range);
-            }
-            Event::Rule | Event::Html(_) | Event::DisplayMath(_) => {
-                self.block();
-                self.leaf(range);
-            }
-            Event::HardBreak
-            | Event::InlineHtml(_)
-            | Event::InlineMath(_)
-            | Event::FootnoteReference(_)
-            | Event::TaskListMarker(_) => {
-                self.inline(range.start);
-                self.leaf(range);
-            }
-        }
-        self.fits(0)
-    }
-
-    /// Opens what `tag` starts. `false` when the tree has grown too deep.
-    fn open(&mut self, tag: Tag<'_>, range: Range<usize>) -> bool {
-        let kind = match tag {
-            Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_) => {
-                self.block();
-                if matches!(tag, Tag::CodeBlock(_)) {
-                    self.code.push(range.clone());
-                }
-                self.leaf(range);
-                self.skipping = Some(Skipping {
-                    open: 0,
-                    counted: false,
-                });
-                return self.fits(0);
-            }
-            Tag::Link {
-                link_type: LinkType::Autolink | LinkType::Email,
-                ..
-            }
-            | Tag::Emphasis
-            | Tag::Strong
-            | Tag::Strikethrough
-            | Tag::Superscript
-            | Tag::Subscript => {
-                self.inline(range.start);
-                Kind::Inline
-            }
-            Tag::Link { .. } | Tag::Image { .. } => {
-                let counted = matches!(tag, Tag::Link { .. });
-                let written = &self.content[range.clone()];
-                self.add_text(written, range, Written::Plain);
-                self.skipping = Some(Skipping { open: 0, counted });
-                return self.fits(0);
-            }
-            Tag::Paragraph => {
-                self.block();
-                Kind::Paragraph
-            }
-            Tag::BlockQuote(_) => {
-                self.block();
-                Kind::Quote
-            }
-            Tag::Item => Kind::Item,
-            Tag::TableCell => Kind::Cell,
-            Tag::Heading { .. }
-            | Tag::List(_)
-            | Tag::FootnoteDefinition(_)
-            | Tag::DefinitionList
-            | Tag::DefinitionListTitle
-            | Tag::DefinitionListDefinition
-            | Tag::Table(_)
-            | Tag::TableHead
-            | Tag::TableRow => {
-                self.block();
-                Kind::Other
-            }
-        };
-        if !self.fits(0) {
-            return false;
-        }
-        self.stack.push(Parent::new(kind, range.start));
-        true
-    }
+    found
 }
 
 /// Finds the spoilers under `parent`, each parent's among its own children.
-fn find(parent: &mut Parent, content: &str, found: &mut Vec<Spoiler>) {
+fn find_under(parent: &mut Parent, content: &str, found: &mut Vec<Spoiler>) {
     for child in &mut parent.children {
         if let Child::Parent(quote) = child
             && quote.kind == Kind::Quote
@@ -551,10 +117,10 @@ fn find(parent: &mut Parent, content: &str, found: &mut Vec<Spoiler>) {
             restore_marker(quote, content);
         }
     }
-    spoilers_among(&parent.children, content, found);
+    spoilers_among(&mut parent.children, content, found);
     for child in &mut parent.children {
         if let Child::Parent(parent) = child {
-            find(parent, content, found);
+            find_under(parent, content, found);
         }
     }
 }
@@ -583,6 +149,41 @@ fn restore_marker(quote: &mut Parent, content: &str) {
     }
 }
 
+/// Where markers next are in one text, each looked for again only past where it was last found:
+/// after each of a text's many spoilers of one spelling, the other's marker may be far off.
+struct Next<'a> {
+    text: &'a str,
+    /// For each marker looked for, where from and where it was found.
+    found: Vec<(&'static str, usize, Option<usize>)>,
+}
+
+impl<'a> Next<'a> {
+    fn new(text: &'a str) -> Self {
+        Next {
+            text,
+            found: Vec::new(),
+        }
+    }
+
+    /// Where the first `marker` from `from` on is.
+    fn of(&mut self, marker: &'static str, from: usize) -> Option<usize> {
+        let known = self.found.iter().position(|(known, ..)| *known == marker);
+        if let Some((_, searched_from, at)) = known.map(|index| self.found[index])
+            && searched_from <= from
+            && at.is_none_or(|at| at >= from)
+        {
+            return at;
+        }
+        let at = self.text[from..].find(marker).map(|at| from + at);
+        let searched = (marker, from, at);
+        match known {
+            Some(index) => self.found[index] = searched,
+            None => self.found.push(searched),
+        }
+        at
+    }
+}
+
 /// A spoiler among one parent's children.
 struct Found {
     /// Where its opening marker starts in the text it was looked for in.
@@ -594,7 +195,7 @@ struct Found {
 }
 
 /// Finds the spoilers whose markers are in the text among `children`, from left to right.
-fn spoilers_among(children: &[Child], content: &str, found: &mut Vec<Spoiler>) {
+fn spoilers_among(children: &mut [Child], content: &str, found: &mut Vec<Spoiler>) {
     // For each marker, the first text at or after each child that holds its closing marker,
     // so a run of text is not searched once for every text before it.
     let closers = MARKERS.each_ref().map(|marker| {
@@ -613,9 +214,18 @@ fn spoilers_among(children: &[Child], content: &str, found: &mut Vec<Spoiler>) {
     // The text looked through is `children[index]` from `from` on: after a spoiler, what is
     // left of the text its closing marker was in.
     let (mut index, mut from) = (0, 0);
+    let mut next = None;
+    let mut markers = Vec::new();
     while let Some(child) = children.get(index) {
         let spoiler = match child {
-            Child::Text(text) => first_spoiler(text, from, &closers, index),
+            Child::Text(text) => {
+                // From a text's start on, what is known is of the one before it.
+                let next = match &mut next {
+                    Some((known, next)) if *known == index => next,
+                    other => &mut other.insert((index, Next::new(&text.markers))).1,
+                };
+                first_spoiler(text, next, from, &closers, index)
+            }
             _ => None,
         };
         let (Child::Text(text), Some(spoiler)) = (child, spoiler) else {
@@ -632,12 +242,22 @@ fn spoilers_among(children: &[Child], content: &str, found: &mut Vec<Spoiler>) {
             inner: text.source_end(spoiler.open + spoiler.marker.open.len() - 1)
                 ..last.source_start(spoiler.close, content),
         });
+        markers.push((
+            index,
+            spoiler.open..spoiler.open + spoiler.marker.open.len(),
+        ));
+        markers.push((spoiler.end, spoiler.close..closed));
         if closed < last.value.len() {
             index = spoiler.end;
             from = closed;
         } else {
             index = spoiler.end + 1;
             from = 0;
+        }
+    }
+    for (index, marker) in markers {
+        if let Child::Text(text) = &mut children[index] {
+            text.spoiler_markers.push(marker);
         }
     }
 }
@@ -656,15 +276,21 @@ fn spoilers_among(children: &[Child], content: &str, found: &mut Vec<Spoiler>) {
 /// - No closer after it leaves it open, as it leaves every later opener of the text, so that
 ///   is the answer: it may close in a later text of the same parent.
 ///
-/// Every step ends at least a marker's length further on, so a text is read once.
-fn opening(text: &Text, mut from: usize, marker: &Marker) -> Option<(usize, Option<usize>)> {
+/// An opener from `to` on is none. Every step ends at least a marker's length further on, so a
+/// text is read once.
+fn opening(
+    text: &Text,
+    next: &mut Next<'_>,
+    mut from: usize,
+    to: usize,
+    marker: &Marker,
+) -> Option<(usize, Option<usize>)> {
     loop {
-        let open = from + text.markers[from..].find(marker.open)?;
+        let open = next.of(marker.open, from).filter(|open| *open < to)?;
         let inside = open + marker.open.len();
-        let Some(close) = text.markers[inside..].find(marker.close) else {
+        let Some(close) = next.of(marker.close, inside) else {
             return Some((open, None));
         };
-        let close = inside + close;
         if close == inside {
             from = inside;
         } else if blank(&text.value[inside..close]) {
@@ -680,18 +306,20 @@ fn opening(text: &Text, mut from: usize, marker: &Marker) -> Option<(usize, Opti
 /// marker, whatever stands between. Of the two markers the one that opens first wins.
 fn first_spoiler(
     text: &Text,
+    next: &mut Next<'_>,
     from: usize,
     closers: &[Vec<Option<(usize, usize)>>; 2],
     index: usize,
 ) -> Option<Found> {
     let mut best: Option<Found> = None;
-    for (marker, closers) in MARKERS.iter().zip(closers) {
-        let Some((open, close)) = opening(text, from, marker) else {
+    let mut order = [0, 1];
+    // The nearer first, so that the other is looked for no further than it.
+    order.sort_by_key(|marker| next.of(MARKERS[*marker].open, from).unwrap_or(usize::MAX));
+    for (marker, closers) in order.map(|marker| (&MARKERS[marker], &closers[marker])) {
+        let to = best.as_ref().map_or(usize::MAX, |best| best.open);
+        let Some((open, close)) = opening(text, next, from, to, marker) else {
             continue;
         };
-        if best.as_ref().is_some_and(|best| open >= best.open) {
-            continue;
-        }
         let closed = match close {
             Some(close) => Some((index, close)),
             None => closers[index + 1],
@@ -711,73 +339,13 @@ fn first_spoiler(
 /// Whether `text` is nothing but what JavaScript's `trim` takes off, which is what the client
 /// asks of a spoiler's content.
 fn blank(text: &str) -> bool {
-    text.chars().all(|c| {
-        matches!(
-            c,
-            '\u{9}'..='\u{d}'
-                | ' '
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    })
-}
-
-/// Whether a line of `content` opens more than [`MAX_NESTING`] quotes and lists at once, as
-/// the client's `opensTooDeeply` counts them: such a message it never parses, and shows as it
-/// was written.
-fn opens_too_deeply(content: &str) -> bool {
-    content.split('\n').any(|line| {
-        let bytes = line.as_bytes();
-        let space = |at: usize| matches!(bytes.get(at), Some(b' ' | b'\t'));
-        // After a bullet or a number: a space, a line's end, or the text's.
-        let ends = |at: usize| matches!(bytes.get(at), None | Some(b' ' | b'\t' | b'\r'));
-        let mut at = 0;
-        let mut markers = 0;
-        loop {
-            let mut next = at;
-            while next < at + 3 && space(next) {
-                next += 1;
-            }
-            next = match bytes.get(next) {
-                Some(b'>') => next + 1,
-                Some(b'-' | b'*' | b'+') if ends(next + 1) => next + 1,
-                Some(b'0'..=b'9') => {
-                    let digits = bytes[next..]
-                        .iter()
-                        .take(9)
-                        .take_while(|byte| byte.is_ascii_digit())
-                        .count();
-                    let after = next + digits;
-                    if matches!(bytes.get(after), Some(b'.' | b')')) && ends(after + 1) {
-                        after + 1
-                    } else {
-                        return false;
-                    }
-                }
-                _ => return false,
-            };
-            if space(next) {
-                next += 1;
-            }
-            markers += 1;
-            if markers > MAX_NESTING {
-                return true;
-            }
-            at = next;
-        }
-    })
+    text.chars().all(is_js_whitespace)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::tree::MAX_NESTING;
     use serde::Deserialize;
 
     /// What stands for a spoiler in a vector's `shown`, and for a code span or block in
@@ -848,7 +416,7 @@ mod tests {
                             self.add(c.encode_utf8(&mut [0; 4]), source);
                         }
                     }
-                    Child::Leaf(source) => {
+                    Child::Leaf(source) | Child::FootnoteReference(source) => {
                         let stands = if self.code.contains(source) {
                             CODE
                         } else {
@@ -858,7 +426,7 @@ mod tests {
                     }
                     Child::Parent(parent) => {
                         self.walk(parent);
-                        if parent.kind != Kind::Inline {
+                        if !matches!(parent.kind, Kind::Inline | Kind::Autolink) {
                             self.shown.push('\n');
                         }
                     }
@@ -879,14 +447,8 @@ mod tests {
         assert!(!vectors.vectors.is_empty());
         for vector in vectors.vectors {
             let mut tree = Tree::read(&vector.content);
-            // In the order written, as the client's tree is.
-            tree.root.children.sort_by_key(|child| match child {
-                Child::Text(text) => text.pieces[0].source.start,
-                Child::Parent(parent) => parent.start,
-                Child::Leaf(source) => source.start,
-            });
-            let markers = tree
-                .spoilers
+            let spoilers = find(&mut tree, &vector.content);
+            let markers = spoilers
                 .iter()
                 .flat_map(|spoiler| {
                     [
@@ -895,7 +457,7 @@ mod tests {
                     ]
                 })
                 .collect();
-            let spoilers = outermost(tree.spoilers);
+            let spoilers = outermost(spoilers);
             let mut read = Read {
                 code: &tree.code,
                 hidden: vec![String::new(); spoilers.len()],
@@ -947,21 +509,6 @@ mod tests {
             .map(|range| &content[range])
             .collect();
         assert_eq!(code, ["`a`", "```\nc\n```", "```\n  e\n  ```"]);
-    }
-
-    /// The count of quote and list markers a line opens with is the client's.
-    #[test]
-    fn lines_that_open_too_deeply_are_told() {
-        assert!(!opens_too_deeply(&">".repeat(MAX_NESTING)));
-        assert!(opens_too_deeply(&">".repeat(MAX_NESTING + 1)));
-        assert!(opens_too_deeply(&format!(
-            "a\n{}x",
-            "> - 1. ".repeat(MAX_NESTING / 3 + 1)
-        )));
-        assert!(!opens_too_deeply(&"-".repeat(MAX_NESTING + 1)));
-        assert!(!opens_too_deeply(&"1234567890. ".repeat(MAX_NESTING + 1)));
-        assert!(opens_too_deeply(&"   >\t".repeat(MAX_NESTING + 1)));
-        assert!(!opens_too_deeply(&"    > ".repeat(MAX_NESTING + 1)));
     }
 
     /// A marker written with a backslash or as a character reference is none, but for a

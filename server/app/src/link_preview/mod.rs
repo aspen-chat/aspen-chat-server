@@ -8,11 +8,11 @@
 //! connected client (across platforms) paints the same card from the same
 //! metadata.
 //!
-//! 1. [`extract_preview_urls`] walks a markdown body with `pulldown-cmark`,
-//!    collecting explicit link destinations plus bare `http(s)://` URLs and
-//!    bare domains from text events, found as both clients link them
-//!    (skipping anything inside code spans / code blocks), dedupes, and caps
-//!    at [`MAX_LINK_PREVIEWS_PER_MESSAGE`].
+//! 1. [`extract_preview_urls`] reads a markdown body as both clients do and
+//!    collects the `http(s)` links they show, in order: addresses and bare
+//!    domains in its text, and in the source of named links, pictures, and
+//!    definitions, which are shown as they were written, but never in code.
+//!    It dedupes and caps them at [`MAX_LINK_PREVIEWS_PER_MESSAGE`].
 //! 2. [`spawn_preview_fetch`] fires off a `tokio::spawn` background task that
 //!    (a) fetches each URL's HTML with `reqwest` under strict byte / time
 //!    limits, (b) parses Open Graph / Twitter Card / `<title>` / `<meta
