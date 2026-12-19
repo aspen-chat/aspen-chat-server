@@ -549,11 +549,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `mirroring` that each node is an element of its role, name, and states, where it is drawn, at any
   zoom; `acting` that presses, focus, values, and an input method's text go each way; `hearing` what
   a live region adds; and `auditing` every screen by axe's rules. `calling`, `watching`, `sharing`,
-  `ringing`, and `transferring` join two pages in one call, each with a microphone that plays a
-  recording, and require each to play what the other says, to draw the other's camera and screen
-  (the camera a known picture, read back from the page's pixels, on WebGL and on WebGPU), a DM to
-  ring, and a file to arrive whole. A change to `web/`, to `accesskit_dom`, or to what the app does
-  only on the web, runs it.
+  `keeping_up`, `ringing`, and `transferring` join two pages in one call, each with a microphone
+  that plays a recording, and require each to play what the other says, to draw the other's camera
+  and screen (the camera a known picture, read back from the page's pixels, on WebGL and on WebGPU),
+  a machine too slow for a video to drop its frames rather than hold up a key press, a DM to ring,
+  and a file to arrive whole. A change to `web/`, to `accesskit_dom`, or to what the app does only
+  on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

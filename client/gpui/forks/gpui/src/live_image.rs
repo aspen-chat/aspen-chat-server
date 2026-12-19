@@ -140,6 +140,12 @@ impl LiveImage {
         self.0.fresh.set(false);
     }
 
+    /// Whether the scene last presented draws the picture.
+    #[doc(hidden)]
+    pub fn shown(&self) -> bool {
+        self.0.shown.get()
+    }
+
     /// Notes whether the scene being presented draws the picture.
     #[doc(hidden)]
     pub fn set_shown(&self, shown: bool) {

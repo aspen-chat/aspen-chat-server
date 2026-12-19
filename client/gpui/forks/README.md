@@ -392,10 +392,15 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
 
 - **Live images** (`src/live_images.rs`, the web build's alone) holds a texture for each
   `gpui::LiveImage`, drawn by the pipeline that draws every picture. Before a frame is drawn, the
-  newest frame of each image the scene shows is copied into its texture by the browser
-  (`Queue::copy_external_image_to_texture`), on the GPU where the browser decoded it there; none is
-  copied for an image no scene shows. A texture goes with its image's last clone, when the video's
-  size changes, and with every other when the WebGL context or the WebGPU device is lost.
+  newest frame of each image the scene shows is copied into its texture by the browser; none is
+  copied for an image no scene shows. WebGPU copies by `Queue::copy_external_image_to_texture`. On
+  WebGL the texture is made beside wgpu and handed to it, so that `texImage2D` can fill it: wgpu's
+  own textures take only `texSubImage2D`, for which Chromium draws each frame in main memory, about
+  7 ms of the page's thread for 720p where `texImage2D` takes 0.1 ms. A texture goes with its
+  image's last clone, when the video's size changes, and with every other when the WebGL context or
+  the WebGPU device is lost. The atlas also tells whether the GPU has done the last frame that draws
+  one (`PlatformAtlas::live_images_caught_up`), and until it has, the window presents no other for a
+  video alone, so what the user does waits for one frame at most rather than for every frame queued.
 
 - **Vulkan before GL:** a native window's context is made on an instance with Vulkan alone, refusing
   software adapters, and only when that gives none that configures the surface on one with Vulkan

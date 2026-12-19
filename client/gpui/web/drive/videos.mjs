@@ -70,26 +70,39 @@ export function with_picture(directory) {
 }
 
 /** Notes, before the page's own scripts run, what it does with videos: the textures it copies their
- *  frames to, through WebGL or WebGPU, and how many it copies. */
+ *  frames to, through WebGL or WebGPU, and how many it copies; and on WebGL, how many of them while
+ *  the GPU had yet to draw what the page last gave it. */
 export const noting_videos = () => {
-  window.videos = { copied: 0, textures: new Set() };
+  window.videos = { copied: 0, queued: 0, textures: new Set() };
+  let given = null;
   const bound = new WeakMap();
-  const { bindTexture, texSubImage2D, deleteTexture } = WebGL2RenderingContext.prototype;
+  const { bindTexture, texImage2D, deleteTexture, fenceSync, deleteSync } =
+    WebGL2RenderingContext.prototype;
   Object.assign(WebGL2RenderingContext.prototype, {
     bindTexture(target, texture) {
       bound.set(this, texture);
       return bindTexture.call(this, target, texture);
     },
-    texSubImage2D(...args) {
+    texImage2D(...args) {
       if (args.at(-1) instanceof HTMLVideoElement) {
         window.videos.copied += 1;
         window.videos.textures.add(bound.get(this));
+        if (given && this.getSyncParameter(given, this.SYNC_STATUS) !== this.SIGNALED) {
+          window.videos.queued += 1;
+        }
       }
-      return texSubImage2D.apply(this, args);
+      return texImage2D.apply(this, args);
     },
     deleteTexture(texture) {
       window.videos.textures.delete(texture);
       return deleteTexture.call(this, texture);
+    },
+    fenceSync(...args) {
+      return (given = fenceSync.apply(this, args));
+    },
+    deleteSync(sync) {
+      given = given === sync ? null : given;
+      return deleteSync.call(this, sync);
     },
   });
   if (window.GPUQueue) {
@@ -109,10 +122,12 @@ export const noting_videos = () => {
   }
 };
 
-/** How many frames the page has copied, and how many textures it keeps of videos. */
+/** How many frames the page has copied, how many of them behind another the GPU was drawing, and how
+ *  many textures it keeps of videos. */
 export const copied = (app) =>
   app.page.evaluate(() => ({
     frames: window.videos.copied,
+    queued: window.videos.queued,
     textures: window.videos.textures.size,
   }));
 

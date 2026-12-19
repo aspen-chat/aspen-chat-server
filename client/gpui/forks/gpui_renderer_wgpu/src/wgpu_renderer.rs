@@ -1562,6 +1562,8 @@ impl WgpuRendererCore {
         self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
+        #[cfg(target_family = "wasm")]
+        self.atlas.live_images_submitted();
         Ok(())
     }
 

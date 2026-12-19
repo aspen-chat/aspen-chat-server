@@ -2456,6 +2456,23 @@ impl Window {
                     .filter(|interval| !has_demand_besides_animation && !interval.is_zero());
                 let min_frame_interval = min_frame_interval.max(animation_frame_interval);
 
+                // Aspen fork: a video's new frame waits while the GPU still draws the last, and the
+                // newest is taken once it has: frames queued ahead of it would delay whatever the
+                // user does next by as many.
+                #[cfg(target_family = "wasm")]
+                let live_image_due = live_image_fresh.get()
+                    && handle
+                        .update(&mut cx, |_, window, _| {
+                            window.sprite_atlas.live_images_caught_up()
+                        })
+                        .context("asking whether live images keep up")
+                        .log_err()
+                        .unwrap_or(true);
+                #[cfg(target_family = "wasm")]
+                if live_image_fresh.get() && !live_image_due {
+                    invalidator.wake_platform();
+                }
+
                 let now = Instant::now();
                 // Idle display-link ticks must neither consume a frame slot nor
                 // wake a demand-driven frame source.
@@ -2463,7 +2480,7 @@ impl Window {
                     // Aspen fork: what is drawn waits for its turn, as in a window without focus;
                     // a video goes on, over the scene last drawn.
                     #[cfg(target_family = "wasm")]
-                    if live_image_fresh.get() {
+                    if live_image_due {
                         handle
                             .update(&mut cx, |_, window, _| window.present())
                             .context("presenting live images")
@@ -2541,7 +2558,7 @@ impl Window {
                     || high_rate_input;
                 // Aspen fork: a video's new frame is presented over the scene last drawn.
                 #[cfg(target_family = "wasm")]
-                let needs_present = needs_present || live_image_fresh.get();
+                let needs_present = needs_present || live_image_due;
                 if should_draw {
                     measure("frame duration", || {
                         handle

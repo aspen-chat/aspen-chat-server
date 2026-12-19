@@ -231,8 +231,14 @@ optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-sys]
 version = "0.3"
-# Aspen fork: `HtmlVideoElement` and `VideoFrame`, for live images (`src/live_images.rs`).
-features = ["HtmlCanvasElement", "HtmlVideoElement", "VideoFrame"]
+# Aspen fork: all but `HtmlCanvasElement`, for live images (`src/live_images.rs`).
+features = [
+    "HtmlCanvasElement",
+    "HtmlVideoElement",
+    "VideoFrame",
+    "WebGl2RenderingContext",
+    "WebGlTexture",
+]
 optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.wgpu]

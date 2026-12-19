@@ -133,14 +133,15 @@ impl WgpuAtlas {
     /// about to be drawn.
     #[cfg(target_family = "wasm")]
     pub fn fill_live_images(&self, scene: &gpui::Scene) {
-        let (device, queue) = {
-            let state = self.state.lock();
-            (
-                Arc::clone(&state.backend.device),
-                Arc::clone(&state.backend.queue),
-            )
-        };
-        self.live.lock().fill(&device, &queue, scene);
+        let queue = Arc::clone(&self.state.lock().backend.queue);
+        self.live.lock().fill(&queue, scene);
+    }
+
+    /// Aspen fork: notes that the frame the live images were brought up to date for is submitted.
+    #[cfg(target_family = "wasm")]
+    pub fn live_images_submitted(&self) {
+        let queue = Arc::clone(&self.state.lock().backend.queue);
+        self.live.lock().submitted(&queue);
     }
 
     pub fn take_dropped_textures(&self) -> bool {
@@ -383,6 +384,12 @@ impl PlatformAtlas for WgpuAtlas {
             )
         };
         self.live.lock().tile(&device, max_texture_size, image)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn live_images_caught_up(&self) -> bool {
+        let device = Arc::clone(&self.state.lock().backend.device);
+        self.live.lock().caught_up(&device)
     }
 
     #[cfg(target_family = "wasm")]
