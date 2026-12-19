@@ -314,6 +314,8 @@ pub fn bar(
         .role(Role::Group)
         .aria_label(tr::message_actions_label())
         .on_hover(on_hover)
+        // A button's press goes on to what lies under it, here a picture or a link.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex_row_dir(cx)
         .absolute()
         .top(rems(-1.))
