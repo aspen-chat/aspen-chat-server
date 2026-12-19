@@ -43,6 +43,9 @@ mod inspector;
 mod interactive;
 mod key_dispatch;
 mod keymap;
+// Aspen fork: a picture read from a `<video>` as it plays.
+#[cfg(target_family = "wasm")]
+mod live_image;
 mod path_builder;
 mod path_winding;
 mod platform;
@@ -132,6 +135,8 @@ pub use input::*;
 pub use inspector::*;
 pub use interactive::*;
 pub use keymap::*;
+#[cfg(target_family = "wasm")]
+pub use live_image::*;
 pub use path_builder::*;
 pub(crate) use path_winding::*;
 pub use platform::*;
@@ -327,7 +332,8 @@ where
     {
         let mut global = self.borrow_mut().lease_global::<G>();
         // Aspen fork: the global is given back before a panic goes on, as an entity is.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut global, self)));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut global, self)));
         self.borrow_mut().end_global_lease(global);
         match result {
             Ok(result) => result,

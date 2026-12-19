@@ -36,16 +36,21 @@ function write_voice(path) {
   writeFileSync(path, Buffer.concat([header, samples]));
 }
 
-/** What launches a browser whose devices are Chromium's fake ones, its microphones sounding like
- *  a voice written in `directory`, and which every page may use. */
-export function with_devices(directory) {
+/** What launches a browser whose devices are Chromium's fake ones, `cameras` of them cameras, its
+ *  microphones sounding like a voice written in `directory`, and which every page may use. A screen
+ *  asked for is a fake one too, shared without a picker; the browser is told of no display and no
+ *  session bus, so it could reach no real one. `args` are further arguments of the browser's. */
+export function with_devices(directory, { cameras = 1, args = [] } = {}) {
   const voice = join(directory, "voice.wav");
   write_voice(voice);
+  const { PATH, HOME } = process.env;
   return {
+    env: { PATH, HOME },
     args: [
-      "--use-fake-device-for-media-stream",
+      `--use-fake-device-for-media-stream=device-count=${cameras}`,
       `--use-file-for-fake-audio-capture=${voice}`,
       "--use-fake-ui-for-media-stream",
+      ...args,
     ],
   };
 }
@@ -60,12 +65,14 @@ export const noting = () => {
       window.noted.connections.push(this);
     }
   };
-  const capture = MediaDevices.prototype.getUserMedia;
-  MediaDevices.prototype.getUserMedia = async function (wanted) {
-    const stream = await capture.call(this, wanted);
-    window.noted.captures.push(...stream.getTracks());
-    return stream;
-  };
+  for (const asking of ["getUserMedia", "getDisplayMedia"]) {
+    const capture = MediaDevices.prototype[asking];
+    MediaDevices.prototype[asking] = async function (wanted) {
+      const stream = await capture.call(this, wanted);
+      window.noted.captures.push(...stream.getTracks());
+      return stream;
+    };
+  }
   const { start } = AudioBufferSourceNode.prototype;
   AudioBufferSourceNode.prototype.start = function (...args) {
     this.noted = { looped: this.loop, seconds: this.buffer?.duration, playing: true };

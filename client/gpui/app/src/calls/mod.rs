@@ -34,7 +34,7 @@ pub mod rings;
 pub mod screen;
 #[cfg(calls)]
 mod sounds;
-#[cfg(calls)]
+#[cfg(native_media)]
 pub mod source_picker;
 #[cfg(calls)]
 pub mod video;

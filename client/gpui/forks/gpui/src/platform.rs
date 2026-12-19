@@ -1967,6 +1967,24 @@ pub trait PlatformAtlas {
     /// since the last call.
     fn take_glyphs_invalidated(&self) -> bool;
 
+    /// Aspen fork: the tile of `image`'s own texture, made at its size if it has none of that
+    /// size; `None` where none can be. A texture's id is never given to another.
+    #[cfg(target_family = "wasm")]
+    fn live_image_tile(&self, _image: &crate::LiveImage) -> Option<AtlasTile> {
+        None
+    }
+
+    /// Aspen fork: whether the last frame that draws a live image has been drawn, not only handed
+    /// over, so that presenting another for a video's sake keeps nothing else waiting.
+    #[cfg(target_family = "wasm")]
+    fn live_images_caught_up(&self) -> bool {
+        true
+    }
+
+    /// Aspen fork: lets go of the texture of every live image that is gone.
+    #[cfg(target_family = "wasm")]
+    fn sweep_live_images(&self) {}
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false

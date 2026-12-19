@@ -26,6 +26,9 @@ pub struct FullScreen {
     open: bool,
     /// Whether entering made the window full screen. A window already full screen is left so.
     made_window_full: bool,
+    /// Whether the window has been full screen since, which a system may take a moment over and a
+    /// browser may refuse.
+    window_was_full: bool,
     /// What held focus before, given it back on leaving.
     focused_before: Option<FocusHandle>,
 }
@@ -46,6 +49,7 @@ impl FullScreen {
                 if !window.is_fullscreen() {
                     window.toggle_fullscreen();
                     self.made_window_full = true;
+                    self.window_was_full = false;
                 }
                 let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
                 window.focus(&focus, cx);
@@ -63,6 +67,19 @@ impl FullScreen {
             (true, true) | (false, false) => {}
         }
         if wanted.is_none() && asked.is_some() {
+            calls.update(cx, |calls, cx| calls.expand(None, cx));
+        }
+    }
+
+    /// Follows the window, which the system, or a browser on Escape, may take out of full screen
+    /// by itself: the picture leaves it too.
+    pub fn window_changed(&mut self, calls: &Entity<Calls>, window: &Window, cx: &mut App) {
+        if !self.made_window_full {
+            return;
+        }
+        if window.is_fullscreen() {
+            self.window_was_full = true;
+        } else if self.window_was_full && calls.read(cx).asked_expanded().is_some() {
             calls.update(cx, |calls, cx| calls.expand(None, cx));
         }
     }
@@ -116,9 +133,7 @@ impl FullScreen {
                         leaving.update(cx, |calls, cx| calls.expand(None, cx));
                     }
                 })
-                .children(
-                    picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
-                )
+                .children(picture.map(|picture| picture.filling(ObjectFit::Contain, Pixels::ZERO)))
                 .child(
                     div()
                         .absolute()

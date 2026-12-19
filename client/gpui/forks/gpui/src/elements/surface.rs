@@ -14,12 +14,22 @@ pub enum SurfaceSource {
     /// A CoreVideo image buffer
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     Surface(CFRetained<CVPixelBuffer>),
+    /// Aspen fork: what a page's `<video>` shows.
+    #[cfg(target_family = "wasm")]
+    Live(crate::LiveImage),
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
     fn from(value: CFRetained<CVPixelBuffer>) -> Self {
         SurfaceSource::Surface(value)
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl From<crate::LiveImage> for SurfaceSource {
+    fn from(value: crate::LiveImage) -> Self {
+        SurfaceSource::Live(value)
     }
 }
 
@@ -31,7 +41,7 @@ pub struct Surface {
 }
 
 /// Create a new surface element.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_family = "wasm"))]
 pub fn surface(source: impl Into<SurfaceSource>) -> Surface {
     Surface {
         source: source.into(),
@@ -89,14 +99,14 @@ impl Element for Surface {
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         #[cfg_attr(
-            not(any(target_os = "macos", target_os = "ios")),
+            not(any(target_os = "macos", target_os = "ios", target_family = "wasm")),
             allow(unused_variables)
         )]
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
         _: &mut Self::PrepaintState,
         #[cfg_attr(
-            not(any(target_os = "macos", target_os = "ios")),
+            not(any(target_os = "macos", target_os = "ios", target_family = "wasm")),
             allow(unused_variables)
         )]
         window: &mut Window,
@@ -112,6 +122,18 @@ impl Element for Surface {
                 let new_bounds = self.object_fit.get_bounds(bounds, size);
                 // TODO: Add support for corner_radii
                 window.paint_surface(new_bounds, surface.clone());
+            }
+            // Rounded as its style says, and nothing else of the style drawn.
+            #[cfg(target_family = "wasm")]
+            SurfaceSource::Live(image) => {
+                if image.size() == crate::Size::default() {
+                    return;
+                }
+                let image_bounds = self.object_fit.get_bounds(bounds, image.size());
+                let mut style = Style::default();
+                style.refine(&self.style);
+                let corner_radii = style.corner_radii.to_pixels(window.rem_size());
+                window.paint_live_image(bounds, image_bounds, corner_radii, image);
             }
             #[allow(unreachable_patterns)]
             _ => {}

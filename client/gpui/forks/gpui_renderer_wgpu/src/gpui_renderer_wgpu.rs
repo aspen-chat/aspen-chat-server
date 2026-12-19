@@ -1,6 +1,9 @@
 // Aspen fork: COLRv1 colour glyphs, which the cosmic-text text system draws through it.
 mod colr;
 mod cosmic_text_system;
+// Aspen fork: the textures of pictures read from a page's `<video>`.
+#[cfg(all(feature = "renderer", target_family = "wasm"))]
+mod live_images;
 // Aspen fork: the renderer, behind the `renderer` feature, so the text system builds without
 // wgpu for a platform that draws with another renderer (`Cargo.toml`).
 #[cfg(feature = "renderer")]

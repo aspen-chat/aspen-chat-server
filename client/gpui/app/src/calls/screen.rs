@@ -15,6 +15,8 @@
 //! on a right click, and someone else's from three dots in its corner too.
 
 use super::participants::{mark, ringed};
+#[cfg(calls)]
+use super::video::Picture;
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
 use crate::motion;
@@ -33,7 +35,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 #[cfg(calls)]
 use std::collections::HashMap;
-use std::sync::Arc;
 #[cfg(calls)]
 use voice_protocol::signal::{MediaSource, VideoCodec};
 
@@ -121,15 +122,9 @@ pub fn screen(
             let camera = video.camera(participant.user);
             let drawn = match camera {
                 #[cfg(calls)]
-                Some(camera) => camera_tile(
-                    sync,
-                    calls,
-                    participant,
-                    community,
-                    camera,
-                    window.viewport_size().height,
-                    cx,
-                ),
+                Some(camera) => {
+                    camera_tile(sync, calls, participant, community, camera, window, cx)
+                }
                 _ => tile(
                     sync,
                     #[cfg(calls)]
@@ -377,12 +372,12 @@ fn actions(
 #[cfg(calls)]
 struct Video {
     /// The user's own camera's picture.
-    own_camera: Option<Arc<RenderImage>>,
+    own_camera: Option<Picture>,
     me: Option<UserId>,
-    cameras: HashMap<UserId, Arc<RenderImage>>,
+    cameras: HashMap<UserId, Picture>,
     /// The screens shared, the user's own first (`None`), each with its picture once one has
     /// arrived.
-    screens: Vec<(Option<UserId>, Option<Arc<RenderImage>>)>,
+    screens: Vec<(Option<UserId>, Option<Picture>)>,
     /// The screen shown large (`Calls::large_screen`).
     large: Option<Option<UserId>>,
     /// The videos watched that the server sends none of, since this call's connection did not
@@ -403,7 +398,7 @@ struct Video;
 
 #[cfg(not(calls))]
 impl Video {
-    fn camera(&self, _user: UserId) -> Option<Arc<RenderImage>> {
+    fn camera(&self, _user: UserId) -> Option<Picture> {
         None
     }
 }
@@ -464,12 +459,12 @@ impl Video {
     }
 
     /// The screen shown large and its picture, while it is among those shared.
-    fn large(&self) -> Option<&(Option<UserId>, Option<Arc<RenderImage>>)> {
+    fn large(&self) -> Option<&(Option<UserId>, Option<Picture>)> {
         let large = self.large?;
         self.screens.iter().find(|(user, _)| *user == large)
     }
 
-    fn camera(&self, user: UserId) -> Option<Arc<RenderImage>> {
+    fn camera(&self, user: UserId) -> Option<Picture> {
         if self.me == Some(user) {
             return self.own_camera.clone();
         }
@@ -502,39 +497,38 @@ fn screens(
             (Some(owner) == user && which == Unplayable::Screen).then_some(codec)
         })
     };
-    let picture =
-        |picture: &Option<Arc<RenderImage>>, user: Option<UserId>, id: String, label: String| {
-            let unplayable = unplayable_codec(user).zip(user).map(|(codec, user)| {
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_4()
-                    .text_center()
-                    .text_sm()
-                    .text_color(white())
-                    .child(tr::voice::unplayable_screen(
-                        name_in(user, community, sync),
-                        codec_name(codec),
-                    ))
-            });
+    let picture = |picture: &Option<Picture>, user: Option<UserId>, id: String, label: String| {
+        let unplayable = unplayable_codec(user).zip(user).map(|(codec, user)| {
             div()
-                .id(ElementId::Name(id.into()))
-                .test_support()
-                .role(Role::Image)
-                .aria_label(label)
                 .size_full()
-                .rounded_lg()
-                .overflow_hidden()
-                .bg(black())
-                .children(
-                    picture
-                        .clone()
-                        .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
-                )
-                .children(unplayable)
-        };
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .text_center()
+                .text_sm()
+                .text_color(white())
+                .child(tr::voice::unplayable_screen(
+                    name_in(user, community, sync),
+                    codec_name(codec),
+                ))
+        });
+        div()
+            .id(ElementId::Name(id.into()))
+            .test_support()
+            .role(Role::Image)
+            .aria_label(label)
+            .size_full()
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(black())
+            .children(
+                picture
+                    .clone()
+                    .map(|picture| picture.filling(ObjectFit::Contain, inner_radius(window))),
+            )
+            .children(unplayable)
+    };
     let key =
         |user: Option<UserId>| user.map_or_else(|| "own".to_owned(), |user| user.0.to_string());
     let thumbnails = (video.screens.len() > 1).then(|| {
@@ -785,8 +779,8 @@ fn camera_tile(
     calls: &Entity<super::live::Calls>,
     participant: &VoiceParticipantState,
     community: Option<CommunityId>,
-    camera: Arc<RenderImage>,
-    window_height: Pixels,
+    camera: Picture,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     use super::live::Expanded;
@@ -804,7 +798,7 @@ fn camera_tile(
             super::menu::Dots::OnPicture,
         )
     });
-    let frame = camera.size(0);
+    let frame = camera.size();
     let picture = div()
         .id(ElementId::Name(format!("voice-frame-{}", user.0).into()))
         .relative()
@@ -832,7 +826,7 @@ fn camera_tile(
                     picture.aria_description(tr::voice::speaking(name.clone()))
                 })
                 .size_full()
-                .child(img(camera).size_full().object_fit(ObjectFit::Cover)),
+                .child(camera.filling(ObjectFit::Cover, inner_radius(window))),
         )
         .child(corner(
             dots.into_iter().chain([expand_button(
@@ -856,10 +850,16 @@ fn camera_tile(
     super::menu::with_participant_menu(tile, sync, calls, menu_for)
         // At its width where the row has room, shrunk to the row's where it has not: a row
         // narrower than a tile's basis gives it a line of its own, which it then fills.
-        .flex_basis(camera_width(frame, window_height))
+        .flex_basis(camera_width(frame, window.viewport_size().height))
         .flex_shrink(1.)
         .min_w_0()
         .into_any_element()
+}
+
+/// The radius of a picture's corners within the 2 pixel border of a frame `rounded_lg`.
+#[cfg(calls)]
+fn inner_radius(window: &Window) -> Pixels {
+    rems(0.5).to_pixels(window.rem_size()) - px(2.)
 }
 
 /// A frame's width over its height; 16:9, the shape a camera is asked for, for a frame with no

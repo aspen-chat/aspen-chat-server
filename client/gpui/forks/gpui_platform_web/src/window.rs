@@ -580,7 +580,16 @@ impl WebWindowInner {
                     .browser_window
                     .document()
                     .is_some_and(|document| document.fullscreen_element().is_some());
-                this.state.borrow_mut().is_fullscreen = is_fullscreen;
+                // Aspen fork: the application hears of it, even where the page keeps its size.
+                let (size, scale_factor) = {
+                    let mut state = this.state.borrow_mut();
+                    state.is_fullscreen = is_fullscreen;
+                    (state.bounds.size, state.scale_factor)
+                };
+                this.with_callback(
+                    |callbacks| &mut callbacks.resize,
+                    |callback| callback(size, scale_factor),
+                );
             },
         ))
     }
@@ -946,9 +955,10 @@ impl PlatformWindow for WebWindow {
         // the transition actually happens (or not, if the request fails).
         if document.fullscreen_element().is_some() {
             document.exit_fullscreen();
-        } else {
-            let canvas: &web_sys::Element = self.inner.canvas.as_ref();
-            canvas.request_fullscreen().ok();
+        } else if let Some(page) = document.document_element() {
+            // Aspen fork: the whole page, so that the elements which stand for the canvas's
+            // controls and take what is typed are there too; the canvas alone would leave them out.
+            page.request_fullscreen().ok();
         }
     }
 

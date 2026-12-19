@@ -41,7 +41,7 @@ impl PeerConnectionFactory for WebRtc {
             rtc,
             transceivers: RefCell::default(),
             volumes: RefCell::default(),
-            playing: RefCell::default(),
+            receiving: RefCell::default(),
             _listening: listening,
         }))))
     }
@@ -57,8 +57,8 @@ struct Held {
     transceivers: RefCell<Vec<RtcRtpTransceiver>>,
     /// The volume the engine gave each transceiver's received track, played yet or not.
     volumes: RefCell<HashMap<TransceiverId, f64>>,
-    /// The track each receiving transceiver plays.
-    playing: RefCell<HashMap<TransceiverId, TrackId>>,
+    /// The track of each transceiver that receives.
+    receiving: RefCell<HashMap<TransceiverId, TrackId>>,
     _listening: [Listening; 3],
 }
 
@@ -70,8 +70,8 @@ impl Drop for Held {
 
 impl Held {
     fn close(&self) {
-        for (_, track) in self.playing.borrow_mut().drain() {
-            self.page.stop(&track);
+        for (_, track) in self.receiving.borrow_mut().drain() {
+            self.page.lose(&track);
         }
         self.rtc.close();
     }
@@ -104,14 +104,10 @@ impl Held {
             .ok_or_else(|| PeerConnectionError(format!("there is no transceiver {}", number.0)))
     }
 
-    /// Plays the sound of each transceiver that receives now, and stops each that no longer does.
-    /// Google's library plays what it receives itself; a page plays it.
+    /// Plays the sound and holds the video of each transceiver that receives now, and lets go of
+    /// each that no longer does. Google's library plays what it receives itself; a page plays it.
     fn follow_received(&self) {
         for transceiver in self.all() {
-            let track = transceiver.receiver().track();
-            if track.kind() != "audio" {
-                continue;
-            }
             let receives = match transceiver.current_direction() {
                 Some(
                     RtcRtpTransceiverDirection::Recvonly | RtcRtpTransceiverDirection::Sendrecv,
@@ -120,17 +116,22 @@ impl Held {
                 _ => false,
             };
             let number = self.number(&transceiver);
-            let held = self.playing.borrow().get(&number).cloned();
+            let held = self.receiving.borrow().get(&number).cloned();
             match (receives, held) {
                 (true, None) => {
+                    let track = transceiver.receiver().track();
                     let id = TrackId(track.id());
-                    let volume = self.volumes.borrow().get(&number).copied().unwrap_or(1.);
-                    self.page.play(id.clone(), &track, volume);
-                    self.playing.borrow_mut().insert(number, id);
+                    if track.kind() == "video" {
+                        self.page.received.borrow_mut().insert(id.clone(), track);
+                    } else {
+                        let volume = self.volumes.borrow().get(&number).copied().unwrap_or(1.);
+                        self.page.play(id.clone(), &track, volume);
+                    }
+                    self.receiving.borrow_mut().insert(number, id);
                 }
                 (false, Some(id)) => {
-                    self.playing.borrow_mut().remove(&number);
-                    self.page.stop(&id);
+                    self.receiving.borrow_mut().remove(&number);
+                    self.page.lose(&id);
                 }
                 (true, Some(_)) | (false, None) => {}
             }
@@ -397,7 +398,7 @@ impl PeerConnection for Connection {
         volume: f64,
     ) -> Result<(), PeerConnectionError> {
         self.0.volumes.borrow_mut().insert(transceiver, volume);
-        if let Some(track) = self.0.playing.borrow().get(&transceiver) {
+        if let Some(track) = self.0.receiving.borrow().get(&transceiver) {
             self.0.page.set_volume(track, volume);
         }
         Ok(())
@@ -445,6 +446,7 @@ impl Connection {
         self.0
             .page
             .microphone(track)
+            .or_else(|| self.0.page.captured(track))
             .ok_or_else(|| PeerConnectionError(format!("no track {} is open", track.0)))
     }
 }

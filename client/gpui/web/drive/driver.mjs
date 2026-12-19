@@ -149,7 +149,8 @@ export class App {
     return tree;
   }
 
-  /** Waits until `done` answers something truthy, and returns it. */
+  /** Waits until `done` answers something truthy, and returns it. `what` is that, or a function
+   *  that says it once the wait has failed. */
   async until(done, what, limit = SETTLE_MS) {
     const deadline = Date.now() + limit;
     for (;;) {
@@ -161,7 +162,7 @@ export class App {
         await this.shot("timed-out").catch(() => undefined);
         const tree = await this.read().catch(() => undefined);
         throw new Error(
-          `timed out waiting for ${what}\n${this.pressed(tree)}\nshown: ${tree?.names.join("; ")}\nerrors: ${this.errors.join("\n")}`,
+          `timed out waiting for ${typeof what === "function" ? what() : what}\n${this.pressed(tree)}\nshown: ${tree?.names.join("; ")}\nerrors: ${this.errors.join("\n")}`,
         );
       }
       await this.page.waitForTimeout(100);
@@ -227,6 +228,24 @@ export class App {
     const path = join(this.directory, `${String(this.shots++).padStart(2, "0")}-${name}.png`);
     await this.page.screenshot({ path });
     return path;
+  }
+
+  /** The colours drawn at `points` of `bounds`, each a share of its width and height, as `[red,
+   *  green, blue]` up to 255. */
+  async colours(bounds, points) {
+    const shot = (await this.page.screenshot({ clip: bounds })).toString("base64");
+    return this.page.evaluate(
+      async ([png, points]) => {
+        const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+        context.drawImage(bitmap, 0, 0);
+        return points.map(([x, y]) =>
+          [...context.getImageData(bitmap.width * x, bitmap.height * y, 1, 1).data].slice(0, 3),
+        );
+      },
+      [shot, points],
+    );
   }
 
   /** What a browser hands assistive technology of the page itself. */

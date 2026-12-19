@@ -11,8 +11,7 @@
 
 use super::engine::CallEngine;
 use super::files::HeldFile;
-use super::source_picker::{self, Offered, Picker};
-use super::video::{Bound, Videos, Wanted};
+use super::video::{Bound, Picture, Videos, Wanted};
 use crate::sounds::{Looping, Sound};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
@@ -21,10 +20,7 @@ use aspen_client_core::preferences::{
 };
 use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
-use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, Device, ScreenChoice, ScreenContent, ShareState, Shareable,
-    SourceId, WebRtc,
-};
+use aspen_client_webrtc::{Audio, CameraChoice, CameraError, Device, WebRtc};
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
 use futures::StreamExt;
@@ -51,7 +47,7 @@ use web as platform;
 
 pub use platform::DeviceWatch;
 #[cfg(native_media)]
-pub use platform::GameSound;
+pub use platform::{CallScreen, CallSources, GameSound};
 
 /// What the engine tells, in the order it does.
 enum Told {
@@ -85,22 +81,6 @@ pub struct CallCamera(pub CameraChoice);
 
 impl Global for CallCamera {}
 
-/// What this app's calls share in place of the portal's picker, which the drivers set to the
-/// pattern.
-#[derive(Clone)]
-pub struct CallScreen(pub ScreenChoice);
-
-impl Global for CallScreen {}
-
-/// The screens and windows the app's own picker lists in place of the machine's, which the
-/// drivers set to force that picker where the system would open its own, and to keep it from
-/// capturing the machine's screens or asking its permission; the source picked is shared as the
-/// pattern.
-#[derive(Clone)]
-pub struct CallSources(pub Vec<Shareable>);
-
-impl Global for CallSources {}
-
 /// The devices this app's calls list in place of the system's, which the drivers set so the lists
 /// they open hold devices of their own, never the machine's, and change while open as they
 /// change these.
@@ -118,7 +98,10 @@ pub struct Devices {
     /// Whether the browser names the microphones and speakers, which are listed only then;
     /// `None` until it has answered.
     #[cfg(target_family = "wasm")]
-    pub access: Option<crate::web_devices::Access>,
+    pub microphone: Option<crate::web_devices::Access>,
+    /// The same of the cameras.
+    #[cfg(target_family = "wasm")]
+    pub camera: Option<crate::web_devices::Access>,
 }
 
 /// The device preferences as last given to WebRTC.
@@ -145,11 +128,14 @@ pub fn chosen<'a>(choice: &DeviceChoice, devices: &'a [Device]) -> Option<&'a De
 }
 
 /// Why the camera is not sent, until dismissed or tried again (`CameraProblem` in the
-/// TypeScript client). A desktop asks no permission of its cameras, so none is denied.
+/// TypeScript client).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraFailure {
     /// The system lists no camera.
     None,
+    /// The user or the system refused it. A desktop asks no permission of its cameras.
+    #[cfg(target_family = "wasm")]
+    Denied,
     /// None of the cameras opened.
     Failed,
     /// The voice server would not take it.
@@ -160,8 +146,9 @@ pub enum CameraFailure {
 /// picker is the user's choice and no failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareFailure {
-    /// The desktop offers no way to share a screen: no picker of its own (no portal answers for
-    /// its ScreenCast) and none of the app's (`source_picker::choose`).
+    /// The device offers no way to share a screen: a desktop with no picker of its own (no portal
+    /// answers for its ScreenCast) and none of the app's (`source_picker::choose`), or a browser
+    /// that says it cannot.
     Unsupported,
     /// The capture failed before anything was picked, or WebRTC made no track.
     Failed,
@@ -311,19 +298,6 @@ pub fn connected(status: CallStatus) -> bool {
     }
 }
 
-/// The camera to open: the one `CallCamera` names, else the one the user chose, else the first
-/// that opens.
-fn camera_choice(sync: &Sync, engine: &CallEngine, cx: &App) -> CameraChoice {
-    cx.try_global::<CallCamera>().map_or_else(
-        || {
-            let choice = sync.preferences().device(&VIDEO_INPUT);
-            let cameras = engine.webrtc().cameras();
-            CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
-        },
-        |camera| camera.0.clone(),
-    )
-}
-
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
 /// at a time, so joining one leaves whichever other they are in (`accounts.md`).
 #[derive(Default)]
@@ -358,11 +332,6 @@ pub struct Calls {
     videos: Option<Videos>,
     camera_failure: Option<CameraFailure>,
     share_failure: Option<ShareFailure>,
-    /// Tells the window what became of a share, by its serial, from its capture thread, which
-    /// may tell before `WebRtc::open_screen` has returned its track.
-    shares: Option<mpsc::UnboundedSender<(u64, ShareState)>>,
-    /// The serial of the latest share asked for.
-    share_serial: u64,
     games: Games,
     own: platform::Own,
     focused_screen: Option<Option<UserId>>,
@@ -378,7 +347,6 @@ pub struct Calls {
     _snapshots: Option<Task<()>>,
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
-    _shares: Option<Task<()>>,
     /// Redraws the offers' countdowns while any stands (`follow_offers`).
     ticking: Option<Task<()>>,
     _call_events: Task<()>,
@@ -436,8 +404,6 @@ impl Calls {
             videos: None,
             camera_failure: None,
             share_failure: None,
-            shares: None,
-            share_serial: 0,
             games: Games::Unasked,
             own: platform::Own::default(),
             focused_screen: None,
@@ -447,7 +413,6 @@ impl Calls {
             _snapshots: None,
             _answering: None,
             _frames: None,
-            _shares: None,
             ticking: None,
             _call_events: call_events,
         }
@@ -823,36 +788,14 @@ impl Calls {
         }
     }
 
-    /// Turns the camera on: the one `CallCamera` names, else the one the user chose, else the
-    /// first that opens.
-    pub fn start_camera(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        self.camera_failure = None;
-        let choice = camera_choice(&self.sync, engine, cx);
-        let opened = engine.start_camera(&choice, self.refused(MediaSource::Camera));
-        self.camera_opened(opened, cx);
-    }
-
-    /// Moves the camera sent to the one chosen now, on its sender with no new offer
-    /// (`CallEngine::swap_camera`); a camera that cannot open turns the camera off, saying why.
-    fn swap_camera(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        self.camera_failure = None;
-        let choice = camera_choice(&self.sync, engine, cx);
-        let opened = engine.swap_camera(&choice);
-        self.camera_opened(opened, cx);
-    }
-
     fn camera_opened(&mut self, opened: Result<(), CameraError>, cx: &mut Context<Self>) {
         if let Err(error) = opened {
             log::warn!("the camera did not open: {error:?}");
             self.camera_failure = Some(match error {
                 CameraError::NoCamera => CameraFailure::None,
                 CameraError::Failed(_) => CameraFailure::Failed,
+                #[cfg(target_family = "wasm")]
+                CameraError::Denied => CameraFailure::Denied,
             });
         }
         self.follow_video(cx);
@@ -860,6 +803,7 @@ impl Calls {
     }
 
     pub fn stop_camera(&mut self, cx: &mut Context<Self>) {
+        self.forget_camera();
         if let Some(engine) = &self.engine {
             engine.stop_camera();
         }
@@ -906,166 +850,12 @@ impl Calls {
         self.unsent().share
     }
 
-    /// Opens a picker for a screen to share over `window` (or shares what `CallScreen` names); it
-    /// is sent once the user picks. The picker is the system's where it has one, else the app's
-    /// own (`source_picker`), and a desktop with neither is told so
-    /// (`ShareFailure::Unsupported`) rather than shown a capture that fails.
-    pub fn start_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.share(ScreenContent::Detail, window, cx);
-    }
-
-    /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
-    /// call to share into.
-    fn share(
-        &mut self,
-        content: ScreenContent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        if self.engine.is_none() || self.shares.is_none() {
-            return None;
-        }
-        self.share_failure = None;
-        self.forget_game();
-        self.share_serial += 1;
-        let serial = self.share_serial;
-        if let Some(CallScreen(choice)) = cx.try_global::<CallScreen>().cloned() {
-            self.open_share(serial, choice, content, cx);
-            cx.notify();
-            return Some(serial);
-        }
-        let forced = cx
-            .try_global::<CallSources>()
-            .map(|sources| sources.0.clone());
-        cx.spawn_in(window, async move |calls, cx| {
-            let offered = match forced {
-                Some(_) => Offered {
-                    system: false,
-                    own: true,
-                },
-                None => Offered {
-                    system: platform::picker_shares_screens().await,
-                    own: aspen_client_webrtc::own_picker_available(),
-                },
-            };
-            let picker = source_picker::choose(offered);
-            let forcing = forced.is_some();
-            // Listing takes a picture of each screen, which takes a moment.
-            let sources = match (picker, forced) {
-                (Picker::Own, Some(forced)) => Some(forced),
-                (Picker::Own, None) => {
-                    cx.background_spawn(async { aspen_client_webrtc::shareable_sources() })
-                        .await
-                }
-                (Picker::System | Picker::Unsupported, _) => None,
-            };
-            let _ = calls.update_in(cx, |calls, window, cx| {
-                // Another share asked for since, or the call left, decides instead.
-                if calls.share_serial != serial || !connected(calls.state.status) {
-                    return;
-                }
-                match (picker, sources) {
-                    (Picker::System, _) => {
-                        calls.open_share(serial, ScreenChoice::System, content, cx)
-                    }
-                    (Picker::Own, Some(sources)) => {
-                        calls.pick_source(serial, sources, forcing, content, window, cx)
-                    }
-                    (Picker::Own, None) => {
-                        calls.share_failure = Some(ShareFailure::Failed);
-                        calls.forget_game();
-                        cx.notify();
-                    }
-                    (Picker::Unsupported, _) => {
-                        calls.share_failure = Some(ShareFailure::Unsupported);
-                        calls.forget_game();
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-        Some(serial)
-    }
-
-    /// Opens the app's own picker over `window` with `sources` for the share `serial`; what is
-    /// picked is shared, or the pattern where the sources are the drivers' (`forced`).
-    fn pick_source(
-        &mut self,
-        serial: u64,
-        sources: Vec<Shareable>,
-        forced: bool,
-        content: ScreenContent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let calls = cx.entity().downgrade();
-        source_picker::open(
-            sources,
-            Box::new(move |picked, cx| {
-                let _ = calls.update(cx, |calls, cx| {
-                    calls.picked(serial, picked, forced, content, cx)
-                });
-            }),
-            window,
-            cx,
-        );
-    }
-
-    /// Takes the app's own picker's answer for the share `serial`: shares the source picked, or,
-    /// where nothing was, lets the share go unsaid, as a declined system picker does.
-    fn picked(
-        &mut self,
-        serial: u64,
-        picked: Option<SourceId>,
-        forced: bool,
-        content: ScreenContent,
-        cx: &mut Context<Self>,
-    ) {
-        if self.share_serial != serial || !connected(self.state.status) {
-            return;
-        }
-        match picked {
-            Some(_) if forced => self.open_share(serial, ScreenChoice::Pattern, content, cx),
-            Some(source) => self.open_share(serial, ScreenChoice::Source(source), content, cx),
-            None => {
-                self.forget_game();
-                cx.notify();
-            }
-        }
-    }
-
-    /// Opens the capture of the share `serial` asked for, its picture encoded as `content`.
-    fn open_share(
-        &mut self,
-        serial: u64,
-        choice: ScreenChoice,
-        content: ScreenContent,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(engine), Some(shares)) = (&self.engine, &self.shares) else {
-            return;
-        };
-        let shares = shares.clone();
-        let opened = engine.start_share(
-            choice,
-            content,
-            Box::new(move |state| {
-                let _ = shares.unbounded_send((serial, state));
-            }),
-            self.refused(MediaSource::Screen),
-        );
-        if !opened {
-            self.share_failure = Some(ShareFailure::Failed);
-            self.forget_game();
-        }
-        cx.notify();
-    }
-
     /// What the share control offers while the user is not sharing; `None` for no control
     /// ([`offered`]).
     pub fn share_offer(&self) -> Option<ShareOffer> {
+        if !platform::may_capture_screens() {
+            return None;
+        }
         offered(
             match self.games {
                 Games::Unasked => ShareOffer::Listing,
@@ -1084,25 +874,25 @@ impl Calls {
     }
 
     /// The newest picture of the user's own camera, mirrored, while video shows.
-    pub fn own_camera(&self) -> Option<Arc<RenderImage>> {
+    pub fn own_camera(&self) -> Option<Picture> {
         let track = self.engine.as_ref()?.camera()?;
-        self.videos.as_ref()?.image(&track)
+        self.videos.as_ref()?.picture(&track)
     }
 
     /// The newest picture of the user's own share, while video shows.
-    pub fn own_screen(&self) -> Option<Arc<RenderImage>> {
+    pub fn own_screen(&self) -> Option<Picture> {
         let track = self.sent(MediaSource::Screen)?;
-        self.videos.as_ref()?.image(&track)
+        self.videos.as_ref()?.picture(&track)
     }
 
     /// The newest picture of `user`'s `source`, while it is watched and video shows.
-    pub fn picture(&self, user: Uuid, source: MediaSource) -> Option<Arc<RenderImage>> {
+    pub fn picture(&self, user: Uuid, source: MediaSource) -> Option<Picture> {
         let video = self
             .state
             .videos
             .iter()
             .find(|video| video.user == user && video.source == source)?;
-        self.videos.as_ref()?.image(&video.track)
+        self.videos.as_ref()?.picture(&video.track)
     }
 
     /// The track of `source` the engine sends, or is asked to.
@@ -1171,8 +961,8 @@ impl Calls {
                 }
             };
             wanted.extend(engine.camera().map(|track| Wanted {
+                mirror: platform::mirrors(engine.webrtc(), &track),
                 track,
-                mirror: true,
                 bound: Bound::Camera,
             }));
             wanted.extend(
@@ -1265,7 +1055,7 @@ impl Calls {
     }
 
     /// The newest picture of what is full screen, once one has arrived.
-    pub fn expanded_picture(&self) -> Option<Arc<RenderImage>> {
+    pub fn expanded_picture(&self) -> Option<Picture> {
         let me = self.sync.store().me().map(|me| me.id);
         match self.expanded()? {
             Expanded::Camera(user) if Some(user) == me => self.own_camera(),
@@ -1296,9 +1086,7 @@ impl Calls {
         self.engine = Some(engine);
         let (videos, mut woken) = Videos::new();
         self.videos = Some(videos);
-        let (shares, mut told) = mpsc::unbounded();
-        self.shares = Some(shares);
-        self.follow_captures(cx);
+        self.follow_shares(cx);
         self._answering = Some(cx.foreground_executor().spawn(answering));
         self._snapshots = Some(cx.spawn(async move |calls, cx| {
             while let Some(first) = received.next().await {
@@ -1327,47 +1115,7 @@ impl Calls {
                 }
             }
         }));
-        self._shares = Some(cx.spawn(async move |calls, cx| {
-            while let Some((serial, state)) = told.next().await {
-                if calls
-                    .update(cx, |calls, cx| calls.share_changed(serial, state, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
         Ok(())
-    }
-
-    /// The share of `serial` started, was declined, or ended; nothing when a later share has
-    /// been asked for since.
-    fn share_changed(&mut self, serial: u64, state: ShareState, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        let Some(track) = engine.screen().filter(|_| serial == self.share_serial) else {
-            return;
-        };
-        match state {
-            ShareState::Started => engine.picked(&track),
-            ShareState::Declined => {
-                engine.stop_share(Some(&track));
-                self.forget_game();
-            }
-            ShareState::Ended => {
-                if !engine.given(&track) {
-                    self.share_failure = Some(ShareFailure::Failed);
-                }
-                engine.stop_share(Some(&track));
-                self.forget_game();
-            }
-        }
-        if state == ShareState::Started {
-            self.send_game_sound(serial, &track, cx);
-        }
-        self.follow_video(cx);
-        cx.notify();
     }
 
     /// Takes in what the engine told since the last, in order.
@@ -1409,12 +1157,13 @@ impl Calls {
         }
         self.state = state;
         if left {
+            self.forget_camera();
             self.told.clear();
             self.held_files.clear();
             self.camera_failure = None;
             self.share_failure = None;
             self.focused_screen = None;
-            self.forget_game();
+            self.forget_share();
             self.games = Games::Unasked;
         }
         if connected(self.state.status) && self.games == Games::Unasked {
