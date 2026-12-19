@@ -27,6 +27,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const ORIGIN: &str = "https://chat.example.org";
@@ -376,6 +377,54 @@ fn a_channels_messages_are_read_again_once_a_bootstrap_lets_them_go(cx: &mut Tes
         open.asked(&format!("/api/v1/channels/{CHANNEL}/messages")),
         2
     );
+}
+
+/// The reader's own doings in a message outlast its being read again: an edit half written is the
+/// same editor, a video goes on in the same player, and what was opened stays open.
+#[gpui_kit::test]
+fn what_the_reader_left_in_a_message_outlasts_its_being_read_again(cx: &mut TestAppContext) {
+    let open = open(None, false, cx);
+    let starter = id::<MessageId>(STARTER);
+    let gone = id::<MessageId>(REPLY);
+    let address = String::from("https://video.example/watch");
+    let (editor, player, row) = open.with(cx, |shown, window, cx| {
+        shown.channel.update(cx, |channel, cx| {
+            channel.start_editing(starter, window, cx);
+            let player = crate::embed::player(
+                "https://www.youtube-nocookie.com/embed/aspen".into(),
+                "A walk among aspens".into(),
+                None,
+                cx,
+            );
+            for message in [starter, gone] {
+                channel
+                    .players
+                    .insert(message, HashMap::from([(address.clone(), player.clone())]));
+                channel
+                    .revealed_cards
+                    .insert(message, HashSet::from([address.clone()]));
+            }
+            let editor = channel.editing.as_ref().unwrap().editor.entity_id();
+            (
+                editor,
+                player.entity_id(),
+                channel.row_focus[&starter].clone(),
+            )
+        })
+    });
+    open.reconnect(cx);
+    assert!(open.draws(STARTER, cx), "the messages never came back");
+    open.with(cx, |shown, _, cx| {
+        let channel = shown.channel.read(cx);
+        let editing = channel.editing.as_ref().expect("the edit was given up");
+        assert_eq!(editing.editor.entity_id(), editor);
+        assert_eq!(channel.players[&starter][&address].entity_id(), player);
+        assert!(channel.revealed_cards[&starter].contains(&address));
+        assert_eq!(channel.row_focus[&starter], row);
+        // What is kept of a message the channel does not hold goes once the window says so.
+        assert!(!channel.players.contains_key(&gone));
+        assert!(!channel.revealed_cards.contains_key(&gone));
+    });
 }
 
 #[gpui_kit::test]

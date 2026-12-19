@@ -158,6 +158,7 @@ async function playing({ signed_in, launch_own }, backend) {
   const { mouse, keyboard } = app.page;
   const asked = await giving_players(app.page);
   await app.goto("/");
+  await app.live();
   await app.find(`Play ${VIDEO.title}`, "Button");
   assert.equal(asked.times, 0, "a provider is asked for something nobody played");
   await app.click(`Play ${VIDEO.title}`, "Button");
@@ -409,6 +410,7 @@ async function touched({ signed_in, launch_own }) {
   const app = await signed_in(null, { viewport, hasTouch: true, isMobile: true }, browser);
   await giving_players(app.page);
   await app.goto("/");
+  await app.live();
   const tap = async (name, role) => {
     const { x, y } = (await app.find(name, role)).middle;
     await app.page.touchscreen.tap(x, y);
@@ -441,6 +443,7 @@ async function scaled({ signed_in, launch_own }, backend) {
     const app = await signed_in(null, { viewport: null }, browser);
     await giving_players(app.page);
     await app.goto("/");
+    await app.live();
     assert.equal(await app.page.evaluate(() => devicePixelRatio), scale);
     await app.click(`Play ${VIDEO.title}`, "Button");
     for (const by of [0, -37, -23]) {
