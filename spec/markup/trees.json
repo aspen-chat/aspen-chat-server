@@ -9220,6 +9220,35 @@
       ]
     },
     {
+      "name": "a mark of emphasis alone on a line right after the mark of a quote",
+      "content": "> **a b\n>**\n\n> ~c\n>~ d",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "**a b\n**"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "~c\n~ d"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "two empty lines within a list item",
       "content": "- a\n\n\nb",
       "tree": [

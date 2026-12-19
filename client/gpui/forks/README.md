@@ -833,7 +833,8 @@ cargo test
     Upstream's `construct::attention::get_sequences` lets either marker open whenever the other
     follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
     CommonMark and micromark read `x*`, an emphasis, and `*y`. The fork drops those two arms; `~`
-    keeps its exception, as micromark gives it.
+    keeps its exception, as micromark gives it. Before a line's first character is the line ending,
+    not the quote's `>` that upstream finds there, so `>**` alone on a line closes nothing.
   - `to_mdast_with_parts` (`src/written_parts.rs`) gives the tree `to_mdast` does and, beside it,
     where the label, destination, title, and reference of each link, image, and definition were
     written, and each code span. The events hold these and the tree does not. `aspen_client_markup`
