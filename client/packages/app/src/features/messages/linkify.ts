@@ -16,18 +16,41 @@ export const KNOWN_TLDS: ReadonlySet<string> = new Set(tlds);
  */
 const EXTENSION_LIKE_TLDS: ReadonlySet<string> = new Set(["rs", "py", "sh", "md", "pl", "ps"]);
 
+/** Where an explicit `http` or `https` URL is, its scheme in either case. */
+const EXPLICIT = String.raw`[hH][tT][tT][pP][sS]?://[^\s<>]+`;
 /**
- * Candidate links, leftmost first. The first branch is an explicit `http` or `https` URL. The
- * second is a bare domain: dot-separated labels ending in a TLD, then an optional port and path.
+ * A letter of the Latin script, in ASCII or outside it, which a bare domain's name is written
+ * in, and a combining mark, which belongs to the letter before it.
+ */
+const LATIN_LETTER = String.raw`(?=\p{L})\p{Script=Latin}`;
+const MARK = String.raw`\p{M}`;
+/**
+ * A bare domain: dot-separated labels of ASCII letters, digits, and inner hyphens, ending in a
+ * TLD, then an optional port and path.
+ *
  * It must not follow a word character, `@`, `.`, `/`, or `-`, which rules out email addresses,
  * the tails of URLs already matched, and version numbers. Nor may a letter, digit, or hyphen
  * follow its TLD, nor a dot and another label, so a file name (`first.mp4`, `holiday.photo.mp4`)
- * is no domain whose TLD begins its extension or stands among its labels, as the server's
- * extractor (`server/app/src/link_preview/urls.rs`) reads the whole name. Its letters are ASCII's
- * alone (no `u` flag), so text in another script may follow a TLD directly (`example.jpを`).
+ * is no domain whose TLD begins its extension or stands among its labels. A letter of the Latin
+ * script outside ASCII, written as one character (`ü`) or with combining marks (`u` and U+0308),
+ * is of the name too, directly before the domain, directly after it, or after a dot that follows
+ * it, so no domain with one is found (`bücher.de`, `example.comé`). Text in another script may
+ * stand directly before or after a domain, as Chinese and Japanese have no spaces between words
+ * (`見てexample.comです`).
  */
-const CANDIDATE =
-  /(https?:\/\/[^\s<>]+)|(?<![\w@./-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,63}))(?![a-z0-9-]|\.[a-z0-9])(:\d{1,5})?((?:\/[^\s<>]*)?)/gi;
+const DOMAIN =
+  String.raw`(?<![\w@./-])(?=[A-Za-z0-9])(?<!${LATIN_LETTER}${MARK}*)` +
+  String.raw`((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+([A-Za-z]{2,63}))` +
+  String.raw`(?![A-Za-z0-9-]|${MARK}|${LATIN_LETTER}|\.(?:[0-9]|${LATIN_LETTER}))` +
+  String.raw`(:\d{1,5})?((?:/[^\s<>]*)?)`;
+/**
+ * Candidate links, leftmost first, as the server's extractor
+ * (`server/app/src/link_preview/urls.rs`) and the GPUI client (`client/gpui/markup/src/linkify.rs`)
+ * find them. Without the `i` flag, which with `u` would take `ſ` for an `s`.
+ */
+const CANDIDATE = new RegExp(`(${EXPLICIT})|${DOMAIN}`, "gu");
+/** `CANDIDATE` where a text begins with one. */
+const BEGINS_WITH = new RegExp(CANDIDATE.source, "uy");
 /**
  * Punctuation that usually belongs to the sentence rather than the link when it ends one, and
  * `|`, which no address ends with unencoded (a spoiler's closing `||`).
@@ -94,17 +117,48 @@ function scan(content: string): readonly TextRun[] {
     if (start > last) {
       runs.push({ kind: "text", text: content.slice(last, start) });
     }
-    runs.push({
-      kind: "link",
-      url: explicit === undefined ? `https://${text}` : text,
-      text,
-    });
+    runs.push(link(text, explicit !== undefined));
     last = start + text.length;
   }
   if (last < content.length) {
     runs.push({ kind: "text", text: content.slice(last) });
   }
   return runs;
+}
+
+/**
+ * Splits the destination of a named link, a picture, or a definition into runs. Markdown has said
+ * where it begins and ends, so one that is an address is a link whole, whatever it ends with and
+ * whatever white space it holds (`<https://a b>`), which its `url` has percent-encoded, since
+ * reading a URL drops a tab and white space ending it. One that is none, or begins with something
+ * else, is read as `linkify` reads any text.
+ */
+export function linkifyDestination(written: string): readonly TextRun[] {
+  BEGINS_WITH.lastIndex = 0;
+  const match = BEGINS_WITH.exec(written);
+  if (match === null) {
+    return linkify(written);
+  }
+  const [begins, explicit, domain, tld, port, path] = match;
+  if (explicit === undefined) {
+    const addressed =
+      domain !== undefined &&
+      tld !== undefined &&
+      isLinkableDomain(domain, tld, port, path) &&
+      (path !== "" || begins.length === written.length);
+    if (!addressed) {
+      return linkify(written);
+    }
+  }
+  return written.length > MAX_LINK_LENGTH
+    ? [{ kind: "text", text: written }]
+    : [link(written, explicit !== undefined)];
+}
+
+/** A link to the address `text` is, over `https` unless it is `explicit`. */
+function link(text: string, explicit: boolean): TextRun {
+  const url = (explicit ? text : `https://${text}`).replaceAll(" ", "%20").replaceAll("\t", "%09");
+  return { kind: "link", url, text };
 }
 
 function isLinkableDomain(

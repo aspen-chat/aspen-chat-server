@@ -59,7 +59,7 @@
 //! [commonmark_block]: https://spec.commonmark.org/0.31/#phase-1-block-structure
 
 use crate::construct::partial_space_or_tab::space_or_tab_min_max;
-use crate::event::{Kind, Name};
+use crate::event::{Event, Kind, Name};
 use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
@@ -370,12 +370,35 @@ pub fn cont_filled(tokenizer: &mut Tokenizer) -> State {
     }
 }
 
+/// Aspen fork: where each list item ends, in the order they start.
+///
+/// The next item may start at the event after an item’s end, as it does after one that ends in code
+/// with no closing fence, whose content has the line ending between them.
+fn item_ends(events: &[Event]) -> Vec<usize> {
+    let mut ends = vec![];
+    let mut open = vec![];
+
+    for (index, event) in events.iter().enumerate() {
+        if event.name == Name::ListItem {
+            if event.kind == Kind::Enter {
+                open.push(ends.len());
+                ends.push(0);
+            } else if let Some(start) = open.pop() {
+                ends[start] = index;
+            }
+        }
+    }
+
+    ends
+}
+
 /// Find adjacent list items with the same marker.
 pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
     let mut lists_wip: Vec<(u8, usize, usize, usize)> = vec![];
     let mut lists: Vec<(u8, usize, usize, usize)> = vec![];
     let mut index = 0;
     let mut balance = 0;
+    let mut ends = item_ends(&tokenizer.events).into_iter();
 
     // Merge list items.
     while index < tokenizer.events.len() {
@@ -383,7 +406,7 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
 
         if event.name == Name::ListItem {
             if event.kind == Kind::Enter {
-                let end = skip::opt(&tokenizer.events, index, &[Name::ListItem]) - 1;
+                let end = ends.next().expect("expected an end for each item");
                 let marker = skip::to(&tokenizer.events, index, &[Name::ListItemMarker]);
                 // Guaranteed to be a valid ASCII byte.
                 let marker = tokenizer.parse_state.bytes[tokenizer.events[marker].point.index];

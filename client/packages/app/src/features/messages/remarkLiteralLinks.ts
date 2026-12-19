@@ -1,5 +1,7 @@
 import type { Nodes, Parent, Root, RootContent, Text } from "mdast";
+import type { Processor } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { noteParts, partsOf, takeWritten } from "@/features/messages/literalParts";
 import { appendText } from "@/features/messages/markerText";
 import { extentOf } from "@/features/messages/sourceExtent";
 
@@ -22,10 +24,16 @@ const NAMED = new Set(["link", "linkReference", "image", "imageReference", "defi
  * definition line, a block of its own, becomes a paragraph. The literal text joins the text
  * beside it, so it is read on as typed text is, and the text made knows where it was written
  * (`extentOf`), for whoever writes the message out again (`maskSpoilers`).
+ *
+ * It also keeps where the link's words, destination, title, and code were, as the parser says
+ * (`noteParts`), so that addresses are looked for in each alone:
+ * `[https://a.example](https://b.example)` holds two.
  */
-export function remarkLiteralLinks() {
+export function remarkLiteralLinks(this: Processor) {
+  noteParts(this);
   return (tree: Root, file: { value: unknown }) => {
     const source = String(file.value);
+    const parts = takeWritten(tree);
     visit(tree, (node, index, parent) => {
       if (parent === undefined || index === undefined || !NAMED.has(node.type)) {
         return;
@@ -45,7 +53,14 @@ export function remarkLiteralLinks() {
       const text: Text = { type: "text", value: written };
       const literal: RootContent =
         node.type === "definition" ? { type: "paragraph", children: [text] } : text;
-      // A literal link GFM found after parsing has no position to hand on.
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      // A literal link GFM found is an address alone.
+      const named = node.type !== "link" || written.startsWith("[");
+      if (named && start !== undefined && end !== undefined) {
+        text.data = { parts: partsOf(parts, start, end) };
+      }
+      // One found after parsing has no position to hand on.
       if (node.position !== undefined) {
         text.position = node.position;
         literal.position = node.position;

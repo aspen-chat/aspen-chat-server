@@ -13,7 +13,7 @@ use crate::event::{Content, Event, Kind, Link, Name};
 use crate::message;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::divide_events;
-use crate::tokenizer::{Container, ContainerState, Tokenizer};
+use crate::tokenizer::{Container, ContainerState, LineContainers, Tokenizer};
 use crate::util::skip;
 use alloc::{boxed::Box, vec::Vec};
 
@@ -155,6 +155,11 @@ pub fn container_new_before(tokenizer: &mut Tokenizer) -> State {
         }
     }
 
+    // Aspen fork: as many are open as may be (`to_mdast_with_parts`).
+    if tokenizer.tokenize_state.document_continued >= tokenizer.parse_state.max_containers {
+        return State::Retry(StateName::DocumentContainersAfter);
+    }
+
     // Check for a new container.
     // Block quote?
     // Add a new container at the end of the stack.
@@ -273,12 +278,7 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
     }
 
     // We are “piercing” into the flow with a new container.
-    tokenizer
-        .tokenize_state
-        .document_child
-        .as_mut()
-        .unwrap()
-        .pierce = true;
+    tokenizer.tokenize_state.document_pierce = true;
 
     tokenizer
         .tokenize_state
@@ -300,8 +300,15 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
 pub fn containers_after(tokenizer: &mut Tokenizer) -> State {
     let child = tokenizer.tokenize_state.document_child.as_mut().unwrap();
 
-    child.lazy = tokenizer.tokenize_state.document_continued
-        != tokenizer.tokenize_state.document_container_stack.len();
+    // Aspen fork: told by line, as the flow may go back to the start of one.
+    child.define_line_containers(
+        tokenizer.point.line,
+        LineContainers {
+            lazy: tokenizer.tokenize_state.document_continued
+                != tokenizer.tokenize_state.document_container_stack.len(),
+            pierce: tokenizer.tokenize_state.document_pierce,
+        },
+    );
     child.define_skip(tokenizer.point.clone());
 
     if tokenizer.current.is_none() {
@@ -420,17 +427,15 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
     // …another because we parse each “rest” line as a paragraph, and we passed
     // a EOL already.
     if !document_lazy_continuation_current && !child.events.is_empty() {
-        let before = skip::opt_back(&child.events, child.events.len() - 1, &[Name::LineEnding]);
-        let name = &child.events[before].name;
-        if name == &Name::Content || name == &Name::HeadingSetextUnderline {
-            document_lazy_continuation_current = true;
-        }
+        document_lazy_continuation_current = ends_in_text(&child.events);
     }
 
     // Reset “piercing”.
-    child.pierce = false;
+    tokenizer.tokenize_state.document_pierce = false;
 
-    if child.lazy
+    // Aspen fork: a line that did not continue every container is lazy.
+    if tokenizer.tokenize_state.document_continued
+        != tokenizer.tokenize_state.document_container_stack.len()
         && tokenizer.tokenize_state.document_lazy_accepting_before
         && document_lazy_continuation_current
     {
@@ -462,6 +467,33 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
         // Containers would only be interrupting if we’ve continued.
         tokenizer.interrupt = false;
         State::Retry(StateName::DocumentContainerExistingBefore)
+    }
+}
+
+/// Aspen fork: whether the last events, but for a line ending, are of a paragraph or of a setext
+/// heading underline.
+///
+/// One line ending at most comes after either, since an empty line after them is a blank line
+/// ending. More than one are in fenced code or HTML, which may hold an empty line for each
+/// character of a message, so they are not skipped: that would read them all again at each line.
+fn ends_in_text(events: &[Event]) -> bool {
+    let last = |back: usize| events.iter().rev().nth(back).map(|event| &event.name);
+    let is_text = |back: usize| {
+        matches!(
+            last(back),
+            Some(Name::Content | Name::HeadingSetextUnderline)
+        )
+    };
+
+    if last(0) == Some(&Name::LineEnding) {
+        // This is asked at each line, so two are told of before there are more.
+        debug_assert!(
+            last(2) != Some(&Name::LineEnding) || !is_text(4),
+            "expected one line ending at most after text"
+        );
+        is_text(2)
+    } else {
+        is_text(0)
     }
 }
 

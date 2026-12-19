@@ -98,7 +98,7 @@ fn written(node: &Node, source: &str, word: &str) -> String {
     let holds = holds_spoiler(node);
     let (start, end) = (node.extent.start, node.extent.end);
     if !holds && let (Some(start), Some(end)) = (start, end) {
-        return source[start..end].to_owned();
+        return between(source, start, end).to_owned();
     }
     if node.children.is_empty() && !holds {
         return node
@@ -109,15 +109,24 @@ fn written(node: &Node, source: &str, word: &str) -> String {
     let mut at = start;
     for child in &node.children {
         if let (Some(at), Some(child_start)) = (at, child.extent.start) {
-            out.push_str(&source[at..child_start]);
+            out.push_str(between(source, at, child_start));
         }
         out.push_str(&written(child, source, word));
         at = child.extent.end;
     }
     if let (Some(at), Some(end)) = (at, end) {
-        out.push_str(&source[at..end]);
+        out.push_str(between(source, at, end));
     }
     out
+}
+
+/// `source` from `start` to `end`, or nothing where `end` comes first, as `String.slice` answers: a
+/// tree whose nodes said so of a message would otherwise end the web app, which cannot unwind, each
+/// time the message is shown.
+fn between(source: &str, start: usize, end: usize) -> &str {
+    let between = source.get(start..end);
+    debug_assert!(between.is_some(), "{start} to {end} of {source:?}");
+    between.unwrap_or_default()
 }
 
 /// The addresses linked from inside a spoiler in a message body, read as the body is drawn,

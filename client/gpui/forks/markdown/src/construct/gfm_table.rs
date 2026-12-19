@@ -249,7 +249,7 @@ use alloc::vec;
 /// ```
 pub fn start(tokenizer: &mut Tokenizer) -> State {
     if tokenizer.parse_state.options.constructs.gfm_table {
-        if !tokenizer.pierce
+        if !tokenizer.pierce()
             && !tokenizer.events.is_empty()
             && matches!(
                 tokenizer.events[skip_opt_back(
@@ -441,7 +441,7 @@ pub fn head_delimiter_start(tokenizer: &mut Tokenizer) -> State {
     // Reset `interrupt`.
     tokenizer.interrupt = false;
 
-    if tokenizer.lazy || tokenizer.pierce {
+    if tokenizer.lazy() || tokenizer.pierce() {
         tokenizer.tokenize_state.size = 0;
         State::Nok
     } else {
@@ -670,7 +670,7 @@ pub fn head_delimiter_nok(tokenizer: &mut Tokenizer) -> State {
 ///     ^
 /// ```
 pub fn body_row_start(tokenizer: &mut Tokenizer) -> State {
-    if tokenizer.lazy {
+    if tokenizer.lazy() {
         State::Nok
     } else {
         tokenizer.enter(Name::GfmTableRow);

@@ -56,6 +56,18 @@ path = "src/lib.rs"
 name = "attention_flanking"
 path = "tests/attention_flanking.rs"
 
+[[test]]
+name = "blocks"
+path = "tests/blocks.rs"
+
+[[test]]
+name = "literal_addresses"
+path = "tests/literal_addresses.rs"
+
+[[test]]
+name = "written_parts"
+path = "tests/written_parts.rs"
+
 [dependencies.log]
 version = "0.4"
 optional = true

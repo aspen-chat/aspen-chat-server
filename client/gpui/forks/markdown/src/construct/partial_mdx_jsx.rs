@@ -1092,7 +1092,7 @@ pub fn es_whitespace_inside(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn es_whitespace_eol_after(tokenizer: &mut Tokenizer) -> State {
     // Lazy continuation in a flow tag is a syntax error.
-    if tokenizer.tokenize_state.token_1 == Name::MdxJsxFlowTag && tokenizer.lazy {
+    if tokenizer.tokenize_state.token_1 == Name::MdxJsxFlowTag && tokenizer.lazy() {
         State::Error(
             message::Message {
                 place: Some(Box::new(message::Place::Point(tokenizer.point.to_unist()))),

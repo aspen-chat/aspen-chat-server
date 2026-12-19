@@ -51,7 +51,14 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
         Some(b'"' | b'\'' | b'(') => {
             let marker = tokenizer.current.unwrap();
-            tokenizer.tokenize_state.marker = if marker == b'(' { b')' } else { marker };
+            let marker = if marker == b'(' { b')' } else { marker };
+            // Aspen fork: no `)` is ahead. (A quote needs no such care: each ends the title that
+            // the one before it starts.)
+            if marker == b')' && tokenizer.point.index >= tokenizer.tokenize_state.missing.title {
+                return State::Nok;
+            }
+            tokenizer.tokenize_state.marker = marker;
+            tokenizer.tokenize_state.title_start = tokenizer.point.index;
             tokenizer.enter(tokenizer.tokenize_state.token_1.clone());
             tokenizer.enter(tokenizer.tokenize_state.token_2.clone());
             tokenizer.consume();
@@ -128,6 +135,11 @@ pub fn at_break(tokenizer: &mut Tokenizer) -> State {
             State::Retry(StateName::TitleInside)
         }
     } else {
+        if tokenizer.tokenize_state.marker == b')' {
+            // Aspen fork: no `)` is after where this title starts.
+            let missing = &mut tokenizer.tokenize_state.missing;
+            missing.title = missing.title.min(tokenizer.tokenize_state.title_start);
+        }
         State::Retry(StateName::TitleNok)
     }
 }

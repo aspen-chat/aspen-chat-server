@@ -984,6 +984,30 @@
       "content": "|| x@y.example || a",
       "masked": "[spoiler] a",
       "links": ["mailto:x@y.example"]
+    },
+    {
+      "name": "after a quote's mark and a tab",
+      "content": ">\t||a|| b",
+      "masked": ">\t[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "after two spaces and a check box",
+      "content": "- [ ]  ||a|| b",
+      "masked": "- [ ]  [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "in a footnote that ends in HTML",
+      "content": "[^a]: ||a||\n    <!--\n",
+      "masked": "[^a]: [spoiler]\n    <!--\n",
+      "links": []
+    },
+    {
+      "name": "not opened by a pipe written as a character reference after an address that ends in a backslash",
+      "content": "https://a.example\\&#124;|a|| b",
+      "masked": "https://a.example\\&#124;|a|| b",
+      "links": []
     }
   ]
 }

@@ -41,7 +41,7 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
 ///     ^
 /// ```
 pub fn after(tokenizer: &mut Tokenizer) -> State {
-    if tokenizer.lazy {
+    if tokenizer.lazy() {
         State::Nok
     } else {
         State::Ok

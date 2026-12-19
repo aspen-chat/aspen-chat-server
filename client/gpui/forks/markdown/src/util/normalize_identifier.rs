@@ -2,6 +2,19 @@
 
 use alloc::string::String;
 
+/// Aspen fork: whether `value`, once [normalized][normalize_identifier], is longer than `max`
+/// characters, told from no more of it than that.
+///
+/// Whitespace is not counted, and every other character stays at least one, so `false` may be
+/// answered of a value that is longer, and `true` never of one that is not.
+pub fn is_longer(value: &str, max: usize) -> bool {
+    value
+        .chars()
+        .filter(|char| !matches!(char, '\t' | '\n' | '\r' | ' '))
+        .nth(max)
+        .is_some()
+}
+
 /// Normalize an identifier, as found in [references][label_end] and
 /// [definitions][definition], so it can be compared when matching.
 ///
@@ -59,7 +72,9 @@ pub fn normalize_identifier(value: &str) -> String {
         }
         // First non-whitespace we see after whitespace.
         else if in_whitespace {
-            if start != 0 {
+            // Aspen fork: upstream asks whether the last word started at 0, so it leaves out the
+            // space after a first word that does.
+            if !result.is_empty() {
                 result.push(' ');
             }
 
@@ -75,4 +90,24 @@ pub fn normalize_identifier(value: &str) -> String {
     }
 
     result.to_lowercase().to_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes() {
+        assert_eq!(normalize_identifier(" a "), "A");
+        assert_eq!(normalize_identifier("a\t\r\nb  c"), "A B C");
+        assert_eq!(normalize_identifier(" a b"), "A B");
+        assert_eq!(normalize_identifier("ẞ привет"), "SS ПРИВЕТ");
+    }
+
+    #[test]
+    fn a_value_is_longer_by_its_characters() {
+        assert!(!is_longer("a b", 2));
+        assert!(is_longer("éé", 1));
+        assert!(!is_longer(" \t", 0));
+    }
 }

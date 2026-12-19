@@ -3,7 +3,7 @@
 //! change it in place; [`crate::draw`] makes what the app draws of it.
 
 use crate::limits::{self, MAX_NESTING};
-use markdown::mdast;
+use markdown::{WrittenPart, mdast};
 use std::ops::Range;
 
 /// Where a node was written, as byte offsets into the message's text (`sourceExtent.ts`'s
@@ -145,6 +145,39 @@ pub struct Text {
     /// `value` as spoiler markers are looked for in it, when that is not `value` itself
     /// ([`crate::markers::markers_of`]): byte for byte the same length.
     pub markers: Option<String>,
+    /// The stretches of `value` in which addresses are looked for apart from the text around
+    /// them ([`Part`]), in order; none overlaps another.
+    pub parts: Vec<Part>,
+}
+
+/// A stretch of a text's value that was one part of a named link, a picture, a reference, or a
+/// definition written out ([`crate::literal_links`]), as Markdown says where each begins and ends
+/// (`literalParts.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub range: Range<usize>,
+    pub holds: Holds,
+}
+
+/// What a [`Part`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// Words, a title, or the syntax between them.
+    Text,
+    /// A destination, whole.
+    Destination,
+    /// A code span, in which nothing is a link.
+    Code,
+}
+
+impl Text {
+    /// A text of `value` alone, read for spoiler markers as it is.
+    pub fn of(value: impl Into<String>) -> Self {
+        Text {
+            value: value.into(),
+            ..Text::default()
+        }
+    }
 }
 
 impl Node {
@@ -158,14 +191,7 @@ impl Node {
 
     /// A text node of `value`, written nowhere known.
     pub fn text(value: impl Into<String>) -> Self {
-        Node::new(
-            Kind::Text(Text {
-                value: value.into(),
-                markers: None,
-            }),
-            Extent::default(),
-            Vec::new(),
-        )
+        Node::new(Kind::Text(Text::of(value)), Extent::default(), Vec::new())
     }
 
     pub fn as_text(&self) -> Option<&Text> {
@@ -187,27 +213,38 @@ impl Node {
 /// tree nesting deeper than [`MAX_NESTING`] is one paragraph of the source as text, and a table
 /// too large to draw is a code block of its source.
 pub fn parsed(source: &str) -> Node {
+    parsed_with_parts(source).0
+}
+
+/// [`parsed`], with where the parts of its links, pictures, references, and definitions, and its
+/// code spans, were written, as `remarkLiteralLinks` notes them from micromark's tokens.
+pub(crate) fn parsed_with_parts(source: &str) -> (Node, Vec<WrittenPart>) {
     parsed_with(source, |_| {})
 }
 
 /// [`parsed`], with `prepare` given remark's tree before it is converted: what a reader of the
 /// tree other than a message's ([`crate::documents`]) does with syntax messages write out.
-pub(crate) fn parsed_with(source: &str, prepare: impl FnOnce(&mut mdast::Node)) -> Node {
+pub(crate) fn parsed_with(
+    source: &str,
+    prepare: impl FnOnce(&mut mdast::Node),
+) -> (Node, Vec<WrittenPart>) {
     // The GFM constructs `remark-gfm` turns on, with its defaults (a single `~` strikes through).
     let options = markdown::ParseOptions::gfm();
-    let mut tree = match markdown::to_mdast(source, &options) {
-        Ok(tree) => tree,
+    // A container more than may nest makes the tree too deep, so none past it need be opened.
+    let containers = MAX_NESTING + 1;
+    let (mut tree, parts) = match markdown::to_mdast_with_parts(source, &options, containers) {
+        Ok(read) => read,
         // Only MDX's constructs refuse a text, and those are off.
-        Err(_) => return as_plain_text(source),
+        Err(_) => return (as_plain_text(source), Vec::new()),
     };
     if nests_too_deeply(&tree) {
         dispose(tree);
-        return as_plain_text(source);
+        return (as_plain_text(source), Vec::new());
     }
     prepare(&mut tree);
-    let mut tree = converted(tree, source);
+    let mut tree = converted(tree, source, None);
     split_protocol_emails(&mut tree, source);
-    tree
+    (tree, parts)
 }
 
 /// What `remarkLimits` makes of a tree too deep to draw: one paragraph of the source as text.
@@ -275,20 +312,22 @@ fn extent_of(position: Option<&markdown::unist::Position>) -> Extent {
 /// written around them (`maskSpoilers`) fall where the TypeScript client's do; markdown-rs
 /// starts most blocks before the indentation that precedes them ([`past_indent`]), and a
 /// footnote definition's end after its last line ending ([`before_line_ending`]).
-fn converted(node: mdast::Node, source: &str) -> Node {
+///
+/// `before` is where the node before it, of the same parent, ends.
+fn converted(node: mdast::Node, source: &str, before: Option<usize>) -> Node {
     let extent = extent_of(node.position());
+    let column = node.position().map_or(0, |at| at.start.column - 1);
     let block = past_indent(extent, source, Indent::Any);
     let leaf_at = |extent, kind| Node::new(kind, extent, Vec::new());
     let leaf = |kind| leaf_at(extent, kind);
     let parent_at = |extent, kind, children: Vec<mdast::Node>| {
-        Node::new(
-            kind,
-            extent,
-            children
-                .into_iter()
-                .map(|child| converted(child, source))
-                .collect(),
-        )
+        let mut before = None;
+        let children = children.into_iter().map(|child| {
+            let end = extent_of(child.position()).end;
+            converted(child, source, std::mem::replace(&mut before, end))
+        });
+        let children: Vec<Node> = children.collect();
+        Node::new(kind, around(extent, &children), children)
     };
     let parent = |kind, children| parent_at(extent, kind, children);
     let block_parent = |kind, children| parent_at(block, kind, children);
@@ -320,7 +359,7 @@ fn converted(node: mdast::Node, source: &str) -> Node {
         ),
         // An indented code block starts at its indentation in both; a fenced one at its fence.
         mdast::Node::Code(code) => leaf_at(
-            past_indent(extent, source, Indent::UnderCodeIndent),
+            past_indent(extent, source, Indent::UnderCodeIndent { column }),
             Kind::Code {
                 lang: code.lang.map(without_nul),
                 meta: code.meta.map(without_nul),
@@ -379,17 +418,10 @@ fn converted(node: mdast::Node, source: &str) -> Node {
             let extent = Extent {
                 start: extent
                     .start
-                    .map(|start| escape_start(source, start, &value)),
+                    .map(|start| escape_start(source, start, before, &value)),
                 end: extent.end,
             };
-            Node::new(
-                Kind::Text(Text {
-                    value,
-                    markers: None,
-                }),
-                extent,
-                Vec::new(),
-            )
+            Node::new(Kind::Text(Text::of(value)), extent, Vec::new())
         }
         mdast::Node::Emphasis(emphasis) => parent(Kind::Emphasis, emphasis.children),
         mdast::Node::Strong(strong) => parent(Kind::Strong, strong.children),
@@ -433,8 +465,9 @@ fn converted(node: mdast::Node, source: &str) -> Node {
 enum Indent {
     /// Any spaces and tabs: the block cannot start with them.
     Any,
-    /// Fewer columns than make an indented code block, which starts at its indentation.
-    UnderCodeIndent,
+    /// Fewer columns than make an indented code block, which starts at its indentation. `column`
+    /// is how many come before the block on its line, as the parser counts them.
+    UnderCodeIndent { column: usize },
 }
 
 /// Columns of indentation that make a code block of what follows.
@@ -450,10 +483,15 @@ fn past_indent(extent: Extent, source: &str, indent: Indent) -> Extent {
         .unwrap_or(source.len() - start);
     let passes = match indent {
         Indent::Any => true,
-        Indent::UnderCodeIndent => {
-            let line = source[..start].rfind(['\n', '\r']).map_or(0, |at| at + 1);
-            let column = columns(&source[line..start], 0);
-            columns(&source[start..start + run], column) - column < CODE_INDENT
+        Indent::UnderCodeIndent { column } => {
+            // A block within the columns a tab fills starts after the tab, whose other columns
+            // are indentation too.
+            let tab_end = if source[..start].ends_with('\t') {
+                column.next_multiple_of(CODE_INDENT)
+            } else {
+                column
+            };
+            columns(&source[start..start + run], tab_end) - column < CODE_INDENT
         }
     };
     if passes {
@@ -475,6 +513,18 @@ fn columns(text: &str, column: usize) -> usize {
             column + 1
         }
     })
+}
+
+/// `extent` made to hold `children`, which what [`past_indent`] and [`before_line_ending`] pass may
+/// be part of: a paragraph after a check box starts with the white space of its text, and a
+/// footnote definition that ends in HTML ends with the HTML's line ending.
+fn around(extent: Extent, children: &[Node]) -> Extent {
+    let first = children.first().and_then(|child| child.extent.start);
+    let last = children.last().and_then(|child| child.extent.end);
+    Extent {
+        start: extent.start.map(|start| start.min(first.unwrap_or(start))),
+        end: extent.end.map(|end| end.max(last.unwrap_or(end))),
+    }
 }
 
 /// `extent` ended before a line ending at its end.
@@ -507,11 +557,12 @@ fn without_nul(value: String) -> String {
 
 /// Where a text that starts at `start` in `source`, by markdown-rs's account, was written from.
 /// markdown-rs starts a text that begins with a backslash escape after its backslash, where
-/// micromark starts it at the backslash; no other node ends with a backslash that an ASCII
-/// punctuation character the text starts with follows.
-fn escape_start(source: &str, start: usize, value: &str) -> usize {
+/// micromark starts it at the backslash. A backslash that the node `before` the text ends with, as
+/// a literal link's address may, escapes nothing.
+fn escape_start(source: &str, start: usize, before: Option<usize>, value: &str) -> usize {
     let escaped = source[start..].chars().next();
     let escapes = start > 0
+        && before != Some(start)
         && source.as_bytes()[start - 1] == b'\\'
         && escaped.is_some_and(|c| c.is_ascii_punctuation() && value.starts_with(c));
     if escapes { start - 1 } else { start }
@@ -613,19 +664,74 @@ pub fn visit_mut(node: &mut Node, visit: &mut impl FnMut(&mut Node)) {
 }
 
 /// Replaces each text node under `node` that `split` cuts into pieces with those pieces,
-/// leaving the pieces as they are: what `remarkMentions`, `remarkCustomEmoji`, and
-/// `remarkBareLinks` each do with a `split` of their own, which answers `None` for a text it
-/// leaves whole. With `in_links` false, a text a link holds is left whole.
+/// leaving the pieces as they are: what `remarkMentions` and `remarkCustomEmoji` each do with a
+/// `split` of their own, which answers `None` for a text it leaves whole. The pieces together are
+/// the text, so a text among them keeps its stretch of the text's [`Text::parts`]. With `in_links`
+/// false, a text a link holds is left whole.
 pub fn split_texts(
     node: &mut Node,
     in_links: bool,
     split: &mut impl FnMut(&str) -> Option<Vec<Node>>,
 ) {
-    let splits_here = in_links || !matches!(node.kind, Kind::Link { .. });
+    replace_texts(node, in_links, &mut |text| {
+        let mut pieces = split(&text.value)?;
+        if !text.parts.is_empty() {
+            let mut at = 0;
+            for piece in &mut pieces {
+                let from = at;
+                at += written_length(piece);
+                if let Some(piece) = piece.as_text_mut() {
+                    piece.parts = parts_within(&text.parts, from..at);
+                }
+            }
+        }
+        Some(pieces)
+    });
+}
+
+/// The length of the text `node` was written as: its own, or what it holds.
+fn written_length(node: &Node) -> usize {
+    match node.as_text() {
+        Some(text) => text.value.len(),
+        None => node.children.iter().map(written_length).sum(),
+    }
+}
+
+/// The stretches of `parts` within `range`, as offsets into it (`partsWithin`). A destination cut
+/// short is no longer one whole, and is read as text.
+pub fn parts_within(parts: &[Part], range: Range<usize>) -> Vec<Part> {
+    let first = parts.partition_point(|part| part.range.end <= range.start);
+    parts[first..]
+        .iter()
+        .take_while(|part| part.range.start < range.end)
+        .map(|part| {
+            let start = part.range.start.max(range.start);
+            let end = part.range.end.min(range.end);
+            let cut = (start..end) != part.range;
+            Part {
+                range: start - range.start..end - range.start,
+                holds: match part.holds {
+                    Holds::Destination if cut => Holds::Text,
+                    holds => holds,
+                },
+            }
+        })
+        .collect()
+}
+
+/// Replaces each text node under `node` that `replace` makes other nodes of with those, leaving
+/// them as they are; `replace` answers `None` for one it leaves whole. With `in_links` false, a
+/// text a link holds is left whole.
+pub fn replace_texts(
+    node: &mut Node,
+    in_links: bool,
+    replace: &mut impl FnMut(&Text) -> Option<Vec<Node>>,
+) {
+    let replaces_here = in_links || !matches!(node.kind, Kind::Link { .. });
     let mut index = 0;
     while index < node.children.len() {
         let pieces = match node.children[index].as_text() {
-            Some(text) if splits_here => split(&text.value),
+            Some(text) if replaces_here => replace(text),
             _ => None,
         };
         match pieces {
@@ -635,7 +741,7 @@ pub fn split_texts(
                 index += count;
             }
             None => {
-                split_texts(&mut node.children[index], in_links, split);
+                replace_texts(&mut node.children[index], in_links, replace);
                 index += 1;
             }
         }

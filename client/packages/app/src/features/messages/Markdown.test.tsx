@@ -62,8 +62,10 @@ describe("Markdown", () => {
     expect(html).toContain('href="https://ok.example/"');
 
     const spoofed = render("[https://good.example](https://evil.example)");
-    expect(spoofed).toContain("[<span>https://good.example](https://evil.example)</span>");
-    expect(spoofed).not.toContain("<a ");
+    expect(spoofed).toContain('<a href="https://good.example/"');
+    expect(spoofed).toContain(">https://good.example</a>](");
+    expect(spoofed).toContain('<a href="https://evil.example/"');
+    expect(spoofed).toContain(">https://evil.example</a>)");
 
     const named = render("[a good site](https://evil.example)");
     expect(named).toContain(">https://evil.example</a>)");

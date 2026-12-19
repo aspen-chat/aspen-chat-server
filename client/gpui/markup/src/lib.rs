@@ -54,9 +54,9 @@ pub fn spoiler_tree(content: &str) -> Option<Node> {
     if limits::opens_too_deeply(content) {
         return None;
     }
-    let mut tree = syntax::parsed(content);
+    let (mut tree, parts) = syntax::parsed_with_parts(content);
     markers::split_literals(&mut tree, content, false);
-    literal_links::write_out(&mut tree, content);
+    literal_links::write_out(&mut tree, content, &parts);
     spoilers::wrap(&mut tree);
     Some(tree)
 }

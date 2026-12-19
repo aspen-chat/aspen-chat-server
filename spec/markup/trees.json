@@ -794,6 +794,164 @@
       ]
     },
     {
+      "name": "a list item of code with no end before another item",
+      "content": "- ```\n- b\n- ```js\n  c\n- https://a.example",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": "js", "meta": null, "value": "c"}
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a list item of code with no end before another list",
+      "content": "1. ```\n- ~~~\n+ https://a.example\n",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": true,
+          "start": 1,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": ""}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an underline after a heading before another heading",
+      "content": "a\n=\n=\nb\n=\n\nc",
+      "tree": [
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "=\nb"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "c"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a list item holding a quote and code",
       "content": "1. > q\n\n   ```\n   x\n   ```",
       "tree": [
@@ -1492,13 +1650,13 @@
             {"type": "text", "value": "[a](<"},
             {
               "type": "link",
-              "url": "https://x.example/a",
+              "url": "https://x.example/a%20b",
               "title": null,
               "children": [
-                {"type": "text", "value": "https://x.example/a"}
+                {"type": "text", "value": "https://x.example/a b"}
               ]
             },
-            {"type": "text", "value": " b>)"},
+            {"type": "text", "value": ">)"},
             {"type": "afterText"}
           ]
         }
@@ -1819,10 +1977,19 @@
             {"type": "text", "value": "[![a]("},
             {
               "type": "link",
-              "url": "https://x.example/b.png)](https://x.example/c",
+              "url": "https://x.example/b.png",
               "title": null,
               "children": [
-                {"type": "text", "value": "https://x.example/b.png)](https://x.example/c"}
+                {"type": "text", "value": "https://x.example/b.png"}
+              ]
+            },
+            {"type": "text", "value": ")]("},
+            {
+              "type": "link",
+              "url": "https://x.example/c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c"}
               ]
             },
             {"type": "text", "value": ")"},
@@ -3093,6 +3260,51 @@
       ]
     },
     {
+      "name": "a label that differs from a definition's by the space after its first word",
+      "content": "[a *b*]: /b\n\n[a*b*]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a *b*]: /b"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a"},
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "b"}
+              ]
+            },
+            {"type": "text", "value": "]"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a label that differs from a definition's by white space at its ends",
+      "content": "[a *b*]: /b\n\n[ a  *b* ]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a *b*]: /b"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[ a  *b* ]"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "a footnote never defined",
       "content": "a[^x]",
       "tree": [
@@ -3277,6 +3489,40 @@
               ]
             },
             {"type": "text", "value": "."},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address whose local part begins with www",
+      "content": "www.kate@example.com and *www.a.b@example.com*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:www.kate@example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "www.kate@example.com"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "emphasis",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "mailto:www.a.b@example.com",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "www.a.b@example.com"}
+                  ]
+                }
+              ]
+            },
             {"type": "afterText"}
           ]
         }
@@ -3554,10 +3800,1044 @@
             {"type": "text", "value": "["},
             {
               "type": "link",
-              "url": "https://a.example](https://b.example)",
+              "url": "https://a.example",
               "title": null,
               "children": [
-                {"type": "text", "value": "https://a.example](https://b.example)"}
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "]("},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link whose title holds an address",
+      "content": "[a](https://x.example/a \"https://t.example/b\") [b](<https://y.example/c d> 'see e.example')",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a"}
+              ]
+            },
+            {"type": "text", "value": " \""},
+            {
+              "type": "link",
+              "url": "https://t.example/b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://t.example/b"}
+              ]
+            },
+            {"type": "text", "value": "\") [b](<"},
+            {
+              "type": "link",
+              "url": "https://y.example/c%20d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://y.example/c d"}
+              ]
+            },
+            {"type": "text", "value": "> 'see e.example')"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link whose title has a space before its line's end",
+      "content": "[a](https://x.example/a 'b \nhttps://t.example/c')",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a"}
+              ]
+            },
+            {"type": "text", "value": " 'b \n"},
+            {
+              "type": "link",
+              "url": "https://t.example/c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://t.example/c"}
+              ]
+            },
+            {"type": "text", "value": "')"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's address ending in punctuation",
+      "content": "[a](https://x.example/a.) [b](<https://x.example/b!> \"t\") [c](https://x.example/c_(d))",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a.",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a."}
+              ]
+            },
+            {"type": "text", "value": ") [b](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/b!",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b!"}
+              ]
+            },
+            {"type": "text", "value": "> \"t\") [c]("},
+            {
+              "type": "link",
+              "url": "https://x.example/c_(d)",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c_(d)"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's address with white space at its end",
+      "content": "[a](<https://x.example/a >) [b](<https://x.example/b\t>) [c](< https://x.example/c>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/a%20",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a "}
+              ]
+            },
+            {"type": "text", "value": ">) [b](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/b%09",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b\t"}
+              ]
+            },
+            {"type": "text", "value": ">) [c](< "},
+            {
+              "type": "link",
+              "url": "https://x.example/c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's address with an escape and a reference",
+      "content": "[a](https://x.example/a\\_b) [b](<https://x.example/a&amp;b c\\>d>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a\\_b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a\\_b"}
+              ]
+            },
+            {"type": "text", "value": ") [b](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/a&amp;b%20c\\>d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a&amp;b c\\>d"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain as a link's address",
+      "content": "[a](example.com) [b](<example.com/a b>) [c](<example.com b>) [d](first.mp4)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]("},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": ") [b](<"},
+            {
+              "type": "link",
+              "url": "https://example.com/a%20b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com/a b"}
+              ]
+            },
+            {"type": "text", "value": ">) [c](<"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": " b>) [d](first.mp4)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain in a link's text",
+      "content": "[example.com](https://b.example) and [see docs.rs/serde.](<https://b.example/c d>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "]("},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": ") and [see "},
+            {
+              "type": "link",
+              "url": "https://docs.rs/serde",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "docs.rs/serde"}
+              ]
+            },
+            {"type": "text", "value": ".](<"},
+            {
+              "type": "link",
+              "url": "https://b.example/c%20d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example/c d"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address in a link's text ending in punctuation",
+      "content": "[https://a.example/a.](https://b.example) [(https://a.example/b)](https://b.example)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/a"}
+              ]
+            },
+            {"type": "text", "value": ".]("},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": ") [("},
+            {
+              "type": "link",
+              "url": "https://a.example/b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/b"}
+              ]
+            },
+            {"type": "text", "value": ")]("},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's text holding code",
+      "content": "[`https://a.example/a`](https://b.example) [https://a.example/`b`](https://c.example) [`a.example`][r]\n\n[r]: https://d.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[`https://a.example/a`]("},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": ") ["},
+            {
+              "type": "link",
+              "url": "https://a.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/"}
+              ]
+            },
+            {"type": "text", "value": "`b`]("},
+            {
+              "type": "link",
+              "url": "https://c.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://c.example"}
+              ]
+            },
+            {"type": "text", "value": ") [`a.example`][r]"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[r]: "},
+            {
+              "type": "link",
+              "url": "https://d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's address longer than may be linked",
+      "content": "[a](<https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b>) [https://a.example](https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a](<https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b>) ["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "](https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a picture whose description holds an address",
+      "content": "![https://a.example](https://b.example/c.png \"d.example\") ![a](<https://b.example/c d.png>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "!["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "]("},
+            {
+              "type": "link",
+              "url": "https://b.example/c.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example/c.png"}
+              ]
+            },
+            {"type": "text", "value": " \"d.example\") ![a](<"},
+            {
+              "type": "link",
+              "url": "https://b.example/c%20d.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example/c d.png"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a picture inside a picture",
+      "content": "![![a](https://x.example/b.png)](https://x.example/c.png)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "![![a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/b.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b.png"}
+              ]
+            },
+            {"type": "text", "value": ")]("},
+            {
+              "type": "link",
+              "url": "https://x.example/c.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c.png"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pictures inside a link",
+      "content": "[![a](https://x.example/a.png \"t\") and ![b][p] https://y.example](<https://x.example/c d>)\n\n[p]: <https://x.example/b p.png>",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[![a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a.png"}
+              ]
+            },
+            {"type": "text", "value": " \"t\") and ![b][p] "},
+            {
+              "type": "link",
+              "url": "https://y.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://y.example"}
+              ]
+            },
+            {"type": "text", "value": "](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/c%20d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c d"}
+              ]
+            },
+            {"type": "text", "value": ">)"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[p]: <"},
+            {
+              "type": "link",
+              "url": "https://x.example/b%20p.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b p.png"}
+              ]
+            },
+            {"type": "text", "value": ">"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link in a picture inside a link",
+      "content": "[![[a](https://x.example/a)](https://x.example/b.png)](https://x.example/c)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[![[a]("},
+            {
+              "type": "link",
+              "url": "https://x.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a"}
+              ]
+            },
+            {"type": "text", "value": ")]("},
+            {
+              "type": "link",
+              "url": "https://x.example/b.png",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b.png"}
+              ]
+            },
+            {"type": "text", "value": ")]("},
+            {
+              "type": "link",
+              "url": "https://x.example/c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/c"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a definition with angle brackets and spaces",
+      "content": "[a][x] ![b][x] [x]\n\n[x]: <https://x.example/a b> \"https://t.example\"",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a][x] ![b][x] [x]"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[x]: <"},
+            {
+              "type": "link",
+              "url": "https://x.example/a%20b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/a b"}
+              ]
+            },
+            {"type": "text", "value": "> \""},
+            {
+              "type": "link",
+              "url": "https://t.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://t.example"}
+              ]
+            },
+            {"type": "text", "value": "\""},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a reference whose label is an address",
+      "content": "[https://a.example] [a][https://a.example] ![https://a.example][]\n\n[https://a.example]: https://b.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "] [a]["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "] !["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "][]"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "text", "value": "]: "},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a reference whose text and label are addresses",
+      "content": "[https://a.example/a][https://b.example]\n\n[https://b.example]: https://c.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/a"}
+              ]
+            },
+            {"type": "text", "value": "]["},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": "]"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://b.example"}
+              ]
+            },
+            {"type": "text", "value": "]: "},
+            {
+              "type": "link",
+              "url": "https://c.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://c.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a footnote around a link",
+      "content": "[^1]\n\n[^1]: [https://a.example](<https://b.example/c d>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "footnoteReference", "identifier": "1", "label": "1"}
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "1",
+              "label": "1",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "["},
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    },
+                    {"type": "text", "value": "](<"},
+                    {
+                      "type": "link",
+                      "url": "https://b.example/c%20d",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://b.example/c d"}
+                      ]
+                    },
+                    {"type": "text", "value": ">)"}
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a spoiler in a link's address",
+      "content": "[a](<https://x.example/||b c||>) [b](<https://x.example/b ||c||>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/"}
+              ]
+            },
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "b c"}
+              ]
+            },
+            {"type": "text", "value": ">) [b](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/b"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "c"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a spoiler around a link whose address holds a space",
+      "content": "||[a](<https://x.example/a b>)|| and >![https://a.example](https://b.example)!< and >!![a](<https://x.example/a b.png>)!<",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "[a](<"},
+                {
+                  "type": "link",
+                  "url": "https://x.example/a%20b",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://x.example/a b"}
+                  ]
+                },
+                {"type": "text", "value": ">)"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "["},
+                {
+                  "type": "link",
+                  "url": "https://a.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://a.example"}
+                  ]
+                },
+                {"type": "text", "value": "]("},
+                {
+                  "type": "link",
+                  "url": "https://b.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://b.example"}
+                  ]
+                },
+                {"type": "text", "value": ")"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "![a](<"},
+                {
+                  "type": "link",
+                  "url": "https://x.example/a%20b.png",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://x.example/a b.png"}
+                  ]
+                },
+                {"type": "text", "value": ">)"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a tag in a link's address",
+      "content": "[a](<https://x.example/ @everyone>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a](<"},
+            {
+              "type": "link",
+              "url": "https://x.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://x.example/"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "mention",
+              "kind": "everyone",
+              "id": "",
+              "children": [
+                {"type": "text", "value": "@everyone"}
+              ]
+            },
+            {"type": "text", "value": ">)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a line of spoiler that begins with a picture",
+      "content": ">!![a](<https://x.example/a b.png>) b!<",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "spoiler",
+              "children": [
+                {"type": "text", "value": "![a](<"},
+                {
+                  "type": "link",
+                  "url": "https://x.example/a%20b.png",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://x.example/a b.png"}
+                  ]
+                },
+                {"type": "text", "value": ">) b"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a literal link after a bracket with no end",
+      "content": "[https://a.example/`b` and ![www.a.example/*c*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/"}
+              ]
+            },
+            {"type": "inlineCode", "value": "b"},
+            {"type": "text", "value": " and ![www.a.example/"},
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "c"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address with an at sign in brackets",
+      "content": "[https://a.example/?to=kate@example.com] and [kate@example.com/a]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example/?to=kate@example.com]",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/?to=kate@example.com]"}
+              ]
+            },
+            {"type": "text", "value": " and ["},
+            {
+              "type": "link",
+              "url": "mailto:kate@example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "kate@example.com"}
+              ]
+            },
+            {"type": "text", "value": "/a]"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address after brackets that held an address",
+      "content": "[https://a.example][a]ékate@example.com",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example][a]é",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example][a]é"}
+              ]
+            },
+            {
+              "type": "link",
+              "url": "mailto:kate@example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "kate@example.com"}
               ]
             },
             {"type": "afterText"}
@@ -3976,16 +5256,7 @@
         {
           "type": "paragraph",
           "children": [
-            {"type": "text", "value": "bü"},
-            {
-              "type": "link",
-              "url": "https://cher.de",
-              "title": null,
-              "children": [
-                {"type": "text", "value": "cher.de"}
-              ]
-            },
-            {"type": "text", "value": " and "},
+            {"type": "text", "value": "bücher.de and "},
             {
               "type": "link",
               "url": "https://xn--bcher-kva.de",
@@ -4326,6 +5597,33 @@
         {
           "type": "paragraph",
           "children": [
+            {"type": "text", "value": "example.comé and example.orgñ"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain after a letter with a diacritic",
+      "content": "bücher.de and straße.de and exämple.com/a and müller.example.com and éxample.com",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "bücher.de and straße.de and exämple.com/a and müller.example.com and éxample.com"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain before a dot and a letter with a diacritic",
+      "content": "example.com.é and example.com.éa/b and example.com. É",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "example.com.é and example.com.éa/b and "},
             {
               "type": "link",
               "url": "https://example.com",
@@ -4334,16 +5632,192 @@
                 {"type": "text", "value": "example.com"}
               ]
             },
-            {"type": "text", "value": "é and "},
+            {"type": "text", "value": ". É"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain beside combining marks",
+      "content": "café.com and bücher.de and example.comé and example.coḿ and éexample.com",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "café.com and bücher.de and example.comé and example.coḿ and éexample.com"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain beside marks on a letter of another script",
+      "content": "がexample.com and йexample.comが",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "が"},
             {
               "type": "link",
-              "url": "https://example.org",
+              "url": "https://example.com",
               "title": null,
               "children": [
-                {"type": "text", "value": "example.org"}
+                {"type": "text", "value": "example.com"}
               ]
             },
-            {"type": "text", "value": "ñ"},
+            {"type": "text", "value": " and й"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "が"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain beside fullwidth and other Latin letters",
+      "content": "ａexample.com and example.comａ and ªexample.com and ǆexample.com and example.orgẞ",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "ａexample.com and example.comａ and ªexample.com and ǆexample.com and example.orgẞ"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a bare domain beside other scripts",
+      "content": "яexample.com and example.comя and αexample.comα and example.com한 and عexample.comع and ٣example.com٣",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "я"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "я and α"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "α and "},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "한 and ع"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "ع and ٣"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": "٣"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an explicit URL whose name has a letter with a diacritic",
+      "content": "https://bücher.de/ and http://example.comé/a and [a](https://straße.de)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://bücher.de/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://bücher.de/"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "http://example.comé/a",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "http://example.comé/a"}
+              ]
+            },
+            {"type": "text", "value": " and [a]("},
+            {
+              "type": "link",
+              "url": "https://straße.de",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://straße.de"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a link's address beside a letter with a diacritic",
+      "content": "[a](example.comé) [b](bücher.de/a) [c](<example.com é>)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a](example.comé) [b](bücher.de/a) [c](<"},
+            {
+              "type": "link",
+              "url": "https://example.com",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "example.com"}
+              ]
+            },
+            {"type": "text", "value": " é>)"},
             {"type": "afterText"}
           ]
         }
@@ -5833,6 +7307,1013 @@
           "type": "paragraph",
           "children": [
             {"type": "text", "value": "- 0\n  - 1\n    - 2\n      - 3\n        - 4\n          - 5\n            - 6\n              - 7\n                - 8\n                  - 9\n                    - 10\n                      - 11\n                        - 12\n                          - 13\n                            - 14\n                              - 15\n                                - 16\n"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "footnotes nested as deep as is drawn around text",
+      "content": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {
+                  "type": "footnoteDefinition",
+                  "identifier": "a",
+                  "label": "a",
+                  "children": [
+                    {
+                      "type": "footnoteDefinition",
+                      "identifier": "a",
+                      "label": "a",
+                      "children": [
+                        {
+                          "type": "footnoteDefinition",
+                          "identifier": "a",
+                          "label": "a",
+                          "children": [
+                            {
+                              "type": "footnoteDefinition",
+                              "identifier": "a",
+                              "label": "a",
+                              "children": [
+                                {
+                                  "type": "footnoteDefinition",
+                                  "identifier": "a",
+                                  "label": "a",
+                                  "children": [
+                                    {
+                                      "type": "footnoteDefinition",
+                                      "identifier": "a",
+                                      "label": "a",
+                                      "children": [
+                                        {
+                                          "type": "footnoteDefinition",
+                                          "identifier": "a",
+                                          "label": "a",
+                                          "children": [
+                                            {
+                                              "type": "footnoteDefinition",
+                                              "identifier": "a",
+                                              "label": "a",
+                                              "children": [
+                                                {
+                                                  "type": "footnoteDefinition",
+                                                  "identifier": "a",
+                                                  "label": "a",
+                                                  "children": [
+                                                    {
+                                                      "type": "footnoteDefinition",
+                                                      "identifier": "a",
+                                                      "label": "a",
+                                                      "children": [
+                                                        {
+                                                          "type": "footnoteDefinition",
+                                                          "identifier": "a",
+                                                          "label": "a",
+                                                          "children": [
+                                                            {
+                                                              "type": "footnoteDefinition",
+                                                              "identifier": "a",
+                                                              "label": "a",
+                                                              "children": [
+                                                                {
+                                                                  "type": "footnoteDefinition",
+                                                                  "identifier": "a",
+                                                                  "label": "a",
+                                                                  "children": [
+                                                                    {
+                                                                      "type": "footnoteDefinition",
+                                                                      "identifier": "a",
+                                                                      "label": "a",
+                                                                      "children": [
+                                                                        {
+                                                                          "type": "footnoteDefinition",
+                                                                          "identifier": "a",
+                                                                          "label": "a",
+                                                                          "children": [
+                                                                            {
+                                                                              "type": "footnoteDefinition",
+                                                                              "identifier": "a",
+                                                                              "label": "a",
+                                                                              "children": [
+                                                                                {
+                                                                                  "type": "footnoteDefinition",
+                                                                                  "identifier": "a",
+                                                                                  "label": "a",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "footnoteDefinition",
+                                                                                      "identifier": "a",
+                                                                                      "label": "a",
+                                                                                      "children": [
+                                                                                        {
+                                                                                          "type": "footnoteDefinition",
+                                                                                          "identifier": "a",
+                                                                                          "label": "a",
+                                                                                          "children": [
+                                                                                            {
+                                                                                              "type": "footnoteDefinition",
+                                                                                              "identifier": "a",
+                                                                                              "label": "a",
+                                                                                              "children": [
+                                                                                                {
+                                                                                                  "type": "footnoteDefinition",
+                                                                                                  "identifier": "a",
+                                                                                                  "label": "a",
+                                                                                                  "children": [
+                                                                                                    {
+                                                                                                      "type": "footnoteDefinition",
+                                                                                                      "identifier": "a",
+                                                                                                      "label": "a",
+                                                                                                      "children": [
+                                                                                                        {
+                                                                                                          "type": "footnoteDefinition",
+                                                                                                          "identifier": "a",
+                                                                                                          "label": "a",
+                                                                                                          "children": [
+                                                                                                            {
+                                                                                                              "type": "footnoteDefinition",
+                                                                                                              "identifier": "a",
+                                                                                                              "label": "a",
+                                                                                                              "children": [
+                                                                                                                {
+                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                  "identifier": "a",
+                                                                                                                  "label": "a",
+                                                                                                                  "children": [
+                                                                                                                    {
+                                                                                                                      "type": "footnoteDefinition",
+                                                                                                                      "identifier": "a",
+                                                                                                                      "label": "a",
+                                                                                                                      "children": [
+                                                                                                                        {
+                                                                                                                          "type": "footnoteDefinition",
+                                                                                                                          "identifier": "a",
+                                                                                                                          "label": "a",
+                                                                                                                          "children": [
+                                                                                                                            {
+                                                                                                                              "type": "footnoteDefinition",
+                                                                                                                              "identifier": "a",
+                                                                                                                              "label": "a",
+                                                                                                                              "children": [
+                                                                                                                                {
+                                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                                  "identifier": "a",
+                                                                                                                                  "label": "a",
+                                                                                                                                  "children": [
+                                                                                                                                    {
+                                                                                                                                      "type": "paragraph",
+                                                                                                                                      "children": [
+                                                                                                                                        {"type": "text", "value": "a"}
+                                                                                                                                      ]
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              ]
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "footnotes nested one deeper than is drawn around text",
+      "content": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a https://a.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a "},
+            {
+              "type": "link",
+              "url": "https://a.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "32 footnotes nested around nothing, as deep as is drawn",
+      "content": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: ",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {
+                  "type": "footnoteDefinition",
+                  "identifier": "a",
+                  "label": "a",
+                  "children": [
+                    {
+                      "type": "footnoteDefinition",
+                      "identifier": "a",
+                      "label": "a",
+                      "children": [
+                        {
+                          "type": "footnoteDefinition",
+                          "identifier": "a",
+                          "label": "a",
+                          "children": [
+                            {
+                              "type": "footnoteDefinition",
+                              "identifier": "a",
+                              "label": "a",
+                              "children": [
+                                {
+                                  "type": "footnoteDefinition",
+                                  "identifier": "a",
+                                  "label": "a",
+                                  "children": [
+                                    {
+                                      "type": "footnoteDefinition",
+                                      "identifier": "a",
+                                      "label": "a",
+                                      "children": [
+                                        {
+                                          "type": "footnoteDefinition",
+                                          "identifier": "a",
+                                          "label": "a",
+                                          "children": [
+                                            {
+                                              "type": "footnoteDefinition",
+                                              "identifier": "a",
+                                              "label": "a",
+                                              "children": [
+                                                {
+                                                  "type": "footnoteDefinition",
+                                                  "identifier": "a",
+                                                  "label": "a",
+                                                  "children": [
+                                                    {
+                                                      "type": "footnoteDefinition",
+                                                      "identifier": "a",
+                                                      "label": "a",
+                                                      "children": [
+                                                        {
+                                                          "type": "footnoteDefinition",
+                                                          "identifier": "a",
+                                                          "label": "a",
+                                                          "children": [
+                                                            {
+                                                              "type": "footnoteDefinition",
+                                                              "identifier": "a",
+                                                              "label": "a",
+                                                              "children": [
+                                                                {
+                                                                  "type": "footnoteDefinition",
+                                                                  "identifier": "a",
+                                                                  "label": "a",
+                                                                  "children": [
+                                                                    {
+                                                                      "type": "footnoteDefinition",
+                                                                      "identifier": "a",
+                                                                      "label": "a",
+                                                                      "children": [
+                                                                        {
+                                                                          "type": "footnoteDefinition",
+                                                                          "identifier": "a",
+                                                                          "label": "a",
+                                                                          "children": [
+                                                                            {
+                                                                              "type": "footnoteDefinition",
+                                                                              "identifier": "a",
+                                                                              "label": "a",
+                                                                              "children": [
+                                                                                {
+                                                                                  "type": "footnoteDefinition",
+                                                                                  "identifier": "a",
+                                                                                  "label": "a",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "footnoteDefinition",
+                                                                                      "identifier": "a",
+                                                                                      "label": "a",
+                                                                                      "children": [
+                                                                                        {
+                                                                                          "type": "footnoteDefinition",
+                                                                                          "identifier": "a",
+                                                                                          "label": "a",
+                                                                                          "children": [
+                                                                                            {
+                                                                                              "type": "footnoteDefinition",
+                                                                                              "identifier": "a",
+                                                                                              "label": "a",
+                                                                                              "children": [
+                                                                                                {
+                                                                                                  "type": "footnoteDefinition",
+                                                                                                  "identifier": "a",
+                                                                                                  "label": "a",
+                                                                                                  "children": [
+                                                                                                    {
+                                                                                                      "type": "footnoteDefinition",
+                                                                                                      "identifier": "a",
+                                                                                                      "label": "a",
+                                                                                                      "children": [
+                                                                                                        {
+                                                                                                          "type": "footnoteDefinition",
+                                                                                                          "identifier": "a",
+                                                                                                          "label": "a",
+                                                                                                          "children": [
+                                                                                                            {
+                                                                                                              "type": "footnoteDefinition",
+                                                                                                              "identifier": "a",
+                                                                                                              "label": "a",
+                                                                                                              "children": [
+                                                                                                                {
+                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                  "identifier": "a",
+                                                                                                                  "label": "a",
+                                                                                                                  "children": [
+                                                                                                                    {
+                                                                                                                      "type": "footnoteDefinition",
+                                                                                                                      "identifier": "a",
+                                                                                                                      "label": "a",
+                                                                                                                      "children": [
+                                                                                                                        {
+                                                                                                                          "type": "footnoteDefinition",
+                                                                                                                          "identifier": "a",
+                                                                                                                          "label": "a",
+                                                                                                                          "children": [
+                                                                                                                            {
+                                                                                                                              "type": "footnoteDefinition",
+                                                                                                                              "identifier": "a",
+                                                                                                                              "label": "a",
+                                                                                                                              "children": [
+                                                                                                                                {
+                                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                                  "identifier": "a",
+                                                                                                                                  "label": "a",
+                                                                                                                                  "children": [
+                                                                                                                                    {
+                                                                                                                                      "type": "footnoteDefinition",
+                                                                                                                                      "identifier": "a",
+                                                                                                                                      "label": "a",
+                                                                                                                                      "children": [
+                                                                                                                                        {
+                                                                                                                                          "type": "footnoteDefinition",
+                                                                                                                                          "identifier": "a",
+                                                                                                                                          "label": "a",
+                                                                                                                                          "children": []
+                                                                                                                                        }
+                                                                                                                                      ]
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              ]
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 footnotes nested around nothing",
+      "content": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: ",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: "},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 footnotes nested with lines after them",
+      "content": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: \n\na\n\n    b",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: \n\na\n\n    b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "footnotes with no space after them nested past the limit",
+      "content": "[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:a",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:[^a]:a"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "quotes, footnotes, and lists nested as deep as is drawn",
+      "content": "> [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: a",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "afterTextRow",
+              "children": [
+                {
+                  "type": "footnoteDefinition",
+                  "identifier": "a",
+                  "label": "a",
+                  "children": [
+                    {
+                      "type": "list",
+                      "ordered": false,
+                      "start": null,
+                      "spread": false,
+                      "children": [
+                        {
+                          "type": "listItem",
+                          "checked": null,
+                          "spread": false,
+                          "children": [
+                            {
+                              "type": "blockquote",
+                              "children": [
+                                {
+                                  "type": "footnoteDefinition",
+                                  "identifier": "a",
+                                  "label": "a",
+                                  "children": [
+                                    {
+                                      "type": "list",
+                                      "ordered": false,
+                                      "start": null,
+                                      "spread": false,
+                                      "children": [
+                                        {
+                                          "type": "listItem",
+                                          "checked": null,
+                                          "spread": false,
+                                          "children": [
+                                            {
+                                              "type": "blockquote",
+                                              "children": [
+                                                {
+                                                  "type": "footnoteDefinition",
+                                                  "identifier": "a",
+                                                  "label": "a",
+                                                  "children": [
+                                                    {
+                                                      "type": "list",
+                                                      "ordered": false,
+                                                      "start": null,
+                                                      "spread": false,
+                                                      "children": [
+                                                        {
+                                                          "type": "listItem",
+                                                          "checked": null,
+                                                          "spread": false,
+                                                          "children": [
+                                                            {
+                                                              "type": "blockquote",
+                                                              "children": [
+                                                                {
+                                                                  "type": "footnoteDefinition",
+                                                                  "identifier": "a",
+                                                                  "label": "a",
+                                                                  "children": [
+                                                                    {
+                                                                      "type": "list",
+                                                                      "ordered": false,
+                                                                      "start": null,
+                                                                      "spread": false,
+                                                                      "children": [
+                                                                        {
+                                                                          "type": "listItem",
+                                                                          "checked": null,
+                                                                          "spread": false,
+                                                                          "children": [
+                                                                            {
+                                                                              "type": "blockquote",
+                                                                              "children": [
+                                                                                {
+                                                                                  "type": "footnoteDefinition",
+                                                                                  "identifier": "a",
+                                                                                  "label": "a",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "list",
+                                                                                      "ordered": false,
+                                                                                      "start": null,
+                                                                                      "spread": false,
+                                                                                      "children": [
+                                                                                        {
+                                                                                          "type": "listItem",
+                                                                                          "checked": null,
+                                                                                          "spread": false,
+                                                                                          "children": [
+                                                                                            {
+                                                                                              "type": "blockquote",
+                                                                                              "children": [
+                                                                                                {
+                                                                                                  "type": "footnoteDefinition",
+                                                                                                  "identifier": "a",
+                                                                                                  "label": "a",
+                                                                                                  "children": [
+                                                                                                    {
+                                                                                                      "type": "list",
+                                                                                                      "ordered": false,
+                                                                                                      "start": null,
+                                                                                                      "spread": false,
+                                                                                                      "children": [
+                                                                                                        {
+                                                                                                          "type": "listItem",
+                                                                                                          "checked": null,
+                                                                                                          "spread": false,
+                                                                                                          "children": [
+                                                                                                            {
+                                                                                                              "type": "blockquote",
+                                                                                                              "children": [
+                                                                                                                {
+                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                  "identifier": "a",
+                                                                                                                  "label": "a",
+                                                                                                                  "children": [
+                                                                                                                    {
+                                                                                                                      "type": "list",
+                                                                                                                      "ordered": false,
+                                                                                                                      "start": null,
+                                                                                                                      "spread": false,
+                                                                                                                      "children": [
+                                                                                                                        {
+                                                                                                                          "type": "listItem",
+                                                                                                                          "checked": null,
+                                                                                                                          "spread": false,
+                                                                                                                          "children": [
+                                                                                                                            {
+                                                                                                                              "type": "blockquote",
+                                                                                                                              "children": [
+                                                                                                                                {
+                                                                                                                                  "type": "footnoteDefinition",
+                                                                                                                                  "identifier": "a",
+                                                                                                                                  "label": "a",
+                                                                                                                                  "children": [
+                                                                                                                                    {
+                                                                                                                                      "type": "paragraph",
+                                                                                                                                      "children": [
+                                                                                                                                        {"type": "text", "value": "a"}
+                                                                                                                                      ]
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              ]
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "quotes, footnotes, and lists nested past the limit",
+      "content": "> [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - a",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "> [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - > [^a]: - a"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "quotes, footnotes, and lists nested past the limit over two lines",
+      "content": "> [^a]: - > [^a]: - > [^a]: - > [^a]: - a\n>       [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: b",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "> [^a]: - > [^a]: - > [^a]: - > [^a]: - a\n>       [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: [^b]: b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 footnotes written in fenced code",
+      "content": "```\n[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a\n```\n\nb",
+      "tree": [
+        {"type": "code", "lang": null, "meta": null, "value": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a"},
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 footnotes written in indented code",
+      "content": "    [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {"type": "code", "lang": null, "meta": null, "value": "[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: a"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 markers after a line of text that the first cannot interrupt",
+      "content": "a\n2. [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a\n2. [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a list item of a lone < after a table",
+      "content": "a|b\n-|-\n- <",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "<"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a quote of a comment's first characters after a table's rows",
+      "content": "a|b\n-|-\nc|d\n> <!-",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "c"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "d"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "<!-"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a footnote of a closing tag's first characters after a table",
+      "content": "a|b\n-|-\n[^a]: </",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "</"}
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "text after a quote's mark and a tab",
+      "content": ">\ta\n>\t \tb\n>\n>\t> c",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "a\nb"}
+              ]
+            },
+            {
+              "type": "blockquote",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "c"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "footnotes nested past the limit after a line of text",
+      "content": "a\n[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a\n[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b"},
             {"type": "afterText"}
           ]
         }

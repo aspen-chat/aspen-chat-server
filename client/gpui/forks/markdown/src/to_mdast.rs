@@ -81,6 +81,38 @@ impl Reference {
     }
 }
 
+/// Aspen fork: a tree being made: its root, then each node still open in the one before it, and the
+/// index of the event that opened each after the root.
+///
+/// A node joins its parent’s children when it closes, so the node being made is at hand however deep
+/// the tree is.
+#[derive(Debug)]
+struct OpenTree {
+    nodes: Vec<Node>,
+    events: Vec<usize>,
+}
+
+impl OpenTree {
+    fn new(root: Node) -> OpenTree {
+        OpenTree {
+            nodes: vec![root],
+            events: vec![],
+        }
+    }
+
+    fn tail_mut(&mut self) -> &mut Node {
+        self.nodes.last_mut().expect("expected a root")
+    }
+
+    /// Give the last open node to its parent.
+    fn close(&mut self) {
+        let node = self.nodes.pop().expect("expected a root");
+        let parent = self.nodes.last_mut().expect("cannot close the root");
+        let children = parent.children_mut().expect("Cannot push to non-parent");
+        children.push(node);
+    }
+}
+
 /// Context used to compile markdown.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug)]
@@ -102,7 +134,7 @@ struct CompileContext<'a> {
     raw_flow_fence_seen: bool,
     // Intermediate results.
     /// Primary tree and buffers.
-    trees: Vec<(Node, Vec<usize>, Vec<usize>)>,
+    trees: Vec<OpenTree>,
     /// Current event index.
     index: usize,
 }
@@ -137,50 +169,53 @@ impl<'a> CompileContext<'a> {
             jsx_tag: None,
             media_reference_stack: vec![],
             raw_flow_fence_seen: false,
-            trees: vec![(tree, vec![], vec![])],
+            trees: vec![OpenTree::new(tree)],
             index: 0,
         }
     }
 
     /// Push a buffer.
     fn buffer(&mut self) {
-        self.trees.push((
-            Node::Paragraph(Paragraph {
-                children: vec![],
-                position: None,
-            }),
-            vec![],
-            vec![],
-        ));
+        self.trees.push(OpenTree::new(Node::Paragraph(Paragraph {
+            children: vec![],
+            position: None,
+        })));
     }
 
     /// Pop a buffer, returning its value.
     fn resume(&mut self) -> Node {
-        if let Some((node, stack_a, stack_b)) = self.trees.pop() {
+        if let Some(mut tree) = self.trees.pop() {
             debug_assert_eq!(
-                stack_a.len(),
-                0,
+                tree.nodes.len(),
+                1,
                 "expected stack (nodes in tree) to be drained"
             );
             debug_assert_eq!(
-                stack_b.len(),
+                tree.events.len(),
                 0,
                 "expected stack (opening events) to be drained"
             );
-            node
+            while tree.nodes.len() > 1 {
+                tree.close();
+            }
+            tree.nodes.pop().unwrap()
         } else {
             unreachable!("Cannot resume w/o buffer")
         }
     }
 
+    fn tree_mut(&mut self) -> &mut OpenTree {
+        self.trees.last_mut().expect("Cannot get tail w/o tree")
+    }
+
     fn tail_mut(&mut self) -> &mut Node {
-        let (tree, stack, _) = self.trees.last_mut().expect("Cannot get tail w/o tree");
-        delve_mut(tree, stack)
+        self.tree_mut().tail_mut()
     }
 
     fn tail_penultimate_mut(&mut self) -> &mut Node {
-        let (tree, stack, _) = self.trees.last_mut().expect("Cannot get tail w/o tree");
-        delve_mut(tree, &stack[0..(stack.len() - 1)])
+        let nodes = &mut self.tree_mut().nodes;
+        let index = nodes.len() - 2;
+        &mut nodes[index]
     }
 
     fn tail_push(&mut self, mut child: Node) {
@@ -188,33 +223,38 @@ impl<'a> CompileContext<'a> {
             child.position_set(Some(position_from_event(&self.events[self.index])));
         }
 
-        let (tree, stack, event_stack) = self.trees.last_mut().expect("Cannot get tail w/o tree");
-        let node = delve_mut(tree, stack);
-        let children = node.children_mut().expect("Cannot push to non-parent");
-        let index = children.len();
-        children.push(child);
-        stack.push(index);
-        event_stack.push(self.index);
+        let index = self.index;
+        let tree = self.tree_mut();
+        debug_assert!(
+            tree.tail_mut().children().is_some(),
+            "Cannot push to non-parent"
+        );
+        tree.nodes.push(child);
+        tree.events.push(index);
     }
 
     fn tail_push_again(&mut self) {
-        let (tree, stack, event_stack) = self.trees.last_mut().expect("Cannot get tail w/o tree");
-        let node = delve_mut(tree, stack);
-        let children = node.children().expect("Cannot push to non-parent");
-        stack.push(children.len() - 1);
-        event_stack.push(self.index);
+        let index = self.index;
+        let tree = self.tree_mut();
+        let children = tree.tail_mut().children_mut();
+        let node = children
+            .expect("Cannot push to non-parent")
+            .pop()
+            .expect("expected a child to open again");
+        tree.nodes.push(node);
+        tree.events.push(index);
     }
 
     fn tail_pop(&mut self) -> Result<(), message::Message> {
         let ev = &self.events[self.index];
         let end = ev.point.to_unist();
-        let (tree, stack, event_stack) = self.trees.last_mut().expect("Cannot get tail w/o tree");
-        let node = delve_mut(tree, stack);
+        let tree = self.trees.last_mut().expect("Cannot get tail w/o tree");
+        let node = tree.tail_mut();
         let pos = node.position_mut().expect("Cannot pop manually added node");
         pos.end = end;
 
-        stack.pop().unwrap();
-        let left_index = event_stack.pop().unwrap();
+        let left_index = tree.events.pop().unwrap();
+        tree.close();
         let left = &self.events[left_index];
         if left.name != ev.name {
             on_mismatch_error(self, Some(ev), left)?;
@@ -235,14 +275,14 @@ pub fn compile(events: &[Event], bytes: &[u8]) -> Result<Node, message::Message>
     }
 
     debug_assert_eq!(context.trees.len(), 1, "expected 1 final tree");
-    let (tree, _, event_stack) = context.trees.pop().unwrap();
+    let mut tree = context.trees.pop().unwrap();
 
-    if let Some(index) = event_stack.last() {
+    if let Some(index) = tree.events.last() {
         let event = &events[*index];
         on_mismatch_error(&mut context, None, event)?;
     }
 
-    Ok(tree)
+    Ok(tree.nodes.swap_remove(0))
 }
 
 /// Handle the event at `index`.
@@ -1707,22 +1747,11 @@ fn on_exit_resource_title_string(context: &mut CompileContext) {
 
 /// Create a position from an event.
 fn position_from_event(event: &Event) -> Position {
-    let end = Point::new(event.point.line, event.point.column, event.point.index);
+    let end = event.point.to_unist();
     Position {
         start: end.clone(),
         end,
     }
-}
-
-/// Resolve the current stack on the tree.
-fn delve_mut<'tree>(mut node: &'tree mut Node, stack: &'tree [usize]) -> &'tree mut Node {
-    let mut stack_index = 0;
-    while stack_index < stack.len() {
-        let index = stack[stack_index];
-        node = &mut node.children_mut().expect("Cannot delve into non-parent")[index];
-        stack_index += 1;
-    }
-    node
 }
 
 /// Remove initial/final EOLs.

@@ -72,7 +72,12 @@ pub fn resolve_whitespace(tokenizer: &mut Tokenizer, hard_break: bool, trim_whol
     while index < tokenizer.events.len() {
         let event = &tokenizer.events[index];
 
-        if event.kind == Kind::Exit && event.name == Name::Data {
+        // Aspen fork: data that links to other data is content still to be read (a title’s lines),
+        // which is not whitespace to trim here.
+        if event.kind == Kind::Exit
+            && event.name == Name::Data
+            && tokenizer.events[index - 1].link.is_none()
+        {
             let trim_start = (trim_whole && index == 1)
                 || (index > 1 && tokenizer.events[index - 2].name == Name::LineEnding);
             let trim_end = (trim_whole && index == tokenizer.events.len() - 1)
@@ -183,9 +188,11 @@ fn trim_data(
 
         if index > 0 || slice.before > 0 {
             let enter_point = tokenizer.events[exit_index - 1].point.clone();
-            let mut exit_point = enter_point.clone();
-            exit_point.index += index;
-            exit_point.column += index;
+            // Aspen fork: past the tab whose last columns the slice begins with (`slice.before`).
+            let mut exit_point = enter_point.shift_to(
+                tokenizer.parse_state.bytes,
+                enter_point.index + usize::from(slice.before > 0) + index,
+            );
             exit_point.vs = 0;
 
             tokenizer.map.add(

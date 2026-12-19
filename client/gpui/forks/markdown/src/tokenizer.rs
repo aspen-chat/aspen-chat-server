@@ -19,7 +19,7 @@ use crate::subtokenize::Subresult;
 use crate::util::char::format_byte_opt;
 
 use crate::util::{constant::TAB_SIZE, edit_map::EditMap};
-use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
 /// Containers.
 ///
@@ -120,6 +120,51 @@ pub struct LabelStart {
     pub inactive: bool,
 }
 
+/// Aspen fork: what constructs in text looked for to its end and did not find, each as the index
+/// from where none is. A construct whose end is missing is not looked for again after there, so many
+/// starts with no end cost one reading of the text rather than one each.
+#[derive(Debug)]
+pub struct Missing {
+    /// `-->`.
+    pub comment: usize,
+    /// `]]>`.
+    pub cdata: usize,
+    /// `?>`.
+    pub instruction: usize,
+    /// `>`, after `<!` and a letter.
+    pub declaration: usize,
+    /// `)`, ending a title.
+    pub title: usize,
+    /// Backticks: every run of them after here is in `code_runs`.
+    pub code: usize,
+    /// Where the last run of backticks of each length read so far starts.
+    pub code_runs: BTreeMap<usize, usize>,
+}
+
+impl Default for Missing {
+    fn default() -> Self {
+        Self {
+            comment: usize::MAX,
+            cdata: usize::MAX,
+            instruction: usize::MAX,
+            declaration: usize::MAX,
+            title: usize::MAX,
+            code: usize::MAX,
+            code_runs: BTreeMap::new(),
+        }
+    }
+}
+
+/// Aspen fork: a run of punctuation read for whether it ends an autolink literal. The answer is the
+/// same from each character in it.
+#[derive(Debug, Default)]
+pub struct Trail {
+    pub start: usize,
+    pub end: usize,
+    /// Whether what is before it ends there.
+    pub ends: bool,
+}
+
 /// Valid label.
 #[derive(Debug)]
 pub struct Label {
@@ -197,6 +242,8 @@ pub struct TokenizeState<'a> {
     pub document_exits: Vec<Option<Vec<Event>>>,
     /// Whether the previous flow was a paragraph or a definition.
     pub document_lazy_accepting_before: bool,
+    /// Aspen fork: whether the line being read opens a container ([`LineContainers::pierce`]).
+    pub document_pierce: bool,
     /// Whether this is the first paragraph (potentially after definitions) in
     /// a list item.
     /// Used for GFM task list items.
@@ -226,6 +273,46 @@ pub struct TokenizeState<'a> {
     ///
     /// Used when tokenizing [text content][crate::construct::text].
     pub labels: Vec<Label>,
+    /// Aspen fork: the bytes after a label start with no end yet, as ranges in order.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub unbalanced: Vec<(usize, usize)>,
+    /// Aspen fork: where the last run of the characters an email address's name may have ended,
+    /// and whether an address with it as its name follows.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub atext: (usize, bool),
+    /// Aspen fork: what was looked for to the end of the text and is not there.
+    ///
+    /// Used when tokenizing [text content][crate::construct::text].
+    pub missing: Missing,
+    /// Aspen fork: where the HTML being read started.
+    ///
+    /// Used when tokenizing [html (text)][crate::construct::html_text].
+    pub html_start: usize,
+    /// Aspen fork: where the title being read started.
+    ///
+    /// Used when tokenizing a [title][crate::construct::partial_title].
+    pub title_start: usize,
+    /// Aspen fork: the title just read in a resource, from its opening marker to its closing one.
+    ///
+    /// Used when tokenizing a [label end][crate::construct::label_end].
+    pub title: (usize, usize),
+    /// Aspen fork: the last title in parentheses read that nothing ending a resource came after. A
+    /// title starts after white space, so its marker is not escaped, and one that starts in this
+    /// title ends where it does: many openings before one end would each read the text to it.
+    ///
+    /// Used when tokenizing a [label end][crate::construct::label_end].
+    pub refused_title: (usize, usize),
+    /// Aspen fork: the last punctuation looked at for whether it ends an autolink literal.
+    ///
+    /// Used when tokenizing [autolink literals][crate::construct::gfm_autolink_literal].
+    pub trail: Trail,
+    /// Aspen fork: where the last `_` in the domain of an autolink literal was, and that of the last
+    /// domain refused for its `_`.
+    ///
+    /// Used when tokenizing [autolink literals][crate::construct::gfm_autolink_literal].
+    pub underscore: (usize, usize),
 
     /// List of defined definition identifiers.
     pub definitions: Vec<String>,
@@ -314,13 +401,18 @@ pub struct Tokenizer<'a> {
     ///
     /// Used when tokenizing [document content][crate::construct::document].
     pub concrete: bool,
-    /// Whether this row is piercing into the current construct with more
-    /// containers.
-    ///
-    /// Used when tokenizing [document content][crate::construct::document].
-    pub pierce: bool,
-    /// Whether this line is lazy: there are less containers than before.
+    /// Aspen fork: what [document content][crate::construct::document] found of the containers of
+    /// each line, from `first_line` on: [`Tokenizer::lazy`] and [`Tokenizer::pierce`].
+    line_containers: Vec<LineContainers>,
+}
+
+/// Aspen fork: what document content found of a line's containers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LineContainers {
+    /// Whether there are less containers than before.
     pub lazy: bool,
+    /// Whether the line is piercing into the current construct with more containers.
+    pub pierce: bool,
 }
 
 impl<'a> Tokenizer<'a> {
@@ -345,6 +437,7 @@ impl<'a> Tokenizer<'a> {
                 document_exits: vec![],
                 document_continued: 0,
                 document_lazy_accepting_before: false,
+                document_pierce: false,
                 document_data_index: None,
                 document_child_state: None,
                 document_child: None,
@@ -355,6 +448,15 @@ impl<'a> Tokenizer<'a> {
                 end: 0,
                 label_starts: vec![],
                 label_starts_loose: vec![],
+                unbalanced: vec![],
+                atext: (0, false),
+                missing: Missing::default(),
+                html_start: 0,
+                title_start: 0,
+                title: (0, 0),
+                refused_title: (0, 0),
+                trail: Trail::default(),
+                underscore: (0, 0),
                 marker: 0,
                 marker_b: 0,
                 markers: &[],
@@ -382,9 +484,8 @@ impl<'a> Tokenizer<'a> {
             },
             map: EditMap::new(),
             interrupt: false,
-            pierce: false,
             concrete: false,
-            lazy: false,
+            line_containers: vec![],
             resolvers: vec![],
         }
     }
@@ -423,6 +524,40 @@ impl<'a> Tokenizer<'a> {
         }
 
         self.account_for_potential_skip();
+    }
+
+    /// Aspen fork: say what `line`’s containers are, before it is fed.
+    pub fn define_line_containers(&mut self, line: usize, containers: LineContainers) {
+        let at = line - self.first_line;
+
+        if at >= self.line_containers.len() {
+            self.line_containers
+                .resize(at + 1, LineContainers::default());
+        }
+
+        self.line_containers[at] = containers;
+    }
+
+    /// Whether the current line is lazy: there are less containers than before.
+    ///
+    /// Aspen fork: of the line the tokenizer is at, not of the last one document content found
+    /// the containers of, as a line is read again when what it might have opened turns out, at
+    /// its end or on the next line, not to be there (`<` at the end of the document, as HTML).
+    pub fn lazy(&self) -> bool {
+        self.containers_here().lazy
+    }
+
+    /// Whether the current line is piercing into the current construct with more containers.
+    ///
+    /// Aspen fork: of the line the tokenizer is at, as [`Tokenizer::lazy`] is.
+    pub fn pierce(&self) -> bool {
+        self.containers_here().pierce
+    }
+
+    /// What document content found of the current line’s containers; nothing outside flow content.
+    fn containers_here(&self) -> LineContainers {
+        let at = self.point.line - self.first_line;
+        self.line_containers.get(at).copied().unwrap_or_default()
     }
 
     /// Increment the current positional info if we’re right after a line

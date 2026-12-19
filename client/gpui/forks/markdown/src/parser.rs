@@ -25,6 +25,10 @@ pub struct ParseState<'a> {
     pub definitions: Vec<String>,
     /// Set of defined GFM footnote definition identifiers.
     pub gfm_footnote_definitions: Vec<String>,
+    /// Aspen fork: the length in characters of the longest identifier of either kind.
+    pub longest_identifier: usize,
+    /// Aspen fork: how many containers may be open in one another before no more are opened.
+    pub max_containers: usize,
 }
 
 /// Turn a string of markdown into events.
@@ -33,6 +37,7 @@ pub struct ParseState<'a> {
 pub fn parse<'a>(
     value: &'a str,
     options: &'a ParseOptions,
+    max_containers: usize,
 ) -> Result<(Vec<Event>, ParseState<'a>), message::Message> {
     let bytes = value.as_bytes();
 
@@ -46,6 +51,8 @@ pub fn parse<'a>(
         },
         definitions: vec![],
         gfm_footnote_definitions: vec![],
+        longest_identifier: 0,
+        max_containers,
     };
 
     let start = Point {
@@ -65,6 +72,16 @@ pub fn parse<'a>(
     let mut events = tokenizer.events;
 
     loop {
+        for identifier in result
+            .gfm_footnote_definitions
+            .iter()
+            .chain(&result.definitions)
+        {
+            parse_state.longest_identifier = parse_state
+                .longest_identifier
+                .max(identifier.chars().count());
+        }
+
         let fn_defs = &mut parse_state.gfm_footnote_definitions;
         let defs = &mut parse_state.definitions;
         fn_defs.append(&mut result.gfm_footnote_definitions);

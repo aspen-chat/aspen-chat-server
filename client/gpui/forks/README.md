@@ -815,24 +815,74 @@ cargo test
 - **Imported in:** the commit "GPUI client: import markdown 1.0.0 to fork": the published manifest,
   sources, and license, without cargo's `Cargo.toml.orig` and `.cargo_vcs_info.json`, its
   `Cargo.lock`, or the README.
-- **What differs:** `*` and `_` written against each other open and close as CommonMark's flanking
-  rules say. Upstream's `construct::attention::get_sequences` lets either marker open whenever the
-  other follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
-  CommonMark and micromark-core-commonmark 2.0.4 (which `remark-parse` uses) read `x*`, an emphasis,
-  and `*y`. The fork drops those two arms; `~` keeps its exception, as micromark gives it. This is
-  what `aspen_client_markup` needs to read a message as the TypeScript client does, and its vectors
-  (`spec/markup/trees.json`) hold the two together. Its manifest is the published one with a
-  `[workspace]` table and a `[[test]]` added and the dev-dependencies removed (upstream's tests and
-  benches, which used them, are not published), each marked.
+- **What differs:** it reads what Aspen's messages hold as `remark-parse` and `remark-gfm`
+  (micromark-core-commonmark 2.0.4, micromark-extension-gfm-autolink-literal, and
+  mdast-util-gfm-autolink-literal) do, which is what `aspen_client_markup` needs to read a message
+  as the TypeScript client does. Its vectors (`spec/markup/trees.json`) hold the two together. Each
+  change in the sources is marked "Aspen fork".
+  - `*` and `_` written against each other open and close as CommonMark's flanking rules say.
+    Upstream's `construct::attention::get_sequences` lets either marker open whenever the other
+    follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
+    CommonMark and micromark read `x*`, an emphasis, and `*y`. The fork drops those two arms; `~`
+    keeps its exception, as micromark gives it.
+  - `to_mdast_with_parts` (`src/written_parts.rs`) gives the tree `to_mdast` does and, beside it,
+    where the label, destination, title, and reference of each link, image, and definition were
+    written, and each code span. The events hold these and the tree does not. `aspen_client_markup`
+    reads the addresses in each part alone.
+  - No literal address starts after a `[` or `![` with no `]` yet (`after_unbalanced`), so the words
+    of ``[https://a.example/`b`](c)`` are an address and code, not one address.
+  - In such brackets an `@` inside an address is the address's own (`resolve`, `address_end`):
+    `[https://a.example/?to=b@c.example]` holds no email address.
+  - `www.b@c.example` is an email address (`begins_email`), where upstream reads `www.b` as an
+    address first.
+  - Four texts upstream panics on, or nests wrongly, are read: a list item after one that ends in
+    code with no closing fence (` - ``` ` and then `- b`, or `1. b`), as `list_item::resolve` finds
+    where each item ends by the item's own events; a heading whose paragraph starts with an
+    underline that has nothing over it (`heading_setext::resolve`); a space before a line's end in a
+    link's title (`resolve_whitespace` leaves content still to be read alone); and a list item,
+    quote, or footnote after a table that ends in what may begin HTML (`- <`). A construct that
+    turns out not to be there only once its line has ended is read again from the line's start, and
+    upstream then answers whether the line is lazy, or opens a container, for the line after it or
+    for none. The fork keeps the answer for each line (`Tokenizer::lazy` and `Tokenizer::pierce`),
+    as micromark does.
+  - Text after a container's mark and a tab (`>` and a tab) leaves the tab out (`trim_data`), and
+    what starts in the columns left of a tab is placed after it (`Point::to_unist`), as in
+    micromark.
+  - A label keeps the space after its first word (`normalize_identifier`), so `[a b]` is not defined
+    by `[ab]: …`.
+  - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
+    character of two UTF-16 units may begin an address's domain (`https://😀.example`).
+  - It reads a text in time that grows with its length, whatever it holds. The client reads messages
+    on the thread that draws, and upstream takes time in the square of the length over many shapes
+    (0.6 seconds over 10,000 characters of ` ``\ `). The trees are the same. What a construct looked
+    for to the end of the text and did not find (`tokenizer::Missing`), a title that nothing ending
+    a resource came after (`refused_title`), a run of punctuation after an address (`check_trail`),
+    and an address refused for its `_` are each read once and kept. `attention::resolve` walks over
+    no sequence twice for one kind of closer, `EditMap` finds an edit by its index, brackets around
+    more text than the longest identifier are not looked up, `document::ends_in_text` does not walk
+    back over the empty lines of code with no closing fence, and `to_mdast` keeps the nodes still
+    open beside the tree (`OpenTree`) where upstream walks down from the root at each event.
+  - `to_mdast_with_parts` opens no more containers (quotes, list items, and footnote definitions) in
+    one another than its caller asks. CommonMark reads each line against every container open before
+    it, so hundreds of footnotes nested on one line and the lines after them take time with the
+    product of the two however they are read. `aspen_client_markup` asks for one more than
+    `MAX_NESTING`, at which the message is its plain text whatever else it holds, so nothing it
+    shows depends on this.
+  - Its manifest is the published one with a `[workspace]` table and a `[[test]]` for each of its
+    tests added and the dev-dependencies removed (upstream's tests and benches, which used them, are
+    not published), each marked.
 - **Upstream's own fix:** none yet. Drop this fork when a release of markdown-rs reads these as
-  micromark does: run `tests/attention_flanking.rs` against it, and
+  micromark does and gives where a link's parts were written: run `tests/` against it, and
   `cargo test -p aspen_client_markup` with the `[patch.crates-io]` entry removed.
 
 ### Running its tests
 
-`tests/attention_flanking.rs` holds the change, each answer as micromark with
-micromark-extension-gfm writes it; upstream 1.0.0 fails three of its five tests. The published unit
-tests in `src/` run too. Like `gpui_renderer_wgpu`, it is a workspace of its own:
+`tests/attention_flanking.rs`, `tests/blocks.rs`, `tests/literal_addresses.rs`, and
+`tests/written_parts.rs` hold the changes, each answer as micromark with micromark-extension-gfm
+gives it; upstream 1.0.0 fails three of the first's five tests. The published unit tests in `src/`
+run too, and `../../markup/tests/growth.rs` holds the time reading takes to the text's length, and
+`../../markup/tests/any_text.rs` that no text of a few pieces makes it panic. Like
+`gpui_renderer_wgpu`, it is a workspace of its own:
 
 ```sh
 cd client/gpui/forks/markdown

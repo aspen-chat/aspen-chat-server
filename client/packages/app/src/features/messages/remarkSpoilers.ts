@@ -8,7 +8,7 @@ import type {
   Text,
 } from "mdast";
 import { visit } from "unist-util-visit";
-import { markersOf, sliceText } from "@/features/messages/markerText";
+import { appendText, markersOf, sliceText } from "@/features/messages/markerText";
 import { extentOf } from "@/features/messages/sourceExtent";
 
 /**
@@ -74,17 +74,16 @@ export function remarkSpoilers() {
       }
       const paragraph = node.children[0] as Paragraph;
       const first = paragraph.children[0] as Text;
-      if (first.data?.markers !== undefined) {
-        first.data.markers = `>${first.data.markers}`;
-      }
-      first.value = `>${first.value}`;
       // The `>` is the quote's own, so what holds it starts where the quote did.
-      for (const moved of [paragraph, first]) {
-        moved.data = {
-          ...moved.data,
-          extent: { start: extentOf(node).start, end: extentOf(moved).end },
-        };
-      }
+      const { start } = extentOf(node);
+      const whole: Text = {
+        type: "text",
+        value: ">",
+        data: { extent: { start, end: extentOf(first).end } },
+      };
+      appendText(whole, first);
+      paragraph.children[0] = whole;
+      paragraph.data = { ...paragraph.data, extent: { start, end: extentOf(paragraph).end } };
       parent.children.splice(index, 1, ...(node.children as RootContent[]));
       return index;
     });

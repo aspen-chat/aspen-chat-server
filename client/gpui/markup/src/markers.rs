@@ -7,7 +7,7 @@
 //! beside its value: where the source holds `\|` or `&#124;` and the value a `|`, the `|` was
 //! not written as itself.
 
-use crate::syntax::{Extent, Kind, Node, Text};
+use crate::syntax::{Extent, Kind, Node, Part, Text, parts_within};
 
 /// The characters a spoiler's markers are spelled with.
 const MARKER_CHARACTERS: [char; 4] = ['|', '>', '!', '<'];
@@ -25,17 +25,26 @@ pub fn markers_of(text: &Text) -> &str {
 }
 
 /// The text from `from` to `to` (bytes) of `text`'s value, with the same stretch of its markers
-/// (`sliceText`), written nowhere known.
+/// and parts (`sliceText`), written nowhere known.
 pub fn slice_text(text: &Text, from: usize, to: usize) -> Node {
-    let mut node = Node::text(&text.value[from..to]);
-    if let (Some(markers), Some(sliced)) = (&text.markers, node.as_text_mut()) {
-        sliced.markers = Some(markers[from..to].to_owned());
-    }
-    node
+    let sliced = Text {
+        value: text.value[from..to].to_owned(),
+        markers: text
+            .markers
+            .as_ref()
+            .map(|markers| markers[from..to].to_owned()),
+        parts: parts_within(&text.parts, from..to),
+    };
+    Node::new(Kind::Text(sliced), Extent::default(), Vec::new())
 }
 
-/// Adds `added`'s text to the end of `text`'s, markers included (`appendText`).
+/// Adds `added`'s text to the end of `text`'s, markers and parts included (`appendText`).
 pub fn append_text(text: &mut Text, added: &Text) {
+    let moved = text.value.len();
+    text.parts.extend(added.parts.iter().map(|part| Part {
+        range: part.range.start + moved..part.range.end + moved,
+        holds: part.holds,
+    }));
     if text.markers.is_some() || added.markers.is_some() {
         let markers = format!("{}{}", markers_of(text), markers_of(added));
         text.markers = Some(markers);

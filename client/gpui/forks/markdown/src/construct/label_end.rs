@@ -187,11 +187,12 @@ use crate::subtokenize::Subresult;
 use crate::tokenizer::{Label, LabelKind, LabelStart, Tokenizer};
 use crate::util::{
     constant::RESOURCE_DESTINATION_BALANCE_MAX,
-    normalize_identifier::normalize_identifier,
+    normalize_identifier::{is_longer, normalize_identifier},
     skip,
     slice::{Position, Slice},
 };
 use alloc::{string::String, vec};
+use core::mem;
 
 /// Start of label end.
 ///
@@ -259,13 +260,19 @@ pub fn after(tokenizer: &mut Tokenizer) -> State {
     );
 
     // We don’t care about virtual spaces, so `indices` and `as_str` are fine.
-    let mut id = normalize_identifier(
-        Slice::from_indices(tokenizer.parse_state.bytes, indices.0, indices.1).as_str(),
-    );
+    let slice = Slice::from_indices(tokenizer.parse_state.bytes, indices.0, indices.1);
+    // Aspen fork: text longer than every definition’s identifier matches none, so it is not
+    // normalized: in many nested brackets, that would read the text between each pair again.
+    let longer = is_longer(slice.as_str(), tokenizer.parse_state.longest_identifier);
+    let mut id = if longer {
+        String::new()
+    } else {
+        normalize_identifier(slice.as_str())
+    };
 
     // See if this matches a footnote definition.
     if start.kind == LabelKind::GfmFootnote {
-        if tokenizer.parse_state.gfm_footnote_definitions.contains(&id) {
+        if !longer && tokenizer.parse_state.gfm_footnote_definitions.contains(&id) {
             return State::Retry(StateName::LabelEndOk);
         }
 
@@ -277,7 +284,7 @@ pub fn after(tokenizer: &mut Tokenizer) -> State {
         id = new_id;
     }
 
-    let defined = tokenizer.parse_state.definitions.contains(&id);
+    let defined = !longer && tokenizer.parse_state.definitions.contains(&id);
 
     match tokenizer.current {
         // Resource (`[asd](fgh)`)?
@@ -346,6 +353,7 @@ pub fn reference_not_full(tokenizer: &mut Tokenizer) -> State {
 pub fn ok(tokenizer: &mut Tokenizer) -> State {
     // Remove the start.
     let label_start = tokenizer.tokenize_state.label_starts.pop().unwrap();
+    note_unbalanced(tokenizer, label_start.start.0, tokenizer.point.index);
 
     // If this is a link or footnote, we need to mark earlier link starts as no
     // longer viable for use (as they would otherwise contain a link).
@@ -386,9 +394,21 @@ pub fn ok(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn nok(tokenizer: &mut Tokenizer) -> State {
     let start = tokenizer.tokenize_state.label_starts.pop().unwrap();
+    note_unbalanced(tokenizer, start.start.0, tokenizer.point.index);
     tokenizer.tokenize_state.label_starts_loose.push(start);
     tokenizer.tokenize_state.end = 0;
     State::Nok
+}
+
+/// Aspen fork: notes that the text from the label start whose events begin at `start` to `end`
+/// comes after a bracket with no end yet, once no label start is left open in it.
+///
+/// Used when resolving [autolink literals][crate::construct::gfm_autolink_literal].
+fn note_unbalanced(tokenizer: &mut Tokenizer, start: usize, end: usize) {
+    if tokenizer.tokenize_state.label_starts.is_empty() {
+        let start = tokenizer.events[start].point.index;
+        tokenizer.tokenize_state.unbalanced.push((start, end));
+    }
 }
 
 /// At a resource.
@@ -502,6 +522,14 @@ pub fn resource_destination_missing(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn resource_between(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
+        // Aspen fork: a title from here would end where an earlier one did, and nothing that ends a
+        // resource comes after that.
+        Some(b'(')
+            if tokenizer.tokenize_state.refused_title.0 < tokenizer.point.index
+                && tokenizer.point.index < tokenizer.tokenize_state.refused_title.1 =>
+        {
+            State::Nok
+        }
         Some(b'"' | b'\'' | b'(') => {
             tokenizer.tokenize_state.token_1 = Name::ResourceTitle;
             tokenizer.tokenize_state.token_2 = Name::ResourceTitleMarker;
@@ -526,6 +554,10 @@ pub fn resource_title_after(tokenizer: &mut Tokenizer) -> State {
     tokenizer.tokenize_state.token_1 = Name::Data;
     tokenizer.tokenize_state.token_2 = Name::Data;
     tokenizer.tokenize_state.token_3 = Name::Data;
+    tokenizer.tokenize_state.title = (
+        tokenizer.tokenize_state.title_start,
+        tokenizer.point.index - 1,
+    );
 
     if matches!(tokenizer.current, Some(b'\t' | b'\n' | b' ')) {
         tokenizer.attempt(
@@ -545,6 +577,7 @@ pub fn resource_title_after(tokenizer: &mut Tokenizer) -> State {
 ///          ^
 /// ```
 pub fn resource_end(tokenizer: &mut Tokenizer) -> State {
+    let title = mem::take(&mut tokenizer.tokenize_state.title);
     match tokenizer.current {
         Some(b')') => {
             tokenizer.enter(Name::ResourceMarker);
@@ -552,6 +585,10 @@ pub fn resource_end(tokenizer: &mut Tokenizer) -> State {
             tokenizer.exit(Name::ResourceMarker);
             tokenizer.exit(Name::Resource);
             State::Ok
+        }
+        _ if tokenizer.parse_state.bytes[title.0] == b'(' && title.1 > 0 => {
+            tokenizer.tokenize_state.refused_title = title;
+            State::Nok
         }
         _ => State::Nok,
     }
@@ -674,6 +711,13 @@ pub fn reference_collapsed_open(tokenizer: &mut Tokenizer) -> State {
 pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
     // Inject labels.
     let labels = tokenizer.tokenize_state.labels.split_off(0);
+    let open = tokenizer.tokenize_state.label_starts.first();
+    if let Some(start) = open.map(|start| tokenizer.events[start.start.0].point.index) {
+        tokenizer
+            .tokenize_state
+            .unbalanced
+            .push((start, usize::MAX));
+    }
     inject_labels(tokenizer, &labels);
     // Handle loose starts.
     let starts = tokenizer.tokenize_state.label_starts.split_off(0);

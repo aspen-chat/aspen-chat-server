@@ -1,6 +1,7 @@
 import type { Parent, PhrasingContent, Root, Text } from "mdast";
 import { visit } from "unist-util-visit";
 import { EMOJI_REFERENCE } from "@/features/emoji/customEmoji";
+import { sliceText } from "@/features/messages/markerText";
 
 /**
  * A custom emoji in the syntax tree: `<:id>`, as the server stores it. Rendered by
@@ -21,7 +22,7 @@ export function remarkCustomEmoji() {
       if (parent === undefined || index === undefined) {
         return;
       }
-      const pieces = splitReferences(node.value);
+      const pieces = splitReferences(node);
       if (pieces.length === 1 && pieces[0]?.type === "text") {
         return;
       }
@@ -31,15 +32,16 @@ export function remarkCustomEmoji() {
   };
 }
 
-function splitReferences(value: string): PhrasingContent[] {
+function splitReferences(node: Text): PhrasingContent[] {
+  const { value } = node;
   const pieces: PhrasingContent[] = [];
   let last = 0;
   for (const match of value.matchAll(EMOJI_REFERENCE)) {
     const at = match.index;
     if (at > last) {
-      pieces.push({ type: "text", value: value.slice(last, at) });
+      pieces.push(sliceText(node, last, at));
     }
-    const node: CustomEmojiNode = {
+    const found: CustomEmojiNode = {
       type: "customEmoji",
       children: [{ type: "text", value: match[0] }],
       data: {
@@ -47,11 +49,11 @@ function splitReferences(value: string): PhrasingContent[] {
         hProperties: { dataEmoji: match[1]?.toLowerCase() ?? "" },
       },
     };
-    pieces.push(node as unknown as PhrasingContent);
+    pieces.push(found as unknown as PhrasingContent);
     last = at + match[0].length;
   }
   if (last < value.length) {
-    pieces.push({ type: "text", value: value.slice(last) });
+    pieces.push(sliceText(node, last));
   }
   return pieces;
 }
