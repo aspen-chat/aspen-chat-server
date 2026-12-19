@@ -37,8 +37,7 @@ use gpui_kit::*;
 use image::ImageFormat;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use support::drive::{
     click, click_box, click_label, in_scope, linger, press, save, settle, shows_box, sign_in,
@@ -652,31 +651,16 @@ fn reading_back_short_lines(
     community: CommunityId,
     directory: &Path,
 ) {
-    let poster = support::signed_in(&Io::new().unwrap(), origin, owner);
-    let channel = block_on(
-        poster.call(operations::create_channel(&support::request(json!({
-            "community": community, "name": "short-lines", "sortIndex": 2, "ty": "text",
-        })))),
-    )
-    .expect("making the channel of short lines")
-    .id;
-    let mut lines = Vec::with_capacity(SHORT_LINES);
-    for n in 1..=SHORT_LINES {
-        lines.push(post_line(&poster, channel, &format!("Line {n}")));
-    }
-    let (first, newest) = (lines[0], lines[SHORT_LINES - 1]);
-
-    // Every read of the channel's messages from when the reader begins: those before one it
-    // holds, which show the watch sees the reader's reads, and those after one.
-    let watching = Arc::new(AtomicBool::new(false));
+    // Every read of the messages at this path, from when the reader begins and it is set: those
+    // before one the reader holds, which show the watch sees their reads, and those after one.
+    let watched = Arc::new(OnceLock::<String>::new());
     let (older_reads, newer_reads) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::new())));
     let io = Io::new().unwrap().watched({
-        let (watching, older_reads, newer_reads) =
-            (watching.clone(), older_reads.clone(), newer_reads.clone());
-        let messages = format!("/api/v1/channels/{}/messages", channel.0);
+        let (watched, older_reads, newer_reads) =
+            (watched.clone(), older_reads.clone(), newer_reads.clone());
         move |request| {
             let url = Url::parse(&request.url).expect("a request's URL");
-            if !watching.load(Ordering::SeqCst) || url.path() != messages {
+            if watched.get().is_none_or(|messages| url.path() != messages) {
                 return;
             }
             if url.query_pairs().any(|(name, _)| name == "after") {
@@ -689,6 +673,27 @@ fn reading_back_short_lines(
     });
     let window = sign_in_at(cx, &io, origin, reader, size(px(1100.), px(1400.)));
     settle(cx, window, |window| shows_box(window, "general"));
+    // Made once the reader is in, so only the event stream can show it to them, and its row says
+    // that their stream is connected. A channel opened before then would be given its lines of the
+    // last minute by the stream's replay, leaving no older page to read.
+    let poster = support::signed_in(&Io::new().unwrap(), origin, owner);
+    let channel = block_on(
+        poster.call(operations::create_channel(&support::request(json!({
+            "community": community, "name": "short-lines", "sortIndex": 2, "ty": "text",
+        })))),
+    )
+    .expect("making the channel of short lines")
+    .id;
+    settle(cx, window, |window| {
+        !window
+            .find_all(SharedString::from(format!("channel-{}", channel.0)))
+            .is_empty()
+    });
+    let mut lines = Vec::with_capacity(SHORT_LINES);
+    for n in 1..=SHORT_LINES {
+        lines.push(post_line(&poster, channel, &format!("Line {n}")));
+    }
+    let (first, newest) = (lines[0], lines[SHORT_LINES - 1]);
     open_channel(cx, window, channel);
     awaited(cx, window, directory, "the newest short line", |window| {
         row_bounds(window, newest).is_some()
@@ -699,7 +704,9 @@ fn reading_back_short_lines(
         row_bounds_in_view(cx, window, newest).is_some(),
         "the newest line is still in view once history has paged in"
     );
-    watching.store(true, Ordering::SeqCst);
+    watched
+        .set(format!("/api/v1/channels/{}/messages", channel.0))
+        .unwrap();
 
     let in_view = |cx: &mut HeadlessAppContext| {
         cx.update_window(window, |_, window, _| {
