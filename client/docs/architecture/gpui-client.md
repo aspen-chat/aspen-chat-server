@@ -734,8 +734,8 @@ What differs from the TypeScript client:
 
 - **Blur.** GPUI has no blur, so a spoilered picture or poster is covered by a picture of itself
   shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
-  What lies under a cover is drawn with no ids, so assistive technology hears only the button that
-  reveals it.
+  What lies under a cover keeps its room, neither drawn nor told to assistive technology, which
+  hears only the button over the whole of it that reveals it (`spoiler::SpoilerCover`).
 - **Playing.** Sounds and videos play in place where the build has a speaker for them, and otherwise
   a sound is a file to save and a video opens in the system's browser (see Media). A link to a
   player the TypeScript client frames plays in its card: pressing play swaps the provider's player

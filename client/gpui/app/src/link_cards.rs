@@ -8,8 +8,8 @@
 
 use crate::attachments::play_mark;
 use crate::embed::BrowserView;
-use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Media, Seen, Waits};
+use crate::spoiler::SpoilerCover;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::media::video::player_src;
 use aspen_client_core::media::{MAX_PICTURE_HEIGHT, kept_room};
@@ -61,13 +61,13 @@ pub fn cards(drawing: &CardDrawing, cards: &[(LinkPreview, bool)], cx: &App) -> 
         .enumerate()
         .map(|(at, (preview, spoilered))| {
             if *spoilered && !drawing.revealed.contains(&preview.url) {
-                covered(
-                    drawing,
-                    at,
-                    &preview.url,
+                let (on_reveal, url) = (drawing.on_reveal.clone(), preview.url.clone());
+                SpoilerCover::new(
+                    ("reveal-card", at),
                     card(drawing, at, preview, true, cx),
-                    cx,
+                    move |window, cx| on_reveal(url.clone(), window, cx),
                 )
+                .into_any_element()
             } else {
                 card(drawing, at, preview, false, cx)
             }
@@ -75,8 +75,7 @@ pub fn cards(drawing: &CardDrawing, cards: &[(LinkPreview, bool)], cx: &App) -> 
         .collect()
 }
 
-/// A card; `still` draws it with nothing that has an id, to lie under a cover, where it would
-/// otherwise be heard and pressed though it is not drawn.
+/// A card; `still` draws it without its controls, its look and room to lie under a cover.
 fn card(
     drawing: &CardDrawing,
     at: usize,
@@ -351,36 +350,6 @@ fn framed(
                 .text_sm()
                 .child(heading)
                 .child(div().text_color(theme.muted_foreground).child(site)),
-        )
-        .into_any_element()
-}
-
-/// A card of a link inside a spoiler, `card` drawn still, covered until the reader reveals it,
-/// after which it stays shown while the message is.
-fn covered(drawing: &CardDrawing, at: usize, url: &str, card: AnyElement, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (on_reveal, url) = (drawing.on_reveal.clone(), url.to_owned());
-    div()
-        .relative()
-        .overflow_hidden()
-        .rounded_md()
-        .child(div().invisible().child(card))
-        .child(div().absolute().inset_0().bg(theme.muted))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Button::new(("reveal-card", at))
-                        .rounded(px(999.))
-                        .compact()
-                        .icon(Icon::Eye.weight(Weight::Bold))
-                        .label(tr::reveal_spoiler_card())
-                        .on_click(move |_, window, cx| on_reveal(url.clone(), window, cx)),
-                ),
         )
         .into_any_element()
 }

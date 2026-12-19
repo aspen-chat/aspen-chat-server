@@ -250,7 +250,8 @@ impl Media {
         Media::install_reading(io, Rc::new(io.clone()), cx);
     }
 
-    fn install_reading(io: &Io, reader: Rc<dyn MediaReader>, cx: &mut App) {
+    /// [`Media::install`], its files read from `reader`.
+    pub(crate) fn install_reading(io: &Io, reader: Rc<dyn MediaReader>, cx: &mut App) {
         let media = Media {
             heads: Rc::new(Heads::new(reader.clone())),
             reader,

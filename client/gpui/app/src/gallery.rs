@@ -7,8 +7,9 @@
 //!
 //! Swiping, pinching, and zooming are a touch screen's, which this client does not run on yet.
 
-use crate::icons::{Icon, Weight};
+use crate::icons::Icon;
 use crate::media::{Arrived, Fit, Media, Seen};
+use crate::spoiler::SpoilerCover;
 use crate::waiting;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
@@ -131,18 +132,31 @@ impl Gallery {
                 (picture.shown(), Seen::Reading)
             }
         };
-        let covered = self.covered(picture);
-        let drawn = match seen {
-            Seen::Ready(image) if covered => match media.blurred(src, fit, cx) {
-                Seen::Ready(blurred) => {
-                    let natural = media
-                        .source_size(src)
-                        .unwrap_or((image.size(0).width.0 as u32, image.size(0).height.0 as u32));
-                    fitted_blur(blurred, natural, window)
+        // The room it will take, where its message says its size.
+        let waiting_room = match known_size(picture) {
+            Some(natural) => fitted(natural, window),
+            None => size(UNKNOWN_SIDE, UNKNOWN_SIDE),
+        };
+        let covering = picture.attachment.filter(|_| self.covered(picture));
+        let drawn = match (seen, covering) {
+            (Seen::Ready(image), Some(attachment)) => {
+                let natural = media
+                    .source_size(src)
+                    .unwrap_or((image.size(0).width.0 as u32, image.size(0).height.0 as u32));
+                let cover = self.cover(attachment, fitted(natural, window), cx);
+                match media.blurred(src, fit, cx) {
+                    Seen::Ready(blurred) => cover.blurred(
+                        // A few pixels, stretched to the picture's proportions, not its own.
+                        img(blurred).size_full().object_fit(ObjectFit::Fill),
+                    ),
+                    Seen::Reading | Seen::Failed => cover,
                 }
-                Seen::Reading | Seen::Failed => div().size_full().into_any_element(),
-            },
-            Seen::Ready(image) => img(image)
+                .into_any_element()
+            }
+            (Seen::Reading, Some(attachment)) => {
+                self.cover(attachment, waiting_room, cx).into_any_element()
+            }
+            (Seen::Ready(image), None) => img(image)
                 .id("gallery-picture")
                 .role(Role::Image)
                 .aria_label(picture.alt(|name| tr::image_alt(name)))
@@ -150,37 +164,12 @@ impl Gallery {
                 .object_fit(ObjectFit::Contain)
                 .occlude()
                 .into_any_element(),
-            // The room it will take, where its message says its size.
-            Seen::Reading => reading(match known_size(picture) {
-                Some(natural) => fitted(natural, window),
-                None => size(UNKNOWN_SIDE, UNKNOWN_SIDE),
-            }),
-            Seen::Failed => div()
+            (Seen::Reading, None) => reading(waiting_room),
+            (Seen::Failed, _) => div()
                 .text_color(gpui_kit::white())
                 .child(tr::attachment_unavailable())
                 .into_any_element(),
         };
-        let reveal = picture.attachment.filter(|_| covered).map(|attachment| {
-            let on_reveal = self.on_reveal.clone();
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Button::new("gallery-reveal")
-                        .rounded(px(999.))
-                        .compact()
-                        .icon(Icon::Eye.weight(Weight::Bold))
-                        .label(tr::reveal_spoiler_card())
-                        .on_click(cx.listener(move |gallery, _, window, cx| {
-                            gallery.revealed.insert(attachment);
-                            on_reveal(attachment, window, cx);
-                            cx.notify();
-                        })),
-                )
-        });
         div()
             .relative()
             .flex_1()
@@ -190,8 +179,30 @@ impl Gallery {
             .items_center()
             .justify_center()
             .child(drawn)
-            .children(reveal)
             .into_any_element()
+    }
+
+    /// The cover of the picture that is `attachment`, a spoiler, where `room` is drawn for it.
+    fn cover(
+        &self,
+        attachment: AttachmentId,
+        room: Size<Pixels>,
+        cx: &Context<Self>,
+    ) -> SpoilerCover {
+        let (on_reveal, gallery) = (self.on_reveal.clone(), cx.weak_entity());
+        SpoilerCover::new(
+            "gallery-reveal",
+            div().w(room.width).h(room.height),
+            move |window, cx| {
+                on_reveal(attachment, window, cx);
+                let revealed = gallery.update(cx, |gallery, cx| {
+                    gallery.revealed.insert(attachment);
+                    cx.notify();
+                });
+                // The gallery went with the press that revealed it.
+                revealed.ok();
+            },
+        )
     }
 
     fn thumbnails(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -262,22 +273,6 @@ impl Gallery {
         let row = row.overflow_x_scroll();
         row.occlude().children(thumbnails)
     }
-}
-
-/// A blurred stand-in drawn at the size the picture itself would be fitted to: the stand-in is
-/// a few pixels, so it is stretched to the picture's proportions rather than its own.
-fn fitted_blur(
-    blurred: std::sync::Arc<RenderImage>,
-    natural: (u32, u32),
-    window: &Window,
-) -> AnyElement {
-    let room = fitted(natural, window);
-    img(blurred)
-        .w(room.width)
-        .h(room.height)
-        .object_fit(ObjectFit::Fill)
-        .rounded_md()
-        .into_any_element()
 }
 
 /// The side of what stands in for a picture on its way whose size its message does not say.
