@@ -32,6 +32,7 @@ use crate::peer_connection::{
     DescriptionKind, IceCandidate, IceServer, PeerConnection, PeerConnectionError,
     PeerConnectionFactory, PeerConnectionKind, PeerConnectionObserver, SessionDescription, StatsOf,
 };
+use crate::runtime::{Instant, SystemTime, UNIX_EPOCH, sleep, spawn};
 use crate::state::{
     EndedBy, FileCommand, FileFailure, FileOfferState, FilesState, TransferRoute, TransferState,
     TransferStatus,
@@ -40,9 +41,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
-use tokio::time::Instant;
 use uuid::Uuid;
 use voice_protocol::signal::{
     ClientMessage, FileOffer, ServerMessage, TransferEnd, TransferLink, TransferMode,
@@ -384,7 +384,7 @@ impl Transfers {
             self.stop(live, None);
         }
         for (_, sink) in self.sinks.drain() {
-            tokio::spawn(async move { sink.discard().await });
+            spawn(async move { sink.discard().await });
         }
         let gone: Vec<Uuid> = self
             .references
@@ -431,7 +431,7 @@ impl Transfers {
         };
         self.asked_offers.insert(offer, asked);
         let (files, internal) = (self.files.clone(), self.internal.clone());
-        tokio::spawn(async move {
+        spawn(async move {
             let result = match files.open(reference).await {
                 Ok(source) => {
                     let size = source.size();
@@ -516,7 +516,7 @@ impl Transfers {
         }
         self.asked_accepts.insert(offer, (mode, name));
         let (files, internal) = (self.files.clone(), self.internal.clone());
-        tokio::spawn(async move {
+        spawn(async move {
             let result = files.create_sink(destination).await;
             let _ = internal.send(Internal::Files(Event::SinkOpened { offer, result }));
         });
@@ -544,7 +544,7 @@ impl Transfers {
             }
         };
         let Some(link) = link else {
-            tokio::spawn(async move { sink.discard().await });
+            spawn(async move { sink.discard().await });
             return;
         };
         // The offer may have gone while the place was being opened: then there is nothing to
@@ -560,7 +560,7 @@ impl Transfers {
                 name,
                 detail: "the offer no longer stands".to_string(),
             });
-            tokio::spawn(async move { sink.discard().await });
+            spawn(async move { sink.discard().await });
             return;
         }
         self.drop_sink(offer);
@@ -583,7 +583,7 @@ impl Transfers {
     /// Discards the place a sink was opened for, when its transfer will not start.
     fn drop_sink(&mut self, offer: Uuid) {
         if let Some(sink) = self.sinks.remove(&offer) {
-            tokio::spawn(async move { sink.discard().await });
+            spawn(async move { sink.discard().await });
         }
     }
 
@@ -729,8 +729,8 @@ impl Transfers {
             offer.id,
             Duration::from_millis(offer.expires_in_ms),
         );
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
+        spawn(async move {
+            sleep(wait).await;
             let _ = internal.send(Internal::Files(Event::OfferExpired { offer: id, epoch }));
         });
     }
@@ -807,6 +807,9 @@ impl Transfers {
                 }
             }
         };
+        // Transfers are told apart by their offer and other side, so one of an offer taken again
+        // takes the place of the one that ended.
+        self.dismiss(offer, peer);
         let id = self.id();
         let observer = Arc::new(ConnectionObserver {
             transfer: id,
@@ -847,7 +850,7 @@ impl Transfers {
             Ok(pc) => pc,
             Err(e) => {
                 if let Some(sink) = sink {
-                    tokio::spawn(async move { sink.discard().await });
+                    spawn(async move { sink.discard().await });
                 }
                 link.send(ClientMessage::EndTransfer {
                     offer,
@@ -1073,8 +1076,8 @@ impl Transfers {
                         "the data channel closed"
                     };
                     let internal = self.internal.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(VERDICT_GRACE).await;
+                    spawn(async move {
+                        sleep(VERDICT_GRACE).await;
                         let _ = internal.send(Internal::Files(Event::Transfer {
                             transfer: id,
                             event: TransferEvent::VerdictDue(detail),
@@ -1143,8 +1146,8 @@ impl Transfers {
                     live.show_bytes();
                 }
                 let internal = self.internal.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(ROUTE_INTERVAL).await;
+                spawn(async move {
+                    sleep(ROUTE_INTERVAL).await;
                     let _ = internal.send(Internal::Files(Event::Transfer {
                         transfer: id,
                         event: TransferEvent::RouteDue,
@@ -1181,7 +1184,7 @@ impl Transfers {
                     live.state.size,
                     live.chunk,
                 );
-                tokio::spawn(pump(
+                spawn(pump(
                     id, internal, files, reference, size, chunk, channel, low, stopped,
                 ));
             }
@@ -1194,7 +1197,7 @@ impl Transfers {
                     let _ = tx.send(Write::Finish);
                 }
                 live.writer = Some(tx);
-                tokio::spawn(writer(id, internal, sink, live.state.size, rx));
+                spawn(writer(id, internal, sink, live.state.size, rx));
             }
         }
     }
@@ -1205,7 +1208,7 @@ impl Transfers {
             return;
         };
         let (pc, internal) = (live.pc.clone(), self.internal.clone());
-        tokio::spawn(async move {
+        spawn(async move {
             let route = match pc.stats(StatsOf::Connection).await {
                 Ok(json) => route_of(&json),
                 // A closed connection has no statistics; its last route stands.
@@ -1294,7 +1297,7 @@ impl Transfers {
         live.pc.close();
         let completed = matches!(outcome, Some((TransferStatus::Completed, _, _)));
         if !completed && let Some(sink) = live.sink.clone() {
-            tokio::spawn(async move { sink.discard().await });
+            spawn(async move { sink.discard().await });
         }
         let (status, ended_by, failure) = outcome?;
         Some(TransferState {

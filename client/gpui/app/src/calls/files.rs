@@ -5,7 +5,8 @@
 //! command that failed before any transfer came of it, until dismissed. The engine moves the
 //! files (`voice_client::transfers`): an offered file is read from where it lies, a chunk at a
 //! time, and a received one written where the user chose before it starts, so every received
-//! file is saved as it arrives.
+//! file is saved as it arrives, but in a browser with no dialog to choose a place in (Firefox,
+//! Safari), which holds it for its row's Save button.
 //!
 //! Every name someone else chose is shown without its format and control characters
 //! (`plain_file_name`), so a right-to-left override cannot disguise its extension, and saved
@@ -16,6 +17,7 @@ use crate::dialogs::{self, Enter};
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::call_files::{
     DEFAULT_VALIDITY, Receive, VALIDITY_CHOICES, has_files, receive_modes, safe_file_name,
@@ -36,25 +38,26 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use voice_client::state::{
     EndedBy, FileCommand, FileFailure, FileOfferState, FilesState, TransferRoute, TransferState,
     TransferStatus,
 };
 use voice_protocol::signal::{TransferMode, TransferRole};
+use web_time::{SystemTime, UNIX_EPOCH};
 
-/// What this app's calls offer and where they save, in place of the system's pickers, which the
-/// drivers set so a call they drive opens no picker on the desktop they run on: the file each
-/// offer is of, and the folder each accepted file is saved in, under its safe name.
-#[derive(Clone)]
-pub struct CallFilePicker {
-    pub offered: PathBuf,
-    pub saved_in: PathBuf,
-}
-
-impl Global for CallFilePicker {}
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod paths;
+#[cfg(target_family = "wasm")]
+pub use browser::HeldFile;
+#[cfg(target_family = "wasm")]
+use browser::{can_place, pick, place};
+#[cfg(not(target_family = "wasm"))]
+pub use paths::{CallFilePicker, HeldFile};
+#[cfg(not(target_family = "wasm"))]
+use paths::{can_place, pick, place};
 
 /// This device's clock, in milliseconds since the Unix epoch: the one the engine stamps an
 /// offer's expiry on as its frame arrives, so the two are compared on one clock.
@@ -194,14 +197,10 @@ pub fn panel(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement>
             )
             .when(empty, |panel| {
                 panel.child(
-                    div()
-                        .id("files-nothing")
+                    said("files-nothing", tr::files::nothing())
                         .test_support()
-                        .role(Role::Paragraph)
-                        .aria_label(tr::files::nothing())
                         .text_sm()
-                        .text_color(tokens.ink_muted)
-                        .child(tr::files::nothing()),
+                        .text_color(tokens.ink_muted),
                 )
             })
             .children(list(
@@ -393,13 +392,22 @@ fn transfer_row(
         | TransferStatus::Left
         | TransferStatus::NotPermitted => false,
     };
+    let unsaved = match transfer.status {
+        TransferStatus::Completed => !sending && calls.read(cx).holds_file(transfer.offer),
+        TransferStatus::Connecting
+        | TransferStatus::Moving
+        | TransferStatus::Cancelled
+        | TransferStatus::Failed
+        | TransferStatus::Left
+        | TransferStatus::NotPermitted => false,
+    };
     let status = match transfer.status {
         TransferStatus::Connecting => tr::files::connecting(),
         TransferStatus::Moving => {
             tr::files::progress(figures::size(transfer.bytes), figures::size(transfer.size))
         }
-        // A received file is written where its receiver chose as it arrives.
-        TransferStatus::Completed if sending => tr::files::completed(),
+        TransferStatus::Completed if sending || unsaved => tr::files::completed(),
+        // Written where its receiver chose as it arrived.
         TransferStatus::Completed => tr::files::saved(),
         TransferStatus::Cancelled => match transfer.ended_by {
             Some(EndedBy::ThisDevice) => tr::files::cancelled_by_self(),
@@ -438,19 +446,16 @@ fn transfer_row(
             small(format!("file-cancel-{key}"), tr::files::cancel_transfer())
                 .on_click(move |_, _, cx| calls.read(cx).cancel_transfer(offer, other))
         } else {
-            small(format!("file-dismiss-{key}"), tr::files::dismiss())
-                .on_click(move |_, _, cx| calls.read(cx).dismiss_transfer(offer, other))
+            small(format!("file-dismiss-{key}"), tr::files::dismiss()).on_click(move |_, _, cx| {
+                calls.update(cx, |calls, _| calls.dismiss_transfer(offer, other));
+            })
         }
     };
     let muted = |id: String, text: String| {
-        div()
-            .id(ElementId::Name(id.into()))
+        said(ElementId::Name(id.into()), text)
             .test_support()
-            .role(Role::Paragraph)
-            .aria_label(text.clone())
             .text_xs()
             .text_color(tokens.ink_muted)
-            .child(text)
     };
     row(
         format!("file-transfer-{key}"),
@@ -492,6 +497,11 @@ fn transfer_row(
                 ),
             )),
     )
+    .children(unsaved.then(|| {
+        let calls = calls.clone();
+        small(format!("file-save-{key}"), tr::files::save())
+            .on_click(move |_, _, cx| calls.read(cx).save_file(offer))
+    }))
     .child(action)
     .test_support()
     .into_any_element()
@@ -506,9 +516,24 @@ enum How {
 
 /// A file picked to offer.
 struct Picked {
-    path: PathBuf,
+    /// What the engine opens it by.
+    reference: String,
     name: String,
     size: u64,
+}
+
+/// Where a file received goes.
+struct Placed {
+    /// What the engine writes it by.
+    reference: String,
+    /// The file itself, where the user saves it once it has arrived.
+    held: Option<HeldFile>,
+}
+
+/// A file that could not be picked, by the name it has if it got that far, and why.
+struct Unpicked {
+    name: String,
+    reason: String,
 }
 
 /// Offering a file to the call (`OfferFileDialog`): the file, how long the offer stands, and how
@@ -541,58 +566,20 @@ fn open_offer(calls: &Entity<Calls>, relay_mbps: Option<u32>, window: &mut Windo
 }
 
 impl OfferForm {
-    /// Asks for the file: the system's picker, or what `CallFilePicker` names.
-    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = cx.try_global::<CallFilePicker>() {
-            let path = picker.offered.clone();
-            self.picked(path, cx);
-            return;
-        }
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(window, async move |form, cx| {
-            let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(error)) => {
-                    let _ = form.update(cx, |form, cx| {
-                        form.error = Some(tr::files::offer_failed(tr::files::no_file(), error));
-                        cx.notify();
-                    });
-                    None
-                }
-            };
-            if let Some(path) = path {
-                let _ = form.update(cx, |form, cx| form.picked(path, cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Reads the picked file's size off the window's thread, and holds it.
-    fn picked(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let read = path.clone();
-        let size = cx
-            .background_executor()
-            .spawn(async move { std::fs::metadata(&read).map(|metadata| metadata.len()) });
+    /// Asks for the file; closing the picker without a choice keeps the one picked before.
+    fn choose(&mut self, cx: &mut Context<Self>) {
+        let picked = pick(self.calls.read(cx).io(), cx);
         cx.spawn(async move |form, cx| {
-            let size = size.await;
+            let picked = picked.await;
             let _ = form.update(cx, |form, cx| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                match size {
-                    Ok(size) => {
+                match picked {
+                    Ok(None) => return,
+                    Ok(Some(file)) => {
                         form.error = None;
-                        form.file = Some(Picked { path, name, size });
+                        form.file = Some(file);
                     }
-                    Err(error) => {
-                        form.error = Some(tr::files::offer_failed(&name, error));
+                    Err(Unpicked { name, reason }) => {
+                        form.error = Some(tr::files::offer_failed(name, reason));
                     }
                 }
                 cx.notify();
@@ -605,18 +592,8 @@ impl OfferForm {
         let (Some(file), Some(how)) = (&self.file, self.how) else {
             return;
         };
-        // The engine opens the file by its path as text; one that is not text cannot be named
-        // to it.
-        let Some(path) = file.path.to_str() else {
-            self.error = Some(tr::files::offer_failed(
-                &file.name,
-                tr::context_menu::unreadable_file(),
-            ));
-            cx.notify();
-            return;
-        };
         self.calls.read(cx).offer_file(
-            path.to_owned(),
+            file.reference.clone(),
             file.name.clone(),
             how == How::Direct,
             self.validity,
@@ -729,7 +706,7 @@ impl Render for OfferForm {
                             } else {
                                 tr::files::change_file()
                             })
-                            .on_click(cx.listener(|form, _, window, cx| form.choose(window, cx))),
+                            .on_click(cx.listener(|form, _, _, cx| form.choose(cx))),
                     )
                     .child(chosen),
             )
@@ -856,56 +833,36 @@ impl ReceiveForm {
             Receive::RelayOnly => TransferMode::RelayOnly,
         };
         let name = safe_file_name(&plain_file_name(&self.offer.name));
-        if let Some(picker) = cx.try_global::<CallFilePicker>() {
-            let path = picker.saved_in.join(&name);
-            self.accept(path, mode, window, cx);
-            return;
-        }
-        let start = dirs::download_dir()
-            .or_else(std::env::home_dir)
-            .unwrap_or_default();
-        let picked = cx.prompt_for_new_path(&start, Some(&name));
+        let placed = place(name, self.calls.read(cx).io(), cx);
         cx.spawn_in(window, async move |form, cx| {
-            let path = match picked.await {
-                Ok(Ok(Some(path))) => path,
+            let placed = placed.await;
+            let _ = form.update_in(cx, |form, window, cx| match placed {
+                Ok(Some(place)) => form.accept(place, mode, window, cx),
                 // Closing the picker without choosing leaves the offer to accept later.
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(error)) => {
-                    let _ = form.update(cx, |form, cx| {
-                        form.error = Some(tr::files::receive_failed(
-                            plain_file_name(&form.offer.name),
-                            error,
-                        ));
-                        cx.notify();
-                    });
-                    return;
+                Ok(None) => {}
+                Err(reason) => {
+                    form.error = Some(tr::files::receive_failed(
+                        plain_file_name(&form.offer.name),
+                        reason,
+                    ));
+                    cx.notify();
                 }
-            };
-            let _ = form.update_in(cx, |form, window, cx| form.accept(path, mode, window, cx));
+            });
         })
         .detach();
     }
 
     fn accept(
         &mut self,
-        path: PathBuf,
+        place: Placed,
         mode: TransferMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The engine writes to the place by its path as text; one that is not text cannot be
-        // named to it.
-        let Some(place) = path.to_str() else {
-            self.error = Some(tr::files::receive_failed(
-                plain_file_name(&self.offer.name),
-                tr::context_menu::unreadable_file(),
-            ));
-            cx.notify();
-            return;
-        };
-        self.calls
-            .read(cx)
-            .accept_offer(self.offer.id, mode, place.to_owned());
+        let offer = self.offer.id;
+        self.calls.update(cx, |calls, _| {
+            calls.accept_offer(offer, mode, place.reference, place.held);
+        });
         self.close(window, cx);
     }
 }
@@ -977,7 +934,9 @@ impl Render for ReceiveForm {
             .when(modes.len() == 1, |form| {
                 form.child(small_hint(tr::files::only_option()))
             })
-            .child(small_hint(tr::files::choose_where()))
+            .when(can_place(self.calls.read(cx).io()), |form| {
+                form.child(small_hint(tr::files::choose_where()))
+            })
             .child(small_hint(tr::files::no_resume()))
             .children(failed("receive-failed", self.error.clone(), cx))
             .child(

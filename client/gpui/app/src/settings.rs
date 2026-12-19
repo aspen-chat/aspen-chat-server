@@ -64,8 +64,6 @@ pub fn open(
 ) {
     #[cfg(calls)]
     let audio = AudioSettings::new(sync, calls, cx);
-    #[cfg(target_family = "wasm")]
-    let audio = cx.new(crate::sounds::web_speakers::Speakers::new);
     crate::settings_search::Reveal::install(cx);
     let settings = cx.new(|cx| {
         let search =
@@ -80,7 +78,7 @@ pub fn open(
             accounts: accounts.clone(),
             confirming_off: false,
             confirming_sign_out: None,
-            #[cfg(any(calls, target_family = "wasm"))]
+            #[cfg(calls)]
             audio,
             search,
             scroll: ScrollHandle::new(),
@@ -164,9 +162,6 @@ pub struct Settings {
     confirming_sign_out: Option<String>,
     #[cfg(calls)]
     audio: AudioSettings,
-    /// The speakers the browser lists.
-    #[cfg(target_family = "wasm")]
-    audio: Entity<crate::sounds::web_speakers::Speakers>,
     /// The settings search's field (`settings_search`).
     search: Entity<InputState>,
     /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
@@ -272,7 +267,7 @@ impl AudioSettings {
 }
 
 /// Where the settings search finds the choice of the speaker notification sounds play through.
-#[cfg(any(calls, target_family = "wasm"))]
+#[cfg(calls)]
 fn notification_speaker(select: AnyElement, cx: &App) -> AnyElement {
     anchor(Setting::UserAudioNotificationOutput, select, cx)
 }
@@ -712,7 +707,7 @@ impl Settings {
     /// camera (`AudioSection`).
     #[cfg(calls)]
     fn audio(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::calls::devices::{Kind, device_select, volume};
+        use crate::calls::devices::{Kind, device_select, notice, unsupported, volume};
         let AudioSettings {
             calls,
             input,
@@ -722,7 +717,7 @@ impl Settings {
         let capabilities = crate::calls::CAPABILITIES;
         section("settings-audio", tr::settings::audio(), cx)
             .when(capabilities.audio_device_choice, |section| {
-                section.child(anchor(
+                section.children(notice(calls, cx)).child(anchor(
                     Setting::UserAudioMicrophone,
                     device_select(Kind::Microphone, &self.sync, calls, cx),
                     cx,
@@ -736,11 +731,13 @@ impl Settings {
                 ))
             })
             .when(capabilities.audio_device_choice, |section| {
-                section.child(anchor(
-                    Setting::UserAudioSpeaker,
-                    device_select(Kind::Speaker, &self.sync, calls, cx),
-                    cx,
-                ))
+                section
+                    .child(anchor(
+                        Setting::UserAudioSpeaker,
+                        device_select(Kind::Speaker, &self.sync, calls, cx),
+                        cx,
+                    ))
+                    .children(unsupported(cx))
             })
             .child(anchor(
                 Setting::UserAudioOutputVolume,
@@ -751,22 +748,14 @@ impl Settings {
                 device_select(Kind::NotificationSpeaker, &self.sync, calls, cx),
                 cx,
             ))
-            .child(anchor(
-                Setting::UserAudioCamera,
-                device_select(Kind::Camera, &self.sync, calls, cx),
-                cx,
-            ))
+            .when(capabilities.video, |section| {
+                section.child(anchor(
+                    Setting::UserAudioCamera,
+                    device_select(Kind::Camera, &self.sync, calls, cx),
+                    cx,
+                ))
+            })
             .children(h264_entry(cx))
-            .into_any_element()
-    }
-
-    /// The speaker notification sounds play through: a browser's build makes no calls, so it has
-    /// no other device to choose.
-    #[cfg(target_family = "wasm")]
-    fn audio(&self, cx: &mut Context<Self>) -> AnyElement {
-        let select = crate::sounds::web_speakers::notification_speaker(&self.sync, &self.audio, cx);
-        section("settings-audio", tr::settings::audio(), cx)
-            .child(notification_speaker(select, cx))
             .into_any_element()
     }
 
@@ -1531,9 +1520,9 @@ impl Render for Settings {
         });
         let account = self.account(cx);
         let accounts = self.accounts(cx);
-        #[cfg(any(calls, target_family = "wasm"))]
+        #[cfg(calls)]
         let audio = Some(self.audio(cx));
-        #[cfg(not(any(calls, target_family = "wasm")))]
+        #[cfg(not(calls))]
         let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
         let desktop = crate::background::settings_section(cx);

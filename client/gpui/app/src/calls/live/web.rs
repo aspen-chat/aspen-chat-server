@@ -1,0 +1,290 @@
+//! What a browser's calls have of their own: the microphone, which asks the user as it opens, so
+//! it opens only once the call says they may speak (`CallObserver::microphone_wanted`), and
+//! closes as soon as no call holds it, since the browser shows it in use until then; the
+//! devices, which the browser lists and tells the changes of (`crate::web_devices`); and the
+//! call's sounds and rings, which Web Audio plays (`crate::sounds`), as the browser cancels the
+//! echo of everything the page plays.
+
+use super::*;
+use crate::sounds::{media_output, notification_output, start_loop};
+use crate::web_devices::{WebDevices, microphone_of, speaker_of};
+use aspen_client_webrtc::MicrophoneError;
+use send_wrapper::SendWrapper;
+use voice_client::sounds::SoundCue;
+
+/// Carries each snapshot to the window, in the engine's order with its asks for a microphone,
+/// and plays the call's sounds as it gives them.
+struct Forward {
+    told: mpsc::UnboundedSender<Told>,
+    sync: SendWrapper<Sync>,
+}
+
+impl CallObserver for Forward {
+    fn state_changed(&self, state: &CallState) {
+        let _ = self
+            .told
+            .unbounded_send(Told::State(Box::new(state.clone())));
+    }
+
+    fn play_sound(&self, cue: SoundCue) {
+        super::super::sounds::play(&media_output(&self.sync), cue);
+    }
+
+    /// The window opens it, or says it could not (`Calls::microphone_opened`).
+    fn microphone_wanted(&self) -> bool {
+        self.told.unbounded_send(Told::MicrophoneWanted).is_ok()
+    }
+}
+
+/// The engine's observer.
+pub(super) fn observer(
+    told: mpsc::UnboundedSender<Told>,
+    _: Arc<WebRtc>,
+    sync: &Sync,
+) -> Arc<dyn CallObserver> {
+    Arc::new(Forward {
+        told,
+        sync: SendWrapper::new(sync.clone()),
+    })
+}
+
+/// What a browser's calls keep beside the rest.
+#[derive(Default)]
+pub(super) struct Own {
+    /// The devices the browser lists, from the first list of them shown.
+    listing: Option<(Entity<WebDevices>, Subscription)>,
+    /// Told apart from any opening before it: the microphone it opens is sent only while no
+    /// later one was asked for and none of what ends it came between.
+    opening: u64,
+    /// Why the microphone last asked for did not open, until dismissed or asked for again.
+    refusal: Option<MicrophoneError>,
+    _routing: Option<Task<()>>,
+}
+
+/// Why a microphone is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Opening {
+    /// The call has none.
+    Wanted,
+    /// The user chose another while one is sent, which goes on being sent if this fails.
+    Replacing,
+}
+
+/// [`Calls::devices`] is current for as long as the calls are, once this has been asked for: the
+/// browser tells of each change, and nothing polls it.
+#[must_use = "the devices are kept current only while the watch is held"]
+pub struct DeviceWatch;
+
+impl Calls {
+    pub fn watch_devices(&mut self, cx: &mut Context<Self>) -> DeviceWatch {
+        if self.own.listing.is_none() {
+            let listing = cx.new(WebDevices::new);
+            let following = cx.observe(&listing, |calls, listing, cx| {
+                let (microphones, speakers) = listing.read(cx).shown();
+                let devices = Devices {
+                    microphones,
+                    speakers,
+                    cameras: Vec::new(),
+                    access: listing.read(cx).access(),
+                };
+                if calls.devices != devices {
+                    calls.devices = devices;
+                    cx.notify();
+                }
+            });
+            self.own.listing = Some((listing, following));
+        }
+        DeviceWatch
+    }
+
+    /// Asks the user for the microphone, whose permission names the devices, and lists them.
+    pub fn allow_devices(&mut self, cx: &mut Context<Self>) {
+        if let Some((listing, _)) = &self.own.listing {
+            listing.update(cx, |listing, cx| listing.ask(cx));
+        }
+    }
+
+    /// Opens the microphone chosen and gives it to the call, closing it again where the call no
+    /// longer wants it by the time the user has allowed it.
+    pub(super) fn open_microphone(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        let Some(webrtc) = self.webrtc.clone() else {
+            return;
+        };
+        self.own.refusal = None;
+        self.own.opening += 1;
+        let serial = self.own.opening;
+        let choice = self.sync.preferences().device(&AUDIO_INPUT);
+        // Not held: a task let go of while the browser asks the user would leave what they then
+        // allow open, with nothing to close it.
+        cx.spawn(async move |calls, cx| {
+            let id = microphone_of(&choice).await;
+            let opened = webrtc.open_microphone(id.as_deref()).await;
+            let track = opened.as_ref().ok().cloned();
+            let taken = calls.update(cx, |calls, cx| {
+                calls.own.opening == serial && calls.microphone_opened(opening, &choice, opened, cx)
+            });
+            if !matches!(taken, Ok(true))
+                && let Some(track) = track
+            {
+                webrtc.close_track(&track);
+            }
+        })
+        .detach();
+    }
+
+    /// Gives the call the microphone `opened`, or tells it there is none; whether it took one.
+    fn microphone_opened(
+        &mut self,
+        opening: Opening,
+        choice: &DeviceChoice,
+        opened: Result<TrackId, MicrophoneError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(engine) = &self.engine else {
+            return false;
+        };
+        match opened {
+            Ok(track) => {
+                engine.give_microphone(track);
+                // A browser may name its devices, and so let one be chosen, only while it
+                // captures.
+                if let Some((listing, _)) = &self.own.listing {
+                    listing.update(cx, |listing, cx| listing.read_again(cx));
+                }
+                self.route(cx);
+                if self.sync.preferences().device(&AUDIO_INPUT) != *choice {
+                    self.open_microphone(Opening::Replacing, cx);
+                }
+                true
+            }
+            Err(reason) => {
+                log::warn!("the microphone did not open ({opening:?}): {reason:?}");
+                if opening == Opening::Wanted {
+                    engine.engine().set_microphone(None);
+                    self.own.refusal = Some(reason);
+                    cx.notify();
+                }
+                false
+            }
+        }
+    }
+
+    /// Closes the microphone, and lets go of one still opening, once the call has ended or does
+    /// not let the user speak. A join or a rejoin keeps it, as moving to another call does.
+    pub(super) fn follow_microphone(&mut self) {
+        let keeps = match self.state.status {
+            CallStatus::Joining | CallStatus::Rejoining => true,
+            CallStatus::Connected => self.state.grants.speak,
+            CallStatus::Idle | CallStatus::Failed => false,
+        };
+        if !keeps {
+            self.forget_microphone();
+            if let Some(engine) = &self.engine {
+                engine.close_microphone();
+            }
+        }
+    }
+
+    /// Lets go of a microphone still opening, which is closed as soon as it has.
+    pub(super) fn forget_microphone(&mut self) {
+        self.own.opening += 1;
+    }
+
+    /// Whether the call would send a microphone that could not be opened.
+    pub(super) fn microphone_failed(&self) -> bool {
+        self.own.refusal.is_some() && self.state.grants.speak
+    }
+
+    /// Why the user's microphone did not open and what they can do of it; `None` when it did.
+    /// What the browser says of any other failure is in the log, being in no language of the app's.
+    pub fn microphone_refusal(&self) -> Option<String> {
+        Some(match self.own.refusal.as_ref()? {
+            MicrophoneError::Denied => tr::settings::microphone_denied(),
+            MicrophoneError::Absent => tr::settings::no_microphone(),
+            MicrophoneError::Failed(_) => tr::voice::microphone_unsent(),
+        })
+    }
+
+    pub(super) fn dismiss_microphone(&mut self) {
+        self.own.refusal = None;
+    }
+
+    /// Starts `sound` over and over: to the speaker the call plays to when it plays
+    /// `under_call`, and else to the one notification sounds play to.
+    pub(super) fn ring(
+        &mut self,
+        sound: Sound,
+        under_call: bool,
+        _: &mut Context<Self>,
+    ) -> Option<Looping> {
+        let output = if under_call {
+            media_output(&self.sync)
+        } else {
+            notification_output(&self.sync)
+        };
+        start_loop(sound, &output)
+    }
+
+    /// The browser cancels the echo of whatever the page plays, through whichever speaker, so
+    /// the app's sounds need not know of the call.
+    pub(super) fn follow_speaker(&self, _: &mut App) {}
+
+    /// The account's WebRTC, made now if it is not yet, with the devices chosen.
+    pub(super) fn webrtc(&mut self, cx: &mut Context<Self>) -> Result<Arc<WebRtc>, String> {
+        if let Some(webrtc) = &self.webrtc {
+            return Ok(webrtc.clone());
+        }
+        let webrtc = WebRtc::new(Box::new(crate::sounds::ended));
+        self.webrtc = Some(webrtc.clone());
+        self.apply_devices(cx);
+        Ok(webrtc)
+    }
+
+    /// Gives WebRTC the microphone, the speaker, and the input volume of `wanted` that differ
+    /// from `before`; the microphone only while one is open, as the next opened is the one
+    /// chosen then.
+    pub(super) fn give_devices(
+        &mut self,
+        webrtc: &Arc<WebRtc>,
+        before: Option<&Applied>,
+        wanted: &Applied,
+        cx: &mut Context<Self>,
+    ) {
+        if before.map(|before| before.input_volume) != Some(wanted.input_volume) {
+            webrtc.set_input_volume(wanted.input_volume);
+        }
+        if before.map(|before| &before.output) != Some(&wanted.output) {
+            self.route(cx);
+        }
+        let sends = self.engine.as_ref().is_some_and(CallEngine::has_microphone);
+        if sends && before.map(|before| &before.input) != Some(&wanted.input) {
+            self.open_microphone(Opening::Replacing, cx);
+        }
+    }
+
+    /// Plays the call to the speaker chosen, found among those the browser lists now.
+    fn route(&mut self, cx: &mut Context<Self>) {
+        let Some(webrtc) = self.webrtc.clone() else {
+            return;
+        };
+        let choice = self.sync.preferences().device(&AUDIO_OUTPUT);
+        self.own._routing = Some(cx.spawn(async move |_, _| {
+            webrtc.use_speaker(speaker_of(&choice).await);
+        }));
+    }
+
+    /// A browser captures no game.
+    pub(super) fn list_games(&mut self, _: &mut Context<Self>) {
+        self.games = Games::Asked(ShareOffer::Screen);
+    }
+
+    pub(super) fn send_game_sound(&mut self, _: u64, _: &TrackId, _: &mut Context<Self>) {}
+
+    pub(super) fn follow_captures(&mut self, _: &mut Context<Self>) {}
+
+    pub(super) fn forget_game(&mut self) {}
+}
+
+pub(super) async fn picker_shares_screens() -> bool {
+    aspen_client_webrtc::screen_picker_available()
+}

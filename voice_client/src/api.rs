@@ -5,6 +5,7 @@
 //! field the server adds is ignored here, and one it has not got yet takes its default, as the
 //! API changes only by addition.
 
+use crate::runtime::{Instant, timeout as within};
 use crate::transport::{Http, HttpRequest, HttpResponse, TransportError};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -19,7 +20,7 @@ pub const API_PREFIX: &str = "/api/v1";
 /// engine asks for it before each request, so a refreshed token is used from the next one, and
 /// asks for a new one when the API server refuses the one it sent. The apps implement it
 /// directly (`bindings`).
-#[uniffi::export(with_foreign)]
+#[cfg_attr(feature = "bindings", uniffi::export(with_foreign))]
 #[async_trait]
 pub trait Credentials: Send + Sync {
     /// The session token to send as `Authorization: Bearer`, or `None` when signed out.
@@ -163,8 +164,8 @@ impl Api {
             headers: Vec::new(),
             body: None,
         };
-        let started = tokio::time::Instant::now();
-        match tokio::time::timeout(timeout, self.http.request(request)).await {
+        let started = Instant::now();
+        match within(timeout, self.http.request(request)).await {
             Ok(Ok(response)) if (200..300).contains(&response.status) => Some(started.elapsed()),
             _ => None,
         }

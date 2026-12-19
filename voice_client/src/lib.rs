@@ -9,7 +9,8 @@
 //!
 //! - `engine`: the facade the platform layers hold, whose methods are the call's commands and
 //!   whose observer reads each snapshot of its `state`. It runs the call on a tokio
-//!   current-thread runtime on a thread of its own.
+//!   current-thread runtime on a thread of its own, or in a browser as a task of the page.
+//! - `runtime`: the tasks, timers, and clocks the rest runs on, tokio's or the browser's.
 //! - `call`: the state machine, everything the web client's `VoiceCall` decides: joining through
 //!   the API server's offer and the candidates nearest first, failures reported, refusals and
 //!   timeouts, answering the server's offers, mute, deafen, and hold, sources sent (on the
@@ -31,21 +32,27 @@
 //!   is, what is mirrored at the boundary, and the `Engine` object the apps hold.
 //! - `ring`: watching a ring a `call` push described through the deployment's event stream, so
 //!   a phone stops ringing when the ring ends anywhere else; `ring_bindings` is it as the apps
-//!   reach it.
+//!   reach it. These and `bindings` are the `bindings` feature's, which is on by default and
+//!   which a client written in Rust turns off.
 //!
 //! CallKit and Telecom are not here; `state::CallState` is what they read.
 
+#[cfg(feature = "bindings")]
 uniffi::setup_scaffolding!();
 
 pub mod api;
+#[cfg(feature = "bindings")]
 pub mod bindings;
 pub mod call;
 pub mod engine;
 pub mod files;
 pub mod outside;
 pub mod peer_connection;
+#[cfg(feature = "bindings")]
 pub mod ring;
+#[cfg(feature = "bindings")]
 pub mod ring_bindings;
+mod runtime;
 pub mod signalling;
 pub mod sounds;
 pub mod state;

@@ -109,6 +109,8 @@ mod platform {
     use futures::StreamExt as _;
     use futures::channel::mpsc;
     use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use wasm_bindgen::JsCast as _;
     use wasm_bindgen::prelude::*;
     use web_sys::{Notification, NotificationOptions, NotificationPermission};
@@ -173,6 +175,18 @@ mod platform {
         sender
     }
 
+    thread_local! {
+        /// The notifications shown and neither clicked nor closed, by their tags.
+        static SHOWN: RefCell<HashMap<String, Notification>> = RefCell::default();
+    }
+
+    /// Takes back the notification of `tag`, shown or not: what it told of is over.
+    pub(crate) fn withdraw(tag: &str, _: &mut Window, _: &mut App) {
+        if let Some(shown) = SHOWN.with_borrow_mut(|shown| shown.remove(tag)) {
+            shown.close();
+        }
+    }
+
     /// Shows `told` as the browser's notification; clicking it focuses the page and opens what
     /// it tells of.
     pub(crate) fn show(told: Told, window: &mut Window, cx: &mut App) {
@@ -203,5 +217,17 @@ mod platform {
             let _ = clicks.unbounded_send((handle, open));
         });
         notification.set_onclick(Some(on_click.unchecked_ref()));
+        // Clicked or not, every one closes in the end, and tells of it once.
+        let (closed, over) = (notification.clone(), tag.clone());
+        let on_close = Closure::once_into_js(move || {
+            SHOWN.with_borrow_mut(|shown| {
+                // One shown since under the same tag took its place.
+                if shown.get(&over) == Some(&closed) {
+                    shown.remove(&over);
+                }
+            });
+        });
+        notification.set_onclose(Some(on_close.unchecked_ref()));
+        SHOWN.with_borrow_mut(|shown| shown.insert(tag, notification));
     }
 }

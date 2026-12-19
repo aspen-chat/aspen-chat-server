@@ -1,7 +1,6 @@
 //! A choice of device as a control (`DeviceSelect.tsx`): the choices that are not devices, the
 //! devices listed, and the one chosen while it is not connected, so the choice is not lost. What
-//! lists the devices and keeps the choice is its caller's: the calls' (`calls::devices`) on the
-//! desktops, and the browser's speakers (`sounds::web_speakers`) on the web.
+//! lists the devices and keeps the choice is its caller's (`calls::devices`).
 
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;

@@ -17,7 +17,7 @@ use crate::fonts::CodeFont;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
-#[cfg(calls)]
+#[cfg(native_media)]
 use crate::players;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
@@ -28,7 +28,7 @@ use aspen_client_core::media::{
     self as sorting, Held, INLINE_IMAGE_LIMIT, MAX_PICTURE_HEIGHT, Picture, Shown, Sorted,
     TextFile, kept_room, split_inline,
 };
-#[cfg(calls)]
+#[cfg(native_media)]
 use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
@@ -90,10 +90,10 @@ pub struct MediaDrawing<'a> {
     /// Whether each file offers to copy its id: while the ID wizard is on (`copy_id::on`).
     pub ids: bool,
     /// The view drawing the message, which the players of its sounds and videos belong to.
-    #[cfg(calls)]
+    #[cfg(native_media)]
     pub owner: AnyWeakEntity,
     /// The speaker its sounds and videos play through (`sounds::media_output`).
-    #[cfg(calls)]
+    #[cfg(native_media)]
     pub output: DeviceChoice,
 }
 
@@ -522,7 +522,7 @@ fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
 /// A sound: its player where this build plays sounds (`InlineAudio`), covered as a spoiler's
 /// where it is one, and otherwise the file to save.
 fn sound_player(drawing: &MediaDrawing, sound: &Shown, cx: &App) -> AnyElement {
-    #[cfg(calls)]
+    #[cfg(native_media)]
     if players::AVAILABLE {
         if covered(drawing, sound) {
             let still = players::StillSound::new(sound, drawing.column).into_any_element();
@@ -781,7 +781,7 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         )
         .on_click(move |_, _, cx| cx.open_url(&url))
         .into_any_element();
-    #[cfg(calls)]
+    #[cfg(native_media)]
     if players::AVAILABLE {
         let poster = match seen {
             Seen::Ready(image) => Some(image),

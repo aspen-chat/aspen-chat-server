@@ -153,6 +153,9 @@ the page:
   `acceptFile` (named by the oldest such request not yet answered, since the server answers in
   order), a file command outside a call, or an offer gone while its place was being opened. The
   panel shows it with the file's name and the reason until dismissed or the next file command.
+- An ended transfer is listed until it is dismissed or the same person takes the same offer again,
+  whose new transfer takes its place, since transfers are told apart by their offer and other side.
+  `FileTransfers` lists the ended one beside the new one under the same names.
 - An offer that has run out on the device's clock is taken down there too, not only on the server's
   `fileWithdrawn`; the timer is judged by the telling it was set for, so a later offer under the
   same id stands.

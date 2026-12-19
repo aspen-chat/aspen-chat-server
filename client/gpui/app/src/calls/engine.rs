@@ -1,18 +1,20 @@
-//! One account's call engine: `voice_client::engine::Engine` on the desktop's network, WebRTC,
+//! One account's call engine: `voice_client::engine::Engine` on this platform's network, WebRTC,
 //! and files, acting as the account's session, and the tracks it sends: the microphone, the
 //! camera, and a shared screen, with a game's sound from the capture helper beside it. Each track
 //! this opens is closed once the engine lets it go, the voice server refuses it, or the call is
 //! left, so the system shows a device in use only while it is. The engine runs on a thread of its
-//! own and tells `observer` of each snapshot there; everything here is called on the UI thread,
+//! own, or in a browser as a task of the page, and tells `observer` of each snapshot there; everything here is called on the UI thread,
 //! where the account's `Client` lives.
 
 use aspen_client_core::net::Client;
+#[cfg(native_media)]
 use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
-use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
+use aspen_client_io::call::{CallCredentials, CallFiles, CallNetwork};
+#[cfg(native_media)]
+use aspen_client_webrtc::{Audio, H264Library, Speaker, VideoCodecs};
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, H264Library, ScreenChoice, ScreenContent, ShareEvents,
-    Speaker, VideoCodecs, WebRtc,
+    CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents, WebRtc,
 };
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
@@ -27,6 +29,7 @@ use voice_protocol::signal::MediaSource;
 
 /// How a factory's speakers wake and sleep for the sounds it plays, as the TypeScript client's
 /// do: the values both clients share.
+#[cfg(native_media)]
 pub fn speaker() -> Speaker {
     Speaker {
         wake: WAKE,
@@ -38,6 +41,7 @@ pub fn speaker() -> Speaker {
 
 /// The video codecs a call offers: WebRTC's own and H.264, which on Linux follows the OpenH264
 /// the install has (`h264`), offered while it has one.
+#[cfg(native_media)]
 pub fn video_codecs(cx: &gpui_kit::App) -> VideoCodecs {
     #[cfg(target_os = "linux")]
     let h264 = crate::h264::library(cx);
@@ -47,6 +51,17 @@ pub fn video_codecs(cx: &gpui_kit::App) -> VideoCodecs {
         H264Library::default()
     };
     VideoCodecs::All(h264)
+}
+
+/// A random number from 0 to 1, for the engine's pauses.
+#[cfg(not(target_family = "wasm"))]
+fn random() -> f64 {
+    Options::system_random()
+}
+
+#[cfg(target_family = "wasm")]
+fn random() -> f64 {
+    js_sys::Math::random()
 }
 
 pub struct CallEngine {
@@ -88,11 +103,13 @@ impl CallEngine {
         screen_capture: aspen_client_webrtc::CAPABILITIES.screen_capture,
         audio_device_choice: aspen_client_webrtc::CAPABILITIES.audio_device_choice,
         input_volume: aspen_client_webrtc::CAPABILITIES.input_volume,
+        video: aspen_client_webrtc::CAPABILITIES.video,
     };
 
     /// Starts an engine acting as `client`'s session, with `audio` as its microphone and
     /// speakers, offering WebRTC's own video codecs and no OpenH264's. The future answers the engine's asks for the session token, and must run on
     /// this thread for as long as the engine does; it ends once the engine has.
+    #[cfg(native_media)]
     pub fn start(
         io: &Io,
         client: &Client,
@@ -118,13 +135,13 @@ impl CallEngine {
                 http: network.clone(),
                 sockets: network,
                 peer_connections: webrtc.clone(),
-                files: PathFiles::new(io),
+                files: CallFiles::new(io),
             },
             Options {
                 api_url: client.base_url().to_owned(),
                 credentials,
                 loopback_plain_text: client.loopback_plain_text(),
-                random: Box::new(Options::system_random),
+                random: Box::new(random),
             },
             observer,
         );
@@ -144,12 +161,49 @@ impl CallEngine {
         &self.engine
     }
 
+    /// Joins `channel`'s call, leaving any other. A browser's microphone asks the user as it
+    /// opens, so it is opened only once the engine wants one (`give_microphone`).
+    #[cfg(target_family = "wasm")]
+    pub fn join(&self, channel: ChannelId) {
+        self.engine.join(channel.0);
+    }
+
+    /// Sends `track`, a microphone just opened, in place of any sent before, which closes.
+    #[cfg(target_family = "wasm")]
+    pub fn give_microphone(&self, track: TrackId) {
+        let before = self.microphone.borrow_mut().replace(Opened {
+            track: track.clone(),
+            held: false,
+            clear: true,
+            given: true,
+        });
+        self.engine.set_microphone(Some(track));
+        if let Some(before) = before {
+            self.webrtc.close_track(&before.track);
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn has_microphone(&self) -> bool {
+        self.microphone.borrow().is_some()
+    }
+
+    /// Closes the microphone, if one is open.
+    #[cfg(target_family = "wasm")]
+    pub fn close_microphone(&self) {
+        if let Some(microphone) = self.microphone.borrow_mut().take() {
+            self.engine.set_microphone(None);
+            self.webrtc.close_track(&microphone.track);
+        }
+    }
+
     /// Joins `channel`'s call, leaving any other, with the microphone's track made first if it
     /// is not already, as the engine must hold one before it reads whether the user may speak.
     /// Making the track opens no device: WebRTC opens the microphone only while a call sends it
     /// (`WebRtc::recording`), so joining to listen never does, and the engine lets the track go
     /// once the offer says the user may not speak. A track that cannot be made is no microphone,
     /// and the engine says so if the channel lets the user speak.
+    #[cfg(native_media)]
     pub fn join(&self, channel: ChannelId) {
         let mut microphone = self.microphone.borrow_mut();
         if microphone.is_none() {

@@ -9,7 +9,7 @@
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -1244,7 +1244,19 @@ impl Files for FakeFiles {
 
 /// Every snapshot published, and every sound cued, each in order.
 #[derive(Default)]
-pub struct Snapshots(pub Mutex<Vec<CallState>>, pub Mutex<Vec<SoundCue>>);
+pub struct Snapshots(
+    pub Mutex<Vec<CallState>>,
+    pub Mutex<Vec<SoundCue>>,
+    pub AsksForMicrophone,
+);
+
+/// How the platform answers an engine that wants a microphone: by opening one, as a browser
+/// does, when `opens`.
+#[derive(Default)]
+pub struct AsksForMicrophone {
+    pub opens: AtomicBool,
+    pub asked: AtomicUsize,
+}
 
 impl CallObserver for Snapshots {
     fn state_changed(&self, state: &CallState) {
@@ -1253,6 +1265,11 @@ impl CallObserver for Snapshots {
 
     fn play_sound(&self, cue: SoundCue) {
         self.1.lock().unwrap().push(cue);
+    }
+
+    fn microphone_wanted(&self) -> bool {
+        self.2.asked.fetch_add(1, Ordering::SeqCst);
+        self.2.opens.load(Ordering::SeqCst)
     }
 }
 

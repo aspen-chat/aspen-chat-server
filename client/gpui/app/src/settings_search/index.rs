@@ -349,6 +349,10 @@ fn with_audio_device_choice(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls && context.call.audio_device_choice)
 }
 
+fn with_video(context: &UserContext) -> super::Availability {
+    offered_if(context.call.calls && context.call.video)
+}
+
 fn with_input_volume(context: &UserContext) -> super::Availability {
     offered_if(context.call.calls && context.call.input_volume)
 }
@@ -536,7 +540,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         )
     },
     Entry {
-        availability: Some(with_calls),
+        availability: Some(with_video),
         ..user(Setting::UserAudioCamera, tr::settings::camera, audio)
     },
     Entry {

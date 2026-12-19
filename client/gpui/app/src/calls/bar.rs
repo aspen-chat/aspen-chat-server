@@ -2,6 +2,7 @@
 //! is, which opens its channel, and its buttons: mute, deafen, the camera and share while the
 //! call lets the user send them (share a menu of the screen or a game where the capture helper
 //! can capture one), and leave, filled in the danger colour, which also puts a failed join away.
+//! A build that draws no video offers no camera (`Capabilities::video`).
 //! Mute is a mark instead while a moderator has muted the user, or while the call lets them only
 //! listen. Under the buttons, a mute or deafen the voice server refused, and why the microphone,
 //! the camera, or the screen is not sent, each until it is dismissed.
@@ -9,6 +10,7 @@
 use super::devices::{self, Kind};
 use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
 use crate::icons::Icon;
+#[cfg(native_media)]
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
@@ -17,6 +19,7 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::ChannelId;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+#[cfg(native_media)]
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -57,13 +60,12 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                         || error.clone(),
                         |wait| tr::voice::too_fast(i18n::seconds(wait)),
                     ),
-                    Some(
-                        ErrorKind::Offer
-                        | ErrorKind::Microphone
-                        | ErrorKind::Server
-                        | ErrorKind::Device,
-                    )
-                    | None => error.clone(),
+                    Some(ErrorKind::Microphone) => {
+                        held.microphone_refusal().unwrap_or_else(|| error.clone())
+                    }
+                    Some(ErrorKind::Offer | ErrorKind::Server | ErrorKind::Device) | None => {
+                        error.clone()
+                    }
                 }),
                 (CallStatus::Failed, None)
                 | (
@@ -88,6 +90,14 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
         }
     };
     let connected = live::connected(state.status) && held.unavailable().is_none();
+    let told_why = held.unavailable().is_some()
+        || match state.status {
+            CallStatus::Failed => true,
+            CallStatus::Idle
+            | CallStatus::Joining
+            | CallStatus::Connected
+            | CallStatus::Rejoining => false,
+        };
     let channel = held.channel();
     // Named by what it reads, as a link is by its text.
     let place_label = match &detail {
@@ -123,8 +133,9 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 .test_support(),
         )
         .children(detail.map(|detail| {
+            // A channel's name is cut short where it must be, and why a join failed is read whole.
             div()
-                .truncate()
+                .when(!told_why, |line| line.truncate())
                 .text_sm()
                 .text_color(tokens.ink_muted)
                 .child(detail)
@@ -146,7 +157,10 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 (
                     "call-microphone-problem",
                     UnsentSource::Microphone,
-                    microphone.then(tr::voice::microphone_unsent),
+                    microphone.then(|| {
+                        held.microphone_refusal()
+                            .unwrap_or_else(tr::voice::microphone_unsent)
+                    }),
                 ),
                 ("call-camera-problem", UnsentSource::Camera, camera),
                 (
@@ -280,6 +294,7 @@ fn share_offered(
         ShareOffer::Listing => dress(button, tr::voice::share_loading())
             .disabled(true)
             .into_any_element(),
+        #[cfg(native_media)]
         ShareOffer::Menu => dress(button, tr::voice::share_menu())
             .named_menu(tr::voice::share_menu(), move |menu, _, _| {
                 let (screen, game) = (calls.clone(), calls.clone());
@@ -393,7 +408,7 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
             .on_click(move |_, _, cx| calls.read(cx).set_deafened(!deafened))
             .into_any_element()
     };
-    let camera = (connected && state.grants.camera).then(|| {
+    let camera = (connected && state.grants.camera && super::CAPABILITIES.video).then(|| {
         let calls = calls.clone();
         let on = held.camera_on();
         let label = if on {

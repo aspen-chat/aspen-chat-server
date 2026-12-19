@@ -1,7 +1,8 @@
 // Every screen and dialog a screen reader meets in a browser, held to axe's rules and to the tree
 // the app built (`audit.mjs`): those the `a11y` example holds to its own rules on Linux, but for
 // the ones a page never shows (asking for a deployment's address, the window's own title bar) or
-// this deployment does not (email), and a call, which needs a microphone.
+// this deployment does not (email), and a call, which `calling`, `ringing`, and
+// `transferring` audit.
 
 import assert from "node:assert/strict";
 import { audited } from "../audit.mjs";

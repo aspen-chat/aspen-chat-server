@@ -5,9 +5,10 @@
 //! come and go.
 //! Each choice is a device preference under the TypeScript client's key, kept by id and label
 //! (`DeviceChoice`), and the call follows it at once (`Calls::preferences_changed`). A device
-//! remembered but not connected stays chosen, shown as such, so the choice is not lost.
+//! remembered but not connected stays chosen, shown as such, so the choice is not lost. A browser
+//! lists devices only once it may say their names, and [`notice`] stands in for them until then.
 
-use super::live::{Calls, DEVICE_POLL, chosen};
+use super::live::{Calls, chosen};
 use crate::device_choice::{self, Choice, Listed, notification_defaults, system_default};
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
@@ -271,6 +272,17 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
             let items = {
                 let (sync, calls) = (sync.clone(), calls.clone());
                 move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                    let menu = match kind {
+                        Kind::Microphone if lists => with_notice(menu, &calls, cx),
+                        Kind::Speaker if lists => match no_speaker_choice() {
+                            Some(words) => with_words(menu, words),
+                            None => menu,
+                        },
+                        Kind::Microphone
+                        | Kind::Speaker
+                        | Kind::NotificationSpeaker
+                        | Kind::Camera => menu,
+                    };
                     let menu = if lists {
                         let offered = choices(kind, &sync, calls.read(cx));
                         with_choices(menu, kind, offered, &sync, &calls)
@@ -297,9 +309,9 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
         .into_any_element()
 }
 
-/// Keeps the open menu `cx` is of current as devices come and go: the devices are read again
-/// every [`DEVICE_POLL`] while it is open (`Calls::watch_devices`), and `items` draws its items
-/// again when what the system lists changed. Both stop once the menu has gone.
+/// Keeps the open menu `cx` is of current as devices come and go: the devices are watched while
+/// it is open (`Calls::watch_devices`), and `items` draws its items again when what the system
+/// lists changed. Both stop once the menu has gone.
 fn keep_current(
     calls: &Entity<Calls>,
     items: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -307,29 +319,103 @@ fn keep_current(
     cx: &mut Context<PopupMenu>,
 ) {
     let watch = calls.update(cx, |calls, cx| calls.watch_devices(cx));
-    let calls = calls.clone();
+    cx.on_release(move |_, _| drop(watch)).detach();
     let mut drawn = calls.read(cx).devices().clone();
-    cx.spawn_in(window, async move |menu, cx| {
-        let _watch = watch;
-        loop {
-            cx.background_executor().timer(DEVICE_POLL).await;
-            if menu.upgrade().is_none() {
-                return;
-            }
-            let Ok(listed) = cx.update(|_, cx| calls.read(cx).devices().clone()) else {
-                return;
-            };
-            if listed == drawn {
-                continue;
-            }
-            drawn = listed;
-            let redrawn = menu.update_in(cx, |menu, window, cx| {
-                menu.refresh(window, cx, |menu, window, cx| items(menu, window, cx))
-            });
-            if redrawn.is_err() {
-                return;
-            }
+    cx.observe_in(calls, window, move |menu, calls, window, cx| {
+        let listed = calls.read(cx).devices();
+        if *listed != drawn {
+            drawn = listed.clone();
+            menu.refresh(window, cx, |menu, window, cx| items(menu, window, cx));
         }
     })
     .detach();
+}
+
+/// What stands in for the microphones and speakers the browser will not name yet, and whether the
+/// user can be asked to allow them; `None` once they are listed, and where the system lists them
+/// unasked.
+#[cfg(target_family = "wasm")]
+fn withheld(calls: &Calls) -> Option<(String, bool)> {
+    use crate::web_devices::Access;
+    match calls.devices().access? {
+        Access::Granted => None,
+        Access::Locked => Some((tr::settings::microphone_locked(), true)),
+        Access::Denied => Some((tr::settings::microphone_denied(), false)),
+        Access::Absent => Some((tr::settings::no_microphone(), false)),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn withheld(_: &Calls) -> Option<(String, bool)> {
+    None
+}
+
+/// Asks the user for the microphone, whose permission names the devices.
+fn allow(calls: &Entity<Calls>, cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    calls.update(cx, |calls, cx| calls.allow_devices(cx));
+    #[cfg(not(target_family = "wasm"))]
+    let _ = (calls, cx);
+}
+
+/// Settings' words for what the browser withholds (`AccessNotice`): a button that asks for the
+/// permission while it can still be asked, or what to do once it was refused.
+pub fn notice(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+    let (words, asks) = withheld(calls.read(cx))?;
+    let calls = calls.clone();
+    Some(
+        v_flex()
+            .gap_1p5()
+            .items_start()
+            .child(muted(words, cx))
+            .children(asks.then(|| {
+                Button::new("settings-allow-microphone")
+                    .outline()
+                    .label(tr::settings::allow_microphone())
+                    .on_click(move |_, _, cx| allow(&calls, cx))
+            }))
+            .into_any_element(),
+    )
+}
+
+/// [`notice`] at the head of the call bar's menu of microphones.
+fn with_notice(menu: PopupMenu, calls: &Entity<Calls>, cx: &App) -> PopupMenu {
+    let Some((words, asks)) = withheld(calls.read(cx)) else {
+        return menu;
+    };
+    let menu = with_words(menu, words);
+    if !asks {
+        return menu;
+    }
+    let calls = calls.clone();
+    menu.item(
+        PopupMenuItem::new(tr::settings::allow_microphone())
+            .on_click(move |_, _, cx| allow(&calls, cx)),
+    )
+}
+
+fn with_words(menu: PopupMenu, words: String) -> PopupMenu {
+    menu.item(PopupMenuItem::element(move |_, cx| {
+        div().w(px(240.)).child(muted(words.clone(), cx))
+    }))
+}
+
+/// That no speaker can be chosen, in a browser that lets a page choose none.
+fn no_speaker_choice() -> Option<String> {
+    #[cfg(not(target_family = "wasm"))]
+    return None;
+    #[cfg(target_family = "wasm")]
+    (!crate::sounds::can_choose_speaker()).then(tr::settings::output_unsupported)
+}
+
+/// Settings' words for a browser that lets a page choose no speaker.
+pub fn unsupported(cx: &App) -> Option<AnyElement> {
+    no_speaker_choice().map(|words| muted(words, cx).into_any_element())
+}
+
+fn muted(words: String, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .text_color(cx.tokens().ink_muted)
+        .child(words)
 }
