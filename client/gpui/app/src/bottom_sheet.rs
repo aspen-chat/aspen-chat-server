@@ -98,7 +98,7 @@ impl RenderOnce for Choice {
             .py_3()
             .text_color(ink)
             .child(self.icon.flex_none().size(px(20.)).text_color(icon_ink))
-            .child(div().flex_1().min_w_0().child(self.label))
+            .child(div().flex_1().min_w_0().text_start(cx).child(self.label))
             .focus_visible(|row| row.bg(tokens.surface_hover))
             .active(|row| row.bg(tokens.surface_hover))
             .on_click(move |_, window, cx| {

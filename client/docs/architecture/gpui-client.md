@@ -1571,7 +1571,8 @@ client does there ([Layout and touch](layout.md#touch)).
   not drawn there, a message's text is not selected, and a finger shows no tooltip (`tip::Tip`). A
   screen reader hears how to reach the actions in the row's description, and finds them behind the
   same unseen button that reaches the row of them elsewhere, which opens the sheet.
-  `conversation/tests/touch.rs` holds these.
+  `conversation/tests/touch.rs` holds these, and `web/drive`'s `touching` the sheets on a phone's
+  page, right to left and in motion too.
 - **A finger held on a picture, a file, a sound, a text card, or a video's poster** opens a menu of
   its own rather than the message's sheet (`named_menu::NamedHeldMenu`, `attachments::FileMenu` and
   `PictureMenu`), beneath what is held, or above it without room beneath: what the attachment's

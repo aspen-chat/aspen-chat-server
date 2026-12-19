@@ -36,6 +36,7 @@ use aspen_client_core::store::{EmojiReactions, Reactions, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, UserId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -365,7 +366,10 @@ fn quick_buttons(
         let row = waiting::loading("quick-reactions-loading").flex_row();
         let (row, room) = match size {
             QuickSize::Pointer => (row.gap_0p5(), px(28.)),
-            QuickSize::Finger => (row.flex_1().justify_between().gap_2(), FINGER),
+            QuickSize::Finger => (
+                row.flex_row_dir(cx).flex_1().justify_between().gap_2(),
+                FINGER,
+            ),
         };
         return vec![
             row.children(
@@ -477,6 +481,7 @@ pub fn finger_quick_row(
         .aria_label(tr::quick_reactions())
         .test_support()
         .flex_none()
+        .flex_row_dir(cx)
         .items_center()
         .justify_between()
         .gap_2()

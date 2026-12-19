@@ -1,0 +1,174 @@
+// What a finger does to a conversation on a phone: the sheet a held message opens, which follows
+// the finger and leaves the messages beneath it where they were, the sheets emoji are picked in,
+// and a message box whose Enter writes a new line.
+
+import assert from "node:assert/strict";
+import { Finger, PHONE } from "../touch.mjs";
+
+const { width, height } = PHONE.viewport;
+const LATEST = /^Morning! Is everyone around.*\(59\)$/;
+
+/** A name of those words, in the language shown: the right-to-left one sets marks around each. */
+function said(words) {
+  return new RegExp(`^\\P{L}*${words.split(" ").join("\\P{L}+")}\\P{L}*$`, "u");
+}
+
+/** What is named `words`, the one drawn last where several are: what lies beneath a sheet is still
+ *  in the tree. */
+async function topmost(app, words) {
+  await app.find(said(words), "Button");
+  const found = (await app.tree()).all(said(words), "Button");
+  return found[found.length - 1];
+}
+
+const ACTIONS = "Message actions";
+
+/** The sheet of the newest message, opened, moved, and put away by a finger. */
+async function sheeted(app, finger, page) {
+  const shown = () => app.find(said(ACTIONS), "Dialog");
+  const gone = () => app.gone(said(ACTIONS), "Dialog");
+  const at = await finger.resting(LATEST);
+  const hold = async () => {
+    await finger.hold(await finger.resting(LATEST));
+    await shown();
+    await finger.up();
+    return (await finger.resting(said("Reply"), "Button")).y;
+  };
+
+  const rest = await hold();
+  await app.shot(`${page}-actions`);
+  const { bounds } = await app.find(said("Delete message"), "Button");
+  assert.deepEqual([bounds.x, bounds.width], [0, width], "the sheet's width");
+  assert.ok(bounds.y + bounds.height <= height && bounds.y + bounds.height > height - 40);
+
+  // A choice's words begin beside its icon, at the side the language reads from.
+  const copy = (await app.find(said("Copy text"), "Button")).bounds;
+  const shares = Array.from({ length: 40 }, (_, at) => (at + 0.5) / 40);
+  const words = shares.flatMap((x) => shares.map((y) => [0.14 + 0.1 * x, y]));
+  const inked = async (points) => new Set((await app.colours(copy, points)).map(String)).size > 1;
+  const far = words.map(([x, y]) => [1 - x, y]);
+  const [first, last] = page === "mirrored" ? [far, words] : [words, far];
+  assert.deepEqual([await inked(first), await inked(last)], [true, false], "where its words are");
+
+  // Pulled by its middle, it follows, and let go at rest before half of it has gone it comes back.
+  const from = { x: width / 2, y: 500 };
+  await finger.down(from);
+  await finger.move({ ...from, y: 620 }, 400);
+  // What a drag takes to begin is not followed.
+  const { y } = (await app.find(said("Reply"), "Button")).middle;
+  assert.ok(y > rest + 80 && y <= rest + 120, `pulled by 120, it moved from ${rest} to ${y}`);
+  await app.shot(`${page}-pulled`);
+  await app.page.waitForTimeout(300);
+  await finger.up();
+  assert.equal((await finger.resting(said("Reply"), "Button")).y, rest, "it came back");
+
+  // Thrown down, pressed beside, and by Escape.
+  await finger.down(from);
+  await finger.move({ ...from, y: 700 }, 80);
+  await finger.up();
+  await gone();
+  await hold();
+  await finger.tap({ x: width / 2, y: 100 });
+  await gone();
+  await hold();
+  await app.page.keyboard.press("Escape");
+  await gone();
+  assert.deepEqual(await finger.resting(LATEST), at, "the messages beneath scrolled");
+}
+
+/** An emoji picked for a reaction, from a sheet of them in the place of the message's. */
+async function picked(app, finger, page) {
+  await finger.hold(await finger.resting(LATEST));
+  await finger.up();
+  await finger.resting(said("Reply"), "Button");
+  await finger.tap((await topmost(app, "Add a reaction")).middle);
+  await app.gone(said("Reply"), "Button");
+  const emoji = await app.find(/^grinning face$/);
+  await finger.resting(/^grinning face$/);
+  await app.shot(`${page}-picker`);
+  const { focused } = await app.tree();
+  assert.notEqual(focused?.role, "TextInput", "its search raised the keyboard");
+  // Whole emoji across the sheet, as far from one edge as from the other.
+  const row = (await app.tree()).nodes.filter(
+    ({ role, bounds }) =>
+      role === emoji.role && bounds?.y === emoji.bounds.y && bounds.height === emoji.bounds.height,
+  );
+  const left = Math.min(...row.map(({ bounds }) => bounds.x));
+  const right = width - Math.max(...row.map(({ bounds }) => bounds.x + bounds.width));
+  assert.ok(left >= 0 && Math.abs(left - right) <= 1, `${left} before the emoji, ${right} after`);
+  assert.ok(left + right < emoji.bounds.width, "room for another emoji was left empty");
+  await finger.press(/^grinning face$/);
+  await app.gone(/./, "Dialog");
+  await app.find(/😀/, "Button");
+}
+
+/** The pickers of a poll's options and of a status, each a sheet over the dialog it is chosen in,
+ *  which is there again once it is. */
+async function chosen(app, finger) {
+  const over = async (dialog, button) => {
+    await finger.resting(button, "Button");
+    const { bounds } = await app.find(button, "Button");
+    await finger.press(button, "Button");
+    await finger.press(/^grinning face$/);
+    await app.gone(/^grinning face$/);
+    await finger.resting(dialog, "Dialog");
+    const shares = Array.from({ length: 16 }, (_, at) => (at + 0.5) / 16);
+    const points = shares.flatMap((x) => shares.map((y) => [x, y]));
+    // The glyph it was is drawn in the ink's one colour and shades between; an emoji's yellow is
+    // bright red and green, and little blue.
+    const drawn = await app.colours(bounds, points);
+    assert.ok(
+      drawn.some(([red, green, blue]) => red > 200 && green > 150 && blue < 120),
+      `${button} shows no emoji`,
+    );
+    await app.shot(dialog.replace(" ", "-"));
+    await app.page.keyboard.press("Escape");
+  };
+  await finger.press(/^Add a file or a poll/, "Button");
+  await finger.press(/poll/i, "MenuItem");
+  await over("New poll", "Choose an emoji for option 1");
+  await app.gone("New poll", "Dialog");
+  await finger.press("Back to channels", "Button");
+  await finger.press("Edit profile", "Button");
+  await over("Your profile", "Choose a status emoji");
+  await app.gone(/./, "Dialog");
+}
+
+/** Enter writes a line, which only the button sends. */
+async function written(app, finger, text) {
+  await finger.press(said("Message"), "MultilineTextInput");
+  await app.page.keyboard.type(text);
+  await app.page.keyboard.press("Enter");
+  await app.page.keyboard.type("beneath");
+  await app.page.waitForTimeout(500);
+  await app.shot("written");
+  const lines = `${text}\nbeneath`;
+  assert.deepEqual((await app.tree()).all(text, "Label"), [], "Enter sent it");
+  const hint = await app.page.evaluate(() => document.activeElement?.getAttribute("enterkeyhint"));
+  assert.equal(hint, "enter", "what the phone's keyboard calls its Enter");
+  await finger.press(said("Send"), "Button");
+  await app.find(lines, "Label");
+  await app.shot("sent");
+}
+
+export default async function touching({ signed_in }) {
+  const pages = {
+    still: {},
+    mirrored: { locale: "ar-XB" },
+    moving: { reducedMotion: "no-preference" },
+  };
+  for (const [name, context] of Object.entries(pages)) {
+    const app = await signed_in("/", { ...PHONE, ...context });
+    const finger = await Finger.on(app);
+    await finger.press(/^general/, "Link");
+    await sheeted(app, finger, name);
+    if (name !== "moving") {
+      await picked(app, finger, name);
+    }
+    if (name === "still") {
+      await written(app, finger, "above");
+      await chosen(app, finger);
+    }
+    assert.deepEqual(app.errors, [], name);
+  }
+}

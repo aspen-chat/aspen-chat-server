@@ -642,6 +642,7 @@ pub fn sheet(
                 .py_2()
                 .border_b_1()
                 .border_color(tokens.line)
+                .text_start(cx)
                 .text_xs()
                 .text_color(tokens.ink_muted)
                 .child(tr::sent_at(sent_at))
