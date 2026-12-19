@@ -43,9 +43,6 @@ pub type OnPlayCard = Rc<dyn Fn(Play, &mut Window, &mut App)>;
 /// What drawing a message's cards needs.
 pub struct CardDrawing<'a> {
     pub message: MessageId,
-    /// The host the app's pages are served from, which a player that must name the page
-    /// framing it is given; empty where there is none.
-    pub hostname: &'a str,
     /// The width the message's column gives, in logical pixels.
     pub column: f32,
     /// The addresses of the spoilered cards the reader has revealed in this message.
@@ -89,7 +86,7 @@ fn card(
 ) -> AnyElement {
     let width = CARD_WIDTH.min(drawing.column.max(1.));
     if let Some(video) = &preview.video
-        && let Some(src) = player_src(&video.src, drawing.hostname)
+        && let Some(src) = player_src(&video.src, &crate::embed::host())
     {
         return video_card(
             drawing,

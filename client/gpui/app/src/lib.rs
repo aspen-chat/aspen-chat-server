@@ -75,7 +75,7 @@ mod person_menu;
 mod personal;
 mod pins;
 mod plane_columns;
-#[cfg(native_media)]
+#[cfg(calls)]
 mod players;
 pub mod plugin_channel;
 mod plugins;

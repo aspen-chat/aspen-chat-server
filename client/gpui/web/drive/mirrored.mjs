@@ -36,7 +36,7 @@ const ROLES = {
   GridCell: "gridcell",
   Group: "group",
   Heading: "heading",
-  Iframe: "group",
+  Iframe: "Iframe",
   Image: "image",
   Link: "link",
   List: "list",
@@ -79,7 +79,7 @@ const ROLES = {
 };
 
 /** The roles whose name is only that of a landmark or a group, which a browser drops unnamed. */
-const NAMELESS = new Set(["Group", "Region", "Form", "Iframe"]);
+const NAMELESS = new Set(["Group", "Region", "Form"]);
 
 /**
  * The roles ARIA gives no name from what they hold. One holding nothing has its name as its words,
@@ -99,6 +99,12 @@ const READ = new Set([
 /** The roles kept as one element, whatever the app builds in them. */
 const WHOLE = /Input$|^Slider$/;
 
+/** What a DevTools node says under an attribute, whose names and values it lists in turn. */
+function attribute({ attributes = [] }, wanted) {
+  const at = attributes.findIndex((name, index) => index % 2 === 0 && name === wanted);
+  return at < 0 ? undefined : attributes[at + 1];
+}
+
 /** Every element of the page by its `id`, as Chromium's accessibility tree has it. */
 async function computed(app) {
   const session = await app.context.newCDPSession(app.page);
@@ -109,13 +115,14 @@ async function computed(app) {
   const by_id = new Map();
   let order = 0;
   const visit = (element) => {
-    const at = element.attributes?.indexOf("id") ?? -1;
-    if (at >= 0 && at % 2 === 0) {
+    const id = attribute(element, "id");
+    if (id !== undefined) {
       const texts = (element.children ?? []).filter((child) => child.nodeName === "#text");
-      by_id.set(element.attributes[at + 1], {
+      by_id.set(id, {
         node: by_node.get(element.backendNodeId),
         order: order++,
         words: texts.map((text) => text.nodeValue).join(""),
+        owns: attribute(element, "aria-owns"),
       });
     }
     (element.children ?? []).forEach(visit);
@@ -158,7 +165,12 @@ export async function differences(app) {
             .map((id) => elements.get(id))
             .find((element) => element?.node && !element.node.ignored)
         : undefined;
-    const element = (typed ?? own).node;
+    // A page is shown in an element of its own, read where the app's is, which owns it.
+    const page = role === "Iframe" ? elements.get(own.owns) : undefined;
+    if (page && page.node?.parentId !== own.node?.nodeId) {
+      found.push(`${said}: its page is read somewhere else`);
+    }
+    const element = (page ?? typed ?? own).node;
     // ARIA has a checked state on the item of a menu that is an option, and on no other.
     const option = role === "MenuItem" && aria.toggled !== undefined;
     const known = option ? "menuitemcheckbox" : ROLES[role];

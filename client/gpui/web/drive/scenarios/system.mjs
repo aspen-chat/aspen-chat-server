@@ -177,10 +177,11 @@ const SAFARI_WHEEL = CHROME_WHEEL.map(({ deltaY }) => ({
 async function scrolled(app, events) {
   await app.page.evaluate(async (events) => {
     for (const event of events) {
-      document.querySelector("canvas").dispatchEvent(
+      const [clientX, clientY] = [700, 350];
+      document.elementFromPoint(clientX, clientY).dispatchEvent(
         new WheelEvent("wheel", {
-          clientX: 700,
-          clientY: 350,
+          clientX,
+          clientY,
           bubbles: true,
           cancelable: true,
           ...event,

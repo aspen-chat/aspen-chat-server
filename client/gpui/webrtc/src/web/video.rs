@@ -33,17 +33,17 @@ extern "C" {
 /// Called with a frame's time, and what the browser says of it.
 type Told = Closure<dyn FnMut(JsValue, Presented)>;
 
-/// A track watched until this is dropped.
-pub struct VideoWatch(Rc<Playing>);
+/// A `<video>`'s frames, told of as the browser presents them until this is dropped.
+pub struct Frames(Rc<Following>);
 
-struct Playing {
+struct Following {
     video: Player,
     /// The request for the next frame, the only one outstanding.
     request: Cell<Option<u32>>,
     told: RefCell<Option<Told>>,
 }
 
-impl Playing {
+impl Following {
     fn ask(&self) {
         if let Some(told) = &*self.told.borrow() {
             match self.video.request_frame(told.as_ref().unchecked_ref()) {
@@ -54,27 +54,55 @@ impl Playing {
     }
 }
 
+impl Frames {
+    /// Tells `arrived` the size of each frame of `video` as the browser presents it, before the
+    /// page draws its own. Frames come no faster than the page draws, and none while it is hidden.
+    pub fn follow(video: HtmlVideoElement, arrived: impl Fn(u32, u32) + 'static) -> Frames {
+        let following = Rc::new(Following {
+            video: video.unchecked_into(),
+            request: Cell::new(None),
+            told: RefCell::new(None),
+        });
+        let heard = Rc::downgrade(&following);
+        *following.told.borrow_mut() = Some(Closure::new(move |_: JsValue, frame: Presented| {
+            if let Some(following) = heard.upgrade() {
+                following.ask();
+            }
+            arrived(frame.width(), frame.height());
+        }));
+        following.ask();
+        Frames(following)
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        if let Some(request) = self.0.request.take() {
+            let _ = self.0.video.cancel_frame(request);
+        }
+        self.0.told.take();
+    }
+}
+
+/// A track watched until this is dropped.
+pub struct VideoWatch(Frames);
+
 impl VideoWatch {
     /// What shows the track.
     pub fn video(&self) -> &HtmlVideoElement {
-        &self.0.video
+        &self.0.0.video
     }
 }
 
 impl Drop for VideoWatch {
     fn drop(&mut self) {
-        if let Some(request) = self.0.request.take() {
-            let _ = self.0.video.cancel_frame(request);
-        }
-        self.0.video.set_src_object(None);
-        self.0.told.take();
+        self.video().set_src_object(None);
     }
 }
 
 impl WebRtc {
-    /// Plays `track`, one this page sends or receives, and tells `arrived` the size of each frame
-    /// as the browser presents it, before the page draws its own. Frames come no faster than the
-    /// page draws, and none while it is hidden. `None` where there is no such track.
+    /// Plays `track`, one this page sends or receives, and tells `arrived` of its frames as
+    /// [`Frames::follow`] does. `None` where there is no such track.
     pub fn watch(
         &self,
         track: &TrackId,
@@ -95,7 +123,7 @@ fn play(
     track: &MediaStreamTrack,
     arrived: impl Fn(u32, u32) + 'static,
 ) -> Result<VideoWatch, JsValue> {
-    let video: Player = web_sys::window()
+    let video: HtmlVideoElement = web_sys::window()
         .and_then(|window| window.document())
         .ok_or("this page has no document")?
         .create_element("video")?
@@ -107,19 +135,7 @@ fn play(
     video.set_src_object(Some(&MediaStream::new_with_tracks(&js_sys::Array::of1(
         track,
     ))?));
-    let playing = Rc::new(Playing {
-        video,
-        request: Cell::new(None),
-        told: RefCell::new(None),
-    });
-    let heard = Rc::downgrade(&playing);
-    *playing.told.borrow_mut() = Some(Closure::new(move |_: JsValue, frame: Presented| {
-        if let Some(playing) = heard.upgrade() {
-            playing.ask();
-        }
-        arrived(frame.width(), frame.height());
-    }));
-    playing.ask();
-    quietly(playing.video.play());
-    Ok(VideoWatch(playing))
+    let frames = Frames::follow(video.clone(), arrived);
+    quietly(video.play());
+    Ok(VideoWatch(frames))
 }

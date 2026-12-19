@@ -2,8 +2,8 @@ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+    AtlasTextureId, Bounds, Corners, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch,
+    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
@@ -131,6 +131,8 @@ struct WgpuPipelines {
     mono_sprites: wgpu::RenderPipeline,
     subpixel_sprites: Option<wgpu::RenderPipeline>,
     poly_sprites: wgpu::RenderPipeline,
+    /// Aspen fork: erases what is painted where a native view shows.
+    native_views: wgpu::RenderPipeline,
     #[allow(dead_code)]
     surfaces: wgpu::RenderPipeline,
     premultiplied_alpha: bool,
@@ -168,6 +170,15 @@ struct InstanceBindings {
     monochrome_sprites: InstanceBinding,
     subpixel_sprites: InstanceBinding,
     polychrome_sprites: InstanceBinding,
+    native_views: InstanceBinding,
+}
+
+/// Aspen fork: what the shaders read of a [`gpui::PaintNativeView`].
+#[repr(C)]
+struct NativeViewInstance {
+    bounds: Bounds<ScaledPixels>,
+    content_mask: Bounds<ScaledPixels>,
+    corner_radii: Corners<ScaledPixels>,
 }
 
 struct WgpuBindGroupLayouts {
@@ -916,9 +927,11 @@ impl WgpuRendererCore {
                     dst_factor: wgpu::BlendFactor::OneMinusSrc1,
                     operation: wgpu::BlendOperation::Add,
                 },
+                // Aspen fork: as the colors are blended, so a window that is not opaque
+                // everywhere shows the text.
                 alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    src_factor: wgpu::BlendFactor::Src1Alpha,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrc1Alpha,
                     operation: wgpu::BlendOperation::Add,
                 },
             };
@@ -934,7 +947,7 @@ impl WgpuRendererCore {
                 &[Some(wgpu::ColorTargetState {
                     format: surface_format,
                     blend: Some(subpixel_blend),
-                    write_mask: wgpu::ColorWrites::COLOR,
+                    write_mask: wgpu::ColorWrites::ALL,
                 })],
                 false,
                 subpixel_module,
@@ -952,6 +965,31 @@ impl WgpuRendererCore {
             Some(&layouts.texture),
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
+            false,
+            &shader_module,
+        );
+
+        let erase = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let native_views = create_pipeline(
+            "native_views",
+            "vs_native_view",
+            "fs_native_view",
+            &layouts.globals,
+            &layouts.instances,
+            None,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState {
+                    color: erase,
+                    alpha: erase,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
             false,
             &shader_module,
         );
@@ -978,6 +1016,7 @@ impl WgpuRendererCore {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            native_views,
             surfaces,
             premultiplied_alpha,
         }
@@ -1036,6 +1075,27 @@ impl WgpuRenderer {
         };
         core.rebuild_pipelines(format, new_alpha_mode);
 
+        if let RendererState::Ready { surface, core } = &self.state {
+            surface.configure(&core.resources.device, &self.surface_config);
+        }
+    }
+
+    /// Aspen fork: lets what is beneath the surface show where a native view is, or has the
+    /// compositor take the surface as opaque again. The pipelines stay as they are: what they
+    /// blend onto a transparent target is premultiplied already.
+    ///
+    /// A WebGL canvas is always blended with the page (wgpu makes it so, and offers no other
+    /// mode), so this does nothing there.
+    pub fn show_beneath(&mut self, shown: bool) {
+        let alpha_mode = if shown {
+            self.transparent_alpha_mode
+        } else {
+            self.opaque_alpha_mode
+        };
+        if alpha_mode == self.surface_config.alpha_mode {
+            return;
+        }
+        self.surface_config.alpha_mode = alpha_mode;
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -1550,8 +1610,13 @@ impl WgpuRendererCore {
                     // Surfaces are macOS-only for video playback and are not
                     // implemented by the WGPU renderer.
                     PrimitiveBatch::Surfaces(_surfaces) => {}
-                    // Native views are only composited by the Metal renderer.
-                    PrimitiveBatch::NativeViews(_) => {}
+                    // Aspen fork: the views are the platform's to show, beneath the surface.
+                    PrimitiveBatch::NativeViews(range) => self.draw_instances(
+                        &instance_bindings.native_views,
+                        &self.resources().pipelines.native_views,
+                        instance_range(range),
+                        &mut pass,
+                    ),
                 }
             }
             if let Some(queries) = queries {
@@ -1639,6 +1704,19 @@ impl WgpuRendererCore {
                 "polychrome_sprites_bind_group",
                 instance_offset,
                 &scene.polychrome_sprites,
+            )?,
+            native_views: self.write_instance_binding(
+                "native_views_bind_group",
+                instance_offset,
+                &scene
+                    .native_views
+                    .iter()
+                    .map(|view| NativeViewInstance {
+                        bounds: view.bounds,
+                        content_mask: view.content_mask.bounds,
+                        corner_radii: view.corner_radii,
+                    })
+                    .collect::<Vec<_>>(),
             )?,
         })
     }
@@ -2972,6 +3050,54 @@ mod tests {
         Ok(())
     }
 
+    // Aspen fork.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_renderer_leaves_a_hole_where_a_native_view_shows() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()));
+        let bounds = solid_quad(8.0, 8.0, 48.0, 48.0, gpui::red()).bounds;
+        scene.insert_primitive(gpui::PaintNativeView {
+            order: 0,
+            id: gpui::NativeViewId::for_test(1),
+            hitbox_id: gpui::HitboxId::placeholder(),
+            bounds,
+            content_mask: ContentMask {
+                bounds: solid_quad(0.0, 0.0, 64.0, 48.0, gpui::red()).bounds,
+            },
+            background: Hsla::default(),
+            corner_radii: Corners {
+                top_left: 16.0.into(),
+                ..Corners::default()
+            },
+        });
+        scene.insert_primitive(solid_quad(24.0, 24.0, 8.0, 8.0, gpui::blue()));
+        // Dims what lies under it, and is blended with what shows through.
+        scene.insert_primitive(solid_quad(
+            40.0,
+            0.0,
+            24.0,
+            64.0,
+            gpui::black().opacity(0.5),
+        ));
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        let nothing = [0, 0, 0, 0];
+        assert_pixel(&image, 4, 30, RED);
+        assert_pixel(&image, 16, 40, nothing);
+        assert_pixel(&image, 28, 28, BLUE);
+        // Half of black over nothing is black, half there.
+        let dimmed = image.get_pixel(48, 30).0;
+        assert!(dimmed[3].abs_diff(128) <= 3, "{dimmed:?}");
+        // Cut where it is clipped, and round where it is.
+        assert_pixel(&image, 16, 52, RED);
+        assert_pixel(&image, 9, 9, RED);
+        assert_pixel(&image, 38, 9, nothing);
+        Ok(())
+    }
+
     #[cfg(all(target_os = "linux", feature = "bench-support"))]
     #[test]
     fn headless_renderer_measures_each_rendered_frame_on_the_gpu() -> anyhow::Result<()> {
@@ -3165,6 +3291,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
         assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);
         assert_eq!(std::mem::size_of::<PolychromeSprite>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<super::NativeViewInstance>(), 12 * 4);
     }
 
     #[test]

@@ -56,7 +56,7 @@ uuid = { version = "1.16.0", features = ["v7"] }
 # (MIT OR Apache-2.0); already in the tree through GPUI.
 web-time = "1.1"
 
-# The browser's sounds and notifications (`sounds`, `notify`); in the tree through `aspen_client_io`.
+# The browser's sounds, notifications, and frames (`sounds`, `notify`, `embed`); in the tree through `aspen_client_io`.
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The faces text falls back to (`fonts::web`), listed by the build script and decompressed once
 # fetched (MIT).
@@ -79,13 +79,21 @@ web-sys = { version = "0.3", features = [
     "AudioNode",
     "AudioScheduledSourceNode",
     "BaseAudioContext",
+    "CssStyleDeclaration",
+    "Document",
     "DomException",
+    "Element",
     "EventTarget",
     "HtmlAudioElement",
+    "HtmlElement",
+    "HtmlIFrameElement",
     "HtmlMediaElement",
+    "HtmlVideoElement",
+    "Location",
     "MediaDeviceInfo",
     "MediaDeviceKind",
     "MediaDevices",
+    "MediaError",
     "MediaQueryList",
     "MediaStream",
     "MediaStreamAudioDestinationNode",

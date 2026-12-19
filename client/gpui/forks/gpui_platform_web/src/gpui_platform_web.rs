@@ -20,6 +20,8 @@ mod display;
 #[cfg(target_family = "wasm")]
 mod events;
 #[cfg(any(target_family = "wasm", test))]
+mod exposed;
+#[cfg(any(target_family = "wasm", test))]
 mod glyph_cache;
 #[cfg(target_family = "wasm")]
 mod http_client;
@@ -29,6 +31,8 @@ mod ime_mirror;
 mod keyboard;
 #[cfg(target_family = "wasm")]
 mod logging;
+#[cfg(target_family = "wasm")]
+mod native_views;
 #[cfg(target_family = "wasm")]
 mod platform;
 #[cfg(target_family = "wasm")]
@@ -57,6 +61,8 @@ pub use http_client::{FetchCredentials, FetchHttpClient};
 pub use keyboard::WebKeyboardLayout;
 #[cfg(target_family = "wasm")]
 pub use logging::init_logging;
+#[cfg(target_family = "wasm")]
+pub use native_views::native_view;
 #[cfg(target_family = "wasm")]
 pub use platform::{WebPlatform, WebWindowError};
 #[cfg(target_family = "wasm")]

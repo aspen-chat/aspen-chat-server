@@ -176,9 +176,9 @@ impl Conversation {
                 message_menu: no_actions,
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 owner: self.this.clone().into(),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 output: crate::sounds::media_output(&self.sync),
             },
             &media,
@@ -188,7 +188,6 @@ impl Conversation {
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
-                hostname: &self.hostname,
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,

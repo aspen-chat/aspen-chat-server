@@ -5,6 +5,7 @@ use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
 };
 use crate::ime_mirror::ImeMirror;
+use crate::native_views::NativeViews;
 use crate::platform::WebWindowLifecycle;
 use crate::viewport::WebViewport;
 use std::sync::Arc;
@@ -60,6 +61,8 @@ pub(crate) struct WebWindowInner {
     /// Aspen fork: what assistive technology reads of the canvas.
     pub(crate) accessibility: Accessibility,
     pub(crate) ime_mirror: ImeMirror,
+    /// Aspen fork: the elements shown under the canvas, and what hears the pointer over it.
+    pub(crate) native_views: NativeViews,
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
     pub(crate) is_mac: bool,
@@ -122,7 +125,6 @@ impl WebWindow {
             .map_err(|error| anyhow::anyhow!("Failed to create canvas element: {error:?}"))?
             .dyn_into()
             .map_err(|error| anyhow::anyhow!("Created element is not a canvas: {error:?}"))?;
-        canvas.set_tab_index(-1);
         // Aspen fork: what it draws is read from the elements over it (`accessibility`).
         canvas
             .set_attribute("aria-hidden", "true")
@@ -133,11 +135,10 @@ impl WebWindow {
             ("width", "100%"),
             ("height", "100%"),
             ("display", "block"),
-            ("outline", "none"),
-            ("touch-action", "none"),
-            ("-webkit-touch-callout", "none"),
-            ("user-select", "none"),
-            ("-webkit-user-select", "none"),
+            // Aspen fork: over the views beneath it, and under what hears the pointer
+            // (`native_views`).
+            ("position", "relative"),
+            ("pointer-events", "none"),
         ] {
             style.set_property(property, value).map_err(|error| {
                 anyhow::anyhow!("Failed to set canvas {property} style: {error:?}")
@@ -188,6 +189,7 @@ impl WebWindow {
             .is_some_and(|query| query.matches());
         let accessibility = Accessibility::new(&document, &body)?;
         let ime_mirror = ImeMirror::new(&document, accessibility.container(), touch_input)?;
+        let native_views = NativeViews::new(&document, &canvas)?;
         let mut viewport = WebViewport::new(&document)?;
         viewport.update(&browser_window, &canvas)?;
 
@@ -222,6 +224,7 @@ impl WebWindow {
             canvas,
             accessibility,
             ime_mirror,
+            native_views,
             viewport: RefCell::new(viewport),
             has_device_pixel_support,
             is_mac,
@@ -358,6 +361,7 @@ impl WebWindow {
             inner
                 .accessibility
                 .resize(shown.width(), shown.height(), clamped_width);
+            inner.native_views.resize(shown.width(), shown.height());
 
             // Recompute the logical size from the clamped physical size so
             // that scale_factor still maps GPUI's logical bounds exactly onto
@@ -576,10 +580,15 @@ impl WebWindowInner {
             document.as_ref(),
             "fullscreenchange",
             move |_event: JsValue| {
-                let is_fullscreen = this
+                // A page the window shows may make itself full screen, which is none of the
+                // window's doing.
+                let root = this
                     .browser_window
                     .document()
-                    .is_some_and(|document| document.fullscreen_element().is_some());
+                    .and_then(|document| document.document_element());
+                let is_fullscreen = this
+                    .full_screen_element()
+                    .is_some_and(|element| Some(&*element) == root.as_ref());
                 // Aspen fork: the application hears of it, even where the page keeps its size.
                 let (size, scale_factor) = {
                     let mut state = this.state.borrow_mut();
@@ -654,6 +663,7 @@ impl Drop for WebWindow {
         let canvas: &web_sys::Element = self.inner.canvas.as_ref();
         canvas.remove();
         self.inner.accessibility.remove();
+        self.inner.native_views.remove();
         self.active_window.borrow_mut().take();
         self.lifecycle.set(WebWindowLifecycle::Closed);
     }
@@ -1026,6 +1036,28 @@ impl PlatformWindow for WebWindow {
         self.inner.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
 
+    // Aspen fork: `native_views`.
+    unsafe fn attach_native_view(
+        &self,
+        id: gpui::NativeViewId,
+        view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Option<Box<dyn std::any::Any>> {
+        // SAFETY: the caller's, which is what this asks for.
+        unsafe { self.inner.attach_native_view(id, view) }
+    }
+
+    fn set_native_view_covers(&self, covers: Vec<gpui::NativeViewCovers>) {
+        self.inner.native_views.set_covers(covers);
+    }
+
+    fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
+        self.inner.set_focused_native_view(id);
+    }
+
+    fn on_native_view_focused(&self, callback: Box<dyn FnMut(gpui::NativeViewId)>) {
+        self.inner.native_views.on_focused(callback);
+    }
+
     fn draw(&self, scene: &Scene) {
         if let Some((width, height)) = self.inner.pending_physical_size.take() {
             if self.inner.canvas.width() != width || self.inner.canvas.height() != height {
@@ -1041,7 +1073,11 @@ impl PlatformWindow for WebWindow {
             drop(state);
         }
 
-        self.inner.state.borrow_mut().renderer.draw(scene);
+        // Aspen fork: the views move with the frame that shows what is drawn over them.
+        self.inner.place_native_views(scene);
+        let mut state = self.inner.state.borrow_mut();
+        state.renderer.show_beneath(!scene.native_views.is_empty());
+        state.renderer.draw(scene);
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

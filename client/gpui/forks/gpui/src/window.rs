@@ -79,7 +79,7 @@ mod prompts;
 pub use a11y::A11ySubtreeBuilder;
 pub use contain::{Contained, contained};
 use native_view::NativeViewState;
-pub use native_view::{NativeView, NativeViewId};
+pub use native_view::{NativeView, NativeViewCovers, NativeViewId};
 
 use self::a11y::A11y;
 use self::a11y::ROOT_NODE_ID;
@@ -4849,6 +4849,10 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        if !self.native_views.is_empty() {
+            self.platform_window
+                .set_native_view_covers(self.native_view_covers());
+        }
         self.platform_window.draw(&self.rendered_frame.scene);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(

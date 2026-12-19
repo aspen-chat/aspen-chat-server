@@ -961,6 +961,41 @@ fn fmod(a: f32, b: f32) -> f32 {
     return a - b * trunc(a / b);
 }
 
+// --- native views --- //
+
+// Aspen fork: where a native view shows, which lies beneath what is drawn here.
+struct NativeView {
+    bounds: Bounds,
+    content_mask: Bounds,
+    corner_radii: Corners,
+}
+
+struct NativeViewVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) instance_id: u32,
+}
+
+@vertex
+fn vs_native_view(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> NativeViewVarying {
+    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    let view = load_native_view(instance_id);
+
+    var out = NativeViewVarying();
+    let clipped = clip_to_mask(unit_vertex, view.bounds, view.content_mask);
+    out.position = to_device_position_impl(clipped.position);
+    out.instance_id = instance_id;
+    return out;
+}
+
+// The alpha is how much of what is painted so far is erased, which its pipeline's blending takes
+// from the target's color and alpha alike.
+@fragment
+fn fs_native_view(input: NativeViewVarying) -> @location(0) vec4<f32> {
+    let view = load_native_view(input.instance_id);
+    let distance = quad_sdf(input.position.xy, view.bounds, view.corner_radii);
+    return vec4<f32>(0.0, 0.0, 0.0, saturate(0.5 - distance));
+}
+
 // --- opaque quads --- //
 
 struct OpaqueQuadVarying {

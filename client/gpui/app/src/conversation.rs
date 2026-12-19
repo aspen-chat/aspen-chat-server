@@ -281,8 +281,6 @@ pub struct Conversation {
     from_top: bool,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
     loopback: bool,
-    /// The deployment's host, as a player that must name the page framing it is told.
-    hostname: String,
     /// The requests of the caller's messages waiting under the newest for their files.
     unsent: HashMap<HeldMessageId, unsent::Request>,
     /// Where `Media` holds the pictures of those messages' files still uploading from here.
@@ -452,10 +450,6 @@ impl Conversation {
             }
         });
         let loopback = sync.client().loopback_plain_text();
-        let hostname = url::Url::parse(sync.client().base_url())
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_default();
         let hosts = sync.known_hosts();
         let weak = cx.entity().downgrade();
         let on_click: OnClick = Rc::new(move |clicked, window, cx| {
@@ -555,7 +549,6 @@ impl Conversation {
             players: HashMap::new(),
             gallery: None,
             loopback,
-            hostname,
             unsent: HashMap::new(),
             unsent_pictures: RefCell::default(),
             _activation: activation,
@@ -2413,9 +2406,9 @@ impl Conversation {
                 message_menu,
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 owner: self.this.clone().into(),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 output: crate::sounds::media_output(&self.sync),
             },
             &media,
@@ -2425,7 +2418,6 @@ impl Conversation {
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
-                hostname: &self.hostname,
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,

@@ -757,27 +757,44 @@ What differs from the TypeScript client:
 ## Media
 
 The sounds and videos messages carry play in place (`InlineAudio` and `InlineVideo` in
-`Attachments.tsx`) on the desktops whose build links the WebRTC library (`players::AVAILABLE`, which
-is `aspen_client_webrtc::AVAILABLE`): Linux and macOS today. Elsewhere a sound is drawn as a file to
-save and a video's poster opens it in the system's browser, as before a player existed; the web
-build and the phones play neither in place yet.
+`Attachments.tsx`) in the web build and on the desktops whose build links the WebRTC library
+(`players::AVAILABLE`, which is `aspen_client_webrtc::AVAILABLE`): Linux and macOS today. Elsewhere,
+on Windows and the phones, a sound is drawn as a file to save and a video's poster opens it in the
+system's browser. The app draws the same controls over either kind of player (`players::native`,
+over `aspen_client_media`, and `players::web`).
 
-**The player** (`media`, `aspen_client_media`) reads a file from the deployment's storage a range at
-a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in blocks of
-256 KiB with the last 64 kept, so the demuxer's small reads and looks back cost one request each. A
-file is read only as far as its length needs until it is played, and then only as far as it has
-played; storage that answers with the whole file is read whole, up to 64 MiB. Symphonia demuxes MP4
-and QuickTime (through the fork `symphonia-format-isomp4`, which reads composition offsets, sync
-samples, and edit lists, see Forks), Matroska and WebM, Ogg, WAV, FLAC, and MP3, and decodes AAC,
-MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is mixed to stereo (ITU-R
-BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay taken off. A video's
-pictures are decoded by what the app hands the player: the WebRTC library's libvpx and dav1d for
-VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room it is drawn in before
-it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it also decodes H.264
-through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed while no library
-is there opens in the system's browser instead (`Players::hand_off`), as does any video whose
-picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec). On macOS VideoToolbox
-decodes H.264 and HEVC (`media::videotoolbox`, see VideoToolbox below).
+**On the web** the browser plays the file itself: a sound through an `<audio>` and a video through a
+`<video>`, in no document, each made and let go as a desktop's player is. A sound drawn asks for its
+metadata alone (`preload="metadata"`), and nothing of a video is asked for before its poster is
+pressed, as in the TypeScript client. A video's picture is a `gpui::LiveImage`, as a call's is (see
+Calls): the renderer copies each frame into a texture as it presents, so it is clipped, rounded,
+scrolled, and covered like any picture, and a frame neither lays out nor paints. A browser lets a
+page read only the pixels of a video whose storage answers any origin, so the video is asked for
+across origins (`crossorigin="anonymous"`), which the operator guide has every storage allow and the
+app's pictures need too; a transparent hole, as a provider's player shows through, would need no
+such answer, and would put every video on a surface of its own beneath the canvas. A sound is asked
+for plainly. A player is at the speaker the voice chat plays through before it starts, where the
+browser lets a page choose one (`setSinkId`; not Safari), and has no volume slider where the page
+cannot set a volume (iOS), where muting still works. A file the browser cannot play is the file to
+save. `web/drive`'s `playing` checks this with WebGL and WebGPU, each picture against what the
+browser itself draws of the frame.
+
+**The desktop's player** (`media`, `aspen_client_media`) reads a file from the deployment's storage
+a range at a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in
+blocks of 256 KiB with the last 64 kept, so the demuxer's small reads and looks back cost one
+request each. A file is read only as far as its length needs until it is played, and then only as
+far as it has played; storage that answers with the whole file is read whole, up to 64 MiB.
+Symphonia demuxes MP4 and QuickTime (through the fork `symphonia-format-isomp4`, which reads
+composition offsets, sync samples, and edit lists, see Forks), Matroska and WebM, Ogg, WAV, FLAC,
+and MP3, and decodes AAC, MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is
+mixed to stereo (ITU-R BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay
+taken off. A video's pictures are decoded by what the app hands the player: the WebRTC library's
+libvpx and dav1d for VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room
+it is drawn in before it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it
+also decodes H.264 through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed
+while no library is there opens in the system's browser instead (`Players::hand_off`), as does any
+video whose picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec). On macOS
+VideoToolbox decodes H.264 and HEVC (`media::videotoolbox`, see VideoToolbox below).
 
 **H.264** on Linux (`app::h264`) is decoded by OpenH264, loaded at run time from one of two places,
 the system's first (`openh264::find`):
@@ -885,8 +902,7 @@ entry, and the players it feeds, serving a copy of Cisco's release from a listen
 never downloads from Cisco.
 
 What remains: Windows has no speaker for a player (the WebRTC library is linked on Linux and macOS
-alone), nor a decoder of H.264 (Media Foundation, as decided); the web build would play through the
-browser's own `<audio>` and `<video>`; the phones play neither.
+alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones play neither.
 
 ## The message box's tools
 
@@ -1264,12 +1280,12 @@ A provider's player in a video card, a plugin's view of a channel, and the newsl
 web pages, which the app shows inside itself. On the desktop they are drawn by CEF (the Chromium
 Embedded Framework), in a helper process, `aspen-browser`, so the app never links CEF: the app
 spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
-shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
-on phones the view says the page cannot be shown here and offers the system's browser
-(`embed::unavailable`), as does a desktop whose helper is missing or will not start, as on macOS 12,
-older than CEF's framework allows (see macOS); a page with no address of its own there (a plugin's
-view, a mail) says what brings the helper back instead. Phones are to host the same shell in their
-system web view.
+shown, and it exits once no page has been open for a minute (`embed::helper`). The web build shows
+them in iframes of its own page (see In the web build, below). On phones the view says the page
+cannot be shown here and offers the system's browser (`embed::unavailable`), as does a desktop whose
+helper is missing or will not start, as on macOS 12, older than CEF's framework allows (see macOS);
+a page with no address of its own there (a plugin's view, a mail) says what brings the helper back
+instead. Phones are to host the same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -1322,6 +1338,54 @@ system web view.
 - **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
   tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
   helper passes CEF's accessibility tree on.
+
+### In the web build
+
+The browser the app runs in shows the page itself (`embed/web.rs`): the app makes the iframe, with
+the attributes `spec/embed_frames.json` holds, in its own document, under the canvas, and draws a
+hole where the page shows (the `gpui` fork's `NativeView`, which the `gpui_platform_web` fork shows
+as an element of the page). There is no shell page and no origin of its own: the frame's sandbox and
+the Content-Security-Policy the deployment serves the app with are what hold a page, as they hold it
+in the TypeScript client.
+
+- **What is drawn over it** covers it and blends with it: a menu's shadow falls on a video. What was
+  painted before it is erased, its corners as round as its card's (`BrowserView::corners`). An
+  element laid over the canvas, as the iframe would be simplest to show, could not be covered by
+  anything the app draws without being cut to its shape, and a shadow or a dimmed page is no shape.
+- **Where it goes** is set as each frame is drawn, so it moves with what is drawn around it, and an
+  iframe is added to the document once and never moved in it, since a browser loads it again when it
+  is. One scrolled out of view or on a hidden screen is hidden and goes on, as in the TypeScript
+  client, whose list keeps every message it holds in the document; it goes when the app lets its
+  view go, as its channel is left.
+- **The pointer** is the page's where the page shows and nothing of the app's that takes the pointer
+  is over it, and the app's everywhere else. The element that hears the pointer for the app, over
+  the canvas, is cut into pieces around those places, so the browser decides by itself, for a mouse
+  and a finger alike, and leaving the page gives the app its hover and cursor back at once. Two
+  other ways were weighed: giving the canvas up (`pointer-events`) by what the app last heard, which
+  never learns that the pointer has left a page, as a page tells those around it nothing; and
+  cutting the place out with a `clip-path`, under which Chromium scrolls nothing in a frame. What a
+  wheel or a finger leaves of its scrolling, the page at its end or with nothing to scroll, scrolls
+  the app, as anywhere on the web.
+- **The keyboard** goes to the page when it is pressed, or when Tab reaches it in the app's order,
+  which takes it to the first thing in the page the Tab key stops at, and Shift-Tab to the last. At
+  the page's other end it comes back to the app's next. The app knows the page has it (the view's
+  focus handle), and hears a press in a page as one beside whatever it has open, so a menu closes.
+  Keys pressed in a page are the page's alone, so the app's shortcuts are not heard there, as in the
+  TypeScript client.
+- **Full screen** is the player's own doing and the browser's, which shows the frame alone; nothing
+  of the app changes, and it is as it was once it ends.
+- **Assistive technology** finds the iframe, under its title, where the view stands in the reading
+  order, and reads the page inside it (see In a browser, under Accessibility).
+- **A plugin's view** speaks over the port `embed_shell/src/bridge.js` hands it, the script the
+  helper's shell runs, which the web build's page loads (`web/start.js`). The app listens to nothing
+  posted to its window, where any frame of the page may post.
+- **What it costs.** Blending the canvas with the page beneath it costs nothing that could be
+  measured, on WebGPU at 1080p without a GPU and at 4K with one (an NVIDIA card). A WebGL canvas is
+  always blended. On WebGPU the canvas is blended while a page shows and opaque otherwise, which is
+  one call to the browser and leaves the compositor free to skip what lies beneath.
+
+`web/drive`'s `embedding` checks all of this of a player, through WebGL and through WebGPU, and
+`plugin_view` a plugin's view and a mail's.
 
 ### Plugins' views
 
@@ -2577,16 +2641,17 @@ desktop's; In a browser, below, says where the web build differs.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets and the web, those
-  the engine and WebRTC are dependencies of, and `cfg(native_media)` on the desktops alone, for what
-  only Google's library, the media players, and the capture helper give; what the two kinds of
-  platform do apart in a call is `calls/live/native.rs` and `calls/live/web.rs`. On the phones'
-  builds the call screen and the lists of who is in a call still draw, without the buttons that
-  join. What calls differ in is read from `calls::CAPABILITIES` (whether the build makes calls,
-  sends and shows cameras and screens, captures a screen, chooses the microphone and speakers, and
-  sets how loud the microphone is sent, the TypeScript client's `Call.hasScreenCapture`,
-  `Call.hasAudioDeviceChoice`, and `Call.hasInputVolume`): a profile card's Call, the share control
-  (which offers nothing where it would share the screen alone and the call captures none), Settings'
-  Audio and video and its search, and the call bar's device menus. The call engine answers it
+  the engine and WebRTC are dependencies of (which are also those that play a message's sounds and
+  videos), and `cfg(native_media)` on the desktops alone, for what only Google's library, the media
+  players, and the capture helper give; what the two kinds of platform do apart in a call is
+  `calls/live/native.rs` and `calls/live/web.rs`. On the phones' builds the call screen and the
+  lists of who is in a call still draw, without the buttons that join. What calls differ in is read
+  from `calls::CAPABILITIES` (whether the build makes calls, sends and shows cameras and screens,
+  captures a screen, chooses the microphone and speakers, and sets how loud the microphone is sent,
+  the TypeScript client's `Call.hasScreenCapture`, `Call.hasAudioDeviceChoice`, and
+  `Call.hasInputVolume`): a profile card's Call, the share control (which offers nothing where it
+  would share the screen alone and the call captures none), Settings' Audio and video and its
+  search, and the call bar's device menus. The call engine answers it
   (`calls::engine::CallEngine::CAPABILITIES`, from what its WebRTC can do,
   `aspen_client_webrtc::CAPABILITIES`: all of it where the library is linked, none where it is not),
   and a build without the engine has none; `app/tests/rules.rs` refuses `cfg!(calls)` anywhere, so
@@ -2789,10 +2854,11 @@ desktop's do.
 - **What is seen** is drawn on the app's canvas like everything else. Each track plays in a
   `<video>` in no document (`webrtc/src/web/video.rs`), which the renderer copies into a texture the
   track keeps (`gpui::LiveImage`, the `gpui` and `gpui_renderer_wgpu` forks), so what clips, rounds,
-  and covers a picture does so to a video, and a hole in the canvas is not needed. A new frame
-  presents the scene last drawn again with that texture renewed, and the call screen is drawn again
-  only for a first frame or one of another shape (`calls/video/web.rs`). Nothing is copied for a
-  video out of view, and its texture goes with the track.
+  and covers a picture does so to a video, with no hole in the canvas, which is for what the page
+  may not read (see In the web build, under The browser). A new frame presents the scene last drawn
+  again with that texture renewed, and the call screen is drawn again only for a first frame or one
+  of another shape (`calls/video/web.rs`). Nothing is copied for a video out of view, and its
+  texture goes with the track.
 - **The camera** is asked for at 1080p30, the chosen one first and then each other until one opens,
   as `browserMedia.ts` does (`webrtc/src/web/camera.rs`). One the user or the browser refuses, none
   at all, and none that starts are told apart in the call bar. Another is opened before the one it
@@ -2983,9 +3049,10 @@ fork gives it each frame's tree.
 - **The audit** is the web driver's (`web/drive`): the elements against the tree the app built, as
   Chromium computes what assistive technology is told, and axe's rules over the screens
   `--example a11y` audits. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
-- **An element drawn over the canvas**, as a player or a plugin's view would be, takes its place in
-  the reading order by the node that holds its place, an `Iframe`: that node's element
-  (`accesskit_dom::element_id`) names the element over the canvas in `aria-owns`.
+- **A page the app shows**, a player or a plugin's view, takes its place in the reading order by the
+  node that holds its place: an `Iframe` whose `author_id` is the `id` of the element that shows the
+  page (`accessibility_id`), which that node's element owns (`aria-owns`) and says nothing beside,
+  since the iframe says its own title.
 
 ## Forks
 

@@ -1,9 +1,9 @@
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
-    AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
+    AnyWindowHandle, App, Bounds, Corners, Element, ElementId, FocusHandle, FocusId, Focusable,
     GlobalElementId, Hitbox, HitboxBehavior, HitboxId, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point,
-    Style, Styled, Window, div,
+    ScaledPixels, Style, Styled, Window, div,
 };
 use anyhow::{Context as _, Result};
 use gpui_util::collections::FxHashSet;
@@ -29,8 +29,16 @@ impl NativeViewId {
 
 /// A view owned by the platform's UI toolkit, shown inside a GPUI window.
 ///
-/// Only macOS shows native views so far, where the view is an `NSView`.
+/// macOS shows native views, where the view is an `NSView`, and so does a
+/// browser (Aspen fork), where it is an element of the page.
 /// [`NativeView::new`] fails on every other platform.
+///
+/// Aspen fork: in a browser, scrolling over the view goes to the view, and what
+/// the view leaves of it goes to what is behind it. Only keys pressed in the
+/// window's own content are dispatched there, since a page keeps those pressed
+/// in it: what `reserve_action` names is not heard while the view has the
+/// keyboard. Tab and Shift-Tab move into the page, and out of it again at
+/// either end.
 ///
 /// The view is composited beneath the window's GPUI content and shows through
 /// wherever this handle is used as an element, so elements painted after it
@@ -76,11 +84,22 @@ impl NativeViewId {
 #[derive(Clone)]
 pub struct NativeView(Rc<NativeViewState>);
 
+/// Aspen fork: the parts of a native view that something in front of it keeps the mouse from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeViewCovers {
+    /// The view covered.
+    pub id: NativeViewId,
+    /// Each within the view, and free to overlap another.
+    pub covers: Vec<Bounds<ScaledPixels>>,
+}
+
 pub(crate) struct NativeViewState {
     id: NativeViewId,
     window: AnyWindowHandle,
     focus_handle: FocusHandle,
     background: Cell<Hsla>,
+    /// Aspen fork: see [`NativeView::set_corner_radii`].
+    corner_radii: Cell<Corners<Pixels>>,
     /// The hitbox of the occurrence that shows the view, which is the one
     /// painted first in a frame that paints the view more than once.
     shown_hitbox: Cell<Option<HitboxId>>,
@@ -94,13 +113,13 @@ impl NativeView {
     /// # Errors
     ///
     /// Fails on platforms that cannot composite native views, which is every
-    /// platform but macOS for now.
+    /// platform but macOS and the browser for now.
     ///
     /// # Safety
     ///
     /// `view` must point to a live view of the kind the window's platform
-    /// embeds, which is an `NSView` on macOS, and that view must not be in
-    /// another view hierarchy.
+    /// embeds, which is an `NSView` on macOS and a `web_sys::HtmlElement` in a
+    /// browser, and that view must not be in another view hierarchy.
     ///
     /// GPUI retains the view and puts it inside a view of its own, until the
     /// last clone of the returned handle is dropped. Until then GPUI decides the
@@ -118,6 +137,7 @@ impl NativeView {
             window: window.handle,
             focus_handle: cx.focus_handle(),
             background: Cell::new(Hsla::transparent_black()),
+            corner_radii: Cell::default(),
             shown_hitbox: Cell::new(None),
             reserved_actions: RefCell::default(),
             _attachment: attachment,
@@ -147,6 +167,18 @@ impl NativeView {
         });
     }
 
+    /// Aspen fork: rounds the corners the view shows in, as the card it fills is rounded, which
+    /// clips what it holds to its rectangle alone. Only the wgpu renderer rounds them.
+    pub fn set_corner_radii(&self, corner_radii: Corners<Pixels>, cx: &mut App) {
+        if self.0.corner_radii.replace(corner_radii) == corner_radii {
+            return;
+        }
+        let window = self.0.window;
+        cx.defer(move |cx| {
+            window.update(cx, |_, window, _| window.refresh()).ok();
+        });
+    }
+
     /// Makes key bindings for `A` apply before the view sees the key.
     ///
     /// The view otherwise sees every key first and can keep any of them, so
@@ -158,6 +190,15 @@ impl NativeView {
             .reserved_actions
             .borrow_mut()
             .insert(TypeId::of::<A>());
+    }
+}
+
+impl NativeView {
+    /// Aspen fork: the view alone, for an element of the application's own to hold that tracks the
+    /// view's focus itself, as one with a role for assistive technology does. The view used as an
+    /// element is in one that only tracks it.
+    pub fn surface(&self) -> impl IntoElement + use<> {
+        NativeViewElement(self.clone())
     }
 }
 
@@ -233,7 +274,10 @@ impl Element for NativeViewElement {
                 .any(|hitbox| hitbox.id == shown)
         });
         let shows_view = is_visible && !is_shown_elsewhere;
-        let behavior = if shows_view {
+        let behavior = if shows_view && cfg!(target_family = "wasm") {
+            // Aspen fork: a browser tells the window only of the scrolling the page left.
+            HitboxBehavior::BlockMouseExceptScroll
+        } else if shows_view {
             HitboxBehavior::BlockMouse
         } else {
             HitboxBehavior::Normal
@@ -268,6 +312,7 @@ impl Element for NativeViewElement {
             bounds,
             content_mask,
             background: self.0.0.background.get(),
+            corner_radii: self.0.0.corner_radii.get().scale(window.scale_factor()),
         });
     }
 }
@@ -327,6 +372,35 @@ impl Window {
             .iter()
             .find(|native_view| hovered.contains(&native_view.hitbox_id))
             .map(|native_view| native_view.id)
+    }
+
+    /// Aspen fork: what keeps mouse input from each native view of the frame about to be
+    /// presented: the parts of the elements in front of it that block the mouse.
+    pub(super) fn native_view_covers(&self) -> Vec<NativeViewCovers> {
+        let frame = &self.rendered_frame;
+        let views = frame.scene.native_views.iter().filter_map(|shown| {
+            let at = frame
+                .hitboxes
+                .iter()
+                .position(|hitbox| hitbox.id == shown.hitbox_id)?;
+            let visible = |hitbox: &Hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            let view = visible(&frame.hitboxes[at]);
+            let covers = frame.hitboxes[at + 1..]
+                .iter()
+                .filter(|hitbox| match hitbox.behavior {
+                    HitboxBehavior::Normal => false,
+                    HitboxBehavior::BlockMouse | HitboxBehavior::BlockMouseExceptScroll => true,
+                })
+                .map(|hitbox| visible(hitbox).intersect(&view))
+                .filter(|cover| !cover.is_empty())
+                .map(|cover| cover.scale(self.scale_factor()))
+                .collect();
+            Some(NativeViewCovers {
+                id: shown.id,
+                covers,
+            })
+        });
+        views.collect()
     }
 
     /// Dispatches a key press that the focused native view has not seen yet, if
@@ -566,6 +640,28 @@ mod tests {
         );
     }
 
+    // Aspen fork.
+    #[gpui::test]
+    fn a_native_view_is_covered_by_what_blocks_the_mouse_in_front_of_it(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        cx.run_until_parked();
+        window
+            .update(cx, |view, window, _| {
+                let at = |from: f32, to: f32| {
+                    Bounds::from_corners(point(px(from), px(from)), point(px(to), px(to)))
+                        .scale(window.scale_factor())
+                };
+                assert_eq!(
+                    window.native_view_covers(),
+                    [NativeViewCovers {
+                        id: view.native_view.0.id,
+                        covers: vec![at(80., 100.), at(0., 50.)],
+                    }]
+                );
+            })
+            .unwrap();
+    }
+
     #[gpui::test]
     fn mouse_press_on_a_native_view_reaches_nothing_behind_it(cx: &mut TestAppContext) {
         let window = open_window(cx);
@@ -607,6 +703,31 @@ mod tests {
                     .map(|native_view| native_view.background)
                     .collect::<Vec<_>>();
                 assert_eq!(backgrounds, [Hsla::from(rgb(0x00ff00))]);
+            })
+            .unwrap();
+    }
+
+    // Aspen fork.
+    #[gpui::test]
+    fn rounding_the_corners_repaints_the_native_view(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        cx.run_until_parked();
+        let radii = Corners::all(px(6.));
+        window
+            .update(cx, |view, _, cx| {
+                view.native_view.set_corner_radii(radii, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, _| {
+                let shown = &window.rendered_frame.scene.native_views;
+                let shown = shown.iter().map(|shown| shown.corner_radii);
+                assert_eq!(
+                    shown.collect::<Vec<_>>(),
+                    [radii.scale(window.scale_factor())]
+                );
             })
             .unwrap();
     }

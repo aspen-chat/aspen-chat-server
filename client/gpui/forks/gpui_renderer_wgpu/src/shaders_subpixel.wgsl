@@ -22,6 +22,8 @@ fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput 
 
     var out = SubpixelSpriteFragmentOutput();
     out.foreground = vec4<f32>(input.color.rgb, 1.0);
-    out.alpha = vec4<f32>(input.color.a * alpha_corrected, 1.0);
+    // Aspen fork: the glyph's own coverage, for where the target is not opaque: over a native view.
+    let coverage = max(alpha_corrected.r, max(alpha_corrected.g, alpha_corrected.b));
+    out.alpha = vec4<f32>(input.color.a * alpha_corrected, input.color.a * coverage);
     return out;
 }

@@ -241,7 +241,7 @@ pub use linked::{
 };
 #[cfg(target_family = "wasm")]
 pub use web::{
-    MicrophoneError, Screen, ScreenError, SoundsEnded, VideoWatch, WebRtc, media_devices,
+    Frames, MicrophoneError, Screen, ScreenError, SoundsEnded, VideoWatch, WebRtc, media_devices,
     screen_capture_available,
 };
 

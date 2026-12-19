@@ -1205,6 +1205,8 @@ pub struct PaintNativeView {
     /// The color to show where the view has not caught up with these bounds,
     /// or a transparent color for none.
     pub background: Hsla,
+    /// Aspen fork: how round the corners of `bounds` are; see `NativeView::set_corner_radii`.
+    pub corner_radii: Corners<ScaledPixels>,
 }
 
 impl From<PaintNativeView> for Primitive {
@@ -1365,6 +1367,7 @@ mod tests {
             bounds: square(0.),
             content_mask: ContentMask { bounds: square(0.) },
             background: Hsla::default(),
+            corner_radii: Corners::default(),
         });
         scene.insert_primitive(quad(0.));
         // A quad beside the view shares nothing with it, so it isn't held back.
@@ -1385,6 +1388,7 @@ mod tests {
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
             background: Hsla::default(),
+            corner_radii: Corners::default(),
         };
         let first_hitbox = HitboxId::placeholder();
         let second_hitbox = first_hitbox.next();

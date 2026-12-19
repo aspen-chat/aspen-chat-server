@@ -37,10 +37,12 @@ export async function mirrored(app, what) {
   assert.fail(`${what} differs from what the app built:\n${found.join("\n")}`);
 }
 
-/** What axe finds wrong with the page, each as a sentence. */
+/** What axe finds wrong with the page, each as a sentence; not with what it shows in a frame, which
+ *  is another's page. `mirrored` holds the frame itself to its name and place. */
 export async function violations(app) {
   const { violations } = await new AxeBuilder({ page: app.page })
     .disableRules(Object.keys(ELSEWHERE))
+    .exclude("iframe")
     .analyze();
   return violations.flatMap(({ id, nodes }) =>
     nodes

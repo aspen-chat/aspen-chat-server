@@ -35,13 +35,3 @@ impl Render for BrowserView {
         super::unavailable(self.outside.clone(), cx)
     }
 }
-
-/// No page is shown here, so none is full screen.
-pub fn full_screen_shown(_: &Window, _: &App) -> bool {
-    false
-}
-
-/// No page is shown here, so none is drawn over the window.
-pub fn full_screen_layer(_: &Window, _: &App) -> Option<AnyElement> {
-    None
-}

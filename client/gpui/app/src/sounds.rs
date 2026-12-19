@@ -12,10 +12,11 @@
 //! told one: the browser cancels the echo of everything the page plays, so a sound need not go
 //! through the call. The phones' builds play none yet.
 //!
-//! The media players' sound (`crate::players`) takes the same path, as a stream mixed into the
-//! cues (`WebRtc::media_speaker`), to the voice chat's speaker ([`media_output`]): through the
-//! joined call's factory while the call plays there, and otherwise through a factory kept for
-//! the players.
+//! The media players' sound (`crate::players`) plays to the voice chat's speaker
+//! ([`media_output`]). On the desktops it takes the same path, as a stream mixed into the cues
+//! (`WebRtc::media_speaker`): through the joined call's factory while the call plays there, and
+//! otherwise through a factory kept for the players. On the web each player's own element is sent
+//! there ([`route`]).
 
 use aspen_client_core::preferences::{AUDIO_OUTPUT, DeviceChoice, NOTIFICATION_OUTPUT};
 use aspen_client_core::sounds::RepeatGaps;
@@ -148,7 +149,7 @@ pub(crate) use speaker::{Looping, start_loop};
 pub(crate) use speaker::{CallSpeaker, loop_on, media_speaker};
 
 #[cfg(target_family = "wasm")]
-pub(crate) use web_speaker::{can_choose_speaker, ended, start};
+pub(crate) use web_speaker::{can_choose_speaker, ended, route, start};
 
 /// The desktops' speaker: a WebRTC factory's cues.
 #[cfg(native_media)]
