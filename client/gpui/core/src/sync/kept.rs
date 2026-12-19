@@ -332,7 +332,7 @@ impl Sync {
             .extend(messages.iter().cloned());
         self.write(|store| {
             store.batch(|store| {
-                ingest_message_read(store, included, since);
+                ingest_message_read(store, included, Some(since));
                 store.set_reactions(&ids, reactions, Some(since));
             })
         });

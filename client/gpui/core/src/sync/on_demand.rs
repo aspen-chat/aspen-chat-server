@@ -61,7 +61,7 @@ impl Sync {
             .push(read.data);
         self.write(|store| {
             store.batch(|store| {
-                ingest_message_read(store, included, since);
+                ingest_message_read(store, included, Some(since));
                 store.set_reactions(&[message], reactions, Some(since));
                 store.set_annotations(&[message], annotations);
             })
@@ -184,7 +184,7 @@ impl Sync {
             match read {
                 Ok(read) => sync.write(|store| {
                     store.batch(|store| {
-                        ingest_message_read(store, read.included, since);
+                        ingest_message_read(store, read.included, Some(since));
                         for id in &wanted {
                             if store.linked_message(*id).is_none() {
                                 store.mark_missing(Missing::Link(*id));

@@ -667,6 +667,137 @@ fn a_replay_reaching_before_the_window_leaves_the_page_being_read_in_order() {
     assert_eq!(window_ends(&h), (true, true));
 }
 
+/// Answers reads of the channel's messages as one holding the first `newest` does, which says
+/// nothing of what lies past a page.
+fn history(newest: Rc<Cell<usize>>) -> impl Fn(&Request) -> Option<Response> + 'static {
+    paged(
+        move |read| {
+            let newest = newest.get();
+            let at = |id: &str| id[id.len() - 12..].parse::<usize>().unwrap();
+            let radius = MESSAGE_AROUND_RADIUS as usize;
+            let (first, last) = match read {
+                Some(("around", id)) => (at(id) - radius, at(id) + radius),
+                Some(("before", id)) => (at(id) - HISTORY_PAGE_SIZE as usize, at(id) - 1),
+                _ => (newest + 1 - MESSAGE_PAGE_SIZE as usize, newest),
+            };
+            (first..=last.min(newest)).collect()
+        },
+        None,
+    )
+}
+
+fn window_ids(h: &Harness) -> Option<Vec<MessageId>> {
+    let store = h.sync.store();
+    store
+        .messages(channel_id())
+        .map(|window| window.ids.clone())
+}
+
+fn nth_messages(numbers: std::ops::RangeInclusive<usize>) -> Option<Vec<MessageId>> {
+    Some(numbers.map(nth_message).collect())
+}
+
+#[test]
+fn a_bootstrap_brings_the_window_of_a_view_that_keeps_its_place() {
+    let newest = Rc::new(Cell::new(200));
+    let mut h = live(history(Rc::clone(&newest)), vec![]);
+    let watched = Watched::default();
+    h.sync.keep_place(channel_id(), &watched);
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    assert_eq!(window_ids(&h), nth_messages(151..=200));
+
+    // Near the latest, or not yet laid out, a view goes on at the latest.
+    for newer in [None, Some(24)] {
+        watched.set(newer.map(|newer| nth_message(newest.get() - newer)));
+        newest.set(newest.get() + 10);
+        h.sync.resync();
+        h.run();
+        assert_eq!(
+            window_ids(&h),
+            nth_messages(newest.get() - 49..=newest.get())
+        );
+        assert_eq!(window_ends(&h), (true, true));
+    }
+
+    // Further back it stays where its reader is, though the window reached the latest.
+    for seen in [newest.get() - 25, newest.get() - 45] {
+        watched.set(Some(nth_message(seen)));
+        h.sync.resync();
+        h.run();
+        assert_eq!(window_ids(&h), nth_messages(seen - 25..=seen + 25));
+    }
+    assert_eq!(window_ends(&h), (true, false));
+
+    // A window no view shows is let go.
+    drop(watched);
+    h.sync.resync();
+    h.run();
+    assert_eq!(window_ids(&h), None);
+    assert_eq!(h.sync.status(), Status::Live);
+}
+
+#[test]
+fn a_window_that_cannot_be_read_with_a_bootstrap_is_left_to_its_view() {
+    let refused = Rc::new(Cell::new(false));
+    let refusing = Rc::clone(&refused);
+    let answer = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| {
+            let messages = format!("/api/v1/channels/{CHANNEL}/messages");
+            if refusing.get() && path(request) == messages {
+                return Some(problem(403, "forbidden"));
+            }
+            answer(request)
+        },
+        vec![],
+    );
+    let watched = Watched::default();
+    h.sync.keep_place(channel_id(), &watched);
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    refused.set(true);
+    h.sync.resync();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(window_ids(&h), None);
+}
+
+/// A page older than the window is answered once everything was read again, by when the window
+/// begins elsewhere: put before it, the page would leave out what lies between.
+#[test]
+fn a_page_asked_for_before_a_bootstrap_is_not_put_by_the_window_it_brought() {
+    let bootstrapping = Rc::new(RefCell::new(None::<Sync>));
+    let sync = Rc::clone(&bootstrapping);
+    let answer = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| {
+            if request.url.contains("before=")
+                && let Some(sync) = sync.take()
+            {
+                let me = serde_json::from_value(record_json("user", json!({ "id": ME }))).unwrap();
+                let fresh = (251..=300)
+                    .map(|n| message_record(&message_at(n), "2027-01-15T07:00:00Z"))
+                    .map(|message| serde_json::from_value(message).unwrap())
+                    .collect();
+                sync.write(|store| {
+                    store.bootstrap(me, Vec::new(), Default::default(), None);
+                    store.replace_window(channel_id(), fresh, true, true, None);
+                });
+            }
+            answer(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    *bootstrapping.borrow_mut() = Some(h.sync.clone());
+    let older = h.sync.load_older(channel_id(), None);
+    assert!(h.pool.run_until(older).is_ok());
+    assert!(
+        bootstrapping.borrow().is_none(),
+        "everything was read again meanwhile"
+    );
+    assert_eq!(window_ids(&h), nth_messages(251..=300));
+}
+
 #[test]
 fn a_window_asked_for_twice_together_is_read_once() {
     let messages = format!("/api/v1/channels/{CHANNEL}/messages");
