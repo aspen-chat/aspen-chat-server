@@ -553,7 +553,13 @@ fn web_addresses_in_parsed(text: &str) -> Vec<Range<usize>> {
                 .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
                 .count();
         if !is_correct_domain(&text[domain..path]) {
-            at = path.max(at + 1);
+            // Only these may start an address in the rest of a refused domain: a `www` that is all
+            // of the label before the last, and an `http` or `https` at the end.
+            let www = text[domain..path]
+                .rfind('.')
+                .map_or(path, |dot| domain + dot);
+            at = (at + 1).max(www.saturating_sub(3).min(path.saturating_sub(5)));
+            at = text.ceil_char_boundary(at);
             continue;
         }
         let end = path
@@ -669,6 +675,10 @@ mod tests {
         assert!(emails("https://x.example/a@y.example").is_empty());
         assert!(emails("[é@x.example@a.y-https://z.example").is_empty());
         assert_eq!(emails("zhttps://x.example/a:b@y.example"), ["b@y.example"]);
+        // A web address may start within a domain that is refused.
+        assert!(emails("https://_www.a/?b@c.example").is_empty());
+        assert!(emails("https://http://a.b/?c@d.example").is_empty());
+        assert_eq!(emails("https://é/?b@c.example"), ["b@c.example"]);
     }
 
     #[test]

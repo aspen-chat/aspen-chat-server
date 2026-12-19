@@ -643,61 +643,80 @@ mod tests {
         /// A line that starts with three backticks is text when more are on it. Those in an address
         /// are hidden from pulldown-cmark, which takes the line as the start of a code block.
         BackticksBeforeAddress,
+        /// The clients differ. To the TypeScript client's parser a link's text may hold a
+        /// footnote's number, so the link is shown as written, and an address in its text ends
+        /// where the text does (`https://a.example/c`). To the GPUI client's and pulldown-cmark the
+        /// number makes it no link, and the address runs on.
+        FootnoteInLink,
     }
 
-    /// The cases of `trees.json` whose links the server finds otherwise than both clients draw
-    /// them: each case's name, the server's candidates for it, and why they differ.
-    const DIFFERENCES: &[(&str, &[&str], Difference)] = &[
+    /// What the server and the clients differ over.
+    enum Over {
+        /// The case of `trees.json` of this name.
+        Case(&'static str),
+        /// This text, which is no case there since the clients themselves differ over it.
+        Text(&'static str),
+    }
+    use Over::{Case, Text};
+
+    /// Where the server finds links otherwise than the clients draw them: in what, the server's
+    /// candidates for it, and why they differ.
+    const DIFFERENCES: &[(Over, &[&str], Difference)] = &[
         (
-            "an address in a table cell past its head's width",
+            Case("an address in a table cell past its head's width"),
             &[],
             Difference::CellPastTheHead,
         ),
         (
-            "a table without outer pipes right after a line of text",
+            Case("a table without outer pipes right after a line of text"),
             &[],
             Difference::BlocksEnd,
         ),
         (
-            "an indented line right after a table",
+            Case("an indented line right after a table"),
             &["https://a.example/"],
             Difference::BlocksEnd,
         ),
         (
-            "a line of a lone tag right after a quote's text",
+            Case("a line of a lone tag right after a quote's text"),
             &["https://a.example/"],
             Difference::BlocksEnd,
         ),
         (
-            "footnotes nested one deeper than is drawn around text",
+            Case("footnotes nested one deeper than is drawn around text"),
             &[],
             Difference::NestedFootnotes,
         ),
         (
-            "a definition whose title in parentheses holds another",
+            Case("a definition whose title in parentheses holds another"),
             &["https://a.example/d", "https://e.example/"],
             Difference::LaxDefinition,
         ),
         (
-            "a definition whose address closes a parenthesis it does not open",
+            Case("a definition whose address closes a parenthesis it does not open"),
             &["https://a.example/b)c"],
             Difference::LaxDefinition,
         ),
         (
-            "strikethrough between a word and a bracket",
+            Case("strikethrough between a word and a bracket"),
             &["https://a.example/c"],
             Difference::Strikethrough,
         ),
         (
-            "backticks that start a line before an address with more",
+            Case("backticks that start a line before an address with more"),
             &["https://a.example/"],
             Difference::BackticksBeforeAddress,
+        ),
+        (
+            Text("[b[^a] https://a.example/c](d)\n\n[^a]: e"),
+            &["https://a.example/c](d)"],
+            Difference::FootnoteInLink,
         ),
     ];
 
     /// The server finds, in each of `spec/markup/trees.json`'s cases, which both clients' tests
     /// run, the http(s) links their trees name, in order, before the cap and the dedupe, but for
-    /// the cases [`DIFFERENCES`] names, where it finds what that says.
+    /// what [`DIFFERENCES`] names, where it finds what that says.
     #[test]
     fn finds_the_links_both_clients_draw() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/markup/trees.json");
@@ -709,15 +728,25 @@ mod tests {
             .iter()
             .map(|vector| vector["name"].as_str().expect("a name"))
             .collect();
-        for (name, _, _) in DIFFERENCES {
-            assert!(names.contains(name), "no case is named {name:?}");
+        for (over, server, why) in DIFFERENCES {
+            match over {
+                Case(name) => assert!(names.contains(name), "no case is named {name:?}"),
+                Text(content) => assert_eq!(
+                    candidates(content),
+                    *server,
+                    "{content:?}, which differs as {why:?}"
+                ),
+            }
         }
         for vector in vectors {
             let name = vector["name"].as_str().expect("a name");
             let content = vector["content"].as_str().expect("content");
             let drawn = drawn_links(&vector["tree"]);
             let found = candidates(content);
-            match DIFFERENCES.iter().find(|(known, _, _)| *known == name) {
+            match DIFFERENCES
+                .iter()
+                .find(|(over, _, _)| matches!(over, Case(known) if *known == name))
+            {
                 None => assert_eq!(found, drawn, "{name}: {content:?}"),
                 Some((_, server, why)) => {
                     assert_eq!(
