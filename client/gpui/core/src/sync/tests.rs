@@ -357,6 +357,55 @@ fn a_ready_that_promises_a_caught_up_is_not_live_until_it_comes() {
     assert_eq!(h.sync.status(), Status::Connecting);
 }
 
+/// Two changes of the caller's name: what a replay tells on its way to what the store holds.
+fn replaying() -> Vec<Incoming> {
+    let earlier =
+        json!({ "serverEvent": "user", "type": "update", "id": ME, "name": "since changed" });
+    vec![ready(true, None), event(1, earlier), event(2, renamed())]
+}
+
+#[test]
+fn a_replay_under_way_shows_nothing_of_what_it_tells() {
+    let name = |h: &Harness| {
+        h.sync
+            .store()
+            .me()
+            .map(|me| crate::identity::username(me).to_owned())
+    };
+    let mut held = harness(|_| None, vec![Connection::open(Vec::new())]);
+    held.sync.start();
+    held.run();
+    let before = name(&held);
+    assert!(before.is_some());
+
+    let mut h = harness(|_| None, vec![Connection::open(replaying())]);
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Connecting);
+    assert_eq!(name(&h), before);
+
+    let mut frames = replaying();
+    frames.push(caught_up());
+    let mut h = harness(|_| None, vec![Connection::open(frames)]);
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(name(&h).as_deref(), Some("renamed"));
+}
+
+#[test]
+fn what_a_replay_told_before_its_connection_was_lost_is_applied() {
+    // The next connection resumes after these events, so nothing tells of them again.
+    let mut h = harness(|_| None, vec![Connection::ending(replaying())]);
+    h.sync.start();
+    h.run();
+    assert_ne!(h.sync.status(), Status::Live);
+    assert_eq!(
+        h.sync.store().me().map(crate::identity::username),
+        Some("renamed")
+    );
+}
+
 #[test]
 fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() {
     // The rename arrives while the second read is in flight, whose answer was read before it:

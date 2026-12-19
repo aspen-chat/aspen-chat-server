@@ -353,12 +353,23 @@ impl Drop for Abort {
     }
 }
 
+/// An event waiting to be applied.
+struct Held {
+    event: ServerEvent,
+    /// Whether it may be told of as news once applied; what arrived while a bootstrap was reading
+    /// is part of what that read.
+    news: bool,
+}
+
 struct State {
     status: Status,
     last_error: Option<Error>,
     generation: u64,
-    /// Events that arrived while a bootstrap was reading, applied once it is installed.
-    held: Option<Vec<ServerEvent>>,
+    /// A bootstrap is reading: events wait for what it reads to be installed.
+    reading: bool,
+    /// Events that arrived while a bootstrap was reading or the connection was replaying, in
+    /// order, applied together once neither is so (`release_held`).
+    held: Vec<Held>,
     /// When the last bootstrap began, by the device's clock.
     bootstrapped_at: i64,
     /// The connection is replaying what it missed; reads wait for it.
@@ -453,7 +464,8 @@ impl Default for State {
             status: Status::Stopped,
             last_error: None,
             generation: 0,
-            held: None,
+            reading: false,
+            held: Vec::new(),
             bootstrapped_at: 0,
             catching_up: false,
             caught_up_waiters: Vec::new(),
@@ -884,7 +896,7 @@ impl Sync {
     /// handing it to the spawner: an event handled before the task first runs would otherwise
     /// be overwritten by a read older than it.
     fn hold(&self) {
-        self.0.state.borrow_mut().held.get_or_insert_with(Vec::new);
+        self.0.state.borrow_mut().reading = true;
     }
 
     /// Reads the caller, their communities, and their DMs into the store. Whether it succeeded.
@@ -900,19 +912,15 @@ impl Sync {
                 // What ends by the server's clock was read anew.
                 self.schedule_mute_end();
                 self.schedule_chosen_presence_end();
-                let (held, reread) = {
+                let reread = {
                     let mut state = self.0.state.borrow_mut();
                     state.bootstrapped_at = started_at;
                     state.reload_attempt = 0;
                     state.channels_unanswered.clear();
-                    (
-                        state.held.take().unwrap_or_default(),
-                        std::mem::take(&mut state.reread_wanted),
-                    )
+                    state.reading = false;
+                    std::mem::take(&mut state.reread_wanted)
                 };
-                for event in held {
-                    self.apply(event);
-                }
+                self.release_held();
                 if reread {
                     // A connection made meanwhile could not replay everything since this read
                     // began.
@@ -926,7 +934,8 @@ impl Sync {
                 }
                 {
                     let mut state = self.0.state.borrow_mut();
-                    state.held = None;
+                    state.reading = false;
+                    state.held.clear();
                     state.last_error = Some(error.clone());
                 }
                 self.set_status(Status::Failed);
@@ -1188,7 +1197,7 @@ impl Sync {
     fn resync(&self) {
         let generation = {
             let state = self.0.state.borrow();
-            if state.status == Status::Stopped || state.held.is_some() {
+            if state.status == Status::Stopped || state.reading {
                 return;
             }
             state.generation
@@ -1295,7 +1304,7 @@ impl Sync {
         // A change to the plugins the deployment runs while this client was not connected was
         // told to no one; one small read per connection catches it.
         drop(self.reload_plugins());
-        let bootstrapping = self.0.state.borrow().held.is_some();
+        let bootstrapping = self.0.state.borrow().reading;
         if self.replay_may_lack(&ready) {
             if bootstrapping {
                 self.0.state.borrow_mut().reread_wanted = true;
@@ -1313,20 +1322,51 @@ impl Sync {
 
     fn on_caught_up(&self) {
         self.0.state.borrow_mut().catching_up = false;
+        self.release_held();
         self.release_caught_up();
         if self.status() == Status::Connecting {
             self.set_status(Status::Live);
         }
     }
 
+    /// Applies an event, or holds it while a bootstrap is reading or the connection is replaying.
+    ///
+    /// A replay tells of the last minute from its beginning, on top of a store that holds how it
+    /// ended: applied one by one as they arrive, its events would show the minute over again, a
+    /// call's callers joining and leaving who had already left, and move what the user is about to
+    /// press.
     fn on_event(&self, event: ServerEvent) {
         {
             let mut state = self.0.state.borrow_mut();
-            if let Some(held) = state.held.as_mut() {
-                held.push(event);
+            if state.reading || state.catching_up {
+                let news = !state.reading;
+                state.held.push(Held { event, news });
                 return;
             }
         }
+        self.apply_and_tell(event);
+    }
+
+    /// Applies the events held, once nothing holds them any more.
+    fn release_held(&self) {
+        let held = {
+            let mut state = self.0.state.borrow_mut();
+            if state.reading || state.catching_up {
+                return;
+            }
+            std::mem::take(&mut state.held)
+        };
+        for Held { event, news } in held {
+            if news {
+                self.apply_and_tell(event);
+            } else {
+                self.apply(event);
+            }
+        }
+    }
+
+    /// Applies an event, and tells the listener of what it brings that is news.
+    fn apply_and_tell(&self, event: ServerEvent) {
         let created = match &event {
             ServerEvent::Message(MessageEvent::Create(message)) => Some(message.id),
             _ => None,
@@ -1727,8 +1767,10 @@ impl StreamHandler for Handler {
             // this connection said; a channel's mana is told again once it is viewed anew.
             sync.forget_typing();
             sync.write(|store| store.forget_mana());
-            // A replay under way ended with the connection; the next starts afresh.
+            // A replay under way ended with the connection. What it told is applied, since the
+            // next connection resumes after it.
             sync.0.state.borrow_mut().catching_up = false;
+            sync.release_held();
             sync.release_caught_up();
             if matches!(sync.status(), Status::Live | Status::Connecting) {
                 sync.set_status(Status::Reconnecting);

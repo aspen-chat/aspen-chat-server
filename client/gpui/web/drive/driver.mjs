@@ -161,7 +161,7 @@ export class App {
         await this.shot("timed-out").catch(() => undefined);
         const tree = await this.read().catch(() => undefined);
         throw new Error(
-          `timed out waiting for ${what}\nshown: ${tree?.names.join("; ")}\nerrors: ${this.errors.join("\n")}`,
+          `timed out waiting for ${what}\n${this.pressed(tree)}\nshown: ${tree?.names.join("; ")}\nerrors: ${this.errors.join("\n")}`,
         );
       }
       await this.page.waitForTimeout(100);
@@ -190,6 +190,20 @@ export class App {
     const { x, y } = (await this.find(name, role)).middle;
     await this.page.mouse.move(x, y);
     await this.page.mouse.click(x, y, options);
+    this.last = { name, role, x, y, at: Date.now() };
+  }
+
+  /** The last press, and where what it was meant for is in `tree`: a row that moved between being
+   *  found and being pressed was missed, and one still there did not answer. */
+  pressed(tree) {
+    if (!this.last) {
+      return "nothing pressed";
+    }
+    const { name, role, x, y, at } = this.last;
+    const now = tree?.all(name, role)[0]?.middle;
+    const place = now ? `${Math.round(now.x)},${Math.round(now.y)}` : "nowhere";
+    const when = ((Date.now() - at) / 1000).toFixed(1);
+    return `last pressed: ${name} at ${Math.round(x)},${Math.round(y)}, ${when} s ago; now at ${place}`;
   }
 
   /**

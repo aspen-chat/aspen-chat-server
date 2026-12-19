@@ -530,6 +530,8 @@ impl Sync {
         let sleep = self.0.runtime.sleep(wait);
         self.spawn(async move {
             sleep.await;
+            // The event that widened the access may be one of a replay's, held until its end.
+            sync.when_caught_up().await;
             sync.0.state.borrow_mut().access_reloads.remove(&community);
             if !sync.current(generation) {
                 return;

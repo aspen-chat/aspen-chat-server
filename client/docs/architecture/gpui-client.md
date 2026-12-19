@@ -303,6 +303,15 @@ for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them ov
 (`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
 read is not installed, as `spec/store/polls.json` has both clients do.
 
+A connection begins by replaying the stream's last minute, over a store that already holds how that
+minute ended. Its events are held until `caughtUp` and applied together (`Sync::on_event`,
+`release_held`), as those that arrive during a bootstrap are held until it is installed. Applied as
+they come, over a slow connection they would show the minute again: a call's callers joining and
+leaving who had already left, and the channels below them moving as they are pressed. Where the
+connection is lost first, what it told is applied then, since the next one resumes after it. A read
+made because access widened waits for the replay too. The TypeScript client applies a replay as it
+arrives.
+
 ## Text
 
 Text in every script is held right by machine, since no one reviewing the client reads them all.
