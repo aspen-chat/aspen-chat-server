@@ -304,6 +304,14 @@ pub fn holds_elements(node: &Node) -> bool {
     }
 }
 
+/// The `id` of the element that shows the page an `Iframe` node stands for, where the app put one
+/// elsewhere in the document and gave the node that name (`author_id`).
+fn owned<'a>(node: &Node<'a>) -> Option<&'a str> {
+    (node.role() == Role::Iframe)
+        .then(|| node.data().author_id())
+        .flatten()
+}
+
 /// What `node` is in the page. `conduit` is the field standing for it while the keyboard types into
 /// it, whose own element then says everything but what is typed, which the field holds.
 pub fn describe<'a>(node: &Node<'a>, conduit: Option<Conduit>) -> Described<'a> {
@@ -312,6 +320,19 @@ pub fn describe<'a>(node: &Node<'a>, conduit: Option<Conduit>) -> Described<'a> 
     let mut said = Said {
         attributes: Vec::new(),
     };
+    // A page the app shows in an element of its own, which says its name itself.
+    if let Some(frame) = owned(node) {
+        said.set("aria-owns", frame);
+        if data.supports_action(Action::Focus) {
+            said.set("tabindex", "-1");
+        }
+        return Described {
+            tag: Tag::Block,
+            attributes: said.attributes,
+            text: Cow::Borrowed(""),
+            value: None,
+        };
+    }
     let empty = !node
         .child_ids()
         .next()
@@ -991,6 +1012,22 @@ mod tests {
     fn a_group_nobody_named_is_not_said() {
         described(accesskit::Node::new(Role::Group), true, None, |said| {
             assert_eq!(said.attribute("role"), None);
+        });
+    }
+
+    #[test]
+    fn a_page_shown_in_an_element_of_its_own_is_that_element_where_it_is_read() {
+        let mut page = named(Role::Iframe);
+        page.set_author_id("embed-1".to_owned());
+        described(page, false, None, |said| {
+            assert_eq!(said.attribute("aria-owns"), Some("embed-1"));
+            // Its name is the element's, which would otherwise be read twice.
+            assert_eq!(said.attribute("aria-label"), None);
+            assert_eq!(said.text, "");
+        });
+        described(named(Role::Iframe), false, None, |said| {
+            assert_eq!(said.attribute("aria-owns"), None);
+            assert_eq!(said.attribute("role"), Some("group"));
         });
     }
 

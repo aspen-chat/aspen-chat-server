@@ -29,10 +29,10 @@ pub(crate) struct Accessibility {
 
 /// CSS pixels to each of the canvas's, and how large it is in them.
 #[derive(Clone, Copy)]
-struct Shown {
-    scale: f64,
-    width: f64,
-    height: f64,
+pub(crate) struct Shown {
+    pub(crate) scale: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 impl Accessibility {
@@ -73,6 +73,11 @@ impl Accessibility {
         if let Some(mirror) = &*self.mirror.borrow() {
             mirror.resize(shown.scale, shown.width, shown.height);
         }
+    }
+
+    /// How the canvas is shown, once it is.
+    pub(crate) fn shown(&self) -> Option<Shown> {
+        self.shown.get()
     }
 
     pub(crate) fn remove(&self) {
@@ -148,15 +153,7 @@ impl WebWindowInner {
     /// Puts the document's focus where the app's is, unless it is in something else of the page: a
     /// frame, or a file picker's field.
     pub(crate) fn settle_focus(&self) {
-        let active = self
-            .browser_window
-            .document()
-            .and_then(|document| document.active_element());
-        if active.is_none_or(|active| {
-            active.tag_name() == "BODY"
-                || active == **self.canvas
-                || self.accessibility.container.contains(Some(&active))
-        }) {
+        if self.is_focus_in_window() {
             self.take_focus();
         }
     }

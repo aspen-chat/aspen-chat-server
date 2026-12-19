@@ -71,6 +71,13 @@ impl Face {
                 .into(),
         }
     }
+
+    /// The font file itself.
+    pub fn file(&self) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode(&*self.data)
+            .expect("`new` encoded it")
+    }
 }
 
 /// What a view shows.
@@ -137,6 +144,15 @@ pub fn frames() -> &'static Frames {
 }
 
 impl Page {
+    /// What the page is to assistive technology.
+    pub fn title(&self) -> &str {
+        match self {
+            Page::Player { title, .. }
+            | Page::PluginView { title, .. }
+            | Page::Mail { title, .. } => title,
+        }
+    }
+
     /// The attributes of the iframe this page is put in.
     pub fn frame(&self) -> &'static FrameAttributes {
         match self {
@@ -149,8 +165,8 @@ impl Page {
 
 /// The frame's side of a plugin view's bridge (`spec/plugins.md`, Views): it says `hello` to the
 /// frame's first load with a `MessagePort`, passes on what the page posts over that port alone,
-/// and closes the port at any later load. It is written for any embedder: the shell runs it, and
-/// so can the web build for its own iframes.
+/// and closes the port at any later load. The shell runs it, and the web build's page for its own
+/// iframes.
 pub const BRIDGE_SCRIPT: &str = include_str!("bridge.js");
 
 /// The shell's own script, which makes the iframe from the page's config and joins a plugin

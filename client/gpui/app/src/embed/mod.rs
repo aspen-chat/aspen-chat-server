@@ -1,14 +1,14 @@
 //! Pages the app shows inside itself: a provider's player in a video card, a plugin's view of a
 //! channel, and a mail the deployment wrote (the newsletter's preview). Each is a
-//! [`BrowserView`], which puts the page in the shell of `aspen_embed_shell`, framed as the
-//! TypeScript client frames it.
+//! [`BrowserView`], which frames the page as the TypeScript client does (`aspen_embed_shell`).
 //!
-//! On the desktop the page is drawn by the browser helper (`helper`, `view`). Where there is no
-//! helper (the web build, phones until their system web view hosts the shell), and on a desktop
-//! whose helper is missing or will not start (macOS 12's, older than CEF's framework allows), a view
-//! says the page cannot be shown here and offers the system's browser. Whatever hosts a view, it is
-//! driven the same way: [`EmbedEvent`]s from the page, and [`BrowserView::post`] and
-//! [`BrowserView::set_context`] to it, so a plugin channel's bridge works on any host.
+//! On the desktop the page is drawn by the browser helper (`helper`, `view`). In a browser it is an
+//! iframe of the app's own page (`web`). Where there is neither (phones until their system web view
+//! hosts the shell), and on a desktop whose helper is missing or will not start (macOS 12's, older
+//! than CEF's framework allows), a view says the page cannot be shown here and offers the system's
+//! browser. Whatever hosts a view, it is driven the same way: [`EmbedEvent`]s from the page, and
+//! [`BrowserView::post`] and [`BrowserView::set_context`] to it, so a plugin channel's bridge works
+//! on any host.
 
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod full_screen;
@@ -16,10 +16,12 @@ mod full_screen;
 mod helper;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod keys;
-#[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 mod unavailable;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod view;
+#[cfg(target_family = "wasm")]
+mod web;
 
 pub use aspen_embed_shell::{Face, Page};
 
@@ -28,10 +30,12 @@ pub use aspen_embed_shell::{Face, Page};
 pub const LOG_TARGET: &str = "browser";
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub use full_screen::{layer as full_screen_layer, shown as full_screen_shown};
-#[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
-pub use unavailable::{BrowserView, full_screen_layer, full_screen_shown};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use unavailable::BrowserView;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub use view::BrowserView;
+#[cfg(target_family = "wasm")]
+pub use web::BrowserView;
 
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -75,10 +79,32 @@ pub fn mail(html: String, title: String, cx: &mut App) -> Entity<BrowserView> {
     cx.new(|cx| BrowserView::new(Page::Mail { html, title }, None, None, None, cx))
 }
 
+/// The host of the page a player is framed by, which a provider may ask to be told of: the shell's,
+/// or in a browser the app's own.
+pub fn host() -> String {
+    #[cfg(target_family = "wasm")]
+    let host = web::host();
+    #[cfg(not(target_family = "wasm"))]
+    let host = aspen_embed_shell::SHELL_HOST.to_owned();
+    host
+}
+
 /// Whether the page may have `url` opened in the system's browser: an `http` or `https` address,
 /// read whole.
 pub fn opens_outside(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+/// No page is drawn over the window here: a phone's shows none, and in a browser a page makes itself
+/// full screen over everything, the browser's own doing from beginning to end.
+#[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
+pub fn full_screen_shown(_: &Window, _: &App) -> bool {
+    false
+}
+
+#[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
+pub fn full_screen_layer(_: &Window, _: &App) -> Option<AnyElement> {
+    None
 }
 
 type Run = dyn Fn(&mut Window, &mut App);

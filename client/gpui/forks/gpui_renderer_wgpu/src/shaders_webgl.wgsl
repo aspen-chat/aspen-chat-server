@@ -258,6 +258,15 @@ fn load_underline(instance_id: u32) -> Underline {
     );
 }
 
+fn load_native_view(instance_id: u32) -> NativeView {
+    var cursor = instance_cursor(instance_id * 12u);
+    return NativeView(
+        read_bounds(&cursor),
+        read_bounds(&cursor),
+        read_corners(&cursor),
+    );
+}
+
 fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
     var cursor = instance_cursor(instance_id * 28u);
     return MonochromeSprite(

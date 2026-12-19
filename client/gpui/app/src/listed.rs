@@ -56,7 +56,6 @@ pub struct Bodies {
     io: Io,
     navigate: Navigate,
     hosts: KnownHosts,
-    hostname: String,
     loopback: bool,
     on_click: OnClick,
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
@@ -83,14 +82,9 @@ impl Bodies {
         let on_click: OnClick = Rc::new(move |clicked_on, window, cx| {
             let _ = clicked.update(cx, |bodies, cx| bodies.clicked(clicked_on, window, cx));
         });
-        let base_url = sync.client().base_url().to_owned();
         Bodies {
             this,
             hosts: sync.known_hosts(),
-            hostname: url::Url::parse(&base_url)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
-                .unwrap_or_default(),
             loopback: sync.client().loopback_plain_text(),
             sync,
             io,
@@ -285,7 +279,6 @@ impl Bodies {
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
-                hostname: &self.hostname,
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,

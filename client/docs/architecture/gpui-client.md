@@ -1264,12 +1264,12 @@ A provider's player in a video card, a plugin's view of a channel, and the newsl
 web pages, which the app shows inside itself. On the desktop they are drawn by CEF (the Chromium
 Embedded Framework), in a helper process, `aspen-browser`, so the app never links CEF: the app
 spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
-shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
-on phones the view says the page cannot be shown here and offers the system's browser
-(`embed::unavailable`), as does a desktop whose helper is missing or will not start, as on macOS 12,
-older than CEF's framework allows (see macOS); a page with no address of its own there (a plugin's
-view, a mail) says what brings the helper back instead. Phones are to host the same shell in their
-system web view.
+shown, and it exits once no page has been open for a minute (`embed::helper`). The web build shows
+them in iframes of its own page (see In the web build, below). On phones the view says the page
+cannot be shown here and offers the system's browser (`embed::unavailable`), as does a desktop whose
+helper is missing or will not start, as on macOS 12, older than CEF's framework allows (see macOS);
+a page with no address of its own there (a plugin's view, a mail) says what brings the helper back
+instead. Phones are to host the same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -1322,6 +1322,54 @@ system web view.
 - **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
   tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
   helper passes CEF's accessibility tree on.
+
+### In the web build
+
+The browser the app runs in shows the page itself (`embed/web.rs`): the app makes the iframe, with
+the attributes `spec/embed_frames.json` holds, in its own document, under the canvas, and draws a
+hole where the page shows (the `gpui` fork's `NativeView`, which the `gpui_platform_web` fork shows
+as an element of the page). There is no shell page and no origin of its own: the frame's sandbox and
+the Content-Security-Policy the deployment serves the app with are what hold a page, as they hold it
+in the TypeScript client.
+
+- **What is drawn over it** covers it and blends with it: a menu's shadow falls on a video. What was
+  painted before it is erased, its corners as round as its card's (`BrowserView::corners`). An
+  element laid over the canvas, as the iframe would be simplest to show, could not be covered by
+  anything the app draws without being cut to its shape, and a shadow or a dimmed page is no shape.
+- **Where it goes** is set as each frame is drawn, so it moves with what is drawn around it, and an
+  iframe is added to the document once and never moved in it, since a browser loads it again when it
+  is. One scrolled out of view or on a hidden screen is hidden and goes on, as in the TypeScript
+  client, whose list keeps every message it holds in the document; it goes when the app lets its
+  view go, as its channel is left.
+- **The pointer** is the page's where the page shows and nothing of the app's that takes the pointer
+  is over it, and the app's everywhere else. The element that hears the pointer for the app, over
+  the canvas, is cut into pieces around those places, so the browser decides by itself, for a mouse
+  and a finger alike, and leaving the page gives the app its hover and cursor back at once. Two
+  other ways were weighed: giving the canvas up (`pointer-events`) by what the app last heard, which
+  never learns that the pointer has left a page, as a page tells those around it nothing; and
+  cutting the place out with a `clip-path`, under which Chromium scrolls nothing in a frame. What a
+  wheel or a finger leaves of its scrolling, the page at its end or with nothing to scroll, scrolls
+  the app, as anywhere on the web.
+- **The keyboard** goes to the page when it is pressed, or when Tab reaches it in the app's order,
+  which takes it to the first thing in the page the Tab key stops at, and Shift-Tab to the last. At
+  the page's other end it comes back to the app's next. The app knows the page has it (the view's
+  focus handle), and hears a press in a page as one beside whatever it has open, so a menu closes.
+  Keys pressed in a page are the page's alone, so the app's shortcuts are not heard there, as in the
+  TypeScript client.
+- **Full screen** is the player's own doing and the browser's, which shows the frame alone; nothing
+  of the app changes, and it is as it was once it ends.
+- **Assistive technology** finds the iframe, under its title, where the view stands in the reading
+  order, and reads the page inside it (see In a browser, under Accessibility).
+- **A plugin's view** speaks over the port `embed_shell/src/bridge.js` hands it, the script the
+  helper's shell runs, which the web build's page loads (`web/start.js`). The app listens to nothing
+  posted to its window, where any frame of the page may post.
+- **What it costs.** Blending the canvas with the page beneath it costs nothing that could be
+  measured, on WebGPU at 1080p without a GPU and at 4K with one (an NVIDIA card). A WebGL canvas is
+  always blended. On WebGPU the canvas is blended while a page shows and opaque otherwise, which is
+  one call to the browser and leaves the compositor free to skip what lies beneath.
+
+`web/drive`'s `embedding` checks all of this of a player, through WebGL and through WebGPU, and
+`plugin_view` a plugin's view and a mail's.
 
 ### Plugins' views
 
@@ -2789,10 +2837,11 @@ desktop's do.
 - **What is seen** is drawn on the app's canvas like everything else. Each track plays in a
   `<video>` in no document (`webrtc/src/web/video.rs`), which the renderer copies into a texture the
   track keeps (`gpui::LiveImage`, the `gpui` and `gpui_renderer_wgpu` forks), so what clips, rounds,
-  and covers a picture does so to a video, and a hole in the canvas is not needed. A new frame
-  presents the scene last drawn again with that texture renewed, and the call screen is drawn again
-  only for a first frame or one of another shape (`calls/video/web.rs`). Nothing is copied for a
-  video out of view, and its texture goes with the track.
+  and covers a picture does so to a video, with no hole in the canvas, which is for what the page
+  may not read (see In the web build, under The browser). A new frame presents the scene last drawn
+  again with that texture renewed, and the call screen is drawn again only for a first frame or one
+  of another shape (`calls/video/web.rs`). Nothing is copied for a video out of view, and its
+  texture goes with the track.
 - **The camera** is asked for at 1080p30, the chosen one first and then each other until one opens,
   as `browserMedia.ts` does (`webrtc/src/web/camera.rs`). One the user or the browser refuses, none
   at all, and none that starts are told apart in the call bar. Another is opened before the one it
@@ -2983,9 +3032,10 @@ fork gives it each frame's tree.
 - **The audit** is the web driver's (`web/drive`): the elements against the tree the app built, as
   Chromium computes what assistive technology is told, and axe's rules over the screens
   `--example a11y` audits. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
-- **An element drawn over the canvas**, as a player or a plugin's view would be, takes its place in
-  the reading order by the node that holds its place, an `Iframe`: that node's element
-  (`accesskit_dom::element_id`) names the element over the canvas in `aria-owns`.
+- **A page the app shows**, a player or a plugin's view, takes its place in the reading order by the
+  node that holds its place: an `Iframe` whose `author_id` is the `id` of the element that shows the
+  page (`accessibility_id`), which that node's element owns (`aria-owns`) and says nothing beside,
+  since the iframe says its own title.
 
 ## Forks
 

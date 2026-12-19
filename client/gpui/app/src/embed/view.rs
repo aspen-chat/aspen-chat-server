@@ -625,7 +625,7 @@ impl BrowserView {
             .size_full()
             .track_focus(&self.focus)
             .role(Role::Iframe)
-            .aria_label(SharedString::from(self.title().to_owned()))
+            .aria_label(SharedString::from(self.page.title().to_owned()))
             .on_key_up(cx.listener(Self::key_up))
             .child(
                 canvas(
@@ -639,14 +639,6 @@ impl BrowserView {
                 .size_full(),
             )
             .into_any_element()
-    }
-
-    fn title(&self) -> &str {
-        match &self.page {
-            Page::Player { title, .. }
-            | Page::PluginView { title, .. }
-            | Page::Mail { title, .. } => title,
-        }
     }
 }
 

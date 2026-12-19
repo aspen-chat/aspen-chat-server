@@ -1,3 +1,5 @@
+// Defines `aspenBridge`, the app's side of a plugin view's bridge, which the app calls.
+import "./bridge.js";
 import { fail, on_failure } from "./failure.js";
 
 try {

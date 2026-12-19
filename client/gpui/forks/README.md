@@ -245,6 +245,13 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     paint. In a window GPUI draws less often (one without focus) videos keep their pace over the
     scene last drawn. 0.3.0 has `paint_surface`, which Metal alone draws, and an `img` whose every
     frame is another image in the atlas.
+  - `NativeView`, which 0.3.0 shows on macOS alone, says what a browser's platform needs to show one
+    (`gpui_platform_web` below): what is in front of each view that takes the mouse, before each
+    frame is drawn (`NativeViewCovers`, `PlatformWindow::set_native_view_covers`), since a browser
+    decides where the pointer goes before the window is asked. `NativeView::set_corner_radii` rounds
+    the hole a view shows through, and `NativeView::surface` is the view without the element that
+    tracks its focus, for an element of the caller's that does. On the web the view lets scrolling
+    through to what is behind it, since the window hears only the scrolling the page left.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -401,6 +408,14 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
   the WebGPU device is lost. The atlas also tells whether the GPU has done the last frame that draws
   one (`PlatformAtlas::live_images_caught_up`), and until it has, the window presents no other for a
   video alone, so what the user does waits for one frame at most rather than for every frame queued.
+
+- **Native views:** where the scene shows one (`gpui::PaintNativeView`), what was drawn before it is
+  erased (`vs_native_view`, `fs_native_view`), as far as its rounded corners and what clips it
+  reach, so the element under a page's canvas shows through and what is drawn after covers it and
+  blends with it. Upstream's renderer draws nothing for one. Subpixel text, which is blended by
+  channel, writes how much it covers to the alpha channel, so text drawn over a view stays. On
+  WebGPU the surface is blended with the page only while a view shows
+  (`WgpuRenderer::show_beneath`), and opaque otherwise; a WebGL canvas is always blended.
 
 - **Vulkan before GL:** a native window's context is made on an instance with Vulkan alone, refusing
   software adapters, and only when that gives none that configures the surface on one with Vulkan
@@ -1247,6 +1262,11 @@ it was.
   - Full screen is the whole page's, the elements over the canvas with it, and the application hears
     of the window entering and leaving it, as the browser leaves it on Escape without the page
     seeing the key. 0.3.0 makes the canvas alone full screen and says nothing.
+  - It shows elements of the page inside the window (`native_view`, `native_views.rs`, over the
+    `gpui` fork's `NativeView`): each lies under the canvas, is placed as each scene is drawn, and
+    has the pointer where it shows uncovered, the scrolling it has a use for, and the keyboard by a
+    press or by Tab. The canvas takes no pointer itself: an element over it does, in pieces around
+    what the views have. 0.3.0 has no native views outside macOS.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

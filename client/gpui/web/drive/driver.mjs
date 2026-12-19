@@ -26,6 +26,18 @@ export function launch({ args = [], ...options } = {}) {
   });
 }
 
+/** The arguments that have Chromium draw through each, on the processor; without Vulkan it loses a
+ *  WebGPU device as the page's first frame is shown. */
+export const BACKENDS = {
+  webgl: [],
+  webgpu: [
+    "--enable-unsafe-webgpu",
+    "--use-webgpu-adapter=swiftshader",
+    "--enable-features=Vulkan",
+    "--use-vulkan=swiftshader",
+  ],
+};
+
 /** One node of the app's accessibility tree, its bounds in the page's own pixels. */
 class Node {
   constructor(tree, key) {

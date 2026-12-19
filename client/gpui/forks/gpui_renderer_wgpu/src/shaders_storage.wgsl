@@ -8,6 +8,7 @@
 @group(1) @binding(0) var<storage, read> b_quads: array<Quad>;
 @group(1) @binding(0) var<storage, read> b_shadows: array<Shadow>;
 @group(1) @binding(0) var<storage, read> b_underlines: array<Underline>;
+@group(1) @binding(0) var<storage, read> b_native_views: array<NativeView>;
 @group(1) @binding(0) var<storage, read> b_mono_sprites: array<MonochromeSprite>;
 @group(1) @binding(0) var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
@@ -37,6 +38,10 @@ fn load_path_paint(index: u32) -> PathPaint {
 
 fn load_underline(instance_id: u32) -> Underline {
     return b_underlines[instance_id];
+}
+
+fn load_native_view(instance_id: u32) -> NativeView {
+    return b_native_views[instance_id];
 }
 
 fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {

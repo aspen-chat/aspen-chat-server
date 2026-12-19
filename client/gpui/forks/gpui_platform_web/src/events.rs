@@ -202,7 +202,7 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add(self.canvas.as_ref(), event_name, handler)
+        EventListenerHandle::add(self.native_views.input().as_ref(), event_name, handler)
     }
 
     /// Aspen fork: hears what the keyboard does wherever in the window the focus is: the element
@@ -234,10 +234,14 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add_non_passive(self.canvas.as_ref(), event_name, handler)
+        EventListenerHandle::add_non_passive(
+            self.native_views.input().as_ref(),
+            event_name,
+            handler,
+        )
     }
 
-    fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
+    pub(crate) fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
         self.with_callback(|callbacks| &mut callbacks.input, |callback| callback(input))
     }
 
@@ -267,7 +271,10 @@ impl WebWindowInner {
             // delivering pointermove/pointerup here; otherwise a release
             // outside the canvas is never seen and `pressed_button` stays
             // stuck. The capture is released implicitly on pointerup.
-            this.canvas.set_pointer_capture(event.pointer_id()).ok();
+            this.native_views
+                .input()
+                .set_pointer_capture(event.pointer_id())
+                .ok();
 
             if pointer_type == "touch" {
                 // Android can reopen a manually dismissed keyboard on the
@@ -787,17 +794,25 @@ impl WebWindowInner {
                 return;
             }
 
+            // Aspen fork: Tab may go into a page the window shows.
+            let tab = (key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform))
+                .then_some(modifiers.shift);
             let keystroke = Keystroke {
                 modifiers: keystroke_modifiers(&key, modifiers),
                 key,
                 key_char: key_char.clone(),
             };
 
-            let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held,
-                prefer_character_input: false,
-            }));
+            let (result, into_view) = this.tabbing(tab, || {
+                this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held,
+                    prefer_character_input: false,
+                }))
+            });
+            if into_view {
+                return;
+            }
 
             if let Some(result) = result {
                 if !result.propagate {
@@ -1242,6 +1257,8 @@ impl WebWindowInner {
             self.browser_window.as_ref(),
             "blur",
             move |_event: JsValue| {
+                // Aspen fork: the document's focus went into a page, or out of the document.
+                this.notice_focus_in_view();
                 if this.suppress_focus_status_events.get() {
                     return;
                 }
@@ -1253,6 +1270,8 @@ impl WebWindowInner {
     fn register_pointer_enter(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen("pointerenter", move |_event: JsValue| {
+            // Aspen fork: a press in one page after another tells the window nothing.
+            this.notice_focus_in_view();
             {
                 let mut state = this.state.borrow_mut();
                 state.is_hovered = true;
@@ -1516,8 +1535,19 @@ fn predicted_pointer_position(
 }
 
 fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
-    // offset_x/offset_y give position relative to the target element's padding edge
-    point(px(event.offset_x() as f32), px(event.offset_y() as f32))
+    // Aspen fork: of the element that hears the event, whose parts are what is pressed while a page
+    // shows through the window (`native_views`); `offsetX` is of the part.
+    let element = event
+        .current_target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+    let (left, top) = element.map_or((0., 0.), |element| {
+        let bounds = element.get_bounding_client_rect();
+        (bounds.left(), bounds.top())
+    });
+    point(
+        px((f64::from(event.client_x()) - left) as f32),
+        px((f64::from(event.client_y()) - top) as f32),
+    )
 }
 
 #[cfg(test)]

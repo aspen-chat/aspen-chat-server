@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { audited } from "../audit.mjs";
 import { noting, with_devices } from "../calls.mjs";
+import { BACKENDS } from "../driver.mjs";
 import {
   MIRRORED,
   QUARTERS,
@@ -16,18 +17,6 @@ import {
   shows,
   with_picture,
 } from "../videos.mjs";
-
-/** The arguments that have Chromium draw through each, on the processor; without Vulkan it loses a
- *  WebGPU device as the page's first frame is shown. */
-const BACKENDS = {
-  webgl: [],
-  webgpu: [
-    "--enable-unsafe-webgpu",
-    "--use-webgpu-adapter=swiftshader",
-    "--enable-features=Vulkan",
-    "--use-vulkan=swiftshader",
-  ],
-};
 
 const camera_of = (app, name) => app.find(`${name}'s camera`, "Image");
 

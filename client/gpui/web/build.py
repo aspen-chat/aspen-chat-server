@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds the GPUI client's web page into a directory: the app compiled to WebAssembly, bound to
 the page by wasm-bindgen; `index.html`; `start.js`, which loads it; `failure.js`, which says so when
-it cannot, with its words in every language of the catalogue; `worker_address.js`, which says where
+it cannot, with its words in every language of the catalogue; `bridge.js`, by which it speaks to a
+plugin's view; `worker_address.js`, which says where
 the worker its long work is done in lies; what it fetches when it needs it, under `assets/` (the
 worker, the fonts, the attributions); `view-fonts.css`, by which plugins' views draw in the app's
 fonts; and the link-preview picture a deployment serving the page requires.
@@ -192,6 +193,7 @@ def main() -> None:
     )
     for page in ("index.html", "start.js", "failure.js"):
         shutil.copy(WEB / page, out / page)
+    shutil.copy(WORKSPACE / "embed_shell" / "src" / "bridge.js", out)
     (out / "failure_words.js").write_text(failure_words(), encoding="utf-8")
     # The picture a deployment's link previews name, which a server serving this page requires.
     shutil.copy(WORKSPACE.parent / "packages" / "app" / "public" / "open-graph.png", out)
