@@ -20,6 +20,7 @@ use super::keyboard::Keyboard;
 use super::tagging::Tagging;
 use super::{commands, completions};
 use crate::icons::Icon;
+use crate::layout::touch_only;
 use aspen_client_core::composer::picks::{
     PickNames, PickedText, decode_picked, encode_picked, trim_picked,
 };
@@ -37,6 +38,7 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::ops::Range;
 
@@ -47,7 +49,8 @@ pub trait Writes: Sized + 'static {
     /// What follows any change of what is written, beyond the field's own completions: others
     /// told the caller is typing, a draft noted, the view drawn again.
     fn after_edit(&mut self, cx: &mut Context<Self>);
-    /// Enter, with no completion open to pick from: send, or save.
+    /// Enter, with no completion open to pick from: send, or save. On a touch screen Enter writes
+    /// a new line instead, and only a button does this.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// Escape, once the field had nothing open to close; whether it was taken.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
@@ -87,6 +90,9 @@ pub struct Field {
     pub(super) emoji_completing: EmojiCompleting,
     pub(super) commanding: commands::Commanding,
     pub(super) keyboard: Option<Keyboard>,
+    /// Whether the input was last told that Enter submits, rather than writing a new line as on a
+    /// touch screen, which a tablet stops being when it is given a pointer.
+    enter_submits: Cell<bool>,
     _input_events: Subscription,
     _caret: Subscription,
 }
@@ -105,10 +111,11 @@ impl Field {
         cx: &mut Context<H>,
     ) -> Field {
         let text = written.text.clone();
+        let enter_submits = !touch_only();
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
                 .auto_grow(1, 10)
-                .submit_on_enter(true);
+                .submit_on_enter(enter_submits);
             if !text.is_empty() {
                 let end = text.len();
                 input.set_value(text, window, cx);
@@ -126,9 +133,13 @@ impl Field {
                         host.field_mut().typed(window, cx);
                         host.changed(cx);
                     }
-                    InputEvent::PressEnter { shift: false, .. } => host.submit(window, cx),
+                    InputEvent::PressEnter { shift, .. } => {
+                        if !shift && !touch_only() {
+                            host.submit(window, cx)
+                        }
+                    }
                     InputEvent::Blur => host.field_mut().emoticons.forget(),
-                    InputEvent::PressEnter { shift: true, .. } | InputEvent::Focus => {}
+                    InputEvent::Focus => {}
                 },
             );
         // The caret moves with no change of text too; completions follow it.
@@ -162,6 +173,7 @@ impl Field {
             emoji_completing: EmojiCompleting::default(),
             commanding: commands::Commanding::default(),
             keyboard: None,
+            enter_submits: Cell::new(enter_submits),
             _input_events: input_events,
             _caret: caret_watch,
         }
@@ -332,6 +344,11 @@ impl Field {
     /// completions and emoticons take before the input does. Whoever holds the field puts the
     /// input in it.
     pub fn frame<H: Writes>(&self, id: &'static str, cx: &mut Context<H>) -> Stateful<Div> {
+        let enter_submits = !touch_only();
+        if self.enter_submits.replace(enter_submits) != enter_submits {
+            self.input
+                .update(cx, |input, cx| input.set_submit_on_enter(enter_submits, cx));
+        }
         let offered = {
             let store = self.sync.store();
             self.offered(&store)

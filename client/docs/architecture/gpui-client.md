@@ -1596,6 +1596,10 @@ client does there ([Layout and touch](layout.md#touch)).
   body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
   where something moves that scroller, as a settings search does. A small dialog keeps its margins.
   `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
+- **Enter writes a new line** in the message box and in a message's editor (`composer/field.rs`),
+  since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
+  on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a
+  pointer has its Enter send again at once.
 
 ## Activity and saved messages
 

@@ -1,6 +1,6 @@
 //! What a finger does to a conversation on a touch screen.
 
-use super::{CHANNEL, Files, ME, Open, STARTER, covering, deployment, id, open, open_on};
+use super::{CHANNEL, Files, ME, Open, STARTER, covering, deployment, id, message, open, open_on};
 use crate::conversation::row_id;
 use crate::files;
 use crate::hold::testing::felt;
@@ -90,6 +90,16 @@ impl Open {
                 .collect()
         })
         .unwrap()
+    }
+
+    /// The text of each message sent or edited, in order.
+    fn written(&self) -> Vec<String> {
+        let sent = self.script.sent.borrow();
+        let bodies = sent.iter().filter_map(|request| request.body.as_ref());
+        bodies
+            .filter_map(|body| serde_json::from_slice::<Value>(body).ok())
+            .filter_map(|body| Some(body["content"].as_str()?.to_owned()))
+            .collect()
     }
 
     fn is_open(&self, cx: &mut TestAppContext) -> bool {
@@ -473,4 +483,77 @@ fn a_reaction_is_picked_in_a_sheet(cx: &mut TestAppContext) {
     assert!(!open.is_open(cx), "a pick closes it");
     let mut paths = open.script.paths().into_iter();
     assert!(paths.any(|sent| sent.contains("/reactions/") && sent.ends_with("/@me")));
+}
+
+/// [`owned`], which takes a message's text: a new one's, or the one it has edited.
+fn writing(request: &Request) -> Response {
+    let written = || {
+        let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        body["content"].as_str().unwrap().to_owned()
+    };
+    let sent = path(request);
+    match request.method {
+        Method::Post if sent == format!("/api/v1/channels/{CHANNEL}/messages") => {
+            json(201, message(SENT, CHANNEL, &written(), None))
+        }
+        Method::Patch if sent == format!("/api/v1/messages/{STARTER}") => {
+            json(200, message(STARTER, CHANNEL, &written(), None))
+        }
+        Method::Get | Method::Post | Method::Put | Method::Patch | Method::Delete => owned(request),
+    }
+}
+
+const SENT: &str = "01900000-0000-7000-8000-0000000000aa";
+
+/// Enter writes a line where a finger is the pointer, since a phone's keyboard has no easy
+/// Shift+Enter, and only the button sends or saves; elsewhere Enter does as the button.
+#[gpui_kit::test]
+fn enter_writes_a_line_on_a_touch_screen(cx: &mut TestAppContext) {
+    for touch_only in [true, false] {
+        let _touch = touch_only.then(TouchOnly::new);
+        let open = open_on(writing, None, false, cx);
+        open.draw(cx);
+        let type_lines = |cx: &mut TestAppContext| {
+            let mut keys = VisualTestContext::from_window(open.window, cx);
+            keys.simulate_input("one");
+            keys.simulate_keystrokes("enter");
+            keys.simulate_input("two");
+            open.settle(cx);
+            open.draw(cx);
+        };
+        let press = |label: String, cx: &mut TestAppContext| {
+            let at = open.labelled(&label, cx).center();
+            open.tap(at, cx);
+            open.settle(cx);
+        };
+
+        open.with(cx, |shown, window, cx| {
+            let composer = shown.channel.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+        type_lines(cx);
+        if touch_only {
+            assert_eq!(open.written(), [""; 0]);
+            press(tr::send(), cx);
+            assert_eq!(open.written(), ["one\ntwo"]);
+        } else {
+            assert_eq!(open.written(), ["one"]);
+        }
+
+        open.with(cx, |shown, window, cx| {
+            shown.channel.update(cx, |channel, cx| {
+                channel.start_editing(id(STARTER), window, cx)
+            })
+        });
+        open.draw(cx);
+        let before = open.written().len();
+        type_lines(cx);
+        if touch_only {
+            assert_eq!(open.written().len(), before);
+            press(tr::save(), cx);
+            assert_eq!(open.written()[before..], ["what starts itone\ntwo"]);
+        } else {
+            assert_eq!(open.written()[before..], ["what starts itone"]);
+        }
+    }
 }
