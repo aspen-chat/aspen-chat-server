@@ -46,16 +46,19 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `bounds_for_item`, `item_is_above_viewport`, and `item_is_below_viewport` answer from it,
     `bounds_for_item` for items above the view too once measured. `ListState::hold_end` turns a list
     pinned to its end into one held at the item at the top of the view, so items spliced in after
-    the end come below the view (a page read below a window short of the latest).
-    `ListState::scroll_to_reveal_item` reveals from where the view was laid out, so a list pinned to
-    its end does not jump, and revealing the last item of a list aligned to its bottom pins it to
-    its end, as scrolling there does (the End key); an item already wholly in view is left where it
-    is, the view unchanged, so a list pinned to its end stays pinned when the keyboard focuses an
-    item in view. `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`,
-    as upstream's list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling
-    past an end stretches it like a rubber band, drawing the items displaced while their places stay
-    as laid out (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or
-    pauses, as `NSScrollView` does. Upstream has none of these.
+    the end come below the view (a page read below a window short of the latest). A scroll after a
+    splice and before the next layout moves from where the view was, the items spliced in or out
+    before it counted (a page arriving as the reader scrolls); upstream's moves from the item now at
+    the old index. `ListState::scroll_to_reveal_item` reveals from where the view was laid out, so a
+    list pinned to its end does not jump, and revealing the last item of a list aligned to its
+    bottom pins it to its end, as scrolling there does (the End key); an item already wholly in view
+    is left where it is, the view unchanged, so a list pinned to its end stays pinned when the
+    keyboard focuses an item in view. `ListState::overscroll` says what scrolling past an end does:
+    `Overscroll::Stops`, as upstream's list stops, or `Overscroll::Elastic`, under which a
+    trackpad's precise scrolling past an end stretches it like a rubber band, drawing the items
+    displaced while their places stay as laid out (`ListState::drawn_stretch`), and the stretch
+    springs back once the gesture ends or pauses, as `NSScrollView` does. Upstream has none of
+    these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does
