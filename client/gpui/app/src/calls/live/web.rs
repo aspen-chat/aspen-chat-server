@@ -1,9 +1,9 @@
 //! What a browser's calls have of their own: the microphone, which asks the user as it opens, so
 //! it opens only once the call says they may speak (`CallObserver::microphone_wanted`), and
 //! closes as soon as no call holds it, since the browser shows it in use until then; the camera
-//! and a shared screen, which ask the user too; the devices, which the browser lists and tells the changes of (`crate::web_devices`); and the
-//! call's sounds and rings, which Web Audio plays (`crate::sounds`), as the browser cancels the
-//! echo of everything the page plays.
+//! and a shared screen, which ask the user too; the devices, which the browser lists and tells
+//! the changes of (`crate::web_devices`); and the call's sounds and rings, which Web Audio plays
+//! (`crate::sounds`), as the browser cancels the echo of everything the page plays.
 
 use super::*;
 use crate::calls::engine::Released;

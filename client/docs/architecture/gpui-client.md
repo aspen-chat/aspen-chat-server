@@ -2811,9 +2811,15 @@ page's own part is small: about 0.5 ms for each frame of a 1080p share, and 1 ms
 With no GPU, where one frame of a full HD window takes some 60 ms of every processor core, a share
 is drawn at about 15 frames a second and a key press is still heard within a millisecond.
 
-`web/drive`'s `calling`, `watching`, `sharing`, `keeping_up`, `ringing`, and `transferring`
-scenarios check all of this between two browser pages on a deployment: `watching` what is drawn of
-the cameras, through WebGL and through WebGPU, and `keeping_up` what a page without a GPU drops.
+A person's camera and voice are in step, and a shared screen and its sound: the browser holds the
+two tracks of one stream to each other, and the app adds about as little to either. A frame the
+browser presents is drawn in the page's next one, and the gain a sound goes through adds some 40 ms.
+
+`web/drive`'s `calling`, `watching`, `sharing`, `in_step`, `keeping_up`, `ringing`, and
+`transferring` scenarios check all of this between two browser pages on a deployment: `watching`
+what is drawn of the cameras, through WebGL and through WebGPU, `in_step` how much later than the
+browser the app has a flash and its beep, with the page idle and kept busy, and `keeping_up` what a
+page without a GPU drops.
 
 ## Accessibility
 
