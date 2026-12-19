@@ -152,6 +152,7 @@ fn row(sync: &Sync, community: CommunityId, user: &User, name: &str, cx: &App) -
             .py_1()
             .rounded_md()
             .hover(|row| row.bg(tokens.surface_hover))
+            .focus_visible(|row| row.bg(tokens.surface_hover))
             .child(
                 div()
                     .relative()

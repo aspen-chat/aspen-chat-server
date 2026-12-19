@@ -65,11 +65,14 @@ const OPERATED = new Set([
   "MenuItem",
 ]);
 
+/** Those the menu they are in has the focus for. */
+const MENU_LED = new Set(["MenuItem"]);
+
 /** The actions that only reach an element, which a disabled one may offer. */
 const REACHING = new Set(["Focus", "Blur", "ScrollIntoView"]);
 
-/** The controls the app says are disabled that offer something to do, and those it says work that
- *  offer nothing, each as a sentence. */
+/** The controls the app says are disabled that offer something to do, those it says work that offer
+ *  nothing, and those a pointer can press that the keyboard cannot reach, each as a sentence. */
 export async function contradictions(app) {
   const { nodes } = await app.tree();
   return nodes
@@ -80,7 +83,9 @@ export async function contradictions(app) {
       const disabled = aria.disabled === true;
       const said = `${role} ${JSON.stringify(name ?? "")}`;
       if (disabled !== offers.length > 0) {
-        return [];
+        return disabled || MENU_LED.has(role) || actions.includes("Focus")
+          ? []
+          : [`keyboard: ${said} can be pressed and not focused`];
       }
       return disabled
         ? [`disabled: ${said} offers ${offers.join(", ")}`]

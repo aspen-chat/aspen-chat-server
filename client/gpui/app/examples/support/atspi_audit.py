@@ -342,6 +342,9 @@ CONTROLS = {
     "combo box",
     "switch",
 }
+# Those of them the keyboard reaches each by its own focus, as it does not a menu's items, which the
+# menu has the focus for.
+FOCUSED = {"button", "toggle button", "push button", "link", "check box", "radio button", "switch"}
 ENTRIES = {"entry", "password text", "text", "spin button", "slider"}
 # Floating layers, drawn over the page rather than in it, which the web client's axe audit also
 # leaves out of the landmark rule: what is in one needs no landmark.
@@ -420,6 +423,8 @@ def audit(tree, expect):
             problem("action", node, ancestors, "a control that offers no action to press it")
         if role in CONTROLS and not enabled and node["actions"]:
             problem("disabled", node, ancestors, "a disabled control that offers a press")
+        if role in FOCUSED and node["actions"] and "focusable" not in states:
+            problem("keyboard", node, ancestors, "a control that can be pressed and not focused")
         if role == "image" and not name:
             problem("image-alt", node, ancestors, "an image neither named nor left out")
         if role == "heading" and not name:

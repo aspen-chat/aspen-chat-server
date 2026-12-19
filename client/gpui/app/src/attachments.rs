@@ -962,13 +962,17 @@ fn link_text(address: &str, cx: &App) -> AnyElement {
     let target = aspen_client_core::safe_url::web_page_url(address);
     div()
         .id(SharedString::from(format!("link-{address}")))
+        .role(Role::Link)
+        .aria_label(address.to_owned())
         .text_sm()
         .text_color(theme.link)
         .underline()
         .cursor_pointer()
         .child(address.to_owned())
         .when_some(target, |link, target| {
-            link.on_click(move |_, _, cx| cx.open_url(&target))
+            link.tab_index(0)
+                .focus_visible(|link| link.bg(theme.muted))
+                .on_click(move |_, _, cx| cx.open_url(&target))
         })
         .into_any_element()
 }

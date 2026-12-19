@@ -238,7 +238,17 @@ async function playing({ signed_in, launch_own }, backend) {
   await mouse.click(...last);
   await app.until(async () => (await seen()).at === "last", "the last button to be pressed");
   await keyboard.press("Tab");
-  await app.until(async () => (await focused(app)) === "Remove your 👍", "Tab to leave the player");
+  // To the card's title under it, a link named by its words.
+  const at_title = async () => {
+    const { focused: link, nodes } = await app.tree();
+    const words = nodes.filter(({ key }) => link?.children.includes(key));
+    return link?.role === "Link" && words.some(({ name }) => name === VIDEO.title);
+  };
+  await app.until(at_title, "Tab to leave the player");
+  await keyboard.press("Tab");
+  await app.until(async () => (await focused(app)) === "Remove your 👍", "Tab to leave the card");
+  await keyboard.press("Shift+Tab");
+  await app.until(at_title, "Shift+Tab to reach the card's title");
   await player().evaluate(() => (window.seen.at = undefined));
   await keyboard.press("Shift+Tab");
   for (const button of ["last", "whole", "first"]) {

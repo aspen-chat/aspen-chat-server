@@ -385,7 +385,9 @@ impl Render for AddCommunity {
                     .border_1()
                     .border_color(theme.border)
                     .cursor_pointer()
+                    .tab_index(0)
                     .hover(|row| row.bg(theme.accent))
+                    .focus_visible(|row| row.bg(theme.accent))
                     .on_click(cx.listener(move |view, _, window, cx| view.go(step, window, cx)))
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(

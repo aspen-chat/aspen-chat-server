@@ -168,8 +168,10 @@ fn card(
         .role(Role::Link)
         .aria_label(title)
         .when_some(target, |card, target| {
-            card.cursor_pointer()
+            card.tab_index(0)
+                .cursor_pointer()
                 .hover(|card| card.bg(theme.muted))
+                .focus_visible(|card| card.border_color(theme.ring))
                 .on_click(move |_, _, cx| cx.open_url(&target))
         })
         .test_support()
@@ -318,7 +320,10 @@ fn video_card(
         .role(Role::Link)
         .when_some(target, |title, target| {
             title
+                .tab_index(0)
                 .cursor_pointer()
+                .hover(|title| title.underline())
+                .focus_visible(|title| title.underline())
                 .on_click(move |_, _, cx| cx.open_url(&target))
         });
     framed(frame, heading.into_any_element(), site, width, cx)

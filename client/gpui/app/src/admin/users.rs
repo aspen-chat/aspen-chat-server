@@ -289,7 +289,9 @@ impl Users {
                 .min_w_0()
                 .rounded_md()
                 .cursor_pointer()
+                .tab_index(0)
                 .hover(|name| name.underline())
+                .focus_visible(|name| name.underline())
                 .on_click(move |event, window, cx| {
                     let at = profile_card::at_click(event);
                     profile_card::open(&sync, user, Place::default(), at, window, cx)
@@ -915,7 +917,8 @@ impl Render for UserDms {
                     .truncate()
                     .cursor_pointer()
                     .hover(|link| link.bg(tokens.surface_hover))
-                    .focusable()
+                    .tab_index(0)
+                    .focus_visible(|link| link.bg(tokens.surface_hover))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         navigate(
