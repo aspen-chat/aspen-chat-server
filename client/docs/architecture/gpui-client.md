@@ -647,6 +647,12 @@ What differs from the TypeScript client:
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
   oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
   looking at.
+- **A message told of late joins no window that begins after it** (`RecordStore::append_to_window`).
+  The stream's replay tells of its last minute, which can reach further back than the page the
+  window was read as; a message older than a window with older ones to read is left to the page that
+  reaches it, so a window is always a run of the channel with no gap, oldest first. A page asked for
+  before the stream's `ready` does not wait for the replay, and would otherwise land before messages
+  older than it. The TypeScript client's store takes such a message in.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
   text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is

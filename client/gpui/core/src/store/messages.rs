@@ -347,7 +347,10 @@ impl RecordStore {
     }
 
     /// Adds a message that just came to its channel's window, when that window is at the latest,
-    /// and answers whether the window holds it.
+    /// and answers whether the window holds it. One older than a window that has older messages to
+    /// read is left out, as the stream's replay may tell of it: what lies between is not known,
+    /// and a page on its way, of those before the window's oldest, would land on the wrong side
+    /// of it.
     pub(super) fn append_to_window(&mut self, id: MessageId, channel: ChannelId) -> bool {
         let Some(window) = self.windows.get(&channel) else {
             return false;
@@ -356,7 +359,8 @@ impl RecordStore {
             Ok(_) => return true,
             Err(at) => at,
         };
-        if !window.at_latest {
+        let before_window = at == 0 && !window.ids.is_empty();
+        if !window.at_latest || (before_window && window.has_older) {
             return false;
         }
         let mut ids = window.ids.clone();
