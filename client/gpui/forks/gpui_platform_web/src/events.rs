@@ -11,6 +11,7 @@ use gpui::{
 use wasm_bindgen::prelude::*;
 
 use crate::ime_mirror::ImeMirror;
+use crate::wheel::Axis;
 use crate::window::WebWindowInner;
 
 pub struct WebEventListeners {
@@ -690,12 +691,33 @@ impl WebWindowInner {
                 current_state.modifiers = modifiers;
             }
 
+            // Aspen fork: a wheel's notches in pixels are told apart from a trackpad's travel.
+            let axis = |delta, name: &str| Axis {
+                delta,
+                wheel_delta: js_sys::Reflect::get(&event, &name.into())
+                    .ok()
+                    .and_then(|value| value.as_f64()),
+            };
+            let notches = this.is_mac
+                && delta_mode == web_sys::WheelEvent::DOM_DELTA_PIXEL
+                && this.wheel.borrow_mut().turns(
+                    [
+                        axis(event.delta_x(), "wheelDeltaX"),
+                        axis(event.delta_y(), "wheelDeltaY"),
+                    ],
+                    event.time_stamp(),
+                );
+
             this.dispatch_input(PlatformInput::Scroll(ScrollEvent {
                 position,
                 delta,
                 modifiers,
                 touch_phase: TouchPhase::Moved,
-                source: ScrollSource::Pointer,
+                source: if notches {
+                    ScrollSource::Notches
+                } else {
+                    ScrollSource::Pointer
+                },
             }));
         })
     }

@@ -55,7 +55,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     as upstream's list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling
     past an end stretches it like a rubber band, drawing the items displaced while their places stay
     as laid out (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or
-    pauses, as `NSScrollView` does. Upstream has none of these.
+    pauses, as `NSScrollView` does. A wheel's notches stretch nothing, given in lines or, as
+    browsers on a Mac give them, in pixels (`ScrollSource::Notches`, `ScrollEvent::is_continuous`).
+    Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does
@@ -1193,6 +1195,9 @@ it was.
   - Text copied where the Clipboard API is missing or refuses is copied with the browser's copy
     command (`clipboard.rs`). 0.3.0 calls a method of `undefined` on a page that is not secure,
     which aborts the app, and drops a refusal.
+  - On a Mac, where Safari and Chrome give a mouse wheel's notches in pixels, they are told apart
+    from a trackpad's travel (`wheel.rs`) and sent as `ScrollSource::Notches`. 0.3.0 sends both as
+    the same precise scrolling.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

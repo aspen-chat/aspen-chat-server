@@ -39,6 +39,9 @@ mod run_replacements;
 mod text_system;
 #[cfg(target_family = "wasm")]
 mod viewport;
+// Aspen fork: what a Mac's `wheel` events came from.
+#[cfg(any(target_family = "wasm", test))]
+mod wheel;
 #[cfg(target_family = "wasm")]
 mod window;
 

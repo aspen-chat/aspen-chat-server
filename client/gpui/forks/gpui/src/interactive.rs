@@ -537,6 +537,17 @@ pub struct ScrollEvent {
     pub source: ScrollSource,
 }
 
+impl ScrollEvent {
+    /// Aspen fork: whether this is travel as fine as a finger's or a trackpad's, which stretches
+    /// what it scrolls past its end, rather than the notches of a wheel.
+    pub fn is_continuous(&self) -> bool {
+        match self.source {
+            ScrollSource::Pointer | ScrollSource::Touch => self.delta.precise(),
+            ScrollSource::Notches => false,
+        }
+    }
+}
+
 /// The former name of [`ScrollEvent`].
 #[deprecated(note = "renamed to `ScrollEvent`")]
 pub type ScrollWheelEvent = ScrollEvent;
@@ -549,6 +560,9 @@ pub enum ScrollSource {
     /// apart from wheel notches.
     #[default]
     Pointer,
+    /// Aspen fork: the notches of a mouse wheel whose travel the platform gives in pixels, as
+    /// browsers on a Mac do.
+    Notches,
     /// A pan of a finger on a touchscreen, recognized by GPUI, including the
     /// momentum GPUI synthesizes after the finger lifts.
     Touch,

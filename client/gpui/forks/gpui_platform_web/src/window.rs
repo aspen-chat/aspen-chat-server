@@ -1,3 +1,4 @@
+use crate::wheel::Wheel;
 use crate::accessibility::Accessibility;
 use crate::display::WebDisplay;
 use crate::events::{
@@ -66,6 +67,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) state: RefCell<WebWindowMutableState>,
     pub(crate) callbacks: RefCell<WebWindowCallbacks>,
     pub(crate) click_state: RefCell<ClickState>,
+    // Aspen fork: the mouse wheel of a Mac.
+    pub(crate) wheel: RefCell<Wheel>,
     pub(crate) touch_ids: RefCell<TouchIds>,
     pub(crate) pressed_button: Cell<Option<MouseButton>>,
     pub(crate) last_physical_size: Cell<(u32, u32)>,
@@ -226,6 +229,7 @@ impl WebWindow {
             state: RefCell::new(mutable_state),
             callbacks: RefCell::new(WebWindowCallbacks::default()),
             click_state: RefCell::new(ClickState::default()),
+            wheel: RefCell::default(),
             touch_ids: RefCell::new(TouchIds::default()),
             pressed_button: Cell::new(None),
             last_physical_size: Cell::new((0, 0)),

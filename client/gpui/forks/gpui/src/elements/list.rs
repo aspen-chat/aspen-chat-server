@@ -2208,7 +2208,7 @@ impl Element for List {
                     &scroll_top,
                     height,
                     pixel_delta,
-                    matches!(event.delta, ScrollDelta::Pixels(_)),
+                    event.is_continuous(),
                     event.touch_phase,
                     current_view,
                     window,
@@ -4788,8 +4788,7 @@ mod test {
             assert_eq!(state.drawn_stretch(), px(0.), "the end sprang back");
             assert_eq!(top_of(&painted, 15), Some(px(0.)));
 
-            // A pause lets go of a stretch whose gesture sent no end; a wheel's lines never
-            // stretch it.
+            // A pause lets go of a stretch whose gesture sent no end; a wheel never stretches it.
             scroll(cx, pixels(-200.), TouchPhase::Moved);
             draw(cx);
             assert!(state.drawn_stretch() < px(0.));
@@ -4801,6 +4800,18 @@ mod test {
             scroll(cx, ScrollDelta::Lines(point(0., -10.)), TouchPhase::Moved);
             draw(cx);
             assert_eq!(state.drawn_stretch(), px(0.), "lines do not stretch");
+            cx.simulate_event(ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta: pixels(-200.),
+                source: crate::ScrollSource::Notches,
+                ..Default::default()
+            });
+            draw(cx);
+            assert_eq!(
+                state.drawn_stretch(),
+                px(0.),
+                "nor do a wheel's notches in pixels"
+            );
         }
     }
 

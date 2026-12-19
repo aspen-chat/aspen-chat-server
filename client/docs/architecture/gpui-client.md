@@ -525,10 +525,12 @@ and holds the view by the row at its top and an offset into it. It does what the
   finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
   springs back when the gesture ends; on Linux, FreeBSD, Windows, and Android it stops
   (`Overscroll::Stops`). The web build does what browsers on its system do, the system being the one
-  the browser says it runs on. Browsers give a wheel's notches in pixels on a Mac, as they give a
-  trackpad's travel, so a mouse's wheel stretches the list there too. Android's own stretch, which
-  scales what is near the end, is not drawn. The stretch moves only where rows are drawn, never the
-  anchor that holds them, so nothing that holds the view still sees it.
+  the browser says it runs on. A mouse's wheel stretches nothing, as in the desktop app: Safari and
+  Chrome give its notches on a Mac in pixels, as they give a trackpad's travel, so the
+  `gpui_platform_web` fork tells them apart by how the engines count each (`wheel.rs`), and scrolls
+  by them as far (`ScrollSource::Notches`). Android's own stretch, which scales what is near the
+  end, is not drawn. The stretch moves only where rows are drawn, never the anchor that holds them,
+  so nothing that holds the view still sees it.
 - **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
   the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
   `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would

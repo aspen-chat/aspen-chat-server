@@ -115,13 +115,48 @@ async function pointer(signed_in) {
   assert.equal(panes.length, 1, "a finger's short window showed both panes");
 }
 
-/** On a Mac the history stretches past its end and springs back; elsewhere it stops. */
+/** What Chrome and Safari on a Mac send of a trackpad's travel and of a mouse wheel's turning, in
+ *  pixels: `delta` and `wheelDelta`, which both count Chrome's way and, for a trackpad, Safari's. */
+const TRACKPAD = Array.from({ length: 10 }, () => ({ deltaY: 40, wheelDeltaY: -120 }));
+const CHROME_WHEEL = [0.1, 0.4, 1, 3, 6].map((lines) => ({
+  deltaY: (Math.round(lines * 65536) / 65536) * 40,
+  wheelDeltaY: -120,
+}));
+const SAFARI_WHEEL = CHROME_WHEEL.map(({ deltaY }) => ({
+  deltaY,
+  wheelDeltaY: Math.trunc(-3 * deltaY),
+}));
+
+/** Sends `events`, the browser's own for a Mac's pointing devices, to the app a frame apart. */
+async function scrolled(app, events) {
+  await app.page.evaluate(async (events) => {
+    for (const event of events) {
+      document.querySelector("canvas").dispatchEvent(
+        new WheelEvent("wheel", {
+          clientX: 700,
+          clientY: 350,
+          bubbles: true,
+          cancelable: true,
+          ...event,
+        }),
+      );
+      await new Promise((drawn) => requestAnimationFrame(drawn));
+    }
+  }, events);
+}
+
+/** On a Mac the history stretches past its end under a trackpad and springs back, and stops under a
+ *  mouse's wheel; elsewhere it stops. */
 async function stretch(signed_in) {
-  const past_the_end = async (context) => {
+  const past_the_end = async (context, events) => {
     const app = await signed_in("/", context);
     const { y } = (await app.find(LATEST)).bounds;
     await app.page.mouse.move(700, 350);
-    await app.page.mouse.wheel(0, 400);
+    if (events === undefined) {
+      await app.page.mouse.wheel(0, 400);
+    } else {
+      await scrolled(app, events);
+    }
     let least = y;
     const deadline = Date.now() + 1500;
     while (Date.now() < deadline) {
@@ -133,12 +168,17 @@ async function stretch(signed_in) {
     return y - least;
   };
   assert.ok((await past_the_end({})) < 0.5, "the history stretched on Linux");
-  const mac = await past_the_end({
+  const mac = {
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
     init: () => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }),
-  });
-  assert.ok(mac > 2 && mac < 36, `the history stretched by ${mac} on a Mac`);
+  };
+  const trackpad = await past_the_end(mac, TRACKPAD);
+  assert.ok(trackpad > 2 && trackpad < 36, `the history stretched by ${trackpad} on a Mac`);
+  for (const [browser, turned] of Object.entries({ Chrome: CHROME_WHEEL, Safari: SAFARI_WHEEL })) {
+    const wheel = await past_the_end(mac, turned);
+    assert.ok(wheel < 0.5, `a wheel in ${browser} on a Mac stretched the history by ${wheel}`);
+  }
 }
 
 export default async function system({ signed_in }) {
