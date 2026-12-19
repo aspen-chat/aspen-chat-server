@@ -1,0 +1,31 @@
+[package]
+name = "accesskit_dom"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "AccessKit's adapter for a page: the accessibility tree an app drawn on a canvas builds, kept as elements a screen reader reads."
+
+[dependencies]
+# The versions GPUI and its other adapters use, so a tree is one type everywhere.
+accesskit = "0.24.1"
+accesskit_consumer = "0.38.0"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+log = "0.4"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlElement",
+    "HtmlInputElement",
+    "Node",
+    "Text",
+] }
+
+[dev-dependencies]
+accesskit = { version = "0.24.1", features = ["enumn"] }

@@ -294,13 +294,10 @@ fn show_message(cx: &mut HeadlessAppContext, window: AnyWindowHandle, message: M
 fn press_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     let marked = format!("{name}, ");
     let row = |window: &Window| {
-        window
-            .find_all_by_role(Role::ListBoxOption)
-            .into_iter()
-            .find(|row| {
-                row.label()
-                    .is_some_and(|label| label == name || label.starts_with(&marked))
-            })
+        window.find_all_by_role(Role::Link).into_iter().find(|row| {
+            row.label()
+                .is_some_and(|label| label == name || label.starts_with(&marked))
+        })
     };
     settle(cx, window, name, |window| row(window).is_some());
     cx.update_window(window, |_, window, cx| {

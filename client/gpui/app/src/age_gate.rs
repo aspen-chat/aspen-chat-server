@@ -77,7 +77,11 @@ fn modal(
                 .bg(cx.theme().popover)
                 .text_color(cx.theme().popover_foreground)
                 .shadow_xl()
-                .child(div().text_lg().font_semibold().child(heading))
+                .child(
+                    crate::spoken::heading("age-heading", 1, heading)
+                        .text_lg()
+                        .font_semibold(),
+                )
                 .children(actions)
                 .test_support(),
         )

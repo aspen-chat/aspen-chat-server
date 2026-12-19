@@ -708,8 +708,6 @@ impl Home {
             .child(
                 v_flex()
                     .id("rail-list")
-                    .role(Role::ListBox)
-                    .aria_label(tr::communities_label())
                     .items_center()
                     // A row picked up takes its keys before the row does, so Enter and Space put
                     // it down without also pressing it.
@@ -944,11 +942,11 @@ impl Home {
             .test_support()
             .group(SharedString::from(format!("rail-{key}")))
             .track_focus(focus)
-            .role(Role::ListBoxOption)
+            .role(Role::Link)
             .aria_label(label)
             .aria_selected(selected)
             .when_some(expanded, |row, open| row.aria_expanded(open))
-            .aria_position_in_set(at + 1)
+            .aria_position_in_set(at)
             .aria_size_of_set(count)
             .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
                 match folder_id_of(&click_key) {

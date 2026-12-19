@@ -359,13 +359,10 @@ fn direct_messages(
     // going where the reader is.
     let shows_card = tr::profile::show(&pal.name);
     let row = |window: &Window| {
-        window
-            .find_all_by_role(Role::ListBoxOption)
-            .into_iter()
-            .find(|row| {
-                row.label()
-                    .is_some_and(|label| label.starts_with(&shows_card))
-            })
+        window.find_all_by_role(Role::Link).into_iter().find(|row| {
+            row.label()
+                .is_some_and(|label| label.starts_with(&shows_card))
+        })
     };
     cx.update_window(window, |_, window, _| {
         let row = row(window).expect("the DM's row offers the other person's card");
@@ -631,7 +628,7 @@ fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     }
     cx.update_window(window, |_, window, cx| {
         let community = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| {
                 row.label()
@@ -878,7 +875,7 @@ fn older_dms_on_sight(
     open_dms(cx, window);
     let rows = |window: &Window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .filter(|row| within(row, "dm-rows"))
             .count()
@@ -920,7 +917,7 @@ fn blocking(
     let dm_box = BoxOf::Dm(&pal.name);
     cx.update_window(window, |_, window, cx| {
         let row = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| {
                 row.label()

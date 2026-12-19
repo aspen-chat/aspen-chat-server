@@ -727,7 +727,8 @@ fn main() {
             { "role": "column header", "name": "" },
             { "role": "table cell", "name": "" },
             { "role": "panel", "name": "" },
-            { "role": "label", "name": code },
+            { "role": "label", "name": "1843" },
+            { "role": "static", "name": code },
         ] }),
     );
 
@@ -810,7 +811,7 @@ fn main() {
     let general = cx
         .update_window(window, |_, window, _| {
             window
-                .find_all_by_role(Role::ListBoxOption)
+                .find_all_by_role(Role::Link)
                 .into_iter()
                 .find(|row| {
                     row.label()

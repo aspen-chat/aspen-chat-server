@@ -706,7 +706,7 @@ fn system_card(
     open_dms(cx, window);
     cx.update_window(window, |_, window, cx| {
         let row = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| row.label().is_some_and(|label| label.starts_with(&name)))
             .expect("the notice's DM");
@@ -766,7 +766,7 @@ fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     cx.update_window(window, |_, window, cx| {
         let community = window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .into_iter()
             .find(|row| {
                 row.label()

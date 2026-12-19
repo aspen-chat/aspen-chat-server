@@ -393,8 +393,6 @@ impl Home {
             .child(
                 v_flex()
                     .id("dm-rows")
-                    .role(Role::ListBox)
-                    .aria_label(tr::dms::label())
                     .gap(px(2.))
                     .on_key_down(cx.listener(move |home, event: &KeyDownEvent, window, cx| {
                         let Some(focused) = home.list.rows.focused(window) else {
@@ -546,10 +544,10 @@ impl Home {
             .test_support()
             .group(row_group)
             .track_focus(focus)
-            .role(Role::ListBoxOption)
+            .role(Role::Link)
             .aria_label(label)
             .aria_selected(dm.current)
-            .aria_position_in_set(at + 1)
+            .aria_position_in_set(at)
             .aria_size_of_set(count)
             .hover(|style| style.bg(tokens.surface_hover).text_color(tokens.ink))
             .focus_visible(|style| {

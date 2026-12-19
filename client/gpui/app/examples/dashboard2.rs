@@ -545,7 +545,7 @@ fn roles(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, d
     // The new role is chosen, and its editor shows it.
     settle(cx, window, "the new role chosen", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Row)
             .iter()
             .any(|row| row.label() == Some(made.name.as_str()) && row.selected() == Some(true))
     });
@@ -566,7 +566,7 @@ fn roles(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, d
     });
     settle(cx, window, "the role listed by its new name", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Row)
             .iter()
             .any(|row| row.label() == Some(name.as_str()))
     });
@@ -581,7 +581,7 @@ fn roles(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, d
     });
     settle(cx, window, "the role gone from the list", |window| {
         !window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Row)
             .iter()
             .any(|row| row.label() == Some(name.as_str()))
     });

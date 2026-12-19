@@ -5033,12 +5033,16 @@ mod tests {
             cx.run_until_parked();
             let updates = updates.borrow();
             let last = updates.last().expect("a tree update");
-            updates
-                .iter()
-                .flat_map(|update| update.nodes.iter())
-                .rev()
-                .find(|(id, _)| *id == last.focus)
-                .and_then(|(_, node)| node.label().map(str::to_owned))
+            let node = |wanted| {
+                last.nodes
+                    .iter()
+                    .find(|(id, _)| *id == wanted)
+                    .map(|(_, node)| node)
+            };
+            // As the adapters' consumer reads the focus.
+            let focus = node(last.focus)?;
+            let focused = focus.active_descendant().map_or(Some(focus), node)?;
+            focused.label().map(str::to_owned)
         };
         cx.run_until_parked();
         assert_ne!(focused_label(cx).as_deref(), Some("Current"));

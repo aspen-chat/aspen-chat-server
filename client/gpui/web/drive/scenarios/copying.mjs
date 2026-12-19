@@ -39,7 +39,7 @@ async function random_channel(signed_in, clipboard) {
     init: CLIPBOARDS[clipboard],
     permissions: ["clipboard-read", "clipboard-write"],
   });
-  await app.click("random", "ListBoxOption");
+  await app.click("random", "Link");
   await app.find("random", "Heading");
   return app;
 }

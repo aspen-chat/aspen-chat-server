@@ -7,7 +7,7 @@
 use crate::auto_table::{self, AutoTable, CellText, ColumnCell, Columns};
 use crate::code_colours::code_text;
 use crate::contained::contained;
-use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
+use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey, Part};
 use crate::fonts::{self, CodeFont};
 use crate::icons::Icon;
 use crate::manage::colors::{name_color, role_color};
@@ -194,10 +194,12 @@ pub fn body_after(
                 drawing,
                 cx,
                 texts: 0,
+                lists: 0,
                 tables: 0,
                 codes: 0,
                 room: None,
                 weight: FontWeight::NORMAL,
+                heading: None,
                 aligned: false,
                 after,
             };
@@ -281,7 +283,8 @@ struct Drawer<'a, 'b> {
     cx: &'a App,
     /// How many lines of text are drawn so far, which names the next one's spoilers.
     texts: usize,
-    /// How many tables and code blocks are drawn so far, which names the next of each.
+    /// How many lists, tables, and code blocks are drawn so far, which names the next of each.
+    lists: usize,
     tables: usize,
     codes: usize,
     /// How many spaces a custom emoji's room is, worked out at its first.
@@ -291,6 +294,8 @@ struct Drawer<'a, 'b> {
     /// browser's `th`), normal elsewhere. Each run names its own face, which a weight set on what
     /// holds the line does not reach.
     weight: FontWeight,
+    /// The level of the heading the line drawn is, where it is one.
+    heading: Option<usize>,
     /// Whether the line drawn is aligned by what holds it (a table's cell), rather than set right
     /// where it reads right to left as a paragraph is.
     aligned: bool,
@@ -354,13 +359,17 @@ impl Drawer<'_, '_> {
                     _ => message_text::BODY,
                 };
                 self.weight = FontWeight::SEMIBOLD;
+                self.heading = Some(usize::from(*level));
                 let line = self.text(text);
+                self.heading = None;
                 self.weight = FontWeight::NORMAL;
                 div().text_size(size).child(line).into_any_element()
             }
             Block::Quote(blocks) => {
                 let (line, muted) = (theme.border, theme.muted_foreground);
                 div()
+                    .id(self.list_id("quote"))
+                    .role(Role::Blockquote)
                     .border_s(px(3.), self.cx)
                     .border_color(line)
                     .ps(rems(0.75), self.cx)
@@ -380,7 +389,16 @@ impl Drawer<'_, '_> {
                 .flex_row_dir(self.cx)
                 .child(self.table(table))
                 .into_any_element(),
-            Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
+            Block::Rule => {
+                let line = theme.border;
+                div()
+                    .id(self.list_id("rule"))
+                    .role(Role::Splitter)
+                    .h(px(1.))
+                    .w_full()
+                    .bg(line)
+                    .into_any_element()
+            }
             Block::AfterText => after_line("after-text", self.drawing.message, self.after, self.cx)
                 .into_any_element(),
             // As the TypeScript client's `.message-after-row` lays it out, marks or none: code
@@ -476,14 +494,23 @@ impl Drawer<'_, '_> {
                     // at the left of the lines it scrolls over, as a paragraph is set by the
                     // way its own text reads.
                     .text_left()
-                    .role(Role::Label)
+                    .role(Role::Code)
                     .aria_label(code)
                     .child(selectable),
             )
     }
 
+    /// Names the next of the blocks that hold others: lists, quotes, and the rules between.
+    fn list_id(&mut self, kind: &'static str) -> ElementId {
+        let index = self.lists;
+        self.lists += 1;
+        (kind, index).into()
+    }
+
     fn list(&mut self, list: &List) -> AnyElement {
         v_flex()
+            .id(self.list_id("list"))
+            .role(Role::List)
             .min_w_0()
             .when(!list.tight, |items| items.gap(self.paragraph_gap()))
             .children(list.items.iter().enumerate().map(|(at, item)| {
@@ -493,12 +520,21 @@ impl Drawer<'_, '_> {
                     (None, Some(start)) => format!("{}.", start as usize + at).into(),
                     (None, None) => "•".into(),
                 };
+                // A number or a box is read before what it marks; a dot says only that this is an
+                // item, which its role does.
+                let says = item.checked.is_some() || list.start.is_some();
                 h_flex()
+                    .id(("item", at))
+                    .role(Role::ListItem)
                     .flex_row_dir(self.cx)
                     .items_start()
                     .gap_2()
                     .child(
                         div()
+                            .id("marker")
+                            .when(!says, |marker| {
+                                marker.role(Role::ListMarker).aria_hidden(true)
+                            })
                             .flex_none()
                             .min_w(rems(1.))
                             .text_end(self.cx)
@@ -614,6 +650,8 @@ impl Drawer<'_, '_> {
             (theme.border, theme.muted_foreground)
         };
         v_flex()
+            .id(self.list_id("footnotes"))
+            .role(Role::List)
             .pt_2()
             .border_t_1()
             .border_color(line)
@@ -621,6 +659,8 @@ impl Drawer<'_, '_> {
             .text_color(muted)
             .children(notes.iter().enumerate().map(|(at, note)| {
                 h_flex()
+                    .id(("item", at))
+                    .role(Role::ListItem)
                     .flex_row_dir(self.cx)
                     .items_start()
                     .gap_1()
@@ -677,6 +717,8 @@ impl Drawer<'_, '_> {
         let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
         // Where each run lies in `written`, by byte.
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
+        // Where what is read out of each run lies in `line.spoken`, by byte.
+        let mut spoken_spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
         // Where each counted tag of someone lies in `written`, with whom it tags, for a right click
         // to find; only where the text is of a deployment whose people can be shown. A click opens
         // their card through the tag's key ([`Self::person_key`]).
@@ -707,6 +749,7 @@ impl Drawer<'_, '_> {
             if hidden {
                 line.spoken.truncate(spoken);
             }
+            spoken_spans.push(spoken..line.spoken.len());
             let written = &line.text;
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
             if let Piece::Mention {
@@ -755,6 +798,7 @@ impl Drawer<'_, '_> {
         };
         // A concealed spoiler takes the click over a link inside it: revealing comes first.
         let mut clicks: Vec<(Range<usize>, Clicked)> = Vec::new();
+        // What the keyboard reaches of the line, each by the runs it is drawn over.
         let mut keys: Vec<(Range<usize>, MakeKey)> = Vec::new();
         for (spoiler, range) in text.spoilers.iter().enumerate() {
             if concealed[spoiler] {
@@ -764,9 +808,16 @@ impl Drawer<'_, '_> {
                     spoiler,
                 };
                 clicks.push((range_of(range), Clicked::Reveal(key)));
-                keys.push((range_of(range), self.spoiler_key(key)));
+                keys.push((range.clone(), self.spoiler_key(key)));
             }
         }
+        // The links that open something, which a tag inside one leaves the press to.
+        let opening: Vec<Range<usize>> = links
+            .iter()
+            .zip(&targets)
+            .filter(|(_, target)| !matches!(target, LinkTarget::Text))
+            .map(|(link, _)| link.runs.clone())
+            .collect();
         // A tag counted of a person is a button over its text, opening their card.
         for (at, run) in text.runs.iter().enumerate() {
             let Piece::Mention {
@@ -780,8 +831,11 @@ impl Drawer<'_, '_> {
             let Some(user) = self.counted_user(id) else {
                 continue;
             };
-            let range = range_of(&(at..at + 1));
-            if range.is_empty() || keys.iter().any(|(taken, _)| overlaps(taken, &range)) {
+            let range = at..at + 1;
+            if range_of(&range).is_empty()
+                || keys.iter().any(|(taken, _)| overlaps(taken, &range))
+                || opening.iter().any(|link| overlaps(link, &range))
+            {
                 continue;
             }
             let name = self.called(user).unwrap_or_else(tr::unknown_user);
@@ -820,14 +874,42 @@ impl Drawer<'_, '_> {
             }
             match target {
                 LinkTarget::Text => {}
-                target => clicks.push((
-                    range,
-                    Clicked::Open {
+                target @ (LinkTarget::SelfLink(_)
+                | LinkTarget::Invite { .. }
+                | LinkTarget::External(_)) => {
+                    let opens = Clicked::Open {
                         target,
                         href: link.href.clone(),
-                    },
-                )),
+                    };
+                    if !range.is_empty() {
+                        let name = said_of(&line.spoken, &spoken_spans, &link.runs);
+                        let key = self.link_key(link.runs.start, name, opens.clone());
+                        keys.push((link.runs.clone(), key));
+                    }
+                    clicks.push((range, opens));
+                }
             }
+        }
+        // Read in the order of the text, each key between the words around it.
+        keys.sort_by_key(|(runs, _)| runs.start);
+        let mut parts: Vec<(Range<usize>, Part)> = Vec::new();
+        let mut at = 0;
+        let last = text.runs.len();
+        let keyed = !keys.is_empty();
+        for (runs, key) in keys
+            .into_iter()
+            .map(|(runs, key)| (runs, Some(key)))
+            .chain(keyed.then_some((last..last, None)))
+        {
+            let before = at..runs.start;
+            let words = said_of(&line.spoken, &spoken_spans, &before);
+            if !words.trim().is_empty() {
+                parts.push((range_of(&before), Part::Words(words.to_owned())));
+            }
+            if let Some(key) = key {
+                parts.push((range_of(&runs), Part::Key(key)));
+            }
+            at = runs.end;
         }
         people.retain(|(range, _)| !clicks.iter().any(|(taken, _)| overlaps(taken, range)));
         let tagged: Rc<Cell<Option<UserId>>> = Rc::default();
@@ -889,7 +971,8 @@ impl Drawer<'_, '_> {
                 text,
             )
         };
-        if glyphs.is_empty() && keys.is_empty() && saved.is_none() && !unspoken {
+        let plain = glyphs.is_empty() && parts.is_empty() && saved.is_none() && !unspoken;
+        if plain && self.heading.is_none() && !right_to_left {
             let drawn = self.tags_menu(
                 line.child(selectable(interactive.into_any_element())),
                 &people,
@@ -917,7 +1000,9 @@ impl Drawer<'_, '_> {
                 drawn,
                 spoken,
             )
-            .with_keys(keys)
+            .with_parts(parts)
+            .heading(self.heading)
+            .right_to_left(right_to_left)
             .into_any_element(),
         ));
         (self.tags_menu(line, &people, &tagged), measure)
@@ -1054,6 +1139,38 @@ impl Drawer<'_, '_> {
                         .absolute()
                         .inset_0(),
                 )
+                .into_any_element()
+        })
+    }
+
+    /// What the keyboard and assistive technology reach a link by, as a page's `<a>` is reached: a
+    /// link over its text that Enter opens. The pointer presses the text under it, every line of
+    /// it where it wraps.
+    fn link_key(&self, at: usize, name: &str, opens: Clicked) -> MakeKey {
+        let ring = self.cx.theme().ring;
+        let name = SharedString::from(name.trim().to_owned());
+        let on_click = self.drawing.on_click.clone();
+        Box::new(move |focus: FocusHandle| {
+            let (on_key, opened) = (on_click.clone(), opens.clone());
+            div()
+                .id(("link", at))
+                .test_support()
+                .size_full()
+                .rounded_sm()
+                .track_focus(&focus.tab_stop(true))
+                .role(Role::Link)
+                .aria_label(name)
+                .focus_visible(|key| key.border_1().border_color(ring))
+                .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                    on_click(opens.clone(), window, cx)
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if keystroke.key == "enter" && !keystroke.modifiers.modified() {
+                        on_key(opened.clone(), window, cx);
+                        cx.stop_propagation();
+                    }
+                })
                 .into_any_element()
         })
     }
@@ -1465,6 +1582,15 @@ fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end
 }
 
+/// What is read out of `runs` of a line: `spans` are where each run's words lie in `spoken`.
+fn said_of<'a>(spoken: &'a str, spans: &[Range<usize>], runs: &Range<usize>) -> &'a str {
+    match spans.get(runs.clone()) {
+        Some([first, .., last]) => &spoken[first.start..last.end],
+        Some([only]) => &spoken[only.clone()],
+        Some([]) | None => "",
+    }
+}
+
 /// `number` in superscript digits, as a footnote reference reads.
 fn superscript(number: usize) -> String {
     const DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
@@ -1490,7 +1616,130 @@ fn bolder(weight: FontWeight) -> FontWeight {
 
 #[cfg(test)]
 mod tests {
-    use super::{FontWeight, bolder};
+    use super::{Drawing, FontWeight, NO_MENTIONS, body, bolder};
+    use crate::message_text::MessageText;
+    use crate::selectable::tests::headless;
+    use aspen_client_core::store::RecordStore;
+    use aspen_client_markup::{KnownHosts, parse};
+    use aspen_wire::MessageId;
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
+        accesskit, div, px, size,
+    };
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+
+    struct Message(&'static str);
+
+    impl Render for Message {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let drawing = Drawing {
+                message: MessageId::from(uuid::Uuid::nil()),
+                store: &RecordStore::new(Rc::new(|| 0)),
+                community: None,
+                hosts: &KnownHosts::default(),
+                revealed: &HashSet::new(),
+                on_click: Rc::new(|_, _, _| {}),
+                sync: None,
+                loopback: false,
+                text: MessageText::plain(cx),
+                mentions: &NO_MENTIONS,
+                channel: None,
+                pointed: None,
+                links: true,
+            };
+            div()
+                .size_full()
+                .child(body(&parse(self.0), self.0, &drawing, cx))
+        }
+    }
+
+    /// What assistive technology meets of a message saying `source`, in order: each node's role
+    /// and what it says, in from what it is in.
+    fn read(source: &'static str) -> Vec<String> {
+        let mut cx = headless();
+        let window = cx
+            .open_window(size(px(600.), px(600.)), move |_, cx| {
+                cx.new(|_| Message(source))
+            })
+            .unwrap();
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        cx.update_window(window.into(), |_, window, cx| {
+            let attached = window.attach_a11y_adapter(move |callbacks| {
+                (callbacks.activation)();
+                Box::new(move |update| *held.borrow_mut() = Some(update))
+            });
+            assert!(attached, "the window takes an adapter");
+            window.refresh();
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+        let update: accesskit::TreeUpdate = last.take().expect("a frame's tree");
+        let nodes: HashMap<_, _> = update.nodes.into_iter().collect();
+        let mut lines = Vec::new();
+        let mut left = vec![(accesskit::NodeId(0), 0)];
+        while let Some((id, depth)) = left.pop() {
+            let node = &nodes[&id];
+            if node.is_hidden() {
+                continue;
+            }
+            if depth > 0 {
+                let said = node.label().or(node.value()).unwrap_or_default();
+                let line = format!("{}{:?} {said}", "  ".repeat(depth - 1), node.role());
+                lines.push(line.trim_end().to_owned());
+            }
+            left.extend(
+                node.children()
+                    .iter()
+                    .rev()
+                    .map(|child| (*child, depth + 1)),
+            );
+        }
+        lines
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_line_is_read_through_its_links_and_spoilers_in_order() {
+        assert_eq!(
+            read("see <https://example.com/release>: ||it is green||."),
+            [
+                "Paragraph",
+                "  Label see",
+                "  Link https://example.com/release",
+                "  Label :",
+                "  Button Spoiler, activate to reveal",
+                "  Label .",
+            ],
+            "what a spoiler hides is not among it"
+        );
+        assert_eq!(read("no more than **words**"), ["Label no more than words"]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn headings_lists_quotes_and_code_are_read_as_what_they_are() {
+        assert_eq!(
+            read("## Changes\n\n> quoted\n\n- one\n- two\n\n3. third\n\n---\n\n```\nlet a;\n```"),
+            [
+                "Heading Changes",
+                "Blockquote",
+                "  Label quoted",
+                "List",
+                "  ListItem",
+                "    Label one",
+                "  ListItem",
+                "    Label two",
+                "List",
+                "  ListItem",
+                "    Label 3.",
+                "    Label third",
+                "Splitter",
+                "ScrollView",
+                "  Code let a;",
+            ]
+        );
+    }
 
     /// CSS Fonts 4's table for `bolder`, at each of its edges.
     #[::core::prelude::v1::test]

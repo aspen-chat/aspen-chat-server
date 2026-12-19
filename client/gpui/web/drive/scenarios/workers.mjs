@@ -83,7 +83,7 @@ async function quarters(app, name) {
 
 async function pictures(app, name) {
   await app.sign_in(name);
-  await app.click("random", "ListBoxOption");
+  await app.click("random", "Link");
   await app.find("random", "Heading");
   await attach(app, "turned.jpg", "image/jpeg", await turned(app));
   await attach(app, "moving.gif", "image/gif", gif);

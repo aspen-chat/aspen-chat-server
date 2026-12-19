@@ -338,7 +338,7 @@ impl Dashboard {
                     .role(Role::Link)
                     .aria_label(label.clone())
                     .aria_selected(current)
-                    .aria_position_in_set(at + 1)
+                    .aria_position_in_set(at)
                     .aria_size_of_set(allowed.len())
                     .when_some(waiting.clone(), |link, waiting| {
                         link.aria_description(waiting)

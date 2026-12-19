@@ -278,7 +278,7 @@ fn post(author: &Client, channel: ChannelId, content: &str) -> MessageId {
 /// What the rows of the rail and the channel list are named, top to bottom.
 fn row_labels(window: &Window) -> Vec<String> {
     window
-        .find_all_by_role(Role::ListBoxOption)
+        .find_all_by_role(Role::Link)
         .iter()
         .filter_map(|row| row.label().map(str::to_owned))
         .collect()
@@ -289,7 +289,7 @@ fn row_labels(window: &Window) -> Vec<String> {
 fn option_starting(window: &Window, name: &str) -> Option<ElementSnapshot> {
     let marked = format!("{name}, ");
     let mut found: Vec<_> = window
-        .find_all_by_role(Role::ListBoxOption)
+        .find_all_by_role(Role::Link)
         .into_iter()
         .filter(|row| {
             row.label()

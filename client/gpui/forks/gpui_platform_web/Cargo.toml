@@ -74,6 +74,10 @@ features = [
     "const_new",
 ]
 
+# Aspen fork: what the accessibility tree is kept in the page with (`accessibility.rs`).
+[target.'cfg(target_family = "wasm")'.dependencies.accesskit_dom]
+path = "../../accesskit_dom"
+
 [target.'cfg(target_family = "wasm")'.dependencies.anyhow]
 version = "1.0.86"
 
@@ -181,6 +185,7 @@ features = [
     "MediaQueryList",
     "MouseEvent",
     "Navigator",
+    "Node",
     "OffscreenCanvas",
     "OffscreenCanvasRenderingContext2d",
     "PointerEvent",

@@ -79,6 +79,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit_dom"
+version = "0.1.0"
+dependencies = [
+ "accesskit 0.24.1",
+ "accesskit_consumer 0.38.0",
+ "js-sys",
+ "log",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "accesskit_macos"
 version = "0.26.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4291,6 +4303,7 @@ dependencies = [
 name = "gpui_platform_web"
 version = "0.3.0"
 dependencies = [
+ "accesskit_dom",
  "anyhow",
  "async-channel",
  "console_error_panic_hook",

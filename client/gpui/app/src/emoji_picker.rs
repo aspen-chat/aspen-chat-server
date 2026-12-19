@@ -313,8 +313,9 @@ impl EmojiPicker {
         match line {
             Line::Heading(section) => div()
                 .id(("emoji-heading", section))
-                .role(Role::Heading)
-                .aria_label(sections[section].heading.clone())
+                // Said by the group of its first row: a list box holds nothing but options and
+                // groups of them.
+                .aria_hidden(true)
                 .h(CELL)
                 .px_2()
                 .flex()
@@ -384,7 +385,15 @@ impl EmojiPicker {
                                 .child(shown)
                                 .test_support()
                         });
-                h_flex().h(CELL).children(cells).into_any_element()
+                h_flex()
+                    .id(("emoji-row", before[section] + start))
+                    .role(Role::Group)
+                    .when(start == 0, |row| {
+                        row.aria_label(sections[section].heading.clone())
+                    })
+                    .h(CELL)
+                    .children(cells)
+                    .into_any_element()
             }
         }
     }

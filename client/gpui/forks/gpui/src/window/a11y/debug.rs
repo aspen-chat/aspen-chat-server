@@ -289,6 +289,10 @@ fn node_to_json(
     if node.is_busy() {
         aria.insert("busy".into(), json!(true));
     }
+    // Aspen fork: what `aria_hidden` sets.
+    if node.is_hidden() {
+        aria.insert("hidden".into(), json!(true));
+    }
 
     // Numeric properties.
     if let Some(v) = node.numeric_value() {

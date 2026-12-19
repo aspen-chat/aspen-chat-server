@@ -211,6 +211,7 @@ flowchart TB
     gpui_pictures["aspen_client_pictures<br/>client/gpui/pictures: pictures decoded<br/>to the frames GPUI draws"]
     gpui_attributions["aspen_attributions<br/>client/gpui/attributions: what a build<br/>ships, listed by its build script"]
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
+    gpui_accesskit_dom["accesskit_dom<br/>client/gpui/accesskit_dom: the accessibility<br/>tree as a page's elements"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
     gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
     gpui_media["aspen_client_media<br/>client/gpui/media: sounds and videos<br/>read by range, played in step"]
@@ -235,7 +236,7 @@ flowchart TB
         fork_platform_apple[/"gpui_platform_apple<br/>shaped as on Linux,<br/>drawn by Core Text"/]
         fork_platform_macos[/"gpui_platform_macos<br/>AppKit windows hidden<br/>in the Dock and shown again"/]
         fork_platform_linux[/"gpui_platform_linux<br/>Wayland and X11 windows<br/>hidden and shown again"/]
-        fork_platform_web[/"gpui_platform_web<br/>no graphics said<br/>in the app's words"/]
+        fork_platform_web[/"gpui_platform_web<br/>no graphics said in the app's words,<br/>the canvas read through elements"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
         fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
@@ -270,7 +271,7 @@ flowchart TB
     gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "in a browser" --> fork_platform_web
-    fork_platform_web --> fork_renderer
+    fork_platform_web --> fork_renderer & gpui_accesskit_dom
     gpui_kit -- "through gpui_platform's<br/>Linux backend" --> fork_platform_linux
     fork_platform_linux --> fork_renderer
     gpui_kit -- "through gpui_platform's<br/>macOS backend" --> fork_platform_macos

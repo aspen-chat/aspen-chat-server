@@ -153,8 +153,8 @@ pub fn write_room(written: &mut String, len: usize) -> Range<usize> {
 }
 
 /// A line of text with emoji drawn over the room kept for each, and keys over ranges of it that
-/// the keyboard reaches (`with_keys`). Assistive technology reads the line with each emoji's
-/// `:name:` where its room is.
+/// the keyboard reaches (`with_parts`). Assistive technology reads the line with each emoji's
+/// `:name:` where its room is, and each key where it stands among the words.
 pub struct EmojiText {
     id: ElementId,
     text: InteractiveText,
@@ -162,10 +162,22 @@ pub struct EmojiText {
     glyphs: Vec<(Range<usize>, AnyElement)>,
     /// Which of `glyphs` the last prepaint placed, which paint draws.
     placed: Vec<bool>,
-    keys: Vec<(Range<usize>, Option<MakeKey>)>,
+    /// What the line is read as, piece by piece, where there are keys among its words.
+    parts: Vec<(Range<usize>, Part)>,
     /// The keys the last prepaint made and placed, which paint draws.
     made: Vec<AnyElement>,
     spoken: SharedString,
+    /// The level of the heading the line is.
+    heading: Option<usize>,
+    right_to_left: bool,
+}
+
+/// A piece of a line of text.
+pub enum Part {
+    /// Words, as they are read out.
+    Words(String),
+    /// What the keyboard reaches, named by itself.
+    Key(MakeKey),
 }
 
 /// Makes a key of a line of text: an element that takes `FocusHandle`'s focus, drawn over the
@@ -188,20 +200,32 @@ impl EmojiText {
             text,
             placed: vec![false; glyphs.len()],
             glyphs,
-            keys: Vec::new(),
+            parts: Vec::new(),
             made: Vec::new(),
             spoken: spoken.into(),
+            heading: None,
+            right_to_left: false,
         }
     }
 
-    /// Draws each of `keys` over its range of the text, from its start to its end or, where the
-    /// range wraps, to the end of its first line. Each key's focus handle is kept while the line
-    /// is drawn, so a key focused stays focused from frame to frame.
-    pub fn with_keys(mut self, keys: Vec<(Range<usize>, MakeKey)>) -> EmojiText {
-        self.keys = keys
-            .into_iter()
-            .map(|(range, make)| (range, Some(make)))
-            .collect();
+    /// Reads the line as `parts`, each with its range of the text, in order, and draws each key
+    /// among them over its own: from its start to its end or, where the range wraps, to the end
+    /// of its first line. Each key's focus handle is kept while the line is drawn, so a key
+    /// focused stays focused from frame to frame.
+    pub fn with_parts(mut self, parts: Vec<(Range<usize>, Part)>) -> EmojiText {
+        self.parts = parts;
+        self
+    }
+
+    /// The line is a heading of `level`, where it is one.
+    pub fn heading(mut self, level: Option<usize>) -> EmojiText {
+        self.heading = level;
+        self
+    }
+
+    /// Whether the line reads right to left.
+    pub fn right_to_left(mut self, right_to_left: bool) -> EmojiText {
+        self.right_to_left = right_to_left;
         self
     }
 }
@@ -219,13 +243,25 @@ impl Element for EmojiText {
     }
 
     fn a11y_role(&self) -> Option<accesskit::Role> {
-        Some(accesskit::Role::Label)
+        Some(match self.heading {
+            Some(_) => accesskit::Role::Heading,
+            None if self.parts.is_empty() => accesskit::Role::Label,
+            // Read by what is in it.
+            None => accesskit::Role::Paragraph,
+        })
     }
 
-    // The text inside is laid out, drawn, and clicked through its own element's methods, called
-    // here rather than as a child, so it is not heard a second time without the names.
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
-        node.set_value(self.spoken.to_string());
+        if let Some(level) = self.heading {
+            // Named whole, which is how a list of headings shows it.
+            node.set_label(self.spoken.to_string());
+            node.set_level(level);
+        } else if self.parts.is_empty() {
+            node.set_value(self.spoken.to_string());
+        }
+        if self.right_to_left {
+            node.set_text_direction(accesskit::TextDirection::RightToLeft);
+        }
     }
 
     fn request_layout(
@@ -247,9 +283,12 @@ impl Element for EmojiText {
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
-        let hitbox = self
-            .text
-            .prepaint(id, inspector_id, bounds, state, window, cx);
+        // What it holds is not what is heard: a concealed spoiler's words are in it, and spaces
+        // where the emoji are.
+        let hitbox = window.unsaid(|window| {
+            self.text
+                .prepaint(id, inspector_id, bounds, state, window, cx)
+        });
         let line_height = self.layout.line_height();
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let side = font_size * TEXT_BOX * crate::fonts::emoji_scale();
@@ -280,40 +319,56 @@ impl Element for EmojiText {
             );
             *placed = true;
         }
-        if !self.keys.is_empty() {
-            self.made.clear();
-            let handles = window.with_optional_element_state(
-                id,
-                |handles: Option<Option<Vec<FocusHandle>>>, _| {
-                    let mut handles = handles.flatten().unwrap_or_default();
-                    handles.resize_with(self.keys.len(), || cx.focus_handle());
-                    (handles.clone(), Some(handles))
-                },
-            );
-            for ((room, make), focus) in self.keys.iter_mut().zip(handles) {
-                let (Some(start), Some(end), Some(make)) = (
-                    self.layout.position_for_index(room.start),
-                    self.layout.position_for_index(room.end),
-                    make.take(),
-                ) else {
-                    continue;
-                };
-                let right = if end.y == start.y {
-                    end.x
-                } else {
-                    bounds.right()
-                };
-                if right <= start.x {
-                    continue;
+        self.made.clear();
+        let parts = std::mem::take(&mut self.parts);
+        if parts.is_empty() {
+            return hitbox;
+        }
+        let keys = parts
+            .iter()
+            .filter(|(_, part)| matches!(part, Part::Key(_)))
+            .count();
+        let mut handles = window
+            .with_optional_element_state(id, |handles: Option<Option<Vec<FocusHandle>>>, _| {
+                let mut handles = handles.flatten().unwrap_or_default();
+                handles.resize_with(keys, || cx.focus_handle());
+                (handles.clone(), Some(handles))
+            })
+            .into_iter();
+        for (range, part) in parts {
+            let (Some(start), Some(end)) = (
+                self.layout.position_for_index(range.start),
+                self.layout.position_for_index(range.end),
+            ) else {
+                continue;
+            };
+            let wraps = end.y != start.y;
+            let right = if wraps { bounds.right() } else { end.x };
+            match part {
+                Part::Words(words) => {
+                    let left = if wraps { bounds.left() } else { start.x };
+                    let drawn = Bounds::from_corners(
+                        point(left, start.y),
+                        point(right.max(left), end.y + line_height),
+                    );
+                    window.say_part(&words, drawn);
                 }
-                let mut key = make(focus);
-                key.prepaint_as_root(
-                    start,
-                    size(right - start.x, line_height).map(AvailableSpace::Definite),
-                    window,
-                    cx,
-                );
-                self.made.push(key);
+                Part::Key(make) => {
+                    let Some(focus) = handles.next() else {
+                        continue;
+                    };
+                    if right <= start.x {
+                        continue;
+                    }
+                    let mut key = make(focus);
+                    key.prepaint_as_root(
+                        start,
+                        size(right - start.x, line_height).map(AvailableSpace::Definite),
+                        window,
+                        cx,
+                    );
+                    self.made.push(key);
+                }
             }
         }
         hitbox

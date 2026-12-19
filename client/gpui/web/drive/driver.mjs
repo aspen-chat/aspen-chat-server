@@ -1,7 +1,8 @@
 // Drives the GPUI client's web build in headless Chromium. The app draws on one canvas, so its
 // controls are found in the accessibility tree it hands the driver (a build made with
 // `build.py --automation`), and then pressed and typed into as a person would, through the page's
-// own pointer and keys.
+// own pointer and keys. What a screen reader is handed of that tree, and may do through it, is
+// checked apart (`mirrored.mjs` and the scenarios that import it).
 
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -30,6 +31,8 @@ class Node {
   constructor(tree, key) {
     const raw = tree.raw.nodes[key];
     this.key = key;
+    this.raw = raw;
+    this.id = raw.accesskit_id;
     this.role = raw.aria.role;
     this.aria = raw.aria;
     this.children = raw.children ?? [];
@@ -57,13 +60,16 @@ class Tree {
     this.focused = this.nodes.find((node) => node.key === raw.gpui_focus);
   }
 
-  /** The nodes named `name` (text whole, or a pattern), of `role` where one is given. */
+  /** The nodes named `name` (text whole, or a pattern), of `role` where one is given. The words
+   *  beside a control that name it too come after it. */
   all(name, role) {
-    return this.nodes.filter(
+    const found = this.nodes.filter(
       (node) =>
         (role === undefined || node.role === role) &&
         (name instanceof RegExp ? name.test(node.name ?? "") : node.name === name),
     );
+    const words = (node) => node.role === "Label";
+    return [...found.filter((node) => !words(node)), ...found.filter(words)];
   }
 
   /** Every name, for saying what is there when something is not. */
@@ -184,6 +190,15 @@ export class App {
     const { x, y } = (await this.find(name, role)).middle;
     await this.page.mouse.move(x, y);
     await this.page.mouse.click(x, y, options);
+  }
+
+  /**
+   * Presses what is named `name` as a screen reader does, through the element that stands for it
+   * (`accesskit_dom`), wherever it is: scrolled out of view, or under something.
+   */
+  async press(name, role) {
+    const { id } = await this.find(name, role);
+    await this.page.evaluate((id) => document.getElementById(`node-${id}`).click(), id);
   }
 
   /** Replaces the text of the field named `name`. */

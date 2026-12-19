@@ -218,7 +218,7 @@ fn communities(
     // Its channels are listed, its default channel among them.
     settle(cx, window, "the community's channels", |window| {
         window
-            .find_all_by_role(Role::ListBoxOption)
+            .find_all_by_role(Role::Link)
             .iter()
             .any(|row| row.label().is_some_and(|label| label.starts_with(&general)))
     });
@@ -890,7 +890,7 @@ fn open_listed_dm(
     cx.update_window(window, |_, window, _| {
         assert!(
             !window
-                .find_all_by_role(Role::ListBoxOption)
+                .find_all_by_role(Role::Link)
                 .iter()
                 .any(|row| row.label().is_some_and(|label| label.contains(&pal.name))),
             "the administrator's own DM list took in the member's DM"

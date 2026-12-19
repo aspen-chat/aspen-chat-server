@@ -82,7 +82,6 @@ use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 
 use self::a11y::A11y;
-#[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
@@ -2185,7 +2184,10 @@ impl Window {
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
 
-        #[cfg(not(target_family = "wasm"))]
+        // Aspen fork: on the web too, whose platform hands the tree to an adapter of its own
+        // (`accesskit_dom`); 0.3.0 leaves a browser's window without one. The channels are
+        // unbounded, so `try_send` fails only once the window has gone, as `send_blocking` would,
+        // which a browser's thread cannot call.
         if !accessibility_force_disabled {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
             if let Some(title) = &initial_window_title {
@@ -2209,7 +2211,7 @@ impl Window {
                         log::info!("Accessibility activated");
                         active_flag.store(true, SeqCst);
                         activation_sender
-                            .send_blocking(())
+                            .try_send(())
                             .with_context(|| {
                                 format!(
                                     "queuing accessibility activation for window {:?}",
@@ -2222,7 +2224,7 @@ impl Window {
                 },
                 action: Box::new(move |request| {
                     action_sender
-                        .send_blocking(request)
+                        .try_send(request)
                         .with_context(|| {
                             format!(
                                 "queuing accessibility action for window {:?}",
@@ -2237,7 +2239,7 @@ impl Window {
                         log::info!("Accessibility deactivated");
                         active_flag.store(false, SeqCst);
                         deactivation_sender
-                            .send_blocking(())
+                            .try_send(())
                             .with_context(|| {
                                 format!(
                                     "queuing accessibility deactivation for window {:?}",
@@ -8613,14 +8615,6 @@ impl Window {
         self.a11y.is_active()
     }
 
-    /// Aspen fork: builds the accessibility tree from the next frame on without assistive
-    /// technology having asked for it, where the platform has no adapter to hand it to (the web),
-    /// so a driver reads it with [`Self::debug_a11y_tree_json`].
-    pub fn build_a11y_tree(&mut self) {
-        self.a11y.activate();
-        self.refresh();
-    }
-
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -8637,6 +8631,34 @@ impl Window {
         self.platform_window
             .as_test()
             .is_some_and(|window| window.attach_a11y_adapter(attach))
+    }
+
+    /// Aspen fork: `text`, drawn at `bounds` by an element with no id of its own, is heard, unless
+    /// what it is drawn in says it.
+    pub(crate) fn say_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if self.a11y.is_active() {
+            let bounds = a11y::scaled_bounds(bounds, self.scale_factor());
+            self.a11y.nodes.say_text(text, bounds);
+        }
+    }
+
+    /// Aspen fork: `draw` prepaints text that is not heard for being drawn, because what draws it
+    /// says it in its own way: some of it may be concealed, or be pictures.
+    pub fn unsaid<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+        let before = std::mem::replace(&mut self.a11y.nodes.unsaid, true);
+        let drawn = draw(self);
+        self.a11y.nodes.unsaid = before;
+        drawn
+    }
+
+    /// Aspen fork: `text`, drawn at `bounds`, is heard as the next thing in the element being
+    /// prepainted, for one that draws words and controls of its own as a single text and is read
+    /// piece by piece.
+    pub fn say_part(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if self.a11y.is_active() {
+            let bounds = a11y::scaled_bounds(bounds, self.scale_factor());
+            self.a11y.nodes.say(text, bounds);
+        }
     }
 
     /// Register a listener for an accessibility action on a specific node.
@@ -8657,7 +8679,6 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.

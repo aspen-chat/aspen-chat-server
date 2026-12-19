@@ -105,7 +105,18 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     frame claims it while painting, and once the frame is written (`settle_descendant_claims`) the
     field's node names it. So a completion list beside the message box, rather than inside it, tells
     a screen reader which row is chosen while focus stays in the box. 0.3.0's
-    `aria_active_descendant` names one only inside the focused element.
+    `aria_active_descendant` names one only inside the focused element, and reports either as the
+    focus itself; here the node with the focus keeps it and names its descendant, as a page must for
+    the keyboard to stay where it is, and AccessKit's other adapters follow the name to it.
+  - A string an element draws is a node of the tree, a label where it stands (`Window::say_text`),
+    unless what it is drawn in says it: a control with a name of its own, a container with that very
+    name, or one hidden from assistive technology (`A11yNodeBuilder::says`). 0.3.0 makes a node only
+    of text given an id, so a sentence drawn as a div's child is heard by nobody. `Window::say_part`
+    does the same for an element that draws words and controls as one text, as a message's line with
+    a link in it is, and `Window::unsaid` keeps a text's own words out where what draws it says them
+    otherwise, as that line does of a concealed spoiler.
+  - The tree is built and its actions answered on `wasm32` as on the native platforms, for
+    `gpui_platform_web`; 0.3.0 leaves both out there.
   - `StatefulInteractiveElement::aria_busy` marks an element busy, as `aria-busy` does, written into
     the node as AccessKit's busy flag and into the debug tree as `busy`, so a region standing in
     skeletons says it waits. 0.3.0 has no way to set it.
@@ -207,10 +218,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     own faces are used as before. 0.3.0 loads every face it is given at once.
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
-  - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
-    asking for it, and `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical
-    pixels), so the web build's driver finds a control drawn on the canvas. 0.3.0 builds the tree
-    only once the platform asks, which no browser does, and its JSON leaves the bounds out.
+  - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
+    web build's driver finds a control drawn on the canvas. 0.3.0's JSON leaves the bounds out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -242,7 +251,7 @@ rsync -a client/gpui/forks/gpui/src/ <gpui>/crates/gpui/src/
 sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features = false, features = ["compiled_data", "unicode_bidi"] }\nunicode-bidi = { version = "0.3", default-features = false, features = ["std"] }' \
   <gpui>/crates/gpui/Cargo.toml
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
-  test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
+  test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_ a11y)
 ```
 
 ## `gpui_renderer_wgpu`
@@ -1176,6 +1185,11 @@ it was.
     and hangul alone. Each such grapheme is drawn by itself, so letters that join stand apart.
   - It reports the text size the browser's reader chose (`Platform::text_scale_factor`), read from
     the page's root font size and followed as it changes (`root_font.rs`). 0.3.0 reports none.
+  - The accessibility tree is kept as elements over the canvas (`accessibility.rs`, by the
+    `accesskit_dom` crate beside `client/gpui/app`), and the document's focus follows the app's
+    among them, the fields an IME types through (`ime_mirror.rs`) standing for the text field that
+    is focused. Keys are heard on the elements' container. 0.3.0 gives a screen reader an empty
+    page, with a field that is always focused and says nothing.
   - Text copied where the Clipboard API is missing or refuses is copied with the browser's copy
     command (`clipboard.rs`). 0.3.0 calls a method of `undefined` on a page that is not secure,
     which aborts the app, and drops a refusal.

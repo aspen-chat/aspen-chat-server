@@ -240,13 +240,10 @@ fn place_of(names: &[String], name: &str) -> usize {
 /// followed by its marks.
 fn row(window: &Window, name: &str) -> Option<ElementSnapshot> {
     let marked = format!("{name}, ");
-    window
-        .find_all_by_role(Role::ListBoxOption)
-        .into_iter()
-        .find(|row| {
-            row.label()
-                .is_some_and(|label| label == name || label.starts_with(&marked))
-        })
+    window.find_all_by_role(Role::Link).into_iter().find(|row| {
+        row.label()
+            .is_some_and(|label| label == name || label.starts_with(&marked))
+    })
 }
 
 fn right_click_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {

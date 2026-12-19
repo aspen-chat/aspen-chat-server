@@ -337,7 +337,7 @@ fn chip(list: &str, at: usize, count: usize, note: Note, cx: &App) -> AnyElement
     div()
         .id(("note", at))
         .role(Role::ListItem)
-        .aria_position_in_set(at + 1)
+        .aria_position_in_set(at)
         .aria_size_of_set(count)
         .child(popover)
         .test_support()
