@@ -64,8 +64,7 @@ async function sheeted(app, finger, page) {
 
   // Thrown down, pressed beside, and by Escape.
   await finger.down(from);
-  await finger.move({ ...from, y: 700 }, 80);
-  await finger.up();
+  await finger.flick({ ...from, y: 700 }, 80);
   await gone();
   await hold();
   await finger.tap({ x: width / 2, y: 100 });

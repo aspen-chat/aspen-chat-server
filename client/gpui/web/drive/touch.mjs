@@ -46,6 +46,17 @@ export class Finger {
     await this.#send("touchEnd", []);
   }
 
+  /** Moves to `to` over `ms` and lifts while still moving. The last move and the lift are sent
+   *  together, since a lift that a busy machine sends late is that of a finger at rest. */
+  async flick(to, ms) {
+    const from = this.at;
+    const part = 0.8;
+    const near = { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
+    await this.move(near, ms * part);
+    this.at = to;
+    await Promise.all([this.#send("touchMove", [to]), this.#send("touchEnd", [])]);
+  }
+
   async tap(at) {
     await this.down(at);
     await this.up();
