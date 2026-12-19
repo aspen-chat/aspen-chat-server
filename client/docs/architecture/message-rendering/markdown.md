@@ -27,6 +27,9 @@ Parsing and rendering recurse once per level of nesting. The limits are in
 
 - A body whose lines open `MAX_NESTING` quotes or lists at once is never parsed (`opensTooDeeply`).
 - Any other too-deep body is caught once parsed, with a walk of its own (`remarkLimits`).
+- The parser opens no more quotes, list items, and footnotes at once than make the tree too deep
+  (`containerLimit.ts`); the marker of one more is text. **Why:** it asks each open one about every
+  line, so a body of half `[^a]: ` and half empty lines would hold the page for seconds.
 - The GPUI client reads a body on the thread that draws, so its parser, Aspen's fork of markdown-rs,
   reads any text in time that grows with its length (`client/gpui/forks/README.md`), and opens no
   more containers than make the tree too deep. `client/gpui/markup/tests/growth.rs` holds that by
