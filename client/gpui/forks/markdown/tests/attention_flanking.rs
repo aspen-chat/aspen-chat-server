@@ -38,3 +38,15 @@ fn strikethrough_markers_keep_their_exception() {
     assert_eq!(html("a*~~b~~*c"), "<p>a<em><del>b</del></em>c</p>");
     assert_eq!(html("*~~b~~*"), "<p><em><del>b</del></em></p>");
 }
+
+#[test]
+fn a_marker_right_after_a_quote_s_mark_is_first_on_its_line() {
+    assert_eq!(
+        html("> **a b\n>**"),
+        "<blockquote>\n<p>**a b\n**</p>\n</blockquote>"
+    );
+    assert_eq!(
+        html("> a\n>**b**"),
+        "<blockquote>\n<p>a\n<strong>b</strong></p>\n</blockquote>"
+    );
+}

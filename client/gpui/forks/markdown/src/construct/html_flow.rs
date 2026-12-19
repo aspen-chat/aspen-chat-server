@@ -124,6 +124,14 @@ const BASIC: u8 = 6;
 /// Symbol for `<x>` (condition 7).
 const COMPLETE: u8 = 7;
 
+/// Aspen fork: whether the tokenizer is in HTML of a complete tag that interrupts text, as only a lazy
+/// line does.
+pub fn interrupts_lazily(tokenizer: &Tokenizer) -> bool {
+    tokenizer.interrupt
+        && tokenizer.tokenize_state.marker == COMPLETE
+        && tokenizer.stack.contains(&Name::HtmlFlow)
+}
+
 /// Start of HTML (flow).
 ///
 /// ```markdown

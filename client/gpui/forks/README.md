@@ -833,7 +833,8 @@ cargo test
     Upstream's `construct::attention::get_sequences` lets either marker open whenever the other
     follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
     CommonMark and micromark read `x*`, an emphasis, and `*y`. The fork drops those two arms; `~`
-    keeps its exception, as micromark gives it.
+    keeps its exception, as micromark gives it. Before a line's first character is the line ending,
+    not the quote's `>` that upstream finds there, so `>**` alone on a line closes nothing.
   - `to_mdast_with_parts` (`src/written_parts.rs`) gives the tree `to_mdast` does and, beside it,
     where the label, destination, title, and reference of each link, image, and definition were
     written, and each code span. The events hold these and the tree does not. `aspen_client_markup`
@@ -847,7 +848,7 @@ cargo test
   - Four texts upstream panics on, or nests wrongly, are read: a list item after one that ends in
     code with no closing fence (` - ``` ` and then `- b`, or `1. b`), as `list_item::resolve` finds
     where each item ends by the item's own events; a heading whose paragraph starts with an
-    underline that has nothing over it (`heading_setext::resolve`); a space before a line's end in a
+    underline that has nothing over it (`heading_setext::start`); a space before a line's end in a
     link's title (`resolve_whitespace` leaves content still to be read alone); and a list item,
     quote, or footnote after a table that ends in what may begin HTML (`- <`). A construct that
     turns out not to be there only once its line has ended is read again from the line's start, and
@@ -857,6 +858,29 @@ cargo test
   - Text after a container's mark and a tab (`>` and a tab) leaves the tab out (`trim_data`), and
     what starts in the columns left of a tab is placed after it (`Point::to_unist`), as in
     micromark.
+  - A tab is as many columns as it fills. A list item is as wide as its mark and the tab after it
+    (`list_item::after`), so two spaces do not continue the item of `-`, a tab, and `a`; a code
+    fence is indented by as much (`raw_flow`); and code that starts within a tab keeps the columns
+    that are its own, as spaces (`on_exit_data`, `Slice::from_position`).
+  - A new container ends the flow before it even where it is inside every open one
+    (`document::container_new_after`), so `a` and then `1.     b` is text and code in an item. What
+    a container interrupts is asked once a line, before its first, and indented code is interrupted.
+  - A line that starts as another block might can be a table's row (`flow::start`), so `**a** | b`
+    and `item | price` head tables.
+  - A heading's text is all between its opening and closing sequences (`heading_atx::resolve`), so
+    `# #a` and `# a # b` keep their inner `#`.
+  - An underline ends its heading: a line of hyphens after one is a thematic break, and a line after
+    a quoted one is outside the quote (`document::ends_in_text`). Definitions are nothing to
+    underline (`content::is_definitions`).
+  - What a last line with no line ending may begin (`<`) is settled before asking if it is lazy, and
+    a lazy line of a closing tag is HTML in the container of the text before it
+    (`html_flow::interrupts_lazily`).
+  - HTML with no end, in a quote that ends the document, ends before the last line ending. Empty
+    lines of code in a footnote keep their white space. A code span's line ending at either end is
+    taken off as a space is.
+  - Containers end before the empty lines after them, and a list or an item is spread only by an
+    empty line within it (`src/container_ends.rs`), as micromark's `subtokenize` and
+    `mdast-util-from-markdown` say.
   - A label keeps the space after its first word (`normalize_identifier`), so `[a b]` is not defined
     by `[ab]: …`.
   - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a

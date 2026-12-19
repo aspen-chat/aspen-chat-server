@@ -544,19 +544,24 @@ impl<'a> Tokenizer<'a> {
     /// the containers of, as a line is read again when what it might have opened turns out, at
     /// its end or on the next line, not to be there (`<` at the end of the document, as HTML).
     pub fn lazy(&self) -> bool {
-        self.containers_here().lazy
+        self.containers_at(self.point.line).lazy
     }
 
     /// Whether the current line is piercing into the current construct with more containers.
     ///
     /// Aspen fork: of the line the tokenizer is at, as [`Tokenizer::lazy`] is.
     pub fn pierce(&self) -> bool {
-        self.containers_here().pierce
+        self.pierced_at(self.point.line)
     }
 
-    /// What document content found of the current line’s containers; nothing outside flow content.
-    fn containers_here(&self) -> LineContainers {
-        let at = self.point.line - self.first_line;
+    /// Aspen fork: [`Tokenizer::pierce`] for a line already fed.
+    pub fn pierced_at(&self, line: usize) -> bool {
+        self.containers_at(line).pierce
+    }
+
+    /// What document content found of a line’s containers; nothing outside flow content.
+    fn containers_at(&self, line: usize) -> LineContainers {
+        let at = line - self.first_line;
         self.line_containers.get(at).copied().unwrap_or_default()
     }
 
