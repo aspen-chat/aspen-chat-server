@@ -265,6 +265,7 @@ impl Bodies {
                 may_remove: false,
                 on_media,
                 message_menu: no_actions,
+                more_actions: None,
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
                 #[cfg(calls)]

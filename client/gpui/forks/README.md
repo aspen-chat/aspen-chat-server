@@ -1145,11 +1145,13 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - A press inside a menu keeps the window's text selection (`keep_text_selection`), so an item that
     copies the selection finds it, as a browser's menus do; 1.0.0's menus clear it on the press that
     chooses the item.
-  - A context menu may claim a long press where it says (`ContextMenu::claims_long_press`): a
-    claimed press opens the menu as the press is captured, before a tooltip or text selection inside
-    the trigger can take it as it bubbles, so a link drawn inside a message's selectable text opens
-    its own menu on a long press. 1.0.0 opens a context menu on a long press only away from text a
-    press may select, and after whatever inside it took the press.
+  - A finger opens a context menu only where the trigger says: where it claims the press
+    (`ContextMenu::claims_long_press`), as a link drawn inside a message's text does, or with a menu
+    of its own for a finger (`ContextMenu::held_menu`), which opens centred beneath the trigger, or
+    above it without room beneath, rather than under the finger. Either opens as the press is
+    captured, before a tooltip or text selection inside the trigger can take it as it bubbles. 1.0.0
+    opens every context menu on a long press away from text a press may select, which on a touch
+    screen is the application's to answer, and after whatever inside it took the press.
   - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
     a press on its thumb focuses it (gpui-base's change above).
   - A `Skeleton` stands still wherever motion is reduced: where `App::reduce_motion` is set, and

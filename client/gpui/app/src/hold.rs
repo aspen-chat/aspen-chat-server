@@ -5,35 +5,21 @@
 
 use gpui_kit::*;
 
-/// Which of two things under a finger, one in the other, the press is the inner one's of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Takes {
-    /// Before anything inside it can: an attachment, whose picture or player listens for presses
-    /// of its own.
-    First,
-    /// What nothing inside it took: a message.
-    Last,
-}
-
 /// What an element does with a finger on it.
 pub struct Hold<Began, Held> {
-    pub takes: Takes,
     /// Called as a finger goes down on it, before whether it is held is known: what is read here
     /// may have come by the time the press takes.
     pub began: Began,
-    /// Called as the press takes, with where the element is in the window.
+    /// Called as the press takes, which is the innermost element's that listens for one.
     pub held: Held,
 }
 
 /// A child for a positioned element (`relative()`), filling it unseen, that has a finger held on
 /// the element do what `hold` says. Give it to the element first, beneath its other children.
 pub fn listening(
-    hold: Hold<
-        impl Fn(&mut Window, &mut App) + 'static,
-        impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
-    >,
+    hold: Hold<impl Fn(&mut Window, &mut App) + 'static, impl Fn(&mut Window, &mut App) + 'static>,
 ) -> impl IntoElement {
-    let Hold { takes, began, held } = hold;
+    let Hold { began, held } = hold;
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
@@ -46,12 +32,8 @@ pub fn listening(
                     began(window, cx);
                 }
             });
-            let phase_taken = match takes {
-                Takes::First => DispatchPhase::Capture,
-                Takes::Last => DispatchPhase::Bubble,
-            };
             window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                if phase != phase_taken
+                if phase != DispatchPhase::Bubble
                     || event.phase != TouchPhase::Started
                     || window.default_prevented()
                     || !hitbox.is_hovered(window)
@@ -61,7 +43,7 @@ pub fn listening(
                 window.prevent_default();
                 cx.stop_propagation();
                 feel_press(cx);
-                held(hitbox.bounds, window, cx);
+                held(window, cx);
             });
         },
     )
@@ -77,7 +59,7 @@ const TAP_MS: u32 = 10;
 /// A light tap of the device, felt in the hand as a long press takes. A browser whose device
 /// cannot vibrate, or that does not let a page ask (Safari's), does nothing.
 #[cfg(target_family = "wasm")]
-fn feel_press(_: &mut App) {
+pub fn feel_press(_: &mut App) {
     if let Some(window) = web_sys::window() {
         let navigator = window.navigator();
         if js_sys::Reflect::has(&navigator, &"vibrate".into()).unwrap_or(false) {
@@ -89,7 +71,7 @@ fn feel_press(_: &mut App) {
 /// A light tap of the device, felt in the hand as a long press takes. GPUI has no way to ask a
 /// phone for one, so a phone's build does nothing.
 #[cfg(not(target_family = "wasm"))]
-fn feel_press(_: &mut App) {
+pub fn feel_press(_: &mut App) {
     #[cfg(test)]
     testing::FELT.set(testing::FELT.get() + 1);
 }

@@ -16,7 +16,7 @@ use crate::files;
 use crate::fonts::CodeFont;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
-use crate::named_menu::NamedContextMenu as _;
+use crate::named_menu::{NamedContextMenu as _, NamedHeldMenu as _};
 #[cfg(calls)]
 use crate::players;
 use crate::sideways::Sideways;
@@ -73,6 +73,9 @@ pub type OnMedia = Rc<dyn Fn(MediaAction, &mut Window, &mut App)>;
 /// Adds the message's own actions to a menu, after the attachment's.
 pub type MessageMenu = Rc<dyn Fn(PopupMenu) -> PopupMenu>;
 
+/// Opens the sheet of the message's own actions.
+pub type MoreActions = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What drawing a message's files needs.
 pub struct MediaDrawing<'a> {
     pub message: &'a Message,
@@ -86,6 +89,9 @@ pub struct MediaDrawing<'a> {
     pub may_remove: bool,
     pub on_media: OnMedia,
     pub message_menu: MessageMenu,
+    /// Where the message has a sheet of its actions, what opens it from the menu of a finger held
+    /// on an attachment (`OpenMessageActionsContext`).
+    pub more_actions: Option<MoreActions>,
     /// Where the row notes the files it is waiting on, so it is laid out again when they come.
     pub waits: &'a Waits,
     /// Whether each file offers to copy its id: while the ID wizard is on (`copy_id::on`).
@@ -328,32 +334,45 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
 }
 
 /// An attachment as an item of the message's list, offering its own actions on a right click
-/// before the message's. Covered as a spoiler, a right click offers the message's alone, and a
-/// finger's long press its own under a name that does not say what it is (`FileItem`).
+/// before the message's, and on a touch screen to a finger held on it, alone (`FileItem`,
+/// `AttachmentMenu.tsx`). Covered as a spoiler, a right click offers the message's alone, and a
+/// held finger the file's still, under a name that does not say what it is.
 fn item(drawing: &MediaDrawing, file: &Shown, contents: AnyElement) -> AnyElement {
-    let menu = FileMenu {
+    let menu = Rc::new(FileMenu {
         url: file.download_url.clone(),
         name: file.file_name.clone(),
         attachment: drawing.may_remove.then_some(file.id),
         io: drawing.io.clone(),
         on_media: drawing.on_media.clone(),
         message_menu: drawing.message_menu.clone(),
-    };
+        more_actions: drawing.more_actions.clone(),
+    });
+    let touch = crate::layout::touch_only();
     let item = div()
         .id(SharedString::from(format!("attachment-{}", file.id.0)))
         .role(Role::ListItem)
         .relative()
         .min_w_0()
         .max_w_full()
-        .child(contents);
+        .when(touch, |item| {
+            item.aria_description(tr::attachment_menu::long_press())
+        })
+        .child(contents)
+        .test_support();
     let name = if !covered(drawing, file) {
         file.file_name.clone()
-    } else if crate::layout::touch_only() {
+    } else if touch {
         tr::attachment_menu::label().to_string()
     } else {
         return item.into_any_element();
     };
+    let held = menu.clone();
     item.named_context_menu(name, move |popup, _, _| menu.menu(popup))
+        .when(touch, |item| {
+            item.named_held_menu(tr::attachment_menu::label(), move |popup, _, _| {
+                held.held(popup)
+            })
+        })
         .into_any_element()
 }
 
@@ -367,10 +386,21 @@ struct FileMenu {
     io: Io,
     on_media: OnMedia,
     message_menu: MessageMenu,
+    more_actions: Option<MoreActions>,
 }
 
 impl FileMenu {
+    /// For a right click: the file's actions, then its message's.
     fn menu(&self, popup: PopupMenu) -> PopupMenu {
+        (self.message_menu)(self.own(popup).separator())
+    }
+
+    /// For a finger held on the file: its actions, and the way to its message's.
+    fn held(&self, popup: PopupMenu) -> PopupMenu {
+        more_options(self.own(popup), self.more_actions.as_ref())
+    }
+
+    fn own(&self, popup: PopupMenu) -> PopupMenu {
         let (open, save, copy) = (self.url.clone(), self.url.clone(), self.url.clone());
         let (io, name) = (self.io.clone(), self.name.clone());
         let popup = popup
@@ -391,9 +421,21 @@ impl FileMenu {
                     .icon(Icon::Link)
                     .on_click(move |_, window, cx| files::copy_address(copy.clone(), window, cx)),
             );
-        let popup = removing(popup, self.attachment, &self.name, &self.on_media);
-        (self.message_menu)(popup.separator())
+        removing(popup, self.attachment, &self.name, &self.on_media)
     }
+}
+
+/// Adds More options to the menu of a finger held on an attachment, where its message has a sheet
+/// of its own actions to open.
+fn more_options(popup: PopupMenu, more_actions: Option<&MoreActions>) -> PopupMenu {
+    let Some(more_actions) = more_actions.cloned() else {
+        return popup;
+    };
+    popup.item(
+        PopupMenuItem::new(tr::picture_menu::more())
+            .icon(Icon::DotsThree)
+            .on_click(move |_, window, cx| more_actions(window, cx)),
+    )
 }
 
 /// Adds Remove attachment to a menu, for an attachment the reader may take off its message.
@@ -939,21 +981,30 @@ fn picture_item(
                 .attachment
                 .and_then(|attachment| controls(drawing, attachment, true, cx)),
             cx,
-        ));
+        ))
+        .test_support();
     if covered {
         // The message's own actions alone, as its picture's would say what it is.
         return item.into_any_element();
     }
-    let menu = PictureMenu {
+    let menu = Rc::new(PictureMenu {
         pictures: all.clone(),
         at,
         attachment: picture.attachment.filter(|_| drawing.may_remove),
         io: drawing.io.clone(),
         on_media: drawing.on_media.clone(),
         message_menu: drawing.message_menu.clone(),
-    };
-    item.named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
-        .into_any_element()
+        more_actions: drawing.more_actions.clone(),
+    });
+    let held = menu.clone();
+    item.when(crate::layout::touch_only(), |item| {
+        item.aria_description(tr::picture_menu::long_press())
+    })
+    .named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
+    .named_held_menu(tr::picture_menu::label(), move |popup, _, _| {
+        held.held(popup)
+    })
+    .into_any_element()
 }
 
 /// An address shown as the link it is, opening in the system's browser where it is a web page's.
@@ -986,19 +1037,45 @@ struct PictureMenu {
     io: Io,
     on_media: OnMedia,
     message_menu: MessageMenu,
+    more_actions: Option<MoreActions>,
 }
 
 impl PictureMenu {
+    /// For a right click: the picture's actions, copying its address among them, then its
+    /// message's.
     fn menu(&self, popup: PopupMenu) -> PopupMenu {
         let Some(picture) = self.pictures.get(self.at) else {
             return (self.message_menu)(popup);
         };
+        let address = picture.src.clone();
+        let popup = self.own(popup, picture).item(
+            PopupMenuItem::new(tr::context_menu::copy_file_address())
+                .icon(Icon::Link)
+                .on_click(move |_, window, cx| files::copy_address(address.clone(), window, cx)),
+        );
+        let popup = removing(popup, self.attachment, &picture.name, &self.on_media);
+        (self.message_menu)(popup.separator())
+    }
+
+    /// For a finger held on the picture: its actions, and the way to its message's.
+    fn held(&self, popup: PopupMenu) -> PopupMenu {
+        let popup = match self.pictures.get(self.at) {
+            Some(picture) => {
+                let popup = self.own(popup, picture);
+                removing(popup, self.attachment, &picture.name, &self.on_media)
+            }
+            None => popup,
+        };
+        more_options(popup, self.more_actions.as_ref())
+    }
+
+    /// Viewing the picture, saving it, and copying it where this build can.
+    fn own(&self, popup: PopupMenu, picture: &Picture) -> PopupMenu {
         let (on_view, pictures, at) = (self.on_media.clone(), self.pictures.clone(), self.at);
         let (io, src, name) = (self.io.clone(), picture.src.clone(), picture.name.clone());
         let copying = files::can_copy_pictures(&self.io)
             .then(|| (self.io.clone(), picture.shown().to_owned()));
-        let address = picture.src.clone();
-        let popup = popup
+        popup
             .item(
                 PopupMenuItem::new(tr::context_menu::view_image())
                     .icon(Icon::Eye)
@@ -1029,15 +1106,6 @@ impl PictureMenu {
                         }),
                 )
             })
-            .item(
-                PopupMenuItem::new(tr::context_menu::copy_file_address())
-                    .icon(Icon::Link)
-                    .on_click(move |_, window, cx| {
-                        files::copy_address(address.clone(), window, cx)
-                    }),
-            );
-        let popup = removing(popup, self.attachment, &picture.name, &self.on_media);
-        (self.message_menu)(popup.separator())
     }
 }
 

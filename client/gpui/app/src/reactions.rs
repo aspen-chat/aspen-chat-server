@@ -17,7 +17,7 @@ use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::fonts;
-use crate::hold::{self, Hold, Takes};
+use crate::hold::{self, Hold};
 use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
@@ -257,9 +257,8 @@ impl Chips<'_> {
             .id(("reaction-chip", at))
             .relative()
             .child(hold::listening(Hold {
-                takes: Takes::Last,
                 began: |_: &mut Window, _: &mut App| {},
-                held: move |_, window: &mut Window, cx: &mut App| held(window, cx),
+                held: move |window: &mut Window, cx: &mut App| held(window, cx),
             }))
             .child(chip)
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {

@@ -52,7 +52,7 @@ pub(crate) fn open_from_keyboard(
         bounds.left()
     };
     let at = point(x, (bounds.bottom() - px(1.)).max(bounds.top()));
-    open_menu(&trigger, at, window, cx);
+    open_menu(&trigger, at, None, window, cx);
     true
 }
 
@@ -109,6 +109,7 @@ pub struct ContextMenu<E: ParentElement + Styled + Sized> {
     anchor: Anchor,
     keyboard: KeyboardTrigger,
     claims_long_press: Option<Rc<LongPressClaim>>,
+    held_menu: Option<Rc<MenuBuilder>>,
 }
 
 impl<E: ParentElement + Styled> ContextMenu<E> {
@@ -122,6 +123,7 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
             _ignore_style: StyleRefinement::default(),
             keyboard: KeyboardTrigger::default(),
             claims_long_press: None,
+            held_menu: None,
         }
     }
 
@@ -136,6 +138,19 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
         claims: impl Fn(Point<Pixels>, &Window, &App) -> bool + 'static,
     ) -> Self {
         self.claims_long_press = Some(Rc::new(claims));
+        self
+    }
+
+    /// Aspen fork: a finger held anywhere on the trigger opens this menu, one
+    /// of its own, centred beneath the trigger, or above it where there is no
+    /// room beneath, so what the finger is on stays in view. The press is
+    /// claimed ahead of whatever inside the trigger would take it.
+    #[must_use]
+    pub fn held_menu(
+        mut self,
+        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self {
+        self.held_menu = Some(Rc::new(f));
         self
     }
 
@@ -201,6 +216,9 @@ struct ContextMenuSharedState {
     /// drawn (`gpui_base::Departure`).
     departure: Option<gpui_base::Departure>,
     position: Point<Pixels>,
+    /// Aspen fork: the trigger a held menu opened beneath, rather than at
+    /// `position`.
+    beneath: Option<Bounds<Pixels>>,
     /// Registered on this element's dispatch node every frame and never
     /// focused, so the menu can resolve its shortcut hints against the
     /// trigger's key contexts on the frame it opens: GPUI looks a handle up in
@@ -233,6 +251,7 @@ impl Default for ContextMenuState {
                 open: false,
                 departure: None,
                 position: Default::default(),
+                beneath: None,
                 trigger_focus_handle: None,
                 _subscription: None,
             })),
@@ -249,6 +268,7 @@ struct DeferredMenu {
     draws: Rc<Cell<bool>>,
     menu_view: Entity<PopupMenu>,
     position: Point<Pixels>,
+    beneath: Option<Bounds<Pixels>>,
     anchor: Anchor,
     /// Aspen fork: set while the dismissed menu leaves.
     departure: Option<gpui_base::Departure>,
@@ -278,15 +298,28 @@ impl DeferredMenu {
     /// web popover's `bottom start` placement does; it is snapped inside the
     /// window only when neither side has room. The point is a target of no
     /// size, whose corner opposite the anchor is the point itself, so
-    /// `attach` flips the menu over it.
+    /// `attach` flips the menu over it. A held menu hangs beneath its trigger
+    /// instead, a little away from it.
     fn menu(&self) -> impl IntoElement + use<> {
-        anchored()
-            .attach(
+        let (target, corner, anchor, offset) = match self.beneath {
+            Some(trigger) => (
+                trigger,
+                Anchor::BottomCenter,
+                Anchor::TopCenter,
+                point(px(0.), px(8.)),
+            ),
+            None => (
                 Bounds::new(self.position, Size::default()),
                 self.anchor.opposite(),
-            )
+                self.anchor,
+                Point::default(),
+            ),
+        };
+        anchored()
+            .attach(target, corner)
+            .offset(offset)
             .snap_to_window_with_margin(px(8.))
-            .anchor(self.anchor)
+            .anchor(anchor)
             .child(match self.departure {
                 // Aspen fork: dismissed, it leaves where it rests.
                 Some(departure) => {
@@ -295,7 +328,7 @@ impl DeferredMenu {
                 // Aspen fork: it arrives from the side its anchor hangs it on.
                 None => gpui_base::Arriving::from_anchor(
                     "context-menu-arrival",
-                    self.anchor,
+                    anchor,
                     self.menu_view.clone(),
                 )
                 .into_any_element(),
@@ -391,10 +424,11 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             window,
             cx,
             |this, state: &mut ContextMenuState, window, cx| {
-                let (position, open, departure) = {
+                let (position, beneath, open, departure) = {
                     let shared_state = state.shared_state.borrow();
                     (
                         shared_state.position,
+                        shared_state.beneath,
                         shared_state.open,
                         shared_state.departure,
                     )
@@ -414,6 +448,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                         draws: draws_menu.clone(),
                         menu_view,
                         position,
+                        beneath,
                         anchor,
                         departure,
                         menu: None,
@@ -482,40 +517,44 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             parent: PAINTING_TRIGGER.with(|current| current.borrow().clone()),
         });
 
-        // A finger has no right button, so a long press opens the menu. This
-        // listener goes in before the children paint, so an input inside the
-        // trigger claims its long press first. Rich-text selection is handled
-        // by the window layer, which runs later; yield over its text geometry.
-        window.on_mouse_event({
+        // Aspen fork: a long press opens a menu only where the trigger says
+        // so, with a menu of its own for it (`held_menu`) or a claim to the
+        // press (`claims_long_press`): what a finger held on anything else
+        // does is the app's to say. It is taken as it is captured, before
+        // anything inside the trigger (a tooltip, a selection) can take it as
+        // it bubbles.
+        if self.held_menu.is_some() || self.claims_long_press.is_some() {
             let trigger = trigger.clone();
             let claims = self.claims_long_press.clone();
-            move |event: &LongPressEvent, phase, window, cx| {
+            let held = self.held_menu.clone().map(|builder| {
+                Rc::new(Trigger {
+                    shared_state: trigger.shared_state.clone(),
+                    builder: Some(builder),
+                    hitbox: trigger.hitbox.clone(),
+                    // Nothing outside it stands in for it.
+                    parent: None,
+                })
+            });
+            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
                 if event.phase != TouchPhase::Started
+                    || !phase.capture()
                     || window.default_prevented()
                     || !trigger.hitbox.is_hovered(window)
                 {
                     return;
                 }
-                // Aspen fork: a press the trigger claims is taken as it is
-                // captured, before anything inside the trigger (a tooltip, a
-                // selection) can take it as it bubbles.
-                if phase.capture() {
-                    if claims
-                        .as_ref()
-                        .is_some_and(|claims| claims(event.start_position, window, cx))
-                    {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        open_menu(&trigger, event.start_position, window, cx);
-                    }
-                    return;
-                }
-                if !gpui_base::TextSelection::is_selectable_at(event.start_position, window, cx) {
-                    window.prevent_default();
-                    open_menu(&trigger, event.start_position, window, cx);
-                }
-            }
-        });
+                let at = event.start_position;
+                let claimed = claims.as_ref().is_some_and(|claims| claims(at, window, cx));
+                let (trigger, beneath) = match &held {
+                    _ if claimed => (&trigger, None),
+                    Some(held) => (held, Some(trigger.hitbox.bounds)),
+                    None => return,
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                open_menu(trigger, at, beneath, window, cx);
+            });
+        }
 
         // Register before child paint so bubbling reaches the innermost
         // trigger first, after its input has had a chance to take focus.
@@ -546,7 +585,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                         .show(event.position, window, cx);
                     return;
                 }
-                open_menu(&trigger, event.position, window, cx);
+                open_menu(&trigger, event.position, None, window, cx);
             }
         });
 
@@ -588,7 +627,16 @@ thread_local! {
 /// its builder may return an empty menu (a `DataTable` or `Tree` without a
 /// menu of its own does). The press then falls through to the enclosing
 /// triggers under the pointer, innermost first.
-fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+///
+/// Aspen fork: `beneath` is the trigger a held menu opens beneath, rather than at the
+/// position.
+fn open_menu(
+    trigger: &Rc<Trigger>,
+    position: Point<Pixels>,
+    beneath: Option<Bounds<Pixels>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     // A managed tooltip on the trigger (a Kit `Button`'s, say) only hides on a
     // left press; the menu opening over it must not leave it up.
     if let Some(overlay) = WindowState::tooltip_overlay(window, cx) {
@@ -668,6 +716,7 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
             {
                 let mut shared_state = shared_state.borrow_mut();
                 shared_state.position = position;
+                shared_state.beneath = beneath;
                 shared_state.open = true;
             }
             let trigger_focus_handle = shared_state.borrow().trigger_focus_handle.clone();

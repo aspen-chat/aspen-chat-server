@@ -1,7 +1,8 @@
-//! Someone's menu (`UserMenuItems` in `UserMenu.tsx`), opened by a right click, a long press,
-//! Shift+F10, or the Menu key on whatever names them: a message's author and picture, a name in
-//! a line of text, a chip, a reactor, a member's row, and a call's participant. It offers what
-//! their card does, each only where the reader may, in three groups split by rules:
+//! Someone's menu (`UserMenuItems` in `UserMenu.tsx`), opened by a right click, Shift+F10, or
+//! the Menu key on whatever names them, and never by a finger, which has their card: a message's
+//! author and picture, a name in a line of text, a chip, a reactor, a member's row, and a call's
+//! participant. It offers what their card does, each only where the reader may, in three groups
+//! split by rules:
 //!
 //! - reaching them: their profile, a DM, a call, a tag in the box of the channel it was opened
 //!   in (where that box is shown and the reader may tag members), and their username;

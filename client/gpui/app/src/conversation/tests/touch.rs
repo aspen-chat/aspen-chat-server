@@ -1,21 +1,25 @@
 //! What a finger does to a conversation on a touch screen.
 
-use super::{CHANNEL, ME, Open, STARTER, deployment, id, open, open_on};
+use super::{CHANNEL, Files, ME, Open, STARTER, covering, deployment, id, open, open_on};
 use crate::conversation::row_id;
+use crate::files;
 use crate::hold::testing::felt;
 use crate::layout::testing::TouchOnly;
+use crate::media::Media;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Method, Request, Response};
 use aspen_client_core::testing::{json, path};
+use aspen_client_io::Io;
 use aspen_wire::MessageId;
 use gpui_kit::base::TextSelection;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Bounds, InputEvent as _, Pixels, Point, TestAppContext, TouchEvent, TouchId,
-    TouchPhase, point, px,
+    TouchPhase, VisualTestContext, point, px,
 };
 use serde_json::Value;
+use std::rc::Rc;
 use std::time::Duration;
 
 impl Open {
@@ -46,6 +50,13 @@ impl Open {
         self.settle(cx);
         self.draw(cx);
         self.draw(cx);
+    }
+
+    /// Where the element of id `id` is.
+    fn bounds(&self, id: &'static str, cx: &mut TestAppContext) -> Bounds<Pixels> {
+        self.draw(cx);
+        cx.update_window(self.window, |_, window, _| window.find(id).bounds())
+            .unwrap()
     }
 
     fn tap(&self, at: Point<Pixels>, cx: &mut TestAppContext) {
@@ -275,4 +286,112 @@ fn a_finger_selects_no_text(cx: &mut TestAppContext) {
             touch_only
         );
     }
+}
+
+/// The files of [`covering`]'s message, which nothing covers, under a few words.
+fn carrying(request: &Request) -> Response {
+    let response = covering(request);
+    if path(request) != format!("/api/v1/channels/{CHANNEL}/messages") {
+        return owned(request);
+    }
+    let mut read: Value = serde_json::from_slice(&response.body).unwrap();
+    for file in read["included"]["attachments"].as_array_mut().unwrap() {
+        file["spoiler"] = false.into();
+    }
+    read["data"][0]["content"] = "look at these".into();
+    read["data"][0]["linkPreviews"] = serde_json::json!([]);
+    json(200, read)
+}
+
+/// A finger held on a file or a picture has a menu of its own rather than the message's sheet,
+/// beneath what it is on, or above it where there is no room beneath, and the way on to the
+/// sheet last in it.
+#[gpui_kit::test]
+fn holding_an_attachment_opens_its_own_menu(cx: &mut TestAppContext) {
+    let _touch = TouchOnly::new();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    let open = open_on(carrying, None, false, cx);
+    VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+    open.draw(cx);
+    let items = |open: &Open, cx: &mut TestAppContext| -> Vec<String> {
+        let heard = open.heard(cx).into_iter();
+        let items = heard.filter(|node| node["role"] == "MenuItem");
+        items
+            .map(|item| item["label"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let of_file = [
+        tr::context_menu::open_original(),
+        tr::context_menu::save_file(),
+        tr::context_menu::copy_file_address(),
+        tr::context_menu::remove_attachment(),
+        tr::picture_menu::more(),
+    ];
+    let of_picture = [
+        tr::context_menu::view_image(),
+        tr::context_menu::download_image(),
+        tr::context_menu::remove_attachment(),
+        tr::picture_menu::more(),
+    ];
+    let copies = files::can_copy_pictures(&io).then(tr::context_menu::copy_picture);
+    let of_picture: Vec<String> = of_picture[..2]
+        .iter()
+        .cloned()
+        .chain(copies)
+        .chain(of_picture[2..].iter().cloned())
+        .collect();
+    let (mut beneath, mut above) = (0, 0);
+    let height = cx
+        .update_window(open.window, |_, window, _| window.viewport_size().height)
+        .unwrap();
+    for held in [
+        "picture-0",
+        "attachment-abababab-abab-7bab-8bab-000000000001",
+        "attachment-abababab-abab-7bab-8bab-000000000002",
+        "attachment-abababab-abab-7bab-8bab-000000000003",
+        "attachment-abababab-abab-7bab-8bab-000000000004",
+    ] {
+        let (on, before) = (open.bounds(held, cx), felt());
+        open.hold(on.center(), cx);
+        assert!(!open.is_open(cx), "{held} opened the message's sheet");
+        assert_eq!(felt(), before + 1);
+        let expected = if held.starts_with("picture") {
+            &of_picture[..]
+        } else {
+            &of_file
+        };
+        assert_eq!(items(&open, cx), expected, "of {held}");
+
+        let menu = open.bounds("popup-menu", cx);
+        if menu.top() > on.center().y {
+            assert_eq!(menu.top(), on.bottom() + px(8.));
+            beneath += 1;
+        } else {
+            assert_eq!(menu.bottom(), on.top() - px(8.));
+            assert!(on.bottom() + px(8.) + menu.size.height > height, "{held}");
+            above += 1;
+        }
+        let middle = on.center().x.max(menu.size.width / 2. + px(8.));
+        assert!(
+            (menu.center().x - middle).abs() < px(1.),
+            "{menu:?} of {on:?}"
+        );
+
+        let last = point(menu.center().x, menu.bottom() - px(16.));
+        // The lift presses nothing, though the menu is beneath the finger.
+        open.touch(TouchPhase::Ended, last, 0, cx);
+        assert_eq!(items(&open, cx), expected);
+        open.tap(last, cx);
+        assert!(items(&open, cx).is_empty());
+        assert!(open.is_open(cx), "More options opens the message's sheet");
+        cx.update_window(open.window, |_, window, cx| window.close_dialog(cx))
+            .unwrap();
+        open.settle(cx);
+    }
+    assert!(
+        beneath > 0 && above > 0,
+        "{beneath} beneath and {above} above"
+    );
 }

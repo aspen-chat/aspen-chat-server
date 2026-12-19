@@ -1530,8 +1530,12 @@ fn chip_menu(
         .test_support()
         .absolute()
         .inset_0()
-        .named_context_menu(tr::self_links::options(), move |menu, window, _| {
-            let at = pressed.take().unwrap_or_else(|| window.mouse_position());
+        .named_context_menu(tr::self_links::options(), move |menu, window, cx| {
+            let held = pressed.take();
+            if held.is_some() {
+                crate::hold::feel_press(cx);
+            }
+            let at = held.unwrap_or_else(|| window.mouse_position());
             let Some(href) = chip_at(at) else {
                 return menu;
             };

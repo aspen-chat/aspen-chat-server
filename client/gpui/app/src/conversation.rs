@@ -20,7 +20,7 @@ use crate::contained::{self, contained};
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
-use crate::hold::{self, Hold, Takes};
+use crate::hold::{self, Hold};
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
@@ -2433,6 +2433,12 @@ impl Conversation {
         let message_menu: MessageMenu = Rc::new(move |popup| {
             message_actions::menu(popup, &menu_target, &on_chosen, &sync, None)
         });
+        let opening = self.this.clone();
+        let more_actions: attachments::MoreActions = Rc::new(move |window, cx| {
+            let _ = opening.update(cx, |conversation, cx| {
+                conversation.open_actions(id, starter, window, cx)
+            });
+        });
         let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
@@ -2443,6 +2449,7 @@ impl Conversation {
                 may_remove: target.actions.delete,
                 on_media,
                 message_menu,
+                more_actions: crate::layout::touch_only().then_some(more_actions),
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
                 #[cfg(calls)]
@@ -2752,7 +2759,6 @@ impl Conversation {
             .then(|| (self.sync.clone(), target.community));
         let this = self.this.clone();
         hold::listening(Hold {
-            takes: Takes::Last,
             began: move |_: &mut Window, _: &mut App| {
                 if let Some((sync, community)) = &frequent
                     && sync.store().frequent_emoji(*community).is_none()
@@ -2761,7 +2767,7 @@ impl Conversation {
                     drop(sync.load_frequent_emoji(*community));
                 }
             },
-            held: move |_, window: &mut Window, cx: &mut App| {
+            held: move |window: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |conversation, cx| {
                     conversation.open_actions(id, starter, window, cx)
                 });

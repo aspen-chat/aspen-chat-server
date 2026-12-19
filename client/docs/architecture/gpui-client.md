@@ -1572,6 +1572,12 @@ client does there ([Layout and touch](layout.md#touch)).
   screen reader hears how to reach the actions in the row's description, and finds them behind the
   same unseen button that reaches the row of them elsewhere, which opens the sheet.
   `conversation/tests/touch.rs` holds these.
+- **A finger held on a picture, a file, a sound, a text card, or a video's poster** opens a menu of
+  its own rather than the message's sheet (`named_menu::NamedHeldMenu`, `attachments::FileMenu` and
+  `PictureMenu`), beneath what is held, or above it without room beneath: what the attachment's
+  right-click menu offers of it, then More options, which opens the message's sheet. A link's chip
+  opens its own menu under a held finger as under a right click. No other context menu opens from a
+  finger: the fork opens one only where its trigger says so.
 
 ## Activity and saved messages
 
@@ -1902,17 +1908,17 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   closes on a press outside without passing the press on, and keeps the focus, so it opens alike
   from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
-  click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
-  `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
-  what the card does, by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three
-  groups parted by rules: Profile, Message, Call (on the builds with calls; it opens the DM and
-  joins its call), Mention, and Copy username; the reader's own Change nickname (which opens their
-  card, where the field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock,
-  Report profile, and Report nickname; and the Roles submenu, Clear nickname, Remove from community
-  (which asks first), Ban from community, and Ban from this server (for a holder of Ban users, on a
-  user of this deployment, opening the dashboard's `admin::users::open_user_ban`); then, while the
-  ID wizard is on, Copy user ID (or bot ID), which a call's participant menu ends with too. Mention
-  writes the person's tag into the box of the channel the menu opened in, as a picked tag
+  click, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and `person_chip`, and
+  after a call's own items on a participant, named Actions for them. It offers what the card does,
+  by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three groups parted by
+  rules: Profile, Message, Call (on the builds with calls; it opens the DM and joins its call),
+  Mention, and Copy username; the reader's own Change nickname (which opens their card, where the
+  field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock, Report profile,
+  and Report nickname; and the Roles submenu, Clear nickname, Remove from community (which asks
+  first), Ban from community, and Ban from this server (for a holder of Ban users, on a user of this
+  deployment, opening the dashboard's `admin::users::open_user_ban`); then, while the ID wizard is
+  on, Copy user ID (or bot ID), which a call's participant menu ends with too. Mention writes the
+  person's tag into the box of the channel the menu opened in, as a picked tag
   (`Composer::insert_tag`), where that box is shown (`Home::composer_in`: the conversation's or the
   open thread's) and the reader may post and tag members there. A member whose membership the reader
   does not hold is read as the menu opens, where the reader could act on members, and the menu is
