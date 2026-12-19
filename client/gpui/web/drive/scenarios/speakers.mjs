@@ -3,6 +3,7 @@
 // device and in one where only an element can be; a browser that can do neither says so.
 
 import assert from "node:assert/strict";
+import { without_speaker_choice } from "../calls.mjs";
 import { launch } from "../driver.mjs";
 
 /** Notes where each sound is sent: the sinks of the contexts made, and of the elements. */
@@ -27,12 +28,6 @@ const elements_alone = () => {
   delete AudioContext.prototype.setSinkId;
 };
 
-/** As Safari. */
-const no_choice = () => {
-  delete AudioContext.prototype.setSinkId;
-  delete HTMLMediaElement.prototype.setSinkId;
-};
-
 const CHOICE = "Notification sounds";
 
 /** Opens Settings at the choice of speaker. */
@@ -41,6 +36,15 @@ async function at_the_choice(app) {
   await app.fill("Search settings", "notification sounds");
   await app.click(`${CHOICE}, Audio and video`, "Button");
   return app.find(CHOICE, "Button");
+}
+
+/** Opens the choice, and answers what it offers. */
+async function offered(app) {
+  await app.click(CHOICE, "Button");
+  await app.find("System default", "MenuItem");
+  return (await app.tree()).nodes
+    .filter((node) => node.role === "MenuItem")
+    .map((node) => node.name);
 }
 
 /** Cuts the event stream off until it has been gone long enough to be heard, and answers where
@@ -82,7 +86,11 @@ export default async function speakers({ signed_in }) {
   // Nothing is named before the user is asked, and what came of asking takes the button's place.
   const locked = await signed_in("/");
   await at_the_choice(locked);
-  await locked.find("Allow microphone", "Button");
+  assert.deepEqual(await offered(locked), ["Same as voice chat", "System default"]);
+  await locked.page.keyboard.press("Escape");
+  await locked.gone("System default", "MenuItem");
+  await locked.fill("Search settings", "microphone");
+  await locked.click("Microphone, Audio and video", "Button");
   await locked.shot("locked");
   await locked.click("Allow microphone", "Button");
   await locked.gone("Allow microphone", "Button");
@@ -102,13 +110,11 @@ export default async function speakers({ signed_in }) {
       const stream = await stream_of(app);
       await app.goto("/");
       await at_the_choice(app);
-      await app.click(CHOICE, "Button");
-      await app.find("System default", "MenuItem");
-      const offered = (await app.tree()).nodes.filter((node) => node.role === "MenuItem");
-      const chosen = offered.find((node) => /^Fake Audio Output/.test(node.name ?? ""));
-      assert.ok(chosen, `no speaker among ${offered.map((node) => node.name).join(", ")}`);
+      const names = await offered(app);
+      const chosen = names.find((name) => /^Fake Audio Output/.test(name));
+      assert.ok(chosen, `no speaker among ${names.join(", ")}`);
       await app.shot(`${way}-offered`);
-      await app.click(chosen.name, "MenuItem");
+      await app.click(chosen, "MenuItem");
       const kept = await app.until(
         () =>
           app.page.evaluate(
@@ -122,7 +128,7 @@ export default async function speakers({ signed_in }) {
                   }
                 })
                 .find((value) => value?.label === name),
-            chosen.name,
+            chosen,
           ),
         "the choice to be kept",
       );
@@ -133,15 +139,9 @@ export default async function speakers({ signed_in }) {
       );
     }
 
-    const safari = await signed_in("/", { init: no_choice }, browser);
+    const safari = await signed_in("/", { init: without_speaker_choice }, browser);
     await at_the_choice(safari);
-    await safari.click(CHOICE, "Button");
-    await safari.find("System default", "MenuItem");
-    const offered = (await safari.tree()).nodes.filter((node) => node.role === "MenuItem");
-    assert.deepEqual(
-      offered.map((node) => node.name),
-      ["Same as voice chat", "System default"],
-    );
+    assert.deepEqual(await offered(safari), ["Same as voice chat", "System default"]);
     await safari.shot("no-choice");
     assert.deepEqual(safari.errors, []);
   } finally {

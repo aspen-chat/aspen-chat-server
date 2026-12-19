@@ -4,7 +4,6 @@
 //! they are the browser's `fetch`, `WebSocket`, and timers.
 
 mod age;
-#[cfg(not(target_family = "wasm"))]
 pub mod call;
 #[cfg(not(target_family = "wasm"))]
 mod loopback;

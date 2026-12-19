@@ -315,6 +315,87 @@ async fn a_speaking_join_without_a_microphone_fails_before_any_server() {
     assert!(w.http.failures_reported().is_empty());
 }
 
+/// A world whose platform opens a microphone when the engine wants one, as a browser does, with a
+/// join to `A` waiting for it.
+async fn awaiting_a_microphone() -> (World, std::sync::Arc<FakeServer>) {
+    let w = World::new(0.5);
+    w.snapshots.2.opens.store(true, Ordering::SeqCst);
+    let a = w.sockets.server(A);
+    w.http.answer_join(Offer::to(w.channel, &[A]).response());
+    w.send(Command::Join { channel: w.channel });
+    settle().await;
+    assert_eq!(w.snapshots.2.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(w.state().status, CallStatus::Joining);
+    assert!(w.sockets.connected.lock().unwrap().is_empty());
+    (w, a)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_waits_for_a_microphone_being_opened() {
+    let (w, a) = awaiting_a_microphone().await;
+    w.send(Command::SetMicrophone(Some(mic())));
+    settle().await;
+    let frames = w.admit(&a).await;
+    assert!(frames.contains(&ClientMessage::Send {
+        source: MediaSource::Microphone,
+        external: false
+    }));
+    assert_eq!(w.state().microphone, Some(mic()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_whose_microphone_could_not_be_opened_fails_before_any_server() {
+    let (w, _) = awaiting_a_microphone().await;
+    w.send(Command::SetMicrophone(None));
+    settle().await;
+    assert_eq!(w.state().status, CallStatus::Failed);
+    assert_eq!(w.state().error_kind, Some(ErrorKind::Microphone));
+    assert!(w.sockets.connected.lock().unwrap().is_empty());
+    assert!(w.http.failures_reported().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_left_while_its_microphone_opens_is_not_taken_up_again() {
+    let (w, _) = awaiting_a_microphone().await;
+    w.send(Command::Leave);
+    settle().await;
+    w.send(Command::SetMicrophone(Some(mic())));
+    settle().await;
+    assert_eq!(w.state().status, CallStatus::Idle);
+    assert!(w.sockets.connected.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listener_is_asked_for_a_microphone_only_once_they_may_speak() {
+    let w = World::new(0.5);
+    w.snapshots.2.opens.store(true, Ordering::SeqCst);
+    let mut offer = Offer::to(w.channel, &[A]);
+    offer.speak = false;
+    let a = w.sockets.server(A);
+    w.http.answer_join(offer.response());
+    w.send(Command::Join { channel: w.channel });
+    settle().await;
+    w.admit(&a).await;
+    assert_eq!(w.snapshots.2.asked.load(Ordering::SeqCst), 0);
+    a.send(&ServerMessage::GrantsChanged {
+        grants: Grants {
+            speak: true,
+            share_screen: false,
+            camera: false,
+            transfer_files: false,
+        },
+    });
+    settle().await;
+    assert_eq!(w.snapshots.2.asked.load(Ordering::SeqCst), 1);
+    a.received();
+    w.send(Command::SetMicrophone(Some(mic())));
+    settle().await;
+    assert!(a.received().contains(&ClientMessage::Send {
+        source: MediaSource::Microphone,
+        external: false
+    }));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_listener_joins_without_a_microphone_and_lets_a_held_one_go() {
     let w = World::new(0.5);

@@ -1070,6 +1070,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     where the system asks for less motion (gpui-base's `SystemReducedMotion`, above) though the
     application keeps the flag for its own setting, as the web client's skeletons stop under
     `prefers-reduced-motion`. 1.0.0 reads the flag alone.
+  - A dialog, an alert among them, fades in growing from the theme's `zoom_enter` where it comes to
+    rest (`DialogEntrance::Grow`, the default), as the TypeScript client's `motion-dialog` does, so
+    it travels nowhere on a device that reduces motion and a press as it opens reaches what it was
+    aimed at. 1.0.0's default slides a dialog down from the window's top.
   - A sheet slides its whole size in from its edge over the theme's slow duration on the curve
     things move along (`Sheet::motion_transition`) and, closed, slides back out before it goes, as
     the TypeScript client's drawer does; the window state keeps the closed sheet

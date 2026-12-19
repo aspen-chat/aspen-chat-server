@@ -33,15 +33,16 @@
 //! (the web client's `MAX_PLAYING_PER_SOUND`), and what becomes of one that arrives before the
 //! call's audio session is active.
 
+use crate::runtime::Instant;
 use crate::state::{CallState, CallStatus, TransferStatus};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
-use tokio::time::Instant;
 use uuid::Uuid;
 use voice_protocol::signal::MediaSource;
 
 /// One of the call's sounds, named as the web client's `Sound` names the same recording.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 pub enum SoundCue {
     CallJoined,
     CallLeft,

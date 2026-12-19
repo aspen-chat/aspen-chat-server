@@ -43,9 +43,9 @@ Screen sharing and game capture in the client are in
 The client has its call connection's peer connection by the time it reads the first offer, though
 the two clients make it at different points:
 
-- The call engine (`voice_client`, which the phones and the desktop's GPUI client run) makes it on
-  `ready` (`admitted` in `voice_client/src/call.rs`). One task reads the socket's frames and handles
-  each whole before the next, `ready`'s making of the peer connection and asking for the microphone
+- The call engine (`voice_client`, which the phones and the GPUI client run) makes it on `ready`
+  (`admitted` in `voice_client/src/call.rs`). One task reads the socket's frames and handles each
+  whole before the next, `ready`'s making of the peer connection and asking for the microphone
   included, so the offer behind `ready` is read only once there is a connection to answer it on.
 - The web client's `VoiceCall` makes it before `identify`
   ([Media](../../../client/docs/architecture/voice/media.md#the-calls-connection)). It handles each

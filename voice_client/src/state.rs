@@ -17,7 +17,8 @@ use voice_protocol::signal::{
     MediaSource, SourceInfo, TransferLink, TransferMode, TransferRole, VideoCodec, WatchedVideo,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum CallStatus {
     Idle,
@@ -31,7 +32,8 @@ pub enum CallStatus {
 }
 
 /// What failed when `status` is `Failed`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorKind {
     /// The API server refused the join offer (`error` is the Problem's text).
@@ -48,7 +50,8 @@ pub enum ErrorKind {
 }
 
 /// Why the call ended without the user asking, until `acknowledge_end`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum EndedReason {
     /// A moderator removed the user.
@@ -61,7 +64,8 @@ pub enum EndedReason {
 
 /// Why the API server ended a call, as its `voiceSessionEnded` event says
 /// (`aspen_wire::VoiceSessionEndReason`, which the app layer hands on).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionEndReason {
     Empty,
@@ -71,7 +75,8 @@ pub enum SessionEndReason {
 }
 
 /// Someone else in the call.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Participant {
     /// Their user id.
@@ -90,7 +95,8 @@ pub struct Participant {
 
 /// One of the audio sections the client receives, and whose microphone it carries now.
 #[voice_protocol::sent]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
     /// The slot's number, as the server's `slots` frames name it.
@@ -105,7 +111,8 @@ pub struct AudioSlot {
 /// A video the client watches and has a section for: a camera or a shared screen. The client's
 /// own share, watched for its preview, is one too.
 #[voice_protocol::sent]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteVideo {
     /// The user id of the participant whose video it is.
@@ -122,7 +129,8 @@ pub struct RemoteVideo {
 
 /// The sound of a shared screen the client watches. Only others' shares have one: the server
 /// gives no section for the sound of the client's own share, which it hears at its source.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ShareAudio {
     /// The user id of the participant sharing the screen.
@@ -132,7 +140,8 @@ pub struct ShareAudio {
 }
 
 /// Something this client sends, or has asked to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSource {
     /// What it is.
@@ -150,7 +159,8 @@ pub struct LocalSource {
 
 /// A request the voice server would not honour.
 #[voice_protocol::sent]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Refusal {
     /// Why, in the voice server's words.
@@ -160,7 +170,8 @@ pub struct Refusal {
 }
 
 /// A source the voice server refused to take, or this device's WebRTC would not send, and why.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRefusal {
     /// The source refused.
@@ -170,7 +181,8 @@ pub struct SourceRefusal {
 }
 
 /// A file offered in the call, this device's own included, while it may still be accepted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct FileOfferState {
     /// The offer's id.
@@ -193,7 +205,8 @@ pub struct FileOfferState {
 }
 
 /// Where a transfer stands: connecting, moving bytes, or ended as `TransferEnd` says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum TransferStatus {
     Connecting,
@@ -208,7 +221,8 @@ pub enum TransferStatus {
 /// How a transfer's bytes travel, whatever its receiver preferred: straight between the two
 /// devices, or through the voice server's relay; read from the connection's selected candidate
 /// pair.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum TransferRoute {
     Direct,
@@ -217,7 +231,8 @@ pub enum TransferRoute {
 
 /// Who ended a transfer: this device, or the other side (the server speaking for it, when it
 /// left or lost the grant).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum EndedBy {
     #[serde(rename = "self")]
@@ -227,7 +242,8 @@ pub enum EndedBy {
 
 /// A transfer this device is one side of, kept once ended until dismissed.
 #[voice_protocol::sent]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TransferState {
     /// The offer the transfer came of.
@@ -257,7 +273,8 @@ pub struct TransferState {
 }
 
 /// Which file command of this device's failed before any transfer came of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum FileCommand {
     /// Offering: the picked file could not be opened, or the voice server refused the offer.
@@ -268,7 +285,8 @@ pub enum FileCommand {
 }
 
 /// A file command that failed, with why, until the next file command or `clear_file_failure`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct FileFailure {
     /// Which command failed.
@@ -284,9 +302,8 @@ pub struct FileFailure {
 /// The call's files as this device sees them: what the web client's `FilesState` carries, and
 /// `failure`, which only an engine has, since only it can fail to open a file.
 #[voice_protocol::sent]
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct FilesState {
     /// Offers that may still be accepted, this device's own included, in the order they came.
@@ -305,7 +322,8 @@ pub struct FilesState {
 
 /// The whole snapshot, the root of `call_bridge_schema.json`.
 #[voice_protocol::sent]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CallState {
     /// Counts up with every snapshot that differs from the one before.
@@ -421,4 +439,11 @@ impl Default for CallState {
 pub trait CallObserver: Send + Sync {
     fn state_changed(&self, state: &CallState);
     fn play_sound(&self, cue: SoundCue);
+    /// The call lets the user speak and the engine holds no microphone. `true` says one is being
+    /// opened, and `set_microphone` will say how that went: a join waits for it, and fails once
+    /// it is told there is none. `false` says there is none to wait for: the platform gives the one
+    /// it has before joining.
+    fn microphone_wanted(&self) -> bool {
+        false
+    }
 }

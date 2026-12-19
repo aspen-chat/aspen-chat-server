@@ -29,6 +29,7 @@ use crate::peer_connection::{
     PeerConnectionFactory, PeerConnectionKind, PeerConnectionObserver, SessionDescription, TrackId,
     TransceiverId,
 };
+use crate::runtime::{Instant, sleep, spawn, timeout};
 use crate::signalling::{Incoming, Signalling, signalling_url};
 use crate::sounds::Sounds;
 use crate::state::{
@@ -41,7 +42,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::Instant;
 use uuid::Uuid;
 use voice_protocol::signal::Grants;
 use voice_protocol::signal::{
@@ -111,8 +111,9 @@ pub enum Command {
     /// Follows a moderator's mute of the user being made or lifted, as the API server's
     /// `voiceMute` events say; the voice server applies it to the call itself.
     SetServerMuted(bool),
-    /// The microphone track to send: given before joining, or to replace the one sent (a new
-    /// input device); `None` closes it.
+    /// The microphone track to send: given before joining, once the engine wanted one
+    /// (`CallObserver::microphone_wanted`), or to replace the one sent (a new input device);
+    /// `None` closes it.
     SetMicrophone(Option<TrackId>),
     /// Sends a camera or a screen (its picture as `screen`, its sound as `screenAudio`) from a
     /// track the platform opened. A microphone given here is `SetMicrophone`. `external` sends
@@ -409,6 +410,9 @@ struct Attempt {
     last_error: Option<Failure>,
     /// The last server tried that failed in a way of its own, which a second offer names.
     failed_on: Option<Uuid>,
+    /// The offer, while it waits for the microphone the platform is opening
+    /// (`CallObserver::microphone_wanted`).
+    awaiting_microphone: Option<JoinOffer>,
 }
 
 struct Resuming {
@@ -651,8 +655,8 @@ impl Call {
     fn timer(&self, kind: Timer, after: Duration) {
         let internal = self.internal.clone();
         let (generation, step) = (self.generation, self.step);
-        tokio::spawn(async move {
-            tokio::time::sleep(after).await;
+        spawn(async move {
+            sleep(after).await;
             let _ = internal.send(Internal::Timeout {
                 generation,
                 step,
@@ -673,7 +677,7 @@ impl Call {
             signalling: Arc::new(Signalling::new(socket)),
         };
         let (reader, internal, id) = (link.signalling.clone(), self.internal.clone(), link.id);
-        tokio::spawn(async move {
+        spawn(async move {
             loop {
                 match reader.receive().await {
                     Incoming::Frame(frame) => {
@@ -696,7 +700,7 @@ impl Call {
             self.internal.clone(),
             self.generation,
         );
-        tokio::spawn(async move {
+        spawn(async move {
             let result = sockets.connect(url, None).await;
             let _ = internal.send(if resume {
                 Internal::ResumeOpened {
@@ -952,6 +956,17 @@ impl Call {
     async fn set_microphone(&mut self, track: Option<TrackId>) {
         self.microphone = track.clone();
         self.state.microphone = track.clone();
+        let awaiting = self
+            .attempt
+            .as_mut()
+            .and_then(|attempt| attempt.awaiting_microphone.take());
+        if let Some(offer) = awaiting {
+            match track {
+                Some(_) => self.reach(offer).await,
+                None => self.fail_attempt(Failure::Microphone).await,
+            }
+            return;
+        }
         if self.live.is_none() {
             return;
         }
@@ -1348,10 +1363,11 @@ impl Call {
             current: None,
             last_error: None,
             failed_on: None,
+            awaiting_microphone: None,
         });
         let (api, internal, generation) =
             (self.api.clone(), self.internal.clone(), self.generation);
-        tokio::spawn(async move {
+        spawn(async move {
             let result = api.join_offer(channel, unreachable).await;
             let _ = internal.send(Internal::Offered { generation, result });
         });
@@ -1373,14 +1389,26 @@ impl Call {
         };
         self.state.server_muted = offer.server_muted;
         // Someone who may not speak joins to listen, and a microphone kept open from a call they
-        // could speak in is let go; someone who may must have given one, since its absence is
-        // this device's, never a voice server's, so no server is tried or blamed for it.
+        // could speak in is let go; someone who may must have given one, or be about to, since
+        // its absence is this device's, never a voice server's, so no server is tried or blamed
+        // for it.
         if !offer.speak {
             self.microphone = None;
             self.state.microphone = None;
         } else if self.microphone.is_none() {
-            return self.fail_attempt(Failure::Microphone).await;
+            if !self.observer.microphone_wanted() {
+                return self.fail_attempt(Failure::Microphone).await;
+            }
+            if let Some(attempt) = &mut self.attempt {
+                attempt.awaiting_microphone = Some(offer);
+            }
+            return;
         }
+        self.reach(offer).await;
+    }
+
+    /// Tries the servers `offer` names, nearest first.
+    async fn reach(&mut self, offer: JoinOffer) {
         // A server not reached over HTTPS is never tried, nor reported as failing: it is not at
         // fault.
         let mut reachable = Vec::new();
@@ -1407,12 +1435,12 @@ impl Call {
         }
         let (api, internal, generation) =
             (self.api.clone(), self.internal.clone(), self.generation);
-        tokio::spawn(async move {
+        spawn(async move {
             let pings: Vec<_> = reachable
                 .iter()
                 .map(|candidate| {
                     let (api, url) = (api.clone(), candidate.url.clone());
-                    tokio::spawn(async move { api.voice_server_health(&url, PING_TIMEOUT).await })
+                    spawn(async move { api.voice_server_health(&url, PING_TIMEOUT).await })
                 })
                 .collect();
             let mut ranked: Vec<(Option<Duration>, Candidate)> = Vec::new();
@@ -1645,7 +1673,7 @@ impl Call {
         self.release_live().await;
         if let Some(server) = server {
             let api = self.api.clone();
-            tokio::spawn(async move {
+            spawn(async move {
                 let _ = api.report_failure(server).await;
             });
         }
@@ -2289,13 +2317,14 @@ impl Call {
             }
             self.microphone = None;
             self.state.microphone = None;
-        } else if !sending_microphone
-            && self.state.status == CallStatus::Connected
-            && let Some(microphone) = self.microphone.clone()
-        {
-            self.request_source(MediaSource::Microphone, microphone, false)
-                .await;
-            self.send_state().await;
+        } else if !sending_microphone && self.state.status == CallStatus::Connected {
+            if let Some(microphone) = self.microphone.clone() {
+                self.request_source(MediaSource::Microphone, microphone, false)
+                    .await;
+                self.send_state().await;
+            } else {
+                self.observer.microphone_wanted();
+            }
         }
     }
 
@@ -2643,13 +2672,13 @@ impl Call {
         sections: Vec<Section>,
     ) {
         let internal = self.internal.clone();
-        tokio::spawn(async move {
+        spawn(async move {
             let offer = CaptureOffer {
                 revision,
                 sdp,
                 sections: sections.clone(),
             };
-            let result = tokio::time::timeout(OUTSIDE_ANSWER_TIMEOUT, outside.0.answer(offer))
+            let result = timeout(OUTSIDE_ANSWER_TIMEOUT, outside.0.answer(offer))
                 .await
                 .unwrap_or_else(|_| Err("the capture did not answer in time".to_string()));
             let _ = internal.send(Internal::OutsideAnswered {

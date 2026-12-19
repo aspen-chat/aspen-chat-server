@@ -159,7 +159,10 @@ export async function differences(app) {
             .find((element) => element?.node && !element.node.ignored)
         : undefined;
     const element = (typed ?? own).node;
-    const expected = NAMELESS.has(role) && !aria.label ? undefined : ROLES[role];
+    // ARIA has a checked state on the item of a menu that is an option, and on no other.
+    const option = role === "MenuItem" && aria.toggled !== undefined;
+    const known = option ? "menuitemcheckbox" : ROLES[role];
+    const expected = NAMELESS.has(role) && !aria.label ? undefined : known;
     const actual = element && !element.ignored ? element.role.value : undefined;
     const holds = node.children.some((child) => by_key.has(child));
     if (role === "Label" || (READ.has(role) && !holds)) {

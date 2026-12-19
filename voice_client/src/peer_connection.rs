@@ -15,7 +15,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
     Audio,
@@ -31,7 +32,8 @@ pub struct TrackId(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TransceiverId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum DescriptionKind {
     Offer,
@@ -41,7 +43,8 @@ pub enum DescriptionKind {
     Rollback,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct SessionDescription {
     #[serde(rename = "type")]
     pub kind: DescriptionKind,
@@ -51,7 +54,8 @@ pub struct SessionDescription {
 }
 
 /// Where the offer-answer exchange stands, as `RTCSignalingState` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "kebab-case")]
 pub enum SignalingState {
     Stable,
@@ -62,7 +66,8 @@ pub enum SignalingState {
     Closed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     SendRecv,
@@ -73,7 +78,8 @@ pub enum Direction {
 
 /// One encoding a sender is asked for, as `RTCRtpEncodingParameters` has it. The engine asks for
 /// one encoding per producer.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SendEncoding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,7 +109,8 @@ pub struct SenderParameters {
     pub rest: serde_json::Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct IceServer {
     pub urls: Vec<String>,
@@ -115,7 +122,8 @@ pub struct IceServer {
 
 /// How a peer connection is made: always unified plan, one ICE and DTLS association for every
 /// section (`max-bundle`), RTCP multiplexed, as mediasoup requires of a client.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Configuration {
     pub ice_servers: Vec<IceServer>,
@@ -124,7 +132,8 @@ pub struct Configuration {
     pub ice_transport_policy: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionState {
     New,
@@ -136,7 +145,8 @@ pub enum ConnectionState {
 }
 
 /// Whose statistics are asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum StatsOf {
     Connection,
@@ -148,7 +158,8 @@ pub enum StatsOf {
 /// exchange them through the voice server, a browser among them. A browser's last candidate may
 /// be the end-of-candidates mark, an empty `candidate`, which the engine never hands to the
 /// platform: native WebRTC parses it as no candidate and refuses it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct IceCandidate {
     pub candidate: String,
@@ -161,7 +172,8 @@ pub struct IceCandidate {
 }
 
 /// Where a data channel stands, as `RTCDataChannelState` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum DataChannelState {
     Connecting,
@@ -219,7 +231,8 @@ pub trait PeerConnectionObserver: Send + Sync {
 /// from outside the call's own and whose audio capture is the share's sound, come from
 /// factories of their own. A transfer's connection (`Transfer`) carries one data channel and
 /// no media, so the call's factory makes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 pub enum PeerConnectionKind {
     Call,
     Capture,

@@ -1,4 +1,4 @@
-//! The desktop's WebRTC for the call engine (`voice_client`): its `PeerConnectionFactory`,
+//! The GPUI client's WebRTC for the call engine (`voice_client`): its `PeerConnectionFactory`,
 //! `PeerConnection`, and `DataChannel` over Google's WebRTC, the library
 //! `scripts/webrtc_build.py build --platform linux` builds from Google's source at the pinned
 //! milestone, as the phones' layers implement them over the same library in Swift and Kotlin.
@@ -9,19 +9,21 @@
 //!
 //! WebRTC is reached through a C shim of our own (`shim/`), since the library is built against
 //! Chromium's libc++, which no Rust binding can name. Where the library was not built, the crate
-//! builds without it (`build.rs`) and `WebRtc::new` says so. On wasm32 the crate is empty: the web
-//! build's WebRTC is the browser's.
-
-#![cfg(not(target_arch = "wasm32"))]
+//! builds without it (`build.rs`) and `WebRtc::new` says so.
+//!
+//! In a browser the crate is the page's own WebRTC (`web`), which carries a call's sound and its
+//! files, and no video yet.
 
 #[cfg(all(webrtc_linked, target_os = "linux"))]
 mod h264;
 #[cfg(webrtc_linked)]
 mod linked;
+#[cfg(target_family = "wasm")]
+mod web;
 
 // `futures` serves `linked` alone, and Cargo cannot make a dependency hang on a cfg `build.rs`
 // sets; named here, a build without the library does not report it unused.
-#[cfg(not(webrtc_linked))]
+#[cfg(not(any(webrtc_linked, target_family = "wasm")))]
 use futures as _;
 
 use std::sync::Arc;
@@ -234,34 +236,46 @@ pub use linked::{
     LibraryDecoders, VideoWatch, WebRtc, own_picker_available, screen_picker_available,
     shareable_sources,
 };
+#[cfg(target_family = "wasm")]
+pub use web::{
+    MicrophoneError, SoundsEnded, VideoWatch, WebRtc, media_devices, own_picker_available,
+    screen_picker_available, shareable_sources,
+};
 
 /// Whether this build carries WebRTC.
-pub const AVAILABLE: bool = cfg!(webrtc_linked);
+pub const AVAILABLE: bool = cfg!(any(webrtc_linked, target_family = "wasm"));
+
+/// Whether this build's WebRTC is Google's library, which captures screens and cameras and hands
+/// the app each frame it receives. The browser's does neither for this app yet.
+const LIBRARY: bool = cfg!(webrtc_linked);
 
 /// What a call through this WebRTC can do that another call's may not (the TypeScript client's
 /// `Call.hasScreenCapture`, `hasAudioDeviceChoice`, and `hasInputVolume`), which the app reads
 /// rather than asking which platform it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
+    /// Video is sent and drawn: the user's camera, and the cameras and screens of others.
+    pub video: bool,
     /// A screen can be captured: through the system's picker ([`screen_picker_available`] says
     /// whether this system has one).
     pub screen_capture: bool,
-    /// The microphone and the speakers are chosen from the devices listed (`WebRtc::devices`,
-    /// `WebRtc::use_device`).
+    /// The microphone and the speakers are chosen from the devices listed.
     pub audio_device_choice: bool,
     /// How loud the microphone is sent can be set (`WebRtc::set_input_volume`).
     pub input_volume: bool,
 }
 
 /// This build's [`Capabilities`]: every one where it carries the library, whose shim does each on
-/// every platform it is built for, and none where it does not.
+/// every platform it is built for; those of sound alone in a browser; and none in a build without
+/// either.
 pub const CAPABILITIES: Capabilities = Capabilities {
-    screen_capture: AVAILABLE,
+    video: LIBRARY,
+    screen_capture: LIBRARY,
     audio_device_choice: AVAILABLE,
     input_volume: AVAILABLE,
 };
 
-#[cfg(not(webrtc_linked))]
+#[cfg(not(any(webrtc_linked, target_family = "wasm")))]
 mod unlinked {
     use super::{
         Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ScreenContent,
@@ -384,7 +398,7 @@ mod unlinked {
     }
 }
 
-#[cfg(not(webrtc_linked))]
+#[cfg(not(any(webrtc_linked, target_family = "wasm")))]
 pub use unlinked::{
     LibraryDecoders, VideoWatch, WebRtc, own_picker_available, screen_picker_available,
     shareable_sources,

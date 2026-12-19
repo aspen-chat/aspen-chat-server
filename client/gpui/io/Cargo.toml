@@ -8,13 +8,15 @@ description = "What the GPUI client's core is given to reach a deployment with: 
 
 [dependencies]
 aspen_client_core = { path = "../core" }
+# The call engine's traits, whose methods are async (`call`).
+async-trait = "0.1"
 futures = "0.3"
 log = "0.4"
+voice_client.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The ranges of files a media player reads (`ranges`).
 aspen_client_media = { path = "../media" }
-async-trait = "0.1"
 base64 = "0.22"
 # The device's time zone, for showing times as its clock does.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -30,7 +32,6 @@ tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net", "fs"
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
 # Reads what the browser asks of the loopback listener a hand-off returns to.
 url = "2"
-voice_client.workspace = true
 
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 directories = "6"
@@ -58,6 +59,8 @@ aspen_client_api = { path = "../api" }
 aspen_client_pictures = { path = "../pictures" }
 base64 = "0.22"
 js-sys = "0.3"
+# The call engine's traits ask for `Send` of what a page's one thread holds (MIT OR Apache-2.0).
+send_wrapper = { version = "0.6", features = ["futures"] }
 serde_json = "1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -91,6 +94,7 @@ web-sys = { version = "0.3", features = [
     "RequestCredentials",
     "RequestMode",
     "RequestInit",
+    "RequestRedirect",
     "Response",
     "Storage",
     "WebSocket",
@@ -105,6 +109,10 @@ web-sys = { version = "0.3", features = [
     "EventTarget",
     "File",
     "FileList",
+    "FileSystemFileHandle",
+    "FileSystemHandle",
+    "FileSystemWritableFileStream",
+    "WritableStream",
     "HtmlInputElement",
     "IdbDatabase",
     "IdbFactory",

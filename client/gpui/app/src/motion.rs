@@ -1054,6 +1054,7 @@ fn apply(motion: Motion, cx: &mut App) {
         tokens.easing_enter = kit_curve(EASE_OUT);
         tokens.easing_exit = kit_curve(EASE_IN);
         tokens.easing_move = kit_curve(EASE_OUT);
+        tokens.zoom_enter = motion.zoom();
         if motion.travels() {
             let written = gpui_kit::component::MotionTokens::default();
             tokens.distance_short = written.distance_short;
@@ -1086,13 +1087,16 @@ pub fn hold_still(still: bool, cx: &mut App) {
 
 /// Takes GPUI's "reduce motion" flag over for the app's own two settings and follows the
 /// device's reduce-motion setting, which gpui-kit reads on each desktop (macOS's Reduce motion,
-/// Windows' Animation effects, the desktop portal's `reduced-motion` on Linux) and reports as
-/// [`SystemReducedMotion`]. Called once, before the first window draws.
+/// Windows' Animation effects, the desktop portal's `reduced-motion` on Linux) and which in a
+/// browser is read here, either reported as [`SystemReducedMotion`]. Called once, before the first
+/// window draws.
 pub fn install(cx: &mut App) {
     if cx.has_global::<Following>() {
         return;
     }
     cx.set_global(Following);
+    #[cfg(target_family = "wasm")]
+    follow_browser(cx);
     let follow = |cx: &mut App| {
         let reduced = cx
             .try_global::<SystemReducedMotion>()
@@ -1102,6 +1106,24 @@ pub fn install(cx: &mut App) {
     follow(cx);
     cx.observe_global::<SystemReducedMotion>(follow).detach();
     apply(Motion::of(cx), cx);
+}
+
+/// Reports what the browser says of the device's reduce-motion setting, now and as it changes.
+#[cfg(target_family = "wasm")]
+fn follow_browser(cx: &mut App) {
+    use futures::StreamExt as _;
+
+    let Some(reduce) = crate::web_page::MediaQuery::new("(prefers-reduced-motion: reduce)") else {
+        return;
+    };
+    let mut changes = reduce.changes();
+    cx.set_global(SystemReducedMotion(reduce.matches()));
+    cx.spawn(async move |cx| {
+        while changes.next().await.is_some() {
+            cx.update(|cx| cx.set_global(SystemReducedMotion(reduce.matches())));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

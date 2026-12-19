@@ -18,6 +18,8 @@ pub struct MotionTokens {
     pub spring_move: Spring,
     pub distance_short: Rems,
     pub distance_medium: Rems,
+    /// Aspen fork: the size, of its own, at which something growing into place starts.
+    pub zoom_enter: f32,
 }
 
 impl Default for MotionTokens {
@@ -39,6 +41,7 @@ impl Default for MotionTokens {
                 .with_epsilon(0.1),
             distance_short: rems(0.25),
             distance_medium: rems(0.5),
+            zoom_enter: 0.96,
         }
     }
 }

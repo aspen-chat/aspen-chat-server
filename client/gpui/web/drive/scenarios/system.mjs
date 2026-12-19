@@ -1,7 +1,9 @@
 // What the browser says of the system it runs on, followed as it changes: the reader's text size,
-// more contrast, a finger in place of a mouse, and an Apple system's stretch past a list's end.
+// more contrast, less motion, a finger in place of a mouse, and an Apple system's stretch past a
+// list's end.
 
 import assert from "node:assert/strict";
+import { api_of } from "../calls.mjs";
 
 /** More than the room the scroll bar takes at the edge of what it scrolls, in pixels. */
 const SCROLL_BAR = 16;
@@ -97,6 +99,50 @@ async function contrast(signed_in) {
   );
 }
 
+/** Where the system asks for less motion, what would slide into place is there at once. A dialog is
+ *  in its place from the first either way, so it may be pressed as it opens. */
+async function motion(signed_in) {
+  const app = await signed_in("/", { reducedMotion: "no-preference" });
+  const api = api_of(app);
+  // At a tenth of the speed, what moves does so for seconds, and is caught on its way.
+  const speed = (value) =>
+    api("PATCH", "/users/@me/preferences", { "look.motionSpeed": value }).then(() =>
+      app.page.reload(),
+    );
+  /** How far what is named comes from its place once `press` has shown it. */
+  const travelled = async (press, name, role) => {
+    await press();
+    const first = (await app.find(name, role)).middle;
+    await app.page.waitForTimeout(4_000);
+    const rest = (await app.find(name, role)).middle;
+    return Math.hypot(first.x - rest.x, first.y - rest.y);
+  };
+  const panel = async () => {
+    await app.click("Hide members", "Button");
+    await app.gone("Members", "Complementary");
+    return travelled(() => app.click("Show members", "Button"), "Members", "Complementary");
+  };
+  const dialog = async () => {
+    const moved = await travelled(() => app.click("Add new…", "Button"), "Text channel", "Button");
+    await app.page.keyboard.press("Escape");
+    await app.gone("Text channel", "Button");
+    return moved;
+  };
+  await app.find("Hide members", "Button");
+  await speed(0.1);
+  try {
+    const slid = await panel();
+    assert.ok(slid > 2, `the members slid ${slid}px in`);
+    assert.equal(await dialog(), 0, "a dialog moved as it opened");
+    await app.page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await panel(), 0, "the members slid in, with less motion asked for");
+    assert.equal(await dialog(), 0, "a dialog moved as it opened, with less motion asked for");
+  } finally {
+    await speed(1);
+  }
+  assert.deepEqual(app.errors, []);
+}
+
 /** A wide, short window is a phone's under a finger, showing one pane, and a computer's under a
  *  mouse. */
 async function pointer(signed_in) {
@@ -184,6 +230,7 @@ async function stretch(signed_in) {
 export default async function system({ signed_in }) {
   await text_size(signed_in);
   await contrast(signed_in);
+  await motion(signed_in);
   await pointer(signed_in);
   await stretch(signed_in);
 }

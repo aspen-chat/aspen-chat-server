@@ -42,7 +42,8 @@ pub trait Http: Send + Sync {
 }
 
 /// What a socket gave the engine next.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 pub enum Received {
     Text(String),
     /// The socket is closed, by either side, and gives nothing more.

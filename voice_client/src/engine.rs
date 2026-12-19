@@ -1,8 +1,9 @@
 //! The engine as the iOS and Android layers hold it: one object whose methods are the call's
 //! commands, and whose observer reads each snapshot of the call's state. The call runs on a
 //! tokio current-thread runtime on a thread of its own, where the platform's `Http`, `Socket`,
-//! and `PeerConnection` implementations are called from; the methods here only queue commands,
-//! so they may be called from any thread and never block.
+//! and `PeerConnection` implementations are called from; in a browser, which has one thread, it
+//! runs as a task of the page instead. The methods here only queue commands, so they may be
+//! called from any thread and never block.
 
 use crate::call::{Call, Command, Options, Platform};
 use crate::outside::Outside;
@@ -29,16 +30,22 @@ impl CallObserver for Keeping {
     fn play_sound(&self, cue: SoundCue) {
         self.observer.play_sound(cue);
     }
+
+    fn microphone_wanted(&self) -> bool {
+        self.observer.microphone_wanted()
+    }
 }
 
 pub struct Engine {
     commands: mpsc::UnboundedSender<Command>,
     latest: Arc<Mutex<CallState>>,
+    #[cfg(not(target_family = "wasm"))]
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Engine {
-    /// Starts the engine's thread. `observer` is called on that thread with every change.
+    /// Starts the engine's thread, or in a browser its task. `observer` is called there with
+    /// every change.
     pub fn start(platform: Platform, options: Options, observer: Arc<dyn CallObserver>) -> Self {
         let latest = Arc::new(Mutex::new(CallState::default()));
         let keeping = Arc::new(Keeping {
@@ -47,6 +54,9 @@ impl Engine {
         });
         let (commands, receiver) = mpsc::unbounded_channel();
         let call = Call::new(platform, options, keeping);
+        #[cfg(target_family = "wasm")]
+        wasm_bindgen_futures::spawn_local(call.run(receiver));
+        #[cfg(not(target_family = "wasm"))]
         let thread = std::thread::Builder::new()
             .name("aspen-call".to_string())
             .spawn(move || {
@@ -60,6 +70,7 @@ impl Engine {
         Self {
             commands,
             latest,
+            #[cfg(not(target_family = "wasm"))]
             thread: Some(thread),
         }
     }
@@ -224,10 +235,12 @@ impl Engine {
     }
 }
 
-/// Leaves any call and stops the thread, waiting for it.
+/// Leaves any call and stops the thread, waiting for it; a browser's task ends after this
+/// returns.
 impl Drop for Engine {
     fn drop(&mut self) {
         self.send(Command::Shutdown);
+        #[cfg(not(target_family = "wasm"))]
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

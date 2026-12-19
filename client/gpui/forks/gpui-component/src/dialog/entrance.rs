@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum DialogEntrance {
-    /// Slide down from the window top while fading in, preserving the legacy entrance.
-    #[default]
+    /// Slide down from the window top while fading in.
     SlideDown,
     /// Fade in at the final position without movement.
     Fade,
@@ -22,6 +21,12 @@ pub enum DialogEntrance {
     /// Travel comes from the theme's short motion distance and is limited by
     /// the space above the resolved surface inside the window.
     FadeSlide,
+    /// Aspen fork: fade in at the final position while growing to full size.
+    ///
+    /// It starts at the theme's `zoom_enter`. The growth is only drawn: from its first frame the
+    /// dialog is pressed and read by assistive technology where it comes to rest.
+    #[default]
+    Grow,
     /// Show the surface and backdrop immediately without entrance animation.
     None,
 }
@@ -32,6 +37,8 @@ pub(super) struct EntranceSurface {
     child: AnyElement,
     travel: Pixels,
     top_limit: Pixels,
+    /// Aspen fork: the size it starts at, of its own.
+    zoom: f32,
     pub(super) progress: f32,
 }
 
@@ -41,8 +48,22 @@ impl EntranceSurface {
             child,
             travel,
             top_limit,
+            zoom: 1.,
             progress: 0.,
         }
+    }
+
+    /// Aspen fork: a surface that grows from `zoom` of its size where it rests.
+    pub(super) fn growing(child: AnyElement, zoom: f32) -> Self {
+        Self {
+            zoom,
+            ..Self::new(child, px(0.), px(0.))
+        }
+    }
+
+    /// Aspen fork: the size it is drawn at now, of its own.
+    fn scale(&self) -> f32 {
+        self.zoom + (1. - self.zoom) * self.progress.clamp(0., 1.)
     }
 }
 
@@ -87,13 +108,15 @@ impl Element for EntranceSurface {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.paint(window, cx);
+        window.with_element_scale(bounds.center(), self.scale(), |window| {
+            self.child.paint(window, cx)
+        });
     }
 }
 
@@ -132,6 +155,18 @@ mod tests {
                     .child(surface),
             )
         }
+    }
+
+    #[test]
+    fn a_growing_surface_goes_from_its_zoom_to_its_size() {
+        let mut surface = EntranceSurface::growing(div().into_any_element(), 0.96);
+        for (progress, scale) in [(0., 0.96), (0.5, 0.98), (1., 1.)] {
+            surface.progress = progress;
+            assert!((surface.scale() - scale).abs() < 1e-6);
+        }
+        let mut sliding = EntranceSurface::new(div().into_any_element(), px(8.), px(0.));
+        sliding.progress = 0.5;
+        assert_eq!(sliding.scale(), 1.);
     }
 
     #[gpui::test]

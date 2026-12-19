@@ -1,8 +1,9 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
 //! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), lists the fonts the web
-//! build fetches and plugins' views may (see `build/web_fonts.rs`), sets `calls` on the
-//! builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and WebRTC (a
-//! build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
+//! build fetches and plugins' views may (see `build/web_fonts.rs`), sets `calls` on the builds that
+//! have calls, the desktops and the web, and `native_media` on those whose media is Google's WebRTC
+//! library, the media players, and the capture helper, the desktops alone, as `Cargo.toml` gives
+//! them each (a build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
 //! version, which every package of `client/` carries in its `package.json` and
 //! `client/packages/desktop/src/release/version.ts` sets in one commit, refusing one the client is
 //! not released as (see `build/version.rs`). The GPUI crates' own
@@ -29,12 +30,16 @@ mod web_fonts;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(calls)");
+    println!("cargo::rustc-check-cfg=cfg(calls, native_media)");
     let family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let web = family.split(',').any(|family| family == "wasm");
-    if !web && os != "android" && os != "ios" {
+    let desktop = !web && os != "android" && os != "ios";
+    if web || desktop {
         println!("cargo::rustc-cfg=calls");
+    }
+    if desktop {
+        println!("cargo::rustc-cfg=native_media");
     }
 
     let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app/src/styles.css");
