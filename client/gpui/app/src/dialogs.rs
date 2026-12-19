@@ -44,24 +44,31 @@ impl Enter {
 }
 
 /// Opens a dialog that `build` titles, sizes, and fills, as `open_dialog`'s builder does, where
-/// Enter does what `enter` says and never closes it.
+/// Enter does what `enter` says and never closes it. One that fails to draw closes alone, and a
+/// toast says so (`contained::tell_of_layers`).
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn open(
     window: &mut Window,
     cx: &mut App,
     enter: Enter,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) -> DialogId {
+    #[cfg(debug_assertions)]
+    let opener = std::panic::Location::caller().file();
     #[expect(
         clippy::disallowed_methods,
         reason = "the one opening of a dialog, which decides its Enter"
     )]
     window.open_dialog(cx, move |dialog, window, cx| {
         let enter = enter.clone();
+        let dialog = build(dialog, window, cx);
+        #[cfg(debug_assertions)]
+        let dialog = crate::contained::breaking::broken_dialog(opener, dialog);
         #[expect(
             clippy::disallowed_methods,
             reason = "the one place a dialog's Confirm is answered, by its Enter"
         )]
-        build(dialog, window, cx).on_ok(move |_, window, cx| {
+        dialog.on_ok(move |_, window, cx| {
             match &enter {
                 Enter::Submits(submit) => submit(window, cx),
                 Enter::InFields | Enter::Nothing => {}

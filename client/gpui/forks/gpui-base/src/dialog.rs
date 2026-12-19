@@ -133,6 +133,8 @@ pub struct Dialog {
     accessibility_label: Option<SharedString>,
     accessibility_description: Option<SharedString>,
     layer: usize,
+    /// Aspen fork: see [`Self::stacked_at`].
+    stacked_at: Option<usize>,
     keyboard: bool,
     overlay_closable: bool,
     topmost: bool,
@@ -436,6 +438,7 @@ impl Dialog {
             accessibility_label: None,
             accessibility_description: None,
             layer: 0,
+            stacked_at: None,
             keyboard: true,
             overlay_closable: true,
             topmost: true,
@@ -535,6 +538,14 @@ impl Dialog {
     pub fn layer(mut self, index: usize, topmost: bool) -> Self {
         self.layer = index;
         self.topmost = topmost;
+        self
+    }
+    /// Aspen fork: its place among the dialogs open, which it is drawn over the others by:
+    /// [`Self::layer`]'s index unless given. An index that names each dialog a window ever opened
+    /// would in time draw a dialog over notifications and over the popups opened from it.
+    #[doc(hidden)]
+    pub fn stacked_at(mut self, place: usize) -> Self {
+        self.stacked_at = Some(place);
         self
     }
     #[doc(hidden)]
@@ -694,7 +705,7 @@ impl RenderOnce for Dialog {
                     .refine_style(&self.style),
             ),
         )
-        .with_priority(10 + self.layer)
+        .with_priority(10 + self.stacked_at.unwrap_or(self.layer))
         .into_any_element()
     }
 }

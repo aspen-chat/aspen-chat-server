@@ -651,6 +651,12 @@ What differs from the TypeScript client:
   moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
   oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
   looking at.
+- **A message told of late joins no window that begins after it** (`RecordStore::append_to_window`).
+  The stream's replay tells of its last minute, which can reach further back than the page the
+  window was read as; a message older than a window with older ones to read is left to the page that
+  reaches it, so a window is always a run of the channel with no gap, oldest first. A page asked for
+  before the stream's `ready` does not wait for the replay, and would otherwise land before messages
+  older than it. The TypeScript client's store takes such a message in.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
   text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
   the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
@@ -2298,15 +2304,40 @@ elsewhere, as a route's error is reset:
 
 `contained::screen` draws each through the `gpui` fork's `contained`, which takes in what the screen
 defers (menus, popovers) and what is measured as the window is laid out; a panic in paint leaves
-what was painted until the next frame, and any other is answered in the same one. Dialogs are drawn
-by gpui-kit's root over all of these, outside every boundary, so a panic in a dialog's own drawing
-ends the app, as one in an event's handler or a task does. The web build, whose stable Rust cannot
-unwind, contains none: its panic hook replaces the page.
+what was painted until the next frame, and any other is answered in the same one.
 
-`app/examples/route_error.rs` breaks each of these on purpose as it is prepainted and as it is
-painted (`contained::breaking`, a debug build's alone), and checks what stands around it stays and
-works, that trying again in vain shows the error again, and that each comes back once it is well; it
-breaks every message's row too, which show as they were written until they change.
+What gpui-kit's root draws over all of these, each in a boundary of its own (the `gpui-component`
+fork's `WindowState`), goes when it fails:
+
+- A dialog, as its builder runs, or as it is laid out or painted, closes without its exit, which
+  would draw it again. What is beneath it stays: the window, or the dialog it was opened over, so
+  About or a question failing over Settings leaves Settings open. The focus goes back where closing
+  the dialog returns it, its `on_close` is called, and a toast says that it closed
+  (`contained::tell_of_layers`). A dialog that fails each time it opens closes each time. Its
+  `on_cancel` is not called, since it may ask something, so a dialog whose dismissal must be heard
+  listens for `on_close` too, as the question before a quit does (`background::ask_before_leaving`).
+- A sheet (the member drawer) goes the same way; one already sliding out just goes.
+- A notification goes alone, its `on_close` called, and only the log says so: the toast that tells
+  of a failure would otherwise tell of its own without end.
+- A tooltip, a text field's menu where the app draws it (Linux), and the touch selection's menu go,
+  and only the log says so. A tooltip of `gpui`'s own (`Tip`) and the picture of what is dragged,
+  which `gpui` draws, are not drawn, and the drag is let go of.
+
+Popovers, dropdown menus, and context menus are deferred by what opened them, so they fail with
+their screen or their dialog. Outside every boundary are what `Root` draws beside its content (the
+title strip, the account switcher over a page, the announcer, and media shown full screen), and the
+kit's stack that places notifications; a panic there ends the app, as one in an event's handler or a
+task does. The web build, whose stable Rust cannot unwind, contains none: its panic hook replaces
+the page.
+
+`app/examples/route_error.rs` breaks each screen on purpose as it is built, prepainted, and painted
+(`contained::breaking`, a debug build's alone), and checks what stands around it stays and works,
+that trying again in vain shows the error again, and that each comes back once it is well; it breaks
+every message's row too, which show as they were written until they change. It breaks dialogs, by
+the file that opens them, at the same steps: one over the window, Settings as it opens and while it
+is open, About over Settings, and the question over a form over Settings, each opened again in vain
+and once it is well. The kit's own tests (`root::tests::failing`) hold sheets, notifications, and
+tooltips.
 
 ## Notifications and sounds
 
@@ -2804,9 +2835,9 @@ by construction where it can:
   back (`Io::holding_requests`, `Io::holding_media`) and checks what stands in for each.
 - **Toasts** (`push_notification`) drop in over the top of a channel's messages, in their middle, as
   `Toasts` in `ChannelScreen` shows them: the channel's conversation draws the `gpui-component`
-  fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own) they show at
-  the top of the window. A thread beside the channel leaves them to the channel. Each is an alert,
-  so a screen reader says it.
+  fork's `ToastRegion`, and while none is drawn (the DMs' list, a screen of its own), or a dialog or
+  a sheet is open over it, they show at the top of the window, over the dialog. A thread beside the
+  channel leaves them to the channel. Each is an alert, so a screen reader says it.
 
 `app/examples/a11y.rs` reads the tree as a screen reader on Linux does: it hands its headless
 window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of

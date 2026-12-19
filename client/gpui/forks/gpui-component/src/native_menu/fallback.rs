@@ -22,6 +22,8 @@ pub(crate) struct FallbackMenuOverlay {
 struct ActiveMenu {
     menu: Entity<PopupMenu>,
     position: Point<Pixels>,
+    /// Aspen fork: what was focused as it opened.
+    opened_from: Option<FocusHandle>,
     _subscription: Subscription,
 }
 
@@ -48,6 +50,7 @@ impl FallbackMenuOverlay {
             accessibility_label,
             from_keyboard,
         } = menu;
+        let opened_from = action_context.clone();
         let menu = build_popup(items, action_context, window, cx);
         menu.update(cx, |menu, cx| {
             menu.set_accessibility_label(accessibility_label);
@@ -65,8 +68,21 @@ impl FallbackMenuOverlay {
         self.active = Some(ActiveMenu {
             menu,
             position,
+            opened_from,
             _subscription: subscription,
         });
+        cx.notify();
+    }
+
+    /// Aspen fork: drops the menu shown, which failed to draw, and gives the focus back to where
+    /// it was opened from.
+    pub(crate) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.active.take() else {
+            return;
+        };
+        if let Some(opened_from) = menu.opened_from {
+            window.focus(&opened_from, cx);
+        }
         cx.notify();
     }
 }

@@ -185,8 +185,9 @@ struct StateInner {
     measuring_behavior: ListMeasuringBehavior,
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     follow_state: FollowState,
-    /// Aspen fork: where the last layout put the top of the view. A list aligned to its bottom
-    /// with no anchor is pinned to its end, and its logical scroll top is past its last item.
+    /// Aspen fork: where the last layout put the top of the view, moved with the items spliced
+    /// since. A list aligned to its bottom with no anchor is pinned to its end, and its logical
+    /// scroll top is past its last item.
     last_scroll_top: Option<ListOffset>,
     /// Aspen fork: the item each layout centres in the view, until the reader scrolls
     /// (`scroll_to_center_item`).
@@ -790,6 +791,19 @@ impl ListState {
                 Some(centred)
             }
         });
+
+        // Aspen fork: so does the top of the view as last laid out, which a scroll before the next
+        // layout moves from.
+        if let Some(top) = state.last_scroll_top.as_mut() {
+            if old_range.contains(&top.item_ix) {
+                *top = ListOffset {
+                    item_ix: old_range.start,
+                    offset_in_item: px(0.),
+                };
+            } else if old_range.end <= top.item_ix {
+                top.item_ix = top.item_ix - old_range.len() + spliced_count;
+            }
+        }
 
         if let Some(anchor) = state.scroll_anchor.as_mut() {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
@@ -2204,7 +2218,10 @@ impl Element for List {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
-                list_state.0.borrow_mut().scroll(
+                let state = &mut *list_state.0.borrow_mut();
+                // Aspen fork: where this layout put it, moved since with the items spliced.
+                let scroll_top = state.last_scroll_top.unwrap_or(scroll_top);
+                state.scroll(
                     &scroll_top,
                     height,
                     pixel_delta,
@@ -4673,6 +4690,29 @@ mod test {
         state.splice(15..15, 5);
         draw(cx);
         assert_eq!(state.laid_out_scroll_top(), list_offset(18, 0.));
+    }
+
+    #[gpui::test]
+    fn test_aspen_a_scroll_after_a_splice_moves_from_where_the_view_was(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        for alignment in [crate::ListAlignment::Top, crate::ListAlignment::Bottom] {
+            let state = ListState::new(40, alignment, px(100.));
+            let draw = |cx: &mut VisualTestContext| {
+                draw_list(&state, 100., |_| div().h(px(20.)).w_full().into_any(), cx)
+            };
+            state.scroll_to(list_offset(20, 5.));
+            draw(cx);
+            draw(cx);
+            // Items come in above the view, and the reader scrolls before they are drawn.
+            state.splice(0..0, 10);
+            cx.simulate_event(ScrollEvent {
+                position: point(px(1.), px(1.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(15.))),
+                ..Default::default()
+            });
+            draw(cx);
+            assert_eq!(state.logical_scroll_top(), list_offset(29, 10.), "{alignment:?}");
+        }
     }
 
     #[gpui::test]

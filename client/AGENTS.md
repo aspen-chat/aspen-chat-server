@@ -534,8 +534,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   what sharing the caches costs.
 - **The screens that fail driver.**
   `cargo run -p aspen_gpui --example route_error -- <origin> <directory>` breaks each of the app's
-  screens on purpose and checks the rest of the window goes on (the GPUI client's A screen that
-  fails to draw).
+  screens, and dialogs one over another, on purpose and checks the rest of the window goes on (the
+  GPUI client's A screen that fails to draw).
 - **The skeletons driver.** `cargo run -p aspen_gpui --example skeletons -- <origin> <directory>`
   holds reads back and checks the skeleton each place shows meanwhile, its size, and that it goes
   once the answer comes.

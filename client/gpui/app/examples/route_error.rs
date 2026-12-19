@@ -3,8 +3,12 @@
 //! A panic while the screen beside the sidebar is prepainted, or painted, shows its error in its
 //! place with the rail and the sidebar still there and working; so does one in the sidebar, the
 //! rail staying, and one in what the window shows as a whole. Trying again while it is still
-//! broken shows the error again, and once it is well the screen. Saves each in the directory. The
-//! deployment must allow registration without an invite. Debug builds alone can break a screen.
+//! broken shows the error again, and once it is well the screen. A dialog broken as it is built,
+//! prepainted, or painted closes each time it opens, a toast saying so, with what is beneath it,
+//! the focus among it, as it was: the window under a dialog and under Settings, Settings under
+//! About, and a form under the question whether to discard what it holds. Saves each in the
+//! directory. The deployment must allow registration without an invite. Debug builds alone can
+//! break a screen.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -37,12 +41,20 @@ mod driven {
     use gpui_kit::*;
     use serde_json::json;
     use std::path::PathBuf;
-    use support::drive::{click_within, message_row, open_channel, save, settle_on, sign_in};
+    use support::drive::{
+        clear_toasts, click, click_label, click_within, input, message_row, open_channel, press,
+        save, settle_on, sign_in, type_into,
+    };
 
     const SCREEN: &str = "the screen beside the sidebar";
     const SIDEBAR: &str = "the sidebar";
     const WINDOW: &str = "what the window shows";
     const MESSAGE: &str = "a message";
+    /// The files that open the dialogs broken, by which they are.
+    const ADD_COMMUNITY: &str = "app/src/joining/mod.rs";
+    const SETTINGS: &str = "app/src/settings.rs";
+    const ABOUT: &str = "app/src/about.rs";
+    const CONFIRMATION: &str = "app/src/confirm.rs";
 
     /// What a frame holds of the screens.
     #[derive(Debug, PartialEq, Eq)]
@@ -59,6 +71,13 @@ mod driven {
         conversation: true,
         error: false,
     };
+
+    /// The dialogs a frame holds, by their names, and the toasts that say one closed.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Layers {
+        dialogs: Vec<String>,
+        told: usize,
+    }
 
     struct Driven {
         cx: HeadlessAppContext,
@@ -104,6 +123,182 @@ mod driven {
 
         fn press(&mut self, label: &str) {
             click_within(&mut self.cx, self.window, "route-error", label);
+        }
+
+        /// Waits until the dialogs named `dialogs` alone are open, and one toast says that one
+        /// closed if `told`.
+        fn layers(&mut self, what: &str, dialogs: &[&str], told: bool) {
+            let expected = Layers {
+                dialogs: dialogs.iter().map(|name| name.to_string()).collect(),
+                told: usize::from(told),
+            };
+            let mut last = None;
+            settle_on(
+                &mut self.cx,
+                self.window,
+                &format!("{what}, as {expected:?},"),
+                |window| {
+                    let shown = Layers {
+                        dialogs: [
+                            tr::add_community(),
+                            tr::settings::title(),
+                            tr::about::heading(),
+                            tr::profile::heading(),
+                            tr::unsaved::heading(),
+                        ]
+                        .into_iter()
+                        .filter(|name| {
+                            window
+                                .find_all_by_label(name)
+                                .iter()
+                                .any(|found| found.role() == Some(Role::Dialog))
+                        })
+                        .collect(),
+                        told: window.find_all("closed-by-failure").len(),
+                    };
+                    if last.as_ref() != Some(&shown) {
+                        println!("{what}: {shown:?}");
+                    }
+                    let settled = shown == expected;
+                    last = Some(shown);
+                    settled
+                },
+            );
+        }
+
+        /// What has the focus, which something must.
+        fn focus(&mut self) -> FocusHandle {
+            self.cx
+                .update_window(self.window, |_, window, cx| window.focused(cx))
+                .unwrap()
+                .expect("something has the focus")
+        }
+
+        /// Opens the dialog named `name` over `beneath` by pressing `opener`, closes it with
+        /// Escape, and answers what then has the focus, which one that fails must give it to.
+        fn closed(&mut self, opener: &'static str, name: &str, beneath: &[&str]) -> FocusHandle {
+            self.click_on(opener);
+            self.layers(
+                &format!("{name}, well"),
+                &[beneath, &[name]].concat(),
+                false,
+            );
+            self.escape();
+            self.layers(&format!("{name} closed"), beneath, false);
+            self.focus()
+        }
+
+        fn click_on(&mut self, id: &'static str) {
+            settle_on(&mut self.cx, self.window, id, |window| {
+                window.try_find(id).is_some()
+            });
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    let element = window.find(id);
+                    click(window, &element, cx);
+                })
+                .unwrap();
+        }
+
+        fn clear_toasts(&mut self) {
+            clear_toasts(&mut self.cx, self.window);
+        }
+
+        fn escape(&mut self) {
+            press(&mut self.cx, self.window, "escape");
+        }
+
+        /// Dialogs that fail to draw at `step`, each opened and closed as a person does.
+        fn break_dialogs(&mut self, step: Step) {
+            let at = format!("{step:?}").to_lowercase();
+            let (add, settings, about) = (
+                tr::add_community(),
+                tr::settings::title(),
+                tr::about::heading(),
+            );
+            let (profile, unsaved) = (tr::profile::heading(), tr::unsaved::heading());
+            const ADD: &str = "rail-add-community";
+            const OPEN_SETTINGS: &str = "open-settings";
+            const OPEN_ABOUT: &str = "settings-about";
+
+            // It closes each time it opens, told of by one toast, and opens once it is well.
+            let opener = self.closed(ADD, &add, &[]);
+            self.break_screen(Some((ADD_COMMUNITY, step)));
+            for time in ["a dialog", "a dialog again"] {
+                self.click_on(ADD);
+                self.layers(&format!("{time} at {at}"), &[], true);
+                self.shows("beneath it", &WHOLE);
+                assert_eq!(self.focus(), opener, "{time} at {at}");
+            }
+            self.save(&format!("dialog-{at}"));
+            self.break_screen(None);
+            self.clear_toasts();
+            self.closed(ADD, &add, &[]);
+
+            // Settings, as it opens and while it is open.
+            let opener = self.closed(OPEN_SETTINGS, &settings, &[]);
+            self.break_screen(Some((SETTINGS, step)));
+            self.click_on(OPEN_SETTINGS);
+            self.layers(&format!("Settings at {at}"), &[], true);
+            assert_eq!(self.focus(), opener, "Settings at {at}");
+            self.clear_toasts();
+            self.break_screen(None);
+            self.click_on(OPEN_SETTINGS);
+            self.layers("Settings, well", &[&settings], false);
+            self.break_screen(Some((SETTINGS, step)));
+            self.layers(&format!("Settings, open, at {at}"), &[], true);
+            self.shows("beneath Settings", &WHOLE);
+            assert_eq!(self.focus(), opener, "Settings, open, at {at}");
+            self.clear_toasts();
+            self.break_screen(None);
+
+            // About over Settings, which stays and goes on.
+            self.click_on(OPEN_SETTINGS);
+            let opener = self.closed(OPEN_ABOUT, &about, &[&settings]);
+            self.break_screen(Some((ABOUT, step)));
+            for time in ["About", "About again"] {
+                self.click_on(OPEN_ABOUT);
+                self.layers(&format!("{time} over Settings at {at}"), &[&settings], true);
+                assert_eq!(self.focus(), opener, "{time} at {at}");
+            }
+            self.save(&format!("about-over-settings-{at}"));
+            self.break_screen(None);
+            self.clear_toasts();
+            self.closed(OPEN_ABOUT, &about, &[&settings]);
+
+            // The question over a form over Settings: the form keeps what was typed, and the
+            // focus.
+            self.click_on("settings-edit-profile");
+            self.layers("the form", &[&settings, &profile], false);
+            let name = tr::profile::display_name();
+            type_into(&mut self.cx, self.window, &name, "Someone");
+            let typing = self.focus();
+            self.break_screen(Some((CONFIRMATION, step)));
+            for time in ["the question", "the question again"] {
+                self.escape();
+                self.layers(&format!("{time} at {at}"), &[&settings, &profile], true);
+                assert_eq!(self.focus(), typing, "{time} at {at}");
+            }
+            self.save(&format!("question-{at}"));
+            self.break_screen(None);
+            self.clear_toasts();
+            input(&mut self.cx, self.window, " else");
+            settle_on(&mut self.cx, self.window, "what was typed", |window| {
+                window
+                    .find_all_by_label(&name)
+                    .iter()
+                    .any(|field| field.value() == Some("Someone else"))
+            });
+            self.escape();
+            self.layers(
+                "the question, well",
+                &[&settings, &profile, &unsaved],
+                false,
+            );
+            click_label(&mut self.cx, self.window, &tr::unsaved::discard());
+            self.layers("the form discarded", &[&settings], false);
+            self.escape();
+            self.layers("Settings closed", &[], false);
         }
 
         fn open(&mut self, channel: ChannelId) {
@@ -152,7 +347,7 @@ mod driven {
             error: true,
             ..WHOLE
         };
-        for step in [Step::Prepaint, Step::Paint] {
+        for step in [Step::Build, Step::Prepaint, Step::Paint] {
             app.break_screen(Some((SCREEN, step)));
             app.shows(&format!("{step:?} failing"), &failed);
             app.save(&format!("screen-{step:?}").to_lowercase());
@@ -229,6 +424,9 @@ mod driven {
             app.open(second);
             shows_message(&mut app, in_second);
         }
-        println!("every screen that failed to draw gave way alone, and came back");
+        for step in [Step::Build, Step::Prepaint, Step::Paint] {
+            app.break_dialogs(step);
+        }
+        println!("every screen that failed to draw and every dialog gave way alone, and came back");
     }
 }

@@ -62,7 +62,7 @@ pub struct Sheet {
     pub(crate) size: DefiniteLength,
     pub(crate) selection_scope: TextSelectionScopeId,
     resizable: bool,
-    on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+    pub(crate) on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     title: Option<AnyElement>,
     accessible_title: Option<SharedString>,
     footer: Option<AnyElement>,
