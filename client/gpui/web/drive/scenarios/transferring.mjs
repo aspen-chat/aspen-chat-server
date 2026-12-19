@@ -28,18 +28,9 @@ const no_dialog = () => {
   delete Window.prototype.showSaveFilePicker;
 };
 
-/** Accepts the offer shown, received `how`, once the dialog asking has come to rest: one still
- *  opening takes no press. */
+/** Accepts the offer shown, received `how`. */
 async function receive(app, how) {
   await app.click("Receive…", "Button");
-  let before;
-  await app.until(async () => {
-    const { y } = (await app.find(how, "RadioButton")).middle;
-    const rests = y === before;
-    before = y;
-    await app.page.waitForTimeout(300);
-    return rests;
-  }, "the dialog to rest");
   await app.click(how, "RadioButton");
 }
 

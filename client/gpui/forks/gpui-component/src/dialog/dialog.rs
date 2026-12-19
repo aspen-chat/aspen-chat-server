@@ -622,7 +622,7 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the dialog enters, defaulting to [`DialogEntrance::Grow`].
     ///
     /// This controls the surface and backdrop together, and closing animates
     /// both back out. Reduced motion skips both and shows the final state
@@ -769,6 +769,7 @@ impl RenderOnce for Dialog {
         // as it already did on the exit.
         let paint_overlay = self.props.overlay_visible;
         let travel = motion.distance_short.to_pixels(window.rem_size());
+        let zoom = motion.zoom_enter;
         // `max_w` caps the surface below the requested width, so center the
         // width that actually paints instead of the one that was asked for.
         let width = self
@@ -1030,6 +1031,13 @@ impl RenderOnce for Dialog {
                                                     surface.into_any_element(),
                                                     travel,
                                                     window_paddings.top + margin,
+                                                );
+                                                surface.progress = visibility;
+                                                surface.into_any_element()
+                                            } else if entrance == DialogEntrance::Grow {
+                                                let mut surface = EntranceSurface::growing(
+                                                    surface.into_any_element(),
+                                                    zoom,
                                                 );
                                                 surface.progress = visibility;
                                                 surface.into_any_element()
@@ -1377,11 +1385,12 @@ pub(crate) mod tests {
     fn test_dialog_entrance_builder(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.update(|cx| {
-            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SlideDown);
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::Grow);
             for entrance in [
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,
                 DialogEntrance::FadeSlide,
+                DialogEntrance::Grow,
                 DialogEntrance::None,
             ] {
                 assert_eq!(Dialog::new(cx).entrance(entrance).props.entrance, entrance);
@@ -1395,6 +1404,7 @@ pub(crate) mod tests {
             DialogEntrance::SlideDown,
             DialogEntrance::Fade,
             DialogEntrance::FadeSlide,
+            DialogEntrance::Grow,
             DialogEntrance::None,
         ] {
             let cx = window(cx, size(px(1000.), px(800.)));
@@ -1406,6 +1416,24 @@ pub(crate) mod tests {
                     .margin_top(px(300.))
             });
             assert_eq!(surface(cx, 0).top(), px(300.));
+        }
+    }
+
+    /// Aspen fork: a dialog that grows is where it comes to rest from its first frame, so a press
+    /// aimed at what it shows arrives while it opens.
+    #[gpui::test]
+    fn a_growing_dialog_is_in_its_place_while_it_opens(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        open(cx, |dialog, _, _| {
+            dialog.title("Growing").child("body").margin_top(px(300.))
+        });
+        let opening = surface(cx, 0);
+        assert_eq!(opening.top(), px(300.));
+        for passed in [Duration::from_millis(90), Duration::from_secs(1)] {
+            cx.background_executor.advance_clock(passed);
+            frame(cx);
+            assert_eq!(surface(cx, 0), opening);
         }
     }
 
@@ -1432,7 +1460,11 @@ pub(crate) mod tests {
         let cx = window(cx, size(px(1000.), px(800.)));
         cx.update(|_, cx| cx.set_reduce_motion(false));
         open(cx, |dialog, _, _| {
-            dialog.title("Closing").child("body").margin_top(px(300.))
+            dialog
+                .title("Closing")
+                .child("body")
+                .entrance(DialogEntrance::SlideDown)
+                .margin_top(px(300.))
         });
 
         cx.background_executor.advance_clock(*ANIMATION_DURATION);

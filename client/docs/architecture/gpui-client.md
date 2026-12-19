@@ -1865,11 +1865,12 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   `reduce_motion`, under which each draws its last frame at once. The app's own durations are the
   TypeScript client's tokens (`motion::Token`). The device's reduce-motion setting, which gpui-kit
   reads on each desktop (macOS's Reduce motion, Windows' Animation effects, the desktop portal's
-  `reduced-motion` on Linux) and reports as `SystemReducedMotion`, keeps fades and drops travel and
-  growth (`Motion::distance`, `zoom`, `pop`, and gpui-kit's distance tokens go to nothing), as the
-  TypeScript client's `prefers-reduced-motion` block does; the app takes GPUI's flag over from
-  gpui-kit, which on its own would stop every animation there. The drivers hold motion still
-  (`motion::hold_still`), since their executor's clock stands still.
+  `reduced-motion` on Linux) and the app in a browser (`prefers-reduced-motion`), either reported as
+  `SystemReducedMotion`, keeps fades and drops travel and growth (`Motion::distance`, `zoom`, `pop`,
+  and gpui-kit's distance and zoom tokens go to nothing), as the TypeScript client's
+  `prefers-reduced-motion` block does; the app takes GPUI's flag over from gpui-kit, which on its
+  own would stop every animation there. The drivers hold motion still (`motion::hold_still`), since
+  their executor's clock stands still.
 
   What moves is what the TypeScript client's motion utilities move (`motion::Appear`), each drawn in
   a pose, moved, faded, and scaled, that leaves what is around it where it is (`motion::Moved`). A
