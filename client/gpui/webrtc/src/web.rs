@@ -11,12 +11,13 @@ mod camera;
 mod connection;
 mod microphone;
 mod playback;
+mod screen;
 mod video;
 
 pub use microphone::MicrophoneError;
+pub use screen::{Screen, ScreenError, screen_capture_available};
 pub use video::VideoWatch;
 
-use crate::{ScreenChoice, ScreenContent, ShareEvents, Shareable};
 use send_wrapper::SendWrapper;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -82,32 +83,6 @@ impl WebRtc {
             microphone.set_gain(gain);
         }
     }
-}
-
-impl WebRtc {
-    pub fn open_screen(
-        &self,
-        _: ScreenChoice,
-        _: ScreenContent,
-        _: ShareEvents,
-    ) -> Option<TrackId> {
-        None
-    }
-}
-
-/// This build shares no screen.
-pub fn screen_picker_available() -> bool {
-    false
-}
-
-/// This build shares no screen.
-pub fn own_picker_available() -> bool {
-    false
-}
-
-/// This build lists nothing to share.
-pub fn shareable_sources() -> Option<Vec<Shareable>> {
-    None
 }
 
 impl Page {

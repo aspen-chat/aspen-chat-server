@@ -10,7 +10,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     ConstrainDomStringParameters, ConstrainDoubleRange, ConstrainLongRange, MediaDeviceInfo,
-    MediaDeviceKind, MediaStream, MediaStreamConstraints, MediaStreamTrack, MediaTrackConstraints,
+    MediaDeviceKind, MediaStream, MediaStreamConstraints, MediaStreamTrack, MediaStreamTrackState,
+    MediaTrackConstraints,
 };
 
 /// What a camera is asked for, the most most give: 1080p at 30 frames a second.
@@ -21,6 +22,8 @@ const FRAME_RATE: f64 = 30.;
 /// A camera or a screen open now, sent as it is captured.
 pub(super) struct Capture {
     track: MediaStreamTrack,
+    /// The sound captured with a screen, which closes with it.
+    sound: Option<TrackId>,
     _ended: Option<Listening>,
 }
 
@@ -88,6 +91,11 @@ impl WebRtc {
     pub fn ended(&self, track: &TrackId) -> oneshot::Receiver<()> {
         let (tell, told) = oneshot::channel();
         if let Some(capture) = self.0.captures.borrow_mut().get_mut(track) {
+            // It may have ended while the page was doing something else.
+            if capture.track.ready_state() == MediaStreamTrackState::Ended {
+                let _ = tell.send(());
+                return told;
+            }
             let tell = RefCell::new(Some(tell));
             capture._ended = Some(Listening::to(&capture.track, "ended", move |_| {
                 if let Some(tell) = tell.take() {
@@ -105,22 +113,34 @@ impl Page {
         let id = TrackId(track.id());
         let capture = Capture {
             track,
+            sound: None,
             _ended: None,
         };
         self.captures.borrow_mut().insert(id.clone(), capture);
         id
     }
 
-    /// Closes the camera or screen `track`; whether it was one.
-    pub(super) fn close_capture(&self, track: &TrackId) -> bool {
-        let closed = self.captures.borrow_mut().remove(track);
-        if let Some(capture) = &closed {
-            capture.track.stop();
+    /// Has the sound `sound` close with the screen `picture`, both kept.
+    pub(super) fn keep_with(&self, picture: &TrackId, sound: TrackId) {
+        if let Some(capture) = self.captures.borrow_mut().get_mut(picture) {
+            capture.sound = Some(sound);
         }
-        closed.is_some()
     }
 
-    /// The track of the camera or screen of this name, open now.
+    /// Closes the camera or screen `track`, and the sound captured with it; whether it was one.
+    pub(super) fn close_capture(&self, track: &TrackId) -> bool {
+        let Some(capture) = self.captures.borrow_mut().remove(track) else {
+            return false;
+        };
+        capture.track.stop();
+        if let Some(sound) = capture.sound {
+            self.close_capture(&sound);
+        }
+        true
+    }
+
+    /// The track of the camera, the screen, or the sound captured with it, of this name, open
+    /// now.
     pub(super) fn captured(&self, track: &TrackId) -> Option<MediaStreamTrack> {
         Some(self.captures.borrow().get(track)?.track.clone())
     }

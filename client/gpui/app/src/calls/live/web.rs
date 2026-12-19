@@ -1,7 +1,7 @@
 //! What a browser's calls have of their own: the microphone, which asks the user as it opens, so
 //! it opens only once the call says they may speak (`CallObserver::microphone_wanted`), and
-//! closes as soon as no call holds it, since the browser shows it in use until then; the
-//! devices, which the browser lists and tells the changes of (`crate::web_devices`); and the
+//! closes as soon as no call holds it, since the browser shows it in use until then; the camera
+//! and a shared screen, which ask the user too; the devices, which the browser lists and tells the changes of (`crate::web_devices`); and the
 //! call's sounds and rings, which Web Audio plays (`crate::sounds`), as the browser cancels the
 //! echo of everything the page plays.
 
@@ -9,7 +9,7 @@ use super::*;
 use crate::calls::engine::Released;
 use crate::sounds::{media_output, notification_output, start_loop};
 use crate::web_devices::{Permission, WebDevices, camera_of, microphone_of, speaker_of};
-use aspen_client_webrtc::{CameraError, MicrophoneError};
+use aspen_client_webrtc::{CameraError, MicrophoneError, Screen, ScreenError};
 use send_wrapper::SendWrapper;
 use voice_client::sounds::SoundCue;
 
@@ -61,6 +61,10 @@ pub(super) struct Own {
     refusal: Option<MicrophoneError>,
     /// As `opening`, of the camera.
     opening_camera: u64,
+    /// As `opening`, of the screen.
+    opening_screen: u64,
+    /// Whether the browser's picker of what to share is open.
+    picking_screen: bool,
     _routing: Option<Task<()>>,
 }
 
@@ -388,13 +392,94 @@ impl Calls {
         self.games = Games::Asked(ShareOffer::Screen);
     }
 
-    pub(super) fn send_game_sound(&mut self, _: u64, _: &TrackId, _: &mut Context<Self>) {}
+    /// Nothing tells of a share but the future it is opened by (`start_share`).
+    pub(super) fn follow_shares(&mut self, _: &mut Context<Self>) {}
 
-    pub(super) fn follow_captures(&mut self, _: &mut Context<Self>) {}
+    /// Has the browser ask the user what to share, and sends it, its sound too where they share
+    /// that, until they stop it here or with the browser's own control. One they decline is let go
+    /// unsaid. Called in the press that asks for it, without which a browser refuses.
+    pub fn start_share(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(webrtc) = self.webrtc.clone() else {
+            return;
+        };
+        if self.sharing() || self.own.picking_screen || !self.may_share() {
+            return;
+        }
+        self.share_failure = None;
+        self.own.opening_screen += 1;
+        self.own.picking_screen = true;
+        let serial = self.own.opening_screen;
+        let picking = webrtc.open_screen();
+        // Not held, as the microphone's is not.
+        cx.spawn(async move |calls, cx| {
+            let picked = picking.await;
+            let screen = picked.as_ref().ok().cloned();
+            let taken = calls.update(cx, |calls, cx| {
+                calls.own.opening_screen == serial && calls.screen_picked(picked, cx)
+            });
+            let Some(screen) = screen else {
+                return;
+            };
+            if !matches!(taken, Ok(true)) {
+                return webrtc.close_track(&screen.picture);
+            }
+            if webrtc.ended(&screen.picture).await.is_ok() {
+                let _ = calls.update(cx, |calls, cx| {
+                    if calls.engine.as_ref().and_then(CallEngine::screen) == Some(screen.picture) {
+                        calls.stop_share(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
 
-    pub(super) fn forget_game(&mut self) {}
+    /// Whether the call takes a share now.
+    fn may_share(&self) -> bool {
+        connected(self.state.status) && self.state.grants.share_screen
+    }
+
+    /// Sends the screen `picked`, or says why there is none; whether it took one.
+    fn screen_picked(
+        &mut self,
+        picked: Result<Screen, ScreenError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.own.picking_screen = false;
+        let refused = self.refused(MediaSource::Screen);
+        let taken = match picked {
+            Ok(screen) => match &self.engine {
+                Some(engine) if self.may_share() => {
+                    engine.give_screen(screen, refused);
+                    true
+                }
+                Some(_) | None => false,
+            },
+            Err(ScreenError::Declined) => false,
+            Err(ScreenError::Unsupported) => {
+                self.share_failure = Some(ShareFailure::Unsupported);
+                false
+            }
+            Err(ScreenError::Failed(error)) => {
+                log::error!("the screen could not be shared: {error}");
+                self.share_failure = Some(ShareFailure::Failed);
+                false
+            }
+        };
+        self.follow_video(cx);
+        cx.notify();
+        taken
+    }
+
+    /// Lets go of a screen still being picked, which is closed as soon as it is.
+    pub(super) fn forget_share(&mut self) {
+        self.own.opening_screen += 1;
+        self.own.picking_screen = false;
+    }
 }
 
-pub(super) async fn picker_shares_screens() -> bool {
-    aspen_client_webrtc::screen_picker_available()
+/// Whether a share is offered: not in the browsers of phones, which capture no screen.
+pub(super) fn may_capture_screens() -> bool {
+    aspen_client_webrtc::screen_capture_available()
 }

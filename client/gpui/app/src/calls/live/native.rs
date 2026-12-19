@@ -1,10 +1,12 @@
 //! What a desktop's calls have of their own: Google's WebRTC, whose audio device module opens the
-//! microphone, lists the devices by polling, and plays the call's sounds and rings; and the
-//! capture helper, which adds a game's sound to a share.
+//! microphone, lists the devices by polling, and plays the call's sounds and rings; a shared
+//! screen, picked in the system's picker or the app's own; and the capture helper, which adds a
+//! game's sound to a share.
 
 use super::*;
+use crate::calls::source_picker::{self, Offered, Picker};
 use crate::sounds::{CallSpeaker, loop_on, notification_output, start_loop};
-use aspen_client_webrtc::Audio;
+use aspen_client_webrtc::{ScreenChoice, ScreenContent, ShareState, Shareable, SourceId};
 use futures::channel::oneshot;
 use voice_client::outside::Outside;
 use voice_client::sounds::SoundCue;
@@ -37,9 +39,31 @@ pub(super) fn observer(
     Arc::new(Forward { told, webrtc })
 }
 
+/// What this app's calls share in place of the portal's picker, which the drivers set to the
+/// pattern.
+#[derive(Clone)]
+pub struct CallScreen(pub ScreenChoice);
+
+impl Global for CallScreen {}
+
+/// The screens and windows the app's own picker lists in place of the machine's, which the
+/// drivers set to force that picker where the system would open its own, and to keep it from
+/// capturing the machine's screens or asking its permission; the source picked is shared as the
+/// pattern.
+#[derive(Clone)]
+pub struct CallSources(pub Vec<Shareable>);
+
+impl Global for CallSources {}
+
 /// What a desktop's calls keep beside the rest.
 #[derive(Default)]
 pub(super) struct Own {
+    /// Tells the window what became of a share, by its serial, from its capture thread, which
+    /// may tell before `WebRtc::open_screen` has returned its track.
+    shares: Option<mpsc::UnboundedSender<(u64, ShareState)>>,
+    /// The serial of the latest share asked for.
+    share_serial: u64,
+    _shares: Option<Task<()>>,
     /// The game's share asked for, until it starts or comes to nothing.
     game: Option<GameShare>,
     /// Tells the window, by the share's serial, that the capture helper's capture of its sound
@@ -300,8 +324,208 @@ impl Calls {
 
     pub(super) fn dismiss_microphone(&mut self) {}
 
-    /// Follows the capture helper's ends for as long as the engine lasts.
-    pub(super) fn follow_captures(&mut self, cx: &mut Context<Self>) {
+    /// Opens a picker for a screen to share over `window` (or shares what `CallScreen` names); it
+    /// is sent once the user picks. The picker is the system's where it has one, else the app's
+    /// own (`source_picker`), and a desktop with neither is told so
+    /// (`ShareFailure::Unsupported`) rather than shown a capture that fails.
+    pub fn start_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.share(ScreenContent::Detail, window, cx);
+    }
+
+    /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
+    /// call to share into.
+    fn share(
+        &mut self,
+        content: ScreenContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        if self.engine.is_none() || self.own.shares.is_none() {
+            return None;
+        }
+        self.share_failure = None;
+        self.forget_game();
+        self.own.share_serial += 1;
+        let serial = self.own.share_serial;
+        if let Some(CallScreen(choice)) = cx.try_global::<CallScreen>().cloned() {
+            self.open_share(serial, choice, content, cx);
+            cx.notify();
+            return Some(serial);
+        }
+        let forced = cx
+            .try_global::<CallSources>()
+            .map(|sources| sources.0.clone());
+        cx.spawn_in(window, async move |calls, cx| {
+            let offered = match forced {
+                Some(_) => Offered {
+                    system: false,
+                    own: true,
+                },
+                None => Offered {
+                    system: picker_shares_screens().await,
+                    own: aspen_client_webrtc::own_picker_available(),
+                },
+            };
+            let picker = source_picker::choose(offered);
+            let forcing = forced.is_some();
+            // Listing takes a picture of each screen, which takes a moment.
+            let sources = match (picker, forced) {
+                (Picker::Own, Some(forced)) => Some(forced),
+                (Picker::Own, None) => {
+                    cx.background_spawn(async { aspen_client_webrtc::shareable_sources() })
+                        .await
+                }
+                (Picker::System | Picker::Unsupported, _) => None,
+            };
+            let _ = calls.update_in(cx, |calls, window, cx| {
+                // Another share asked for since, or the call left, decides instead.
+                if calls.own.share_serial != serial || !connected(calls.state.status) {
+                    return;
+                }
+                match (picker, sources) {
+                    (Picker::System, _) => {
+                        calls.open_share(serial, ScreenChoice::System, content, cx)
+                    }
+                    (Picker::Own, Some(sources)) => {
+                        calls.pick_source(serial, sources, forcing, content, window, cx)
+                    }
+                    (Picker::Own, None) => {
+                        calls.share_failure = Some(ShareFailure::Failed);
+                        calls.forget_game();
+                        cx.notify();
+                    }
+                    (Picker::Unsupported, _) => {
+                        calls.share_failure = Some(ShareFailure::Unsupported);
+                        calls.forget_game();
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+        Some(serial)
+    }
+
+    /// Opens the app's own picker over `window` with `sources` for the share `serial`; what is
+    /// picked is shared, or the pattern where the sources are the drivers' (`forced`).
+    fn pick_source(
+        &mut self,
+        serial: u64,
+        sources: Vec<Shareable>,
+        forced: bool,
+        content: ScreenContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let calls = cx.entity().downgrade();
+        source_picker::open(
+            sources,
+            Box::new(move |picked, cx| {
+                let _ = calls.update(cx, |calls, cx| {
+                    calls.picked(serial, picked, forced, content, cx)
+                });
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// Takes the app's own picker's answer for the share `serial`: shares the source picked, or,
+    /// where nothing was, lets the share go unsaid, as a declined system picker does.
+    fn picked(
+        &mut self,
+        serial: u64,
+        picked: Option<SourceId>,
+        forced: bool,
+        content: ScreenContent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.own.share_serial != serial || !connected(self.state.status) {
+            return;
+        }
+        match picked {
+            Some(_) if forced => self.open_share(serial, ScreenChoice::Pattern, content, cx),
+            Some(source) => self.open_share(serial, ScreenChoice::Source(source), content, cx),
+            None => {
+                self.forget_game();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Opens the capture of the share `serial` asked for, its picture encoded as `content`.
+    fn open_share(
+        &mut self,
+        serial: u64,
+        choice: ScreenChoice,
+        content: ScreenContent,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(engine), Some(shares)) = (&self.engine, &self.own.shares) else {
+            return;
+        };
+        let shares = shares.clone();
+        let opened = engine.start_share(
+            choice,
+            content,
+            Box::new(move |state| {
+                let _ = shares.unbounded_send((serial, state));
+            }),
+            self.refused(MediaSource::Screen),
+        );
+        if !opened {
+            self.share_failure = Some(ShareFailure::Failed);
+            self.forget_game();
+        }
+        cx.notify();
+    }
+
+    /// The share of `serial` started, was declined, or ended; nothing when a later share has
+    /// been asked for since.
+    fn share_changed(&mut self, serial: u64, state: ShareState, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let Some(track) = engine.screen().filter(|_| serial == self.own.share_serial) else {
+            return;
+        };
+        match state {
+            ShareState::Started => engine.picked(&track),
+            ShareState::Declined => {
+                engine.stop_share(Some(&track));
+                self.forget_game();
+            }
+            ShareState::Ended => {
+                if !engine.given(&track) {
+                    self.share_failure = Some(ShareFailure::Failed);
+                }
+                engine.stop_share(Some(&track));
+                self.forget_game();
+            }
+        }
+        if state == ShareState::Started {
+            self.send_game_sound(serial, &track, cx);
+        }
+        self.follow_video(cx);
+        cx.notify();
+    }
+
+    /// Follows what becomes of each share, and the capture helper's ends, for as long as the engine
+    /// lasts.
+    pub(super) fn follow_shares(&mut self, cx: &mut Context<Self>) {
+        let (shares, mut told) = mpsc::unbounded();
+        self.own.shares = Some(shares);
+        self.own._shares = Some(cx.spawn(async move |calls, cx| {
+            while let Some((serial, state)) = told.next().await {
+                if calls
+                    .update(cx, |calls, cx| calls.share_changed(serial, state, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
         let (capture_ends, mut ended) = mpsc::unbounded();
         self.own.capture_ends = Some(capture_ends);
         self.own._capture_ends = Some(cx.spawn(async move |calls, cx| {
@@ -316,9 +540,14 @@ impl Calls {
         }));
     }
 
+    /// The call was left: a share still being picked comes to nothing.
+    pub(super) fn forget_share(&mut self) {
+        self.forget_game();
+    }
+
     /// The share asked for came to nothing, or another takes its place: a game's answer is
     /// dropped with it.
-    pub(super) fn forget_game(&mut self) {
+    fn forget_game(&mut self) {
         self.own.game = None;
     }
 
@@ -406,10 +635,16 @@ impl Calls {
     /// The capture helper's capture of the share `serial`'s sound ended without being asked
     /// to (the helper exited): the share stops whole, as the user's stop does.
     fn capture_ended(&mut self, serial: u64, cx: &mut Context<Self>) {
-        if serial == self.share_serial {
+        if serial == self.own.share_serial {
             self.stop_share(cx);
         }
     }
+}
+
+/// Whether a share is offered: always, as a desktop with no way to share says so when asked
+/// (`ShareFailure::Unsupported`).
+pub(super) fn may_capture_screens() -> bool {
+    true
 }
 
 /// Whether the system's picker shares screens or windows (`ScreenChoice::System`). On Linux that
@@ -417,7 +652,7 @@ impl Calls {
 /// ScreenCast or offers it nothing to share, has no way to share a screen. On macOS it is
 /// ScreenCaptureKit's picker, which macOS has from 14.
 #[cfg(target_os = "linux")]
-pub(super) async fn picker_shares_screens() -> bool {
+async fn picker_shares_screens() -> bool {
     use ashpd::desktop::screencast::{Screencast, SourceType};
     let types = match Screencast::new().await {
         Ok(portal) => portal.available_source_types().await,
@@ -433,6 +668,6 @@ pub(super) async fn picker_shares_screens() -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) async fn picker_shares_screens() -> bool {
+async fn picker_shares_screens() -> bool {
     aspen_client_webrtc::screen_picker_available()
 }

@@ -2755,7 +2755,8 @@ desktop's; In a browser, below, says where the web build differs.
 The web build runs the same engine on the page's one thread, so it needs no cross-origin isolation:
 `voice_client::runtime` gives it the page's timers and tasks where tokio's are elsewhere,
 `aspen_client_io::call` its HTTP, WebSockets, and files, and `aspen_client_webrtc::web` its peer
-connections over the browser's. Voice, files, cameras, and a DM's rings work as the desktop's do.
+connections over the browser's. Voice, files, cameras, shared screens, and a DM's rings work as the
+desktop's do.
 
 - **The microphone** opens only once the call says the user may speak
   (`CallObserver::microphone_wanted`), since opening it is what asks them, so someone joining to
@@ -2787,6 +2788,11 @@ connections over the browser's. Voice, files, cameras, and a DM's rings work as 
   at all, and none that starts are told apart in the call bar. Another is opened before the one it
   replaces closes. The user sees their own mirrored, unless the browser says it faces away from
   them. Cameras are named, and listed, once the page may use one, as microphones are below.
+- **A shared screen** is captured through the browser's own picker, asked for in the press itself,
+  without which a browser refuses (`webrtc/src/web/screen.rs`), at up to 4K and 60 frames a second,
+  with its sound where the browser captures that and the user shares it. Stopping it with the
+  browser's own control ends the share. A picker that is declined says nothing, and a browser with
+  no `getDisplayMedia`, as a phone's, is offered no share.
 - **The call's cues, the ringtone, and the dial tone** play through Web Audio like the app's other
   sounds (`sounds::web_speaker`), since the browser cancels the echo of everything the page plays. A
   page nobody has pressed yet may play nothing, so a ring that comes then is seen and not heard.
@@ -2798,9 +2804,9 @@ connections over the browser's. Voice, files, cameras, and a DM's rings work as 
 A picture made full screen makes the whole page full screen, and the browser's own way out of that,
 Escape, leaves both.
 
-`web/drive`'s `calling`, `watching`, `ringing`, and `transferring` scenarios check all of this
-between two browser pages on a deployment, `watching` what is drawn of the cameras, through WebGL
-and through WebGPU.
+`web/drive`'s `calling`, `watching`, `sharing`, `ringing`, and `transferring` scenarios check all of
+this between two browser pages on a deployment, `watching` what is drawn of the cameras, through
+WebGL and through WebGPU.
 
 ## Accessibility
 

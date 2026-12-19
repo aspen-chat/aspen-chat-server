@@ -11,17 +11,20 @@ use aspen_client_core::net::Client;
 use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, START_LIMIT, WAKE};
 use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallFiles, CallNetwork};
+#[cfg(target_family = "wasm")]
+use aspen_client_webrtc::Screen;
+use aspen_client_webrtc::WebRtc;
 #[cfg(native_media)]
 use aspen_client_webrtc::{Audio, H264Library, Speaker, VideoCodecs};
 #[cfg(native_media)]
-use aspen_client_webrtc::{CameraChoice, CameraError};
-use aspen_client_webrtc::{ScreenChoice, ScreenContent, ShareEvents, WebRtc};
+use aspen_client_webrtc::{CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents};
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
 use std::cell::RefCell;
 use std::sync::Arc;
 use voice_client::call::{Options, Platform};
 use voice_client::engine::Engine;
+#[cfg(native_media)]
 use voice_client::outside::Outside;
 use voice_client::peer_connection::TrackId;
 use voice_client::state::{CallObserver, CallState};
@@ -316,10 +319,31 @@ impl CallEngine {
         Some(self.camera.borrow().as_ref()?.track.clone())
     }
 
+    /// Sends `screen`, just picked, its sound beside it where it has one, where none is shared.
+    /// `refused` is as `give_camera`'s.
+    #[cfg(target_family = "wasm")]
+    pub fn give_screen(&self, screen: Screen, refused: bool) {
+        if refused {
+            self.engine.clear_source_refusal();
+        }
+        self.engine
+            .start_source(MediaSource::Screen, screen.picture.clone());
+        if let Some(sound) = screen.sound {
+            self.engine.start_source(MediaSource::ScreenAudio, sound);
+        }
+        *self.screen.borrow_mut() = Some(Opened {
+            track: screen.picture,
+            held: false,
+            clear: !refused,
+            given: true,
+        });
+    }
+
     /// Opens the portal's picker (or the pattern, `choice`) for a screen to share, its picture
     /// encoded as `content`, unless a share is under way; `events` hears what becomes of it,
     /// which the caller answers with `picked` or `stop_share`. False when WebRTC made no track.
     /// `refused` is as `start_camera`'s.
+    #[cfg(native_media)]
     pub fn start_share(
         &self,
         choice: ScreenChoice,
@@ -347,6 +371,7 @@ impl CallEngine {
     }
 
     /// The user picked what to share in `track`'s picker: it is sent.
+    #[cfg(native_media)]
     pub fn picked(&self, track: &TrackId) {
         if let Some(screen) = self.screen.borrow_mut().as_mut()
             && screen.track == *track
@@ -360,6 +385,7 @@ impl CallEngine {
     /// Sends `sender`'s sound beside `track`, the share picked, as its sound (`screenAudio`) on
     /// a capture connection `sender` holds, the picture going on the call's own connection.
     /// A share no longer picked or held stops `sender` instead, unoffered.
+    #[cfg(native_media)]
     pub fn share_sound(&self, track: &TrackId, sender: Outside) {
         if !self.given(track) {
             sender.0.stop();
@@ -390,6 +416,7 @@ impl CallEngine {
     }
 
     /// Whether `track`, the screen shared, has been picked and given to the engine.
+    #[cfg(native_media)]
     pub fn given(&self, track: &TrackId) -> bool {
         self.screen
             .borrow()

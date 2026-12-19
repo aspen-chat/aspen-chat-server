@@ -241,16 +241,12 @@ pub use linked::{
 };
 #[cfg(target_family = "wasm")]
 pub use web::{
-    MicrophoneError, SoundsEnded, VideoWatch, WebRtc, media_devices, own_picker_available,
-    screen_picker_available, shareable_sources,
+    MicrophoneError, Screen, ScreenError, SoundsEnded, VideoWatch, WebRtc, media_devices,
+    screen_capture_available,
 };
 
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(any(webrtc_linked, target_family = "wasm"));
-
-/// Whether this build's WebRTC is Google's library, which captures screens. The browser's does not
-/// for this app yet.
-const LIBRARY: bool = cfg!(webrtc_linked);
 
 /// What a call through this WebRTC can do that another call's may not (the TypeScript client's
 /// `Call.hasScreenCapture`, `hasAudioDeviceChoice`, and `hasInputVolume`), which the app reads
@@ -260,7 +256,7 @@ pub struct Capabilities {
     /// Video is sent and drawn: the user's camera, and the cameras and screens of others.
     pub video: bool,
     /// A screen can be captured: through the system's picker ([`screen_picker_available`] says
-    /// whether this system has one).
+    /// whether this system has one), or the browser's (`screen_capture_available`).
     pub screen_capture: bool,
     /// The microphone and the speakers are chosen from the devices listed.
     pub audio_device_choice: bool,
@@ -269,11 +265,10 @@ pub struct Capabilities {
 }
 
 /// This build's [`Capabilities`]: every one where it carries the library, whose shim does each on
-/// every platform it is built for; all but capturing a screen in a browser; and none in a build
-/// without either.
+/// every platform it is built for, and in a browser; none in a build without either.
 pub const CAPABILITIES: Capabilities = Capabilities {
     video: AVAILABLE,
-    screen_capture: LIBRARY,
+    screen_capture: AVAILABLE,
     audio_device_choice: AVAILABLE,
     input_volume: AVAILABLE,
 };
