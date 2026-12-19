@@ -933,13 +933,13 @@ alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones pl
 
 ## The message box's tools
 
-- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown two ways: docked
+- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown three ways: docked
   below the box as the emoji keyboard, which stays open for several picks, or in a popover by a
-  control (`emoji_picker::popover`, as reactions open it), which closes on a pick. Each hands its
-  pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id; `core::emoji::data`
-  names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
-  kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
-  preferences either client reads.
+  control (`emoji_picker::popover`) or, on a touch screen, a sheet, which close on a pick. Each
+  hands its pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id;
+  `core::emoji::data` names any glyph in any of its tones for assistive technology (`name_of`). The
+  skin tone chosen is kept for the run: the TypeScript client's picker keeps its own in its own
+  storage, not among the preferences either client reads.
 - **A message being edited** (`composer::editor::MessageEditor`) is written in the box's own field
   (`composer::field::Field`, the text, tags and custom emoji as picks, the emoticons, the suggestion
   list, and the emoji keyboard, which opens below the editor), so it decodes and offers what the box
@@ -1541,11 +1541,11 @@ state.
   `MessageContextMenu`'s under-pointer section offers. Picking any other emoji goes through
   `reactions::pick_reaction`, the one place the emoji picker opens from for a reaction: in a dialog
   titled Add a reaction, its search taking the keyboard, closing on a pick, where the TypeScript
-  client opens it in a popover by the control. A refusal is said in a toast once the dialog has
-  gone, where the TypeScript client says it in the picker. A chip's tooltip names the first few to
-  react, as the store keeps them from each read and event; when one of them takes theirs back while
-  others go unnamed, the sync reads the message's reactions again to name the next
-  (`Sync::name_next_reactor`, `AspenSync`'s).
+  client opens it in a popover by the control, or on a touch screen in a sheet. A refusal is said in
+  a toast once the dialog has gone, where the TypeScript client says it in the picker. A chip's
+  tooltip names the first few to react, as the store keeps them from each read and event; when one
+  of them takes theirs back while others go unnamed, the sync reads the message's reactions again to
+  name the next (`Sync::name_next_reactor`, `AspenSync`'s).
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
@@ -1578,6 +1578,9 @@ client does there ([Layout and touch](layout.md#touch)).
   right-click menu offers of it, then More options, which opens the message's sheet. A link's chip
   opens its own menu under a held finger as under a right click. No other context menu opens from a
   finger: the fork opens one only where its trigger says so.
+- **Every emoji picker but the docked one** opens in a sheet (`emoji_picker::open_sheet`), in the
+  place of the sheet it was opened from: as many whole emoji across as its width holds, in its
+  middle, its search left unfocused so the on-screen keyboard does not rise over them.
 
 ## Activity and saved messages
 

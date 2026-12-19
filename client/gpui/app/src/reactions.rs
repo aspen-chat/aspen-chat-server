@@ -14,7 +14,9 @@
 use crate::avatar::{AvatarSize, avatar};
 use crate::custom_emoji::{Glyph, TEXT_BOX};
 use crate::dialogs::{self, Enter};
-use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
+use crate::emoji_picker::{
+    self, EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement,
+};
 use crate::failure::{failure_text, say_failure};
 use crate::fonts;
 use crate::hold::{self, Hold};
@@ -513,8 +515,9 @@ fn finger_button(id: impl Into<ElementId>, cx: &App) -> Button {
         .bg(cx.tokens().surface_hover)
 }
 
-/// Opens the emoji picker for `message` in a dialog, its search taking the keyboard, and
-/// reacts with what is picked, closing on the pick (`ReactionPickerOverlay`). Picking an emoji
+/// Opens the emoji picker for `message` in a dialog, its search taking the keyboard, or on a
+/// touch screen in a sheet, and reacts with what is picked, closing on the pick
+/// (`ReactionPickerOverlay`). Picking an emoji
 /// the reader already reacted with changes nothing, as on the deployment; a refusal (the cap on a
 /// message's emoji) is said as a toast once the dialog has closed.
 pub fn pick_reaction(
@@ -525,6 +528,21 @@ pub fn pick_reaction(
     cx: &mut App,
 ) {
     let reacting = sync.clone();
+    let react = move |picked: PickedEmoji, window: &mut Window, cx: &mut App| {
+        toggle_reaction(&reacting, message, picked.reference(), false, window, cx);
+    };
+    if crate::layout::touch_only() {
+        let label = tr::add_reaction().into();
+        return emoji_picker::open_sheet(
+            label,
+            sync.clone(),
+            community,
+            Rc::new(react),
+            None,
+            window,
+            cx,
+        );
+    }
     let picker = cx.new(|cx| {
         EmojiPicker::new(
             sync.clone(),
@@ -532,7 +550,7 @@ pub fn pick_reaction(
             Placement::Popover,
             Rc::new(move |picked: PickedEmoji, window, cx| {
                 window.close_dialog(cx);
-                toggle_reaction(&reacting, message, picked.reference(), false, window, cx);
+                react(picked, window, cx);
             }),
             Rc::new(|window, cx| window.close_dialog(cx)),
             window,

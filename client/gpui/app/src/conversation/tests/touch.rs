@@ -16,7 +16,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Bounds, InputEvent as _, Pixels, Point, TestAppContext, TouchEvent, TouchId,
-    TouchPhase, VisualTestContext, point, px,
+    TouchPhase, VisualTestContext, point, px, size,
 };
 use serde_json::Value;
 use std::rc::Rc;
@@ -394,4 +394,83 @@ fn holding_an_attachment_opens_its_own_menu(cx: &mut TestAppContext) {
         beneath > 0 && above > 0,
         "{beneath} beneath and {above} above"
     );
+}
+
+/// The picker of a touch screen is a sheet, opened in the place of the one before it: whole rows
+/// of emoji in the middle of its width, its search left alone, pulled down to put away but where
+/// its emoji scroll up.
+#[gpui_kit::test]
+fn a_reaction_is_picked_in_a_sheet(cx: &mut TestAppContext) {
+    let (_touch, open) = touched(cx);
+    let window = size(px(390.), px(800.));
+    VisualTestContext::from_window(open.window, cx).simulate_resize(window);
+    open.settle(cx);
+    let pick = |cx: &mut TestAppContext| {
+        open.hold(open.row(STARTER, cx).center(), cx);
+        let quick = open.labelled(&tr::quick_reactions(), cx);
+        let add = open.all_labelled(&tr::add_reaction(), cx);
+        let add = add
+            .iter()
+            .find(|add| quick.intersects(add))
+            .unwrap()
+            .center();
+        open.touch(TouchPhase::Ended, add, 0, cx);
+        open.tap(add, cx);
+        open.draw(cx);
+        open.bounds("emoji-picker", cx)
+    };
+    let picker = pick(cx);
+    assert!(
+        open.all_labelled(&tr::copy_message_text(), cx).is_empty(),
+        "it opened over the message's sheet"
+    );
+    assert_eq!(
+        picker.size,
+        size(px(360.), px(440.)),
+        "nine whole emoji across"
+    );
+    assert_eq!(picker.center().x, window.width / 2.);
+    let focused = cx
+        .update_window(open.window, |_, window, cx| {
+            window.focused_input(cx).is_some()
+        })
+        .unwrap();
+    assert!(!focused, "its search took the keyboard");
+
+    // Pulled by its emoji where they can scroll up, it scrolls them, and otherwise goes.
+    let from = picker.center();
+    let drag = |by: f32, cx: &mut TestAppContext| {
+        open.touch(TouchPhase::Started, from, 1000, cx);
+        for step in 1..=10u8 {
+            let at = from + point(px(0.), px(by * f32::from(step) / 10.));
+            open.touch(TouchPhase::Moved, at, 50, cx);
+        }
+        open.touch(TouchPhase::Ended, from + point(px(0.), px(by)), 500, cx);
+    };
+    drag(-200., cx);
+    drag(100., cx);
+    assert_eq!(
+        open.bounds("emoji-picker", cx),
+        picker,
+        "its emoji scrolled"
+    );
+    // How far the first pull's throw took it depends on the machine.
+    for _ in 0..30 {
+        if open.is_open(cx) {
+            drag(300., cx);
+            open.settle(cx);
+        }
+    }
+    assert!(
+        !open.is_open(cx),
+        "a pull past the first emoji puts it away"
+    );
+
+    pick(cx);
+    let grinning = open.labelled("grinning face", cx).center();
+    open.tap(grinning, cx);
+    open.settle(cx);
+    assert!(!open.is_open(cx), "a pick closes it");
+    let mut paths = open.script.paths().into_iter();
+    assert!(paths.any(|sent| sent.contains("/reactions/") && sent.ends_with("/@me")));
 }
