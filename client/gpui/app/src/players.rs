@@ -424,6 +424,10 @@ pub fn full_screen_layer(window: &mut Window, cx: &mut App) -> Option<AnyElement
     let picture = picture(key, (size.width.into(), size.height.into()), window, cx);
     let playing = matches!(controls.state.status, Status::Playing);
     let rested = playing && stirred.elapsed() >= CONTROLS_REST;
+    // Over a window that is not the one in use the pointer is doing something else.
+    if rested && window.is_window_active() {
+        cx.hide_cursor_until_mouse_moves();
+    }
     let fitted = Fitted::in_room(size.width, size.height, window.rem_size());
     let foot = controls.foot(fitted, true, cx);
     let full = cx.global::<Players>().full.as_ref()?;

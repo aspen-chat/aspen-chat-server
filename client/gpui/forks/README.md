@@ -225,8 +225,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
-    web build's driver finds a control drawn on the canvas, and which controls are `disabled`, so a
-    driver or a test does not take one for a control that works. 0.3.0's JSON leaves both out.
+    web build's driver finds a control drawn on the canvas, which controls are `disabled`, so a
+    driver or a test does not take one for a control that works, and what is `modal`. 0.3.0's JSON
+    leaves all three out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -256,6 +257,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `HitboxBehavior::BlockMouseExceptSecondaryPress`, which `occlude_except_secondary_press` gives
     an element, blocks the mouse as `BlockMouse` does but for a press of the right button without
     Shift, which what is behind it hears (`Frame::hit_test_for`). 0.3.0 can let only scrolling by.
+  - `App::hide_cursor_until_mouse_moves` hides the pointer until it moves, as 0.3.0 does only for a
+    key typed.
   - Under forced colours (`App::set_forced_highlight`, which the client sets while the system draws
     in a few colours of its own), every element outlines in the highlight what its fill no longer
     shows: that it is selected or a button pressed, within its bounds, and that it has the
@@ -711,9 +714,11 @@ rm Cargo.lock
   (`src/input/base/state.rs`), which upstream says on the frame around it, which has no node.
 
   And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
-  is a dialog named by `Popover::accessibility_label`, and one marked `Popover::menu` takes no role,
-  so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
-  dialog, so every menu is read as an unnamed dialog with a menu in it.
+  is a dialog named by `Popover::accessibility_label`, modal while it is open, since the page beside
+  it is out of reach until it closes, and one marked `Popover::menu` takes no role, so the menu
+  inside it is what a screen reader meets. Upstream's surface is always an unnamed dialog that is
+  not modal, so a screen reader leaves it for a page that takes no press, and every menu is read as
+  an unnamed dialog with a menu in it.
 
   And in what is beside an open popup: `shield` (`src/shield.rs`) is a layer over the window, drawn
   before every popup that a press outside closes, which keeps the press, the wheel, and the pointer

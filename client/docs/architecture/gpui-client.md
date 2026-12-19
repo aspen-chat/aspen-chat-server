@@ -907,8 +907,9 @@ The full-screen button, or a double click on the picture, has the video fill the
 F, a double click, the button, the window leaving full screen by itself, or the player's end takes
 it back, the button having the keyboard again. It is the one player drawn elsewhere, so it plays on
 without a break. While it plays, its controls go three seconds after the pointer and the keyboard
-rest, and come back with either; assistive technology is told of them throughout. The pointer itself
-stays shown, where a browser hides it, since GPUI hides one only as a key is typed.
+rest, and come back with either; assistive technology is told of them throughout. The pointer goes
+with them, as it does in a browser, until it moves (the `gpui` fork's
+`App::hide_cursor_until_mouse_moves`).
 
 A spoiler covers the player as it covers a file, reading nothing until revealed. A file that cannot
 be read, or a sound this build cannot decode, is the file to save.
