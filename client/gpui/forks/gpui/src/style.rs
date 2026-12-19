@@ -708,7 +708,20 @@ impl Style {
             .to_pixels(rem_size)
             .clamp_radii_for_quad_size(bounds.size);
 
-        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+        // Aspen fork: under forced colours only a shadow that draws a ring is drawn.
+        let rings: Vec<BoxShadow>;
+        let box_shadow = if cx.forced_highlight.is_some() && !self.box_shadow.is_empty() {
+            rings = self
+                .box_shadow
+                .iter()
+                .filter(|shadow| shadow.blur_radius == Pixels::ZERO)
+                .cloned()
+                .collect();
+            &rings
+        } else {
+            &self.box_shadow
+        };
+        window.paint_drop_shadows(bounds, corner_radii, box_shadow);
 
         let background_color = self.background.as_ref().and_then(Fill::color);
         if background_color.is_some_and(|color| !color.is_transparent()) {
@@ -737,7 +750,7 @@ impl Style {
             ));
         }
 
-        window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
+        window.paint_inset_shadows(bounds, corner_radii, box_shadow);
 
         continuation(window, cx);
 

@@ -21,10 +21,15 @@ pub fn drawn(rgb: Rgb) -> Hsla {
     gpui_kit::rgb(rgb.packed()).into()
 }
 
-/// The colour of HSV hue `hue` on the scheme being drawn, whatever this device's name colours.
+/// The colour of HSV hue `hue` on the scheme being drawn, whatever this device's name colours:
+/// under forced colours, the ink all text is drawn in.
 pub fn hue_color(hue: i16, cx: &App) -> Hsla {
+    let look = cx.global::<Look>();
+    if let Some(forced) = look.forced {
+        return forced.ink.into();
+    }
     let colors = hue_colors(i32::from(hue));
-    drawn(match cx.global::<Look>().scheme {
+    drawn(match look.scheme {
         Scheme::Light => colors.light,
         Scheme::Dark => colors.dark,
     })

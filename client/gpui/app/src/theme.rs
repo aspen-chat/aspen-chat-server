@@ -6,6 +6,7 @@
 //! Views draw Aspen's own tokens through [`ActiveTokens`]; gpui-kit's components draw the theme
 //! [`apply`] builds from the same tokens.
 
+use crate::forced_colors::ForcedColors;
 use aspen_client_core::net::Storage;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeConfigColors, ThemeMode};
 use gpui_kit::{Anchor, App, Global, Rgba, SharedString, WindowAppearance};
@@ -166,13 +167,22 @@ pub struct Look {
     pub choices: Choices,
     pub scheme: Scheme,
     pub contrast: Contrast,
+    /// The system's own colours, in place of the palette's (`forced_colors`).
+    pub forced: Option<&'static Tokens>,
 }
 
 impl Global for Look {}
 
 impl Look {
     pub fn tokens(&self) -> &'static Tokens {
-        self.choices.palette.tokens(self.scheme, self.contrast)
+        self.forced
+            .unwrap_or_else(|| self.choices.palette.tokens(self.scheme, self.contrast))
+    }
+
+    /// Whether nothing is drawn faded, as what is not sent yet otherwise is: the reader asked for
+    /// more contrast, or the system draws in its own colours.
+    pub fn full_strength(&self) -> bool {
+        self.contrast == Contrast::More || self.forced.is_some()
     }
 }
 
@@ -190,15 +200,26 @@ impl ActiveTokens for App {
 /// Draws `choices` in a window of `appearance`: sets the [`Look`] and gpui-kit's theme, and
 /// redraws every window.
 pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
+    let forced = cx.try_global::<ForcedColors>().and_then(|forced| forced.0);
     let look = Look {
         choices,
-        scheme: choices.scheme(appearance),
+        scheme: match &forced {
+            Some(forced) => forced.scheme,
+            None => choices.scheme(appearance),
+        },
         contrast: choices.contrast(
             cx.try_global::<crate::system_contrast::SystemContrast>()
                 .map_or(Contrast::Standard, |system| system.0),
         ),
+        forced: forced.map(|forced| forced.tokens),
     };
-    let config = Rc::new(kit_theme(look.tokens(), look.scheme, choices.palette));
+    cx.set_forced_highlight(forced.map(|forced| forced.highlight.into()));
+    let config = Rc::new(kit_theme(
+        look.tokens(),
+        look.scheme,
+        choices.palette,
+        look.forced.is_some(),
+    ));
     cx.set_global(look);
     Theme::update(cx, |theme| {
         theme.apply_config(&config);
@@ -227,7 +248,14 @@ fn hex(color: Rgba) -> Option<SharedString> {
 /// drawn nearer the surface, a twentieth at a time, as far as it takes for every ink text is
 /// drawn in to keep 4.5:1 on it (`selected_text_keeps_small_text_contrast`). A dark palette's
 /// soft accent is a deep tint its muted and faint inks were not chosen against.
+///
+/// Under forced colours, whose soft accent is the surface itself, it starts at the accent.
 pub fn selection(tokens: &Tokens) -> Rgba {
+    let soft = if tokens.accent_soft == tokens.surface {
+        tokens.accent
+    } else {
+        tokens.accent_soft
+    };
     let inks = [
         tokens.ink,
         tokens.ink_muted,
@@ -238,9 +266,9 @@ pub fn selection(tokens: &Tokens) -> Rgba {
     let mix = |share: f32| {
         let channel = |soft: f32, surface: f32| soft * (1. - share) + surface * share;
         Rgba {
-            r: channel(tokens.accent_soft.r, tokens.surface.r),
-            g: channel(tokens.accent_soft.g, tokens.surface.g),
-            b: channel(tokens.accent_soft.b, tokens.surface.b),
+            r: channel(soft.r, tokens.surface.r),
+            g: channel(soft.g, tokens.surface.g),
+            b: channel(soft.b, tokens.surface.b),
             a: 1.,
         }
     };
@@ -254,7 +282,7 @@ pub fn selection(tokens: &Tokens) -> Rgba {
 const SELECTION_STEPS: u32 = 20;
 
 /// WCAG's relative luminance of an sRGB colour.
-fn luminance(color: Rgba) -> f32 {
+pub(crate) fn luminance(color: Rgba) -> f32 {
     let linear = |c: f32| {
         if c <= 0.04045 {
             c / 12.92
@@ -266,14 +294,14 @@ fn luminance(color: Rgba) -> f32 {
 }
 
 /// WCAG's contrast ratio between two colours.
-fn contrast(a: Rgba, b: Rgba) -> f32 {
+pub(crate) fn contrast(a: Rgba, b: Rgba) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// gpui-kit's theme in Aspen's tokens, each component colour the token the TypeScript client
 /// draws the same part with. Colours left unset take gpui-kit's derivations from these.
-fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette) -> ThemeConfig {
+fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) -> ThemeConfig {
     let mut colors = ThemeConfigColors::default();
     colors.background = hex(tokens.surface);
     colors.foreground = hex(tokens.ink);
@@ -327,6 +355,14 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette) -> ThemeConfig {
     let mut config = ThemeConfig::default();
     config.name = palette.name().into();
     config.mode = match scheme {
+        // The kit draws a dark theme's fields and buttons on greys it mixes, which forced colours
+        // have none of, and a light one's on the ground. Nor is there another fill to press or
+        // point at a button with.
+        _ if forced => {
+            colors.button_hover = hex(tokens.surface);
+            colors.button_active = hex(tokens.surface);
+            ThemeMode::Light
+        }
         Scheme::Light => ThemeMode::Light,
         Scheme::Dark => ThemeMode::Dark,
     };

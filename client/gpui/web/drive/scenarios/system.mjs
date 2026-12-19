@@ -1,8 +1,9 @@
 // What the browser says of the system it runs on, followed as it changes: the reader's text size,
-// more contrast, less motion, a finger in place of a mouse, and an Apple system's stretch past a
+// more contrast, its own few colours, less motion, a finger in place of a mouse, and an Apple system's stretch past a
 // list's end.
 
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { api_of } from "../calls.mjs";
 
 /** More than the room the scroll bar takes at the edge of what it scrolls, in pixels. */
@@ -97,6 +98,63 @@ async function contrast(signed_in) {
     async () => (await drawn(chosen)).equals(more),
     "Contrast: More to draw what System drew",
   );
+}
+
+/** Where the system draws every page in a few colours of its own (`forced-colors`), the app draws in
+ *  those, followed as they change, and outlines what is chosen and what the keyboard is on. */
+async function forced_colours(signed_in) {
+  const app = await signed_in("/", { forcedColors: "active", colorScheme: "dark" });
+  const named = () =>
+    app.page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      const named = ["Canvas", "CanvasText", "Highlight"].map((name) => {
+        probe.style.color = name;
+        return getComputedStyle(probe).color.match(/\d+/g).slice(0, 3).map(Number);
+      });
+      probe.remove();
+      return named;
+    });
+  // The ground beside a row's text, and its outline halfway down, two pixels wide.
+  const row = async (name) => {
+    const { bounds } = await app.find(name, "Link");
+    const [ground, edge] = await app.colours(bounds, [
+      [0.9, 0.5],
+      [1 / bounds.width, 0.5],
+    ]);
+    return { ground, edge };
+  };
+  const drawn_in_them = async () => {
+    const [canvas, text, highlight] = await named();
+    assert.notDeepEqual(highlight, text);
+    await app.until(async () => {
+      const [chosen, other] = [await row("general"), await row("random")];
+      return isDeepStrictEqual(
+        [chosen, other],
+        [
+          { ground: canvas, edge: highlight },
+          { ground: canvas, edge: canvas },
+        ],
+      );
+    }, "the channels in the system's colours");
+    const { bounds } = await app.find("Message", "MultilineTextInput");
+    assert.deepEqual(await app.colours(bounds, [[0.9, 0.5]]), [canvas], "the message box's ground");
+    return canvas;
+  };
+  const dark = await drawn_in_them();
+  await app.shot("forced-dark");
+  await app.page.emulateMedia({ colorScheme: "light" });
+  assert.notDeepEqual(await drawn_in_them(), dark);
+  await app.shot("forced-light");
+
+  await app.page.keyboard.press("Tab");
+  await app.page.keyboard.press("Tab");
+  await app.shot("forced-focus");
+  await app.page.emulateMedia({ forcedColors: "none" });
+  await app.until(
+    async () => !isDeepStrictEqual((await row("general")).ground, (await row("random")).ground),
+    "the palette's colours again",
+  );
+  assert.deepEqual(app.errors, []);
 }
 
 /** Where the system asks for less motion, what would slide into place is there at once. A dialog is
@@ -231,6 +289,7 @@ async function stretch(signed_in) {
 export default async function system({ signed_in }) {
   await text_size(signed_in);
   await contrast(signed_in);
+  await forced_colours(signed_in);
   await motion(signed_in);
   await pointer(signed_in);
   await stretch(signed_in);

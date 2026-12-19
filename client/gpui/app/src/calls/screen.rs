@@ -884,7 +884,7 @@ fn camera_width(frame: Size<DevicePixels>, window_height: Pixels) -> Pixels {
 /// outer edge (less than nothing to lie over its border); it fades in and out as they start and
 /// stop (`transition-shadow`).
 fn speaking_ring(speaking: bool, width: Pixels, inset: Pixels, cx: &App) -> AnyElement {
-    let online = cx.tokens().online;
+    let color = super::participants::speaking_color(cx);
     motion::transitioned(
         "speaking-ring",
         if speaking { 1. } else { 0. },
@@ -899,8 +899,8 @@ fn speaking_ring(speaking: bool, width: Pixels, inset: Pixels, cx: &App) -> AnyE
                 .rounded_lg()
                 .border(width)
                 .border_color(Rgba {
-                    a: online.a * lit,
-                    ..online
+                    a: color.a * lit,
+                    ..color
                 })
                 .into_any_element()
         },

@@ -51,6 +51,10 @@ type StackSafe<T> = T;
 const DRAG_THRESHOLD: f64 = 2.;
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
+/// Aspen fork: how thick the outlines drawn under forced colours are, and how far from its element
+/// the one that shows focus is.
+const FORCED_OUTLINE: Pixels = px(2.);
+const FORCED_OUTLINE_GAP: Pixels = px(2.);
 
 /// The styling information for a given group.
 pub struct GroupStyle {
@@ -2820,11 +2824,68 @@ impl Interactivity {
                             );
                         });
                     });
+                    if let Some(highlight) = cx.forced_highlight {
+                        self.paint_forced_outlines(bounds, &style, highlight, window);
+                    }
                 });
 
                 ((), element_state)
             },
         );
+    }
+
+    /// Aspen fork: what an element says by an outline in `highlight` under forced colours
+    /// ([`App::set_forced_highlight`]): within its bounds that it is the one selected, current, or
+    /// pressed, and around them that it has the focus the keyboard gave it, or, a text field,
+    /// anything did.
+    fn paint_forced_outlines(
+        &self,
+        bounds: Bounds<Pixels>,
+        style: &Style,
+        highlight: crate::Hsla,
+        window: &mut Window,
+    ) {
+        let radii = style.corner_radii.to_pixels(window.rem_size());
+        let outline = |bounds: Bounds<Pixels>, beyond: Pixels, window: &mut Window| {
+            let radii = radii
+                .map(|radius| {
+                    if radius.is_zero() {
+                        *radius
+                    } else {
+                        *radius + beyond
+                    }
+                })
+                .clamp_radii_for_quad_size(bounds.size);
+            window.paint_quad(crate::quad(
+                bounds,
+                radii,
+                crate::transparent_black(),
+                FORCED_OUTLINE,
+                highlight,
+                crate::BorderStyle::default(),
+            ));
+        };
+        let pressed = self.aria.toggled == Some(accesskit::Toggled::True)
+            && self.override_role == Some(accesskit::Role::Button);
+        if self.aria.selected == Some(true) || pressed {
+            outline(bounds, px(0.), window);
+        }
+        if self.focus_shows_forced(window) {
+            let beyond = FORCED_OUTLINE + FORCED_OUTLINE_GAP;
+            outline(bounds.dilate(beyond), beyond, window);
+        }
+    }
+
+    /// Whether the focus is this element's and shows, as a browser's `:focus-visible` does: on what
+    /// Tab reaches or the element itself shows it of, and not on the container of a view that takes
+    /// the focus only for its keys.
+    fn focus_shows_forced(&self, window: &Window) -> bool {
+        let Some(focus) = self.tracked_focus_handle.as_ref() else {
+            return false;
+        };
+        let typed = self.override_role.is_some_and(typed_into);
+        let shown = typed || focus.tab_stop || self.focus_visible_style.is_some();
+        shown && focus.is_focused(window) && (typed || window.last_input_was_keyboard())
     }
 
     #[cfg(debug_assertions)]
@@ -3854,6 +3915,23 @@ impl Interactivity {
             node.add_action(*action);
         }
     }
+}
+
+/// Aspen fork: the roles of controls a person types into, whose focus shows however it came.
+fn typed_into(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::TextInput
+            | Role::MultilineTextInput
+            | Role::SearchInput
+            | Role::EmailInput
+            | Role::NumberInput
+            | Role::PasswordInput
+            | Role::PhoneNumberInput
+            | Role::UrlInput
+            | Role::EditableComboBox
+    )
 }
 
 /// Aspen fork: the roles of controls a person presses, which offer the Click action when they

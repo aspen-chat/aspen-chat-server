@@ -256,6 +256,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `HitboxBehavior::BlockMouseExceptSecondaryPress`, which `occlude_except_secondary_press` gives
     an element, blocks the mouse as `BlockMouse` does but for a press of the right button without
     Shift, which what is behind it hears (`Frame::hit_test_for`). 0.3.0 can let only scrolling by.
+  - Under forced colours (`App::set_forced_highlight`, which the client sets while the system draws
+    in a few colours of its own), every element outlines in the highlight what its fill no longer
+    shows: that it is selected or a button pressed, within its bounds, and that it has the
+    keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
+    test the shadows drawn. 0.3.0 knows nothing of forced colours.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -1160,6 +1165,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     edit menu arrive from the side they open on, as every other popup does, and a tooltip shown
     afresh adds no motion of its own to its positioner's. 1.0.0 slides a dropdown 8 pixels from
     above whichever side it lands on and a tooltip 4 pixels from below, and shows menus in place.
+  - Under forced colours (`App::forced_highlight` above) the track of a slider and of a progress bar
+    is the theme's text colour, so it shows apart from its ground and from the part filled in.
 
   Its manifest has a `[workspace]` table, marked.
 
