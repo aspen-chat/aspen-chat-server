@@ -52,7 +52,7 @@ use crate::input::{
     layout::{InputHit, InputHitArea, LastLayout},
 };
 use crate::overscroll::Overscroll;
-use crate::{AutoScroll, StepAction, TestSupportExt as _};
+use crate::{A11yDisabledExt as _, AutoScroll, StepAction, TestSupportExt as _};
 
 pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
 
@@ -6428,6 +6428,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         M::register_actions(element, &entity, window)
             .test_support()
             .track_focus(&self.focus_handle)
+            // Aspen fork: this is the field's node, the frame around it having none.
+            .a11y_disabled_in_frame(self.disabled)
     }
 }
 

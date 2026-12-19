@@ -225,7 +225,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
-    web build's driver finds a control drawn on the canvas. 0.3.0's JSON leaves the bounds out.
+    web build's driver finds a control drawn on the canvas, and which controls are `disabled`, so a
+    driver or a test does not take one for a control that works. 0.3.0's JSON leaves both out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -696,6 +697,11 @@ rm Cargo.lock
     public, so a participant of the client's own is ordered by where it is painted and redraws when
     what it adds to a copy changes, as the crate's own `SelectableText` does.
 
+  And in what a disabled control tells assistive technology: `A11yDisabledExt::a11y_disabled` takes
+  back every action but focus (`src/a11y_disabled.rs`), since a control that only keeps a press from
+  what is beneath it offers one like any other, and a text field's node says the field is disabled
+  (`src/input/base/state.rs`), which upstream says on the frame around it, which has no node.
+
   And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
   is a dialog named by `Popover::accessibility_label`, and one marked `Popover::menu` takes no role,
   so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
@@ -770,7 +776,7 @@ a menu arriving and leaving, and a popover leaving, in the app:
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled::
 rm Cargo.lock
 ```
 

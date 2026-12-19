@@ -327,7 +327,7 @@ def walk(node, ancestors=()):
 # the last two of which Aspen's fork of AccessKit's AT-SPI layer writes. Each answers a list of
 # "rule: where: what" lines.
 
-# Roles a person operates, which must be named and, unless disabled, offer an action.
+# Roles a person operates, which must be named, and offer an action unless disabled, and only then.
 CONTROLS = {
     "button",
     "toggle button",
@@ -418,6 +418,8 @@ def audit(tree, expect):
                 problem("name", node, ancestors, "a control with no accessible name")
         if role in CONTROLS and enabled and not node["actions"]:
             problem("action", node, ancestors, "a control that offers no action to press it")
+        if role in CONTROLS and not enabled and node["actions"]:
+            problem("disabled", node, ancestors, "a disabled control that offers a press")
         if role == "image" and not name:
             problem("image-alt", node, ancestors, "an image neither named nor left out")
         if role == "heading" and not name:

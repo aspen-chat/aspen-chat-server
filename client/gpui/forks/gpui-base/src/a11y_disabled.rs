@@ -13,11 +13,22 @@ use gpui::{
 pub struct A11yDisabled<E> {
     inner: E,
     disabled: bool,
+    /// Aspen fork: see [`A11yDisabledExt::a11y_disabled_in_frame`].
+    in_frame: bool,
 }
 
 impl<E> A11yDisabled<E> {
     pub(crate) fn new(inner: E, disabled: bool) -> Self {
-        Self { inner, disabled }
+        Self {
+            inner,
+            disabled,
+            in_frame: false,
+        }
+    }
+
+    fn in_frame(mut self) -> Self {
+        self.in_frame = true;
+        self
     }
 }
 
@@ -29,6 +40,10 @@ pub trait A11yDisabledExt: Sized {
     type Output: IntoElement;
 
     fn a11y_disabled(self, disabled: bool) -> Self::Output;
+
+    /// Aspen fork: as [`Self::a11y_disabled`], for an element in a frame of its own, which is what
+    /// Tab brings into view: the text of a field, whose node is the field's.
+    fn a11y_disabled_in_frame(self, disabled: bool) -> Self::Output;
 
     // Composites without a disabled state bind focus on the same transparent
     // root as controls that can be disabled. Bind before wrapping so test
@@ -49,6 +64,10 @@ impl<E: Element + InteractiveElement> A11yDisabledExt for E {
     fn a11y_disabled(self, disabled: bool) -> Self::Output {
         A11yDisabled::new(self, disabled)
     }
+
+    fn a11y_disabled_in_frame(self, disabled: bool) -> Self::Output {
+        A11yDisabled::new(self, disabled).in_frame()
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -57,6 +76,10 @@ impl<E: Element + InteractiveElement> A11yDisabledExt for gpui::Stateful<E> {
 
     fn a11y_disabled(self, disabled: bool) -> Self::Output {
         A11yDisabled::new(self, disabled)
+    }
+
+    fn a11y_disabled_in_frame(self, disabled: bool) -> Self::Output {
+        A11yDisabled::new(self, disabled).in_frame()
     }
 }
 
@@ -68,6 +91,10 @@ impl<E: Element<PrepaintState = Option<gpui::Hitbox>> + InteractiveElement> A11y
 
     fn a11y_disabled(self, disabled: bool) -> Self::Output {
         self.map_inner(|inner| A11yDisabled::new(inner, disabled))
+    }
+
+    fn a11y_disabled_in_frame(self, disabled: bool) -> Self::Output {
+        self.map_inner(|inner| A11yDisabled::new(inner, disabled).in_frame())
     }
 }
 
@@ -123,7 +150,9 @@ impl<E: Element> Element for A11yDisabled<E> {
         cx: &mut App,
     ) {
         // This wrapper is the shared control root in both Base and Component.
-        crate::reveal_tab_focus::control(bounds, window);
+        if !self.in_frame {
+            crate::reveal_tab_focus::control(bounds, window);
+        }
         self.inner
             .paint(id, inspector, bounds, layout, prepaint, window, cx)
     }
@@ -136,6 +165,13 @@ impl<E: Element> Element for A11yDisabled<E> {
         self.inner.write_a11y_info(node);
         if self.disabled {
             node.set_disabled();
+            // Aspen fork: what takes a press only to keep it from what is beneath offers a press
+            // like any other, so nothing is offered of a disabled control but its focus.
+            let focused = node.supports_action(accesskit::Action::Focus);
+            node.clear_actions();
+            if focused {
+                node.add_action(accesskit::Action::Focus);
+            }
         }
     }
 
@@ -282,6 +318,12 @@ mod tests {
         for (name, disabled, node) in nodes.iter() {
             assert_ne!(node.role(), gpui::Role::Unknown, "{name} wrote no node");
             assert_eq!(node.is_disabled(), *disabled, "{name}, disabled {disabled}");
+            if *disabled {
+                assert!(
+                    !node.supports_action(accesskit::Action::Click),
+                    "{name} offers a press disabled"
+                );
+            }
             if *name == "slider" {
                 // Nor does assistive technology move a disabled slider.
                 assert_eq!(

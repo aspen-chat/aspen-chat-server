@@ -51,11 +51,48 @@ export async function violations(app) {
   );
 }
 
-/** Holds the screen `what` to both, saving a picture of it. */
+/** What a person operates, which offers something to do to it unless it is disabled, and only then. */
+const OPERATED = new Set([
+  "Button",
+  "Link",
+  "CheckBox",
+  "RadioButton",
+  "Switch",
+  "Tab",
+  "Slider",
+  "TextInput",
+  "MultilineTextInput",
+  "MenuItem",
+]);
+
+/** The actions that only reach an element, which a disabled one may offer. */
+const REACHING = new Set(["Focus", "Blur", "ScrollIntoView"]);
+
+/** The controls the app says are disabled that offer something to do, and those it says work that
+ *  offer nothing, each as a sentence. */
+export async function contradictions(app) {
+  const { nodes } = await app.tree();
+  return nodes
+    .filter(({ role }) => OPERATED.has(role))
+    .flatMap(({ role, name, aria }) => {
+      const actions = aria.on_action ?? [];
+      const offers = actions.filter((action) => !REACHING.has(action));
+      const disabled = aria.disabled === true;
+      const said = `${role} ${JSON.stringify(name ?? "")}`;
+      if (disabled !== offers.length > 0) {
+        return [];
+      }
+      return disabled
+        ? [`disabled: ${said} offers ${offers.join(", ")}`]
+        : [`action: ${said} says it works and offers nothing`];
+    });
+}
+
+/** Holds the screen `what` to all of it, saving a picture of it. */
 export async function audited(app, what) {
   await app.page.waitForTimeout(500);
   await app.shot(what);
   await mirrored(app, what);
-  const found = await violations(app);
+  const found = [...(await contradictions(app)), ...(await violations(app))];
   return found.map((violation) => `${what}: ${violation}`);
 }

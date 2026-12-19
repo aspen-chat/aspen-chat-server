@@ -3005,22 +3005,23 @@ by construction where it can:
 window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of
 its own with an AT-SPI bus, reads it back through `gi.repository.Atspi`
 (`examples/support/atspi_audit.py`), and audits each screen by rules after axe's: every control
-named and pressable, images named, headings and labels not empty, dialogs named, list items in
-lists, every landmark saying its kind, one main landmark, a heading of level 1 titling the page (but
-on the age gate, which as the TypeScript client's has none), named regions named by their headings,
-no content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A
-screen may expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or
-a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
-level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
-AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
-reader's own is not, and that nothing is heard while the setting is off. It checks the
-conversation's tree, and that of community settings' Emoji tab, is the same in every palette,
-scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar
-Linux's window draws where the app decorates it, it audits the conversation again and checks nothing
-of the strip, its window buttons included, is in the tree: the strip is hidden from assistive
-technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is,
-since the window's title says what it shows. A violation the kit causes and this client does not
-fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
+named, every one that works pressable, none that is disabled pressable, images named, headings and
+labels not empty, dialogs named, list items in lists, every landmark saying its kind, one main
+landmark, a heading of level 1 titling the page (but on the age gate, which as the TypeScript
+client's has none), named regions named by their headings, no content outside landmarks, no
+duplicate ids, menus named, and exactly one polite live region. A screen may expect more: a named
+node of a role, a landmark's kind, or a heading's level, as a DM or a channel alone on one pane is
+titled by a heading of level 1 (`layout::pane_heading_level`) and of level 2 beside the sidebar,
+whose title is the page's. It presses Settings' announce switch through AT-SPI, as a screen reader
+would, and checks that a message posted by someone else is heard and the reader's own is not, and
+that nothing is heard while the setting is off. It checks the conversation's tree, and that of
+community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose colours
+`theme.rs`'s tests hold to WCAG's contrast. With the title bar Linux's window draws where the app
+decorates it, it audits the conversation again and checks nothing of the strip, its window buttons
+included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`, through
+the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what it
+shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with the
+reason, and the run fails when one is no longer found.
 
 ### In a browser
 
@@ -3047,8 +3048,9 @@ fork gives it each frame's tree.
   waited for half a second before its own focus is put back.
 - **Presses, values, and focus** a screen reader asks for are AccessKit's actions on the node.
 - **The audit** is the web driver's (`web/drive`): the elements against the tree the app built, as
-  Chromium computes what assistive technology is told, and axe's rules over the screens
-  `--example a11y` audits. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
+  Chromium computes what assistive technology is told, whether each control is disabled among it,
+  and over the screens `--example a11y` audits, axe's rules and that audit's of what works and is
+  disabled. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
 - **A page the app shows**, a player or a plugin's view, takes its place in the reading order by the
   node that holds its place: an `Iframe` whose `author_id` is the `id` of the element that shows the
   page (`accessibility_id`), which that node's element owns (`aria-owns`) and says nothing beside,
