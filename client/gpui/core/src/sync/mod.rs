@@ -50,6 +50,7 @@ pub use live::{
 pub use manage::OverrideTarget;
 pub use moderation::MEMBER_RESAMPLE_SPREAD;
 pub use personal::{GiveUp, MessageSearch, SearchPage};
+use reads::PlacedRead;
 pub use reads::{
     ACCESS_RELOAD_SPREAD, COMMIT_ALLOWANCE, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS,
     MESSAGE_PAGE_SIZE, READ_REPORT, Reply, Sent, Watched,
@@ -423,6 +424,9 @@ struct State {
     /// The channels shown where who is typing is shown, each with how many places show it, in
     /// the order first shown (`watch_typing`).
     viewing: IndexMap<ChannelId, usize>,
+    /// The channels whose views keep a place (`keep_place`), each with the newest message its
+    /// reader can see.
+    places: Vec<(ChannelId, Weak<Cell<Option<MessageId>>>)>,
     /// The channels whose online count is shown, each with how many places show it.
     presence_channels: IndexMap<ChannelId, usize>,
     /// The next presence poll.
@@ -498,6 +502,7 @@ impl Default for State {
             typing_sent: HashMap::new(),
             typing_timer: None,
             viewing: IndexMap::new(),
+            places: Vec::new(),
             presence_channels: IndexMap::new(),
             presence_timer: None,
             presence_read_at: None,
@@ -777,6 +782,7 @@ impl Sync {
                 web_client_build: state.web_client_build.take(),
                 federation_domain: state.federation_domain.take(),
                 viewing: std::mem::take(&mut state.viewing),
+                places: std::mem::take(&mut state.places),
                 presence_channels: std::mem::take(&mut state.presence_channels),
                 ..State::default()
             };
@@ -903,12 +909,13 @@ impl Sync {
     async fn bootstrap(&self, generation: u64) -> bool {
         self.hold();
         let started_at = self.0.runtime.now_ms();
-        match self.read_bootstrap().await {
+        let (read, windows) = futures::join!(self.read_bootstrap(), self.read_places());
+        match read {
             Ok(read) => {
                 if !self.current(generation) {
                     return false;
                 }
-                self.install_bootstrap(read);
+                self.install_bootstrap(read, windows);
                 // What ends by the server's clock was read anew.
                 self.schedule_mute_end();
                 self.schedule_chosen_presence_end();
@@ -1060,7 +1067,9 @@ impl Sync {
         }
     }
 
-    fn install_bootstrap(&self, read: BootstrapRead) {
+    /// Installs a bootstrap, and in the same step the windows read with it, so that no view of
+    /// them is told of a store without.
+    fn install_bootstrap(&self, read: BootstrapRead, windows: Vec<PlacedRead>) {
         let BootstrapRead {
             me,
             communities,
@@ -1159,6 +1168,9 @@ impl Sync {
                     .unwrap_or_default();
                 store.replace_follows(&followed);
                 store.replace_collapsed(&collapsed);
+                for window in windows {
+                    window.install(store);
+                }
             })
         });
         self.retain_uploads(&waited_for);

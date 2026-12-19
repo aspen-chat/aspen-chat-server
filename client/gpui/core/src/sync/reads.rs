@@ -4,12 +4,13 @@
 use super::{Load, Status, Sync, WindowLoad, not_found};
 use crate::net::stream::reconnect_delay;
 use crate::net::{Error, server_delay};
-use crate::store::RecordStore;
+use crate::store::{MessageWindow, RecordStore};
 use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
+use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::request::MessageCreateRequest;
 use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
-use aspen_wire::message_enum::{Message, User};
+use aspen_wire::message_enum::{Channel, Message, User};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
@@ -58,16 +59,139 @@ pub enum Sent {
     Held(HeldMessage),
 }
 
-/// The read of a page of a channel's messages, its records installed.
-struct WindowRead {
+/// A page of a channel's messages as it was read, with everything shown with them.
+pub(super) struct WindowRead {
+    channel: ChannelId,
     messages: Vec<Message>,
+    included: Included,
     /// When the read was sent, by the device's clock: what the store keeps when an event has
-    /// changed a record since.
-    since: i64,
+    /// changed a record since. `None` for one installed with a bootstrap, which it stands whole
+    /// beside: events wait for both, and what the bootstrap let go is not gone since.
+    since: Option<i64>,
     /// Whether the channel holds messages older than the page, and newer, as the deployment
     /// said; `None` from one whose window reads do not say ([`more_beyond`]).
     more_before: Option<bool>,
     more_after: Option<bool>,
+}
+
+impl WindowRead {
+    /// Puts what came with the messages in the store, and the messages in the channel's window
+    /// with `window`.
+    fn install(
+        self,
+        store: &mut RecordStore,
+        window: impl FnOnce(&mut RecordStore, ChannelId, Vec<Message>, Option<i64>),
+    ) {
+        let WindowRead {
+            channel,
+            messages,
+            mut included,
+            since,
+            more_before: _,
+            more_after: _,
+        } = self;
+        let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
+        let reactions = included.reactions.take().unwrap_or_default();
+        // What plugins say comes for the messages read and for those the read names (an echo's
+        // reply), each of which has exactly what is listed for it.
+        let annotated: Vec<MessageId> = ids
+            .iter()
+            .copied()
+            .chain(included.messages.iter().flatten().map(|message| message.id))
+            .collect();
+        let annotations = included.message_annotations.take().unwrap_or_default();
+        store.batch(|store| {
+            ingest_message_read(store, included, since);
+            store.set_reactions(&ids, reactions, since);
+            store.set_annotations(&annotated, annotations);
+            window(store, channel, messages, since);
+        });
+    }
+}
+
+/// Which messages of a channel a window is read afresh with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Latest,
+    Around(MessageId),
+}
+
+impl Place {
+    fn query(self) -> ListChannelMessagesQuery {
+        match self {
+            Place::Latest => ListChannelMessagesQuery {
+                limit: Some(MESSAGE_PAGE_SIZE),
+                ..Default::default()
+            },
+            Place::Around(message) => ListChannelMessagesQuery {
+                around: Some(message),
+                limit: Some(MESSAGE_AROUND_RADIUS),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Where the reader of `window` is, by the newest message they can see: at the latest while
+    /// the page read there holds as much above that message as one around it would.
+    fn of(window: &MessageWindow, watched: Option<MessageId>) -> Option<Place> {
+        let Some(watched) = watched else {
+            return window.at_latest.then_some(Place::Latest);
+        };
+        let newer = window.ids.iter().rev().take_while(|id| **id > watched);
+        let near_end = newer.count() < (MESSAGE_PAGE_SIZE - MESSAGE_AROUND_RADIUS) as usize;
+        Some(if window.at_latest && near_end {
+            Place::Latest
+        } else {
+            Place::Around(watched)
+        })
+    }
+}
+
+/// A channel's window read afresh at a [`Place`], to be installed in place of the one held.
+pub(super) struct PlacedRead {
+    place: Place,
+    read: WindowRead,
+    /// A thread's own record, which a bootstrap lets go of with its messages.
+    thread: Option<Channel>,
+}
+
+impl PlacedRead {
+    pub(super) fn install(self, store: &mut RecordStore) {
+        let PlacedRead {
+            place,
+            read,
+            thread,
+        } = self;
+        let (has_older, at_latest) = match place {
+            Place::Latest => (
+                more_beyond(read.more_before, read.messages.len(), MESSAGE_PAGE_SIZE),
+                true,
+            ),
+            Place::Around(message) => {
+                // How many came back on each side, which only `more_beyond`'s guess goes by.
+                let older = read.messages.iter().filter(|m| m.id < message).count();
+                let newer = read.messages.iter().filter(|m| m.id > message).count();
+                (
+                    more_beyond(read.more_before, older, MESSAGE_AROUND_RADIUS),
+                    !more_beyond(read.more_after, newer, MESSAGE_AROUND_RADIUS),
+                )
+            }
+        };
+        store.batch(|store| {
+            if let Some(thread) = thread {
+                store.ingest(
+                    Included {
+                        channels: Some(vec![thread]),
+                        ..Default::default()
+                    },
+                    read.since,
+                );
+            }
+            read.install(store, |store, channel, messages, since| {
+                store.replace_window(channel, messages, has_older, at_latest, since);
+            });
+        });
+    }
 }
 
 /// Whether a channel holds messages beyond one end of a window read: what the deployment said,
@@ -93,29 +217,8 @@ impl Sync {
                     channel,
                     Box::new(move || {
                         async move {
-                            let read = reading
-                                .read_messages(
-                                    channel,
-                                    ListChannelMessagesQuery {
-                                        limit: Some(MESSAGE_PAGE_SIZE),
-                                        ..Default::default()
-                                    },
-                                )
-                                .await?;
-                            let has_older = more_beyond(
-                                read.more_before,
-                                read.messages.len(),
-                                MESSAGE_PAGE_SIZE,
-                            );
-                            reading.write(|store| {
-                                store.replace_window(
-                                    channel,
-                                    read.messages,
-                                    has_older,
-                                    true,
-                                    Some(read.since),
-                                )
-                            });
+                            let read = reading.read_placed(channel, Place::Latest).await?;
+                            reading.write(|store| read.install(store));
                             Ok(())
                         }
                         .boxed_local()
@@ -150,12 +253,13 @@ impl Sync {
             channel,
             Box::new(move || {
                 async move {
-                    let oldest = {
+                    let (oldest, bootstraps) = {
                         let store = reading.store();
-                        match store.messages(channel) {
+                        let oldest = match store.messages(channel) {
                             Some(window) if window.has_older => window.ids.first().copied(),
                             _ => None,
-                        }
+                        };
+                        (oldest, store.bootstraps())
                     };
                     let Some(oldest) = oldest else {
                         return Ok(());
@@ -170,16 +274,17 @@ impl Sync {
                             },
                         )
                         .await?;
+                    if reading.store().bootstraps() != bootstraps {
+                        // The window was read afresh meanwhile, and the page may not meet it.
+                        return Ok(());
+                    }
                     let has_older =
                         more_beyond(read.more_before, read.messages.len(), HISTORY_PAGE_SIZE);
                     reading.write(|store| {
-                        store.prepend_window(
-                            channel,
-                            read.messages,
-                            has_older,
-                            Some(read.since),
-                            watched.and_then(|watched| watched.get()),
-                        )
+                        let watched = watched.and_then(|watched| watched.get());
+                        read.install(store, |store, channel, messages, since| {
+                            store.prepend_window(channel, messages, has_older, since, watched)
+                        })
                     });
                     Ok(())
                 }
@@ -195,12 +300,13 @@ impl Sync {
             channel,
             Box::new(move || {
                 async move {
-                    let newest = {
+                    let (newest, bootstraps) = {
                         let store = reading.store();
-                        match store.messages(channel) {
+                        let newest = match store.messages(channel) {
                             Some(window) if !window.at_latest => window.ids.last().copied(),
                             _ => None,
-                        }
+                        };
+                        (newest, store.bootstraps())
                     };
                     let Some(newest) = newest else {
                         return Ok(());
@@ -215,10 +321,16 @@ impl Sync {
                             },
                         )
                         .await?;
+                    if reading.store().bootstraps() != bootstraps {
+                        // The window was read afresh meanwhile, and the page may not meet it.
+                        return Ok(());
+                    }
                     let at_latest =
                         !more_beyond(read.more_after, read.messages.len(), HISTORY_PAGE_SIZE);
                     reading.write(|store| {
-                        store.append_window(channel, read.messages, at_latest, Some(read.since))
+                        read.install(store, |store, channel, messages, since| {
+                            store.append_window(channel, messages, at_latest, since)
+                        })
                     });
                     Ok(())
                 }
@@ -238,31 +350,8 @@ impl Sync {
                 channel,
                 Box::new(move || {
                     async move {
-                        let read = reading
-                            .read_messages(
-                                channel,
-                                ListChannelMessagesQuery {
-                                    around: Some(message),
-                                    limit: Some(MESSAGE_AROUND_RADIUS),
-                                    ..Default::default()
-                                },
-                            )
-                            .await?;
-                        // How many came back on each side, which only `more_beyond`'s
-                        // guess goes by.
-                        let older = read.messages.iter().filter(|m| m.id < message).count();
-                        let newer = read.messages.iter().filter(|m| m.id > message).count();
-                        let has_older = more_beyond(read.more_before, older, MESSAGE_AROUND_RADIUS);
-                        let at_latest = !more_beyond(read.more_after, newer, MESSAGE_AROUND_RADIUS);
-                        reading.write(|store| {
-                            store.replace_window(
-                                channel,
-                                read.messages,
-                                has_older,
-                                at_latest,
-                                Some(read.since),
-                            )
-                        });
+                        let read = reading.read_placed(channel, Place::Around(message)).await?;
+                        reading.write(|store| read.install(store));
                         Ok(())
                     }
                     .boxed_local()
@@ -354,8 +443,80 @@ impl Sync {
         promise
     }
 
-    /// Reads a page of a channel's messages with everything shown with them, storing what came
-    /// with them, and answers the messages for the window.
+    /// Keeps a place for the view of `channel`, which keeps `watched` at the newest message its
+    /// reader can see: whenever everything is read again, the window is read again around there
+    /// with it, and the view goes on showing messages throughout. Until `watched` is dropped.
+    pub fn keep_place(&self, channel: ChannelId, watched: &Watched) {
+        let places = &mut self.0.state.borrow_mut().places;
+        places.retain(|(_, watched)| watched.strong_count() > 0);
+        places.push((channel, Rc::downgrade(watched)));
+    }
+
+    /// Reads the windows of the views that keep a place ([`Sync::keep_place`]) afresh, for a
+    /// bootstrap, which lets go of every window. One that cannot be read is left out: its view
+    /// finds its window gone and reads it itself, telling its reader what went wrong.
+    pub(super) async fn read_places(&self) -> Vec<PlacedRead> {
+        let mut places: Vec<(ChannelId, Place, bool)> = Vec::new();
+        {
+            let store = self.store();
+            for (channel, watched) in &self.0.state.borrow().places {
+                let Some(watched) = watched.upgrade() else {
+                    continue;
+                };
+                let place = store
+                    .messages(*channel)
+                    .and_then(|window| Place::of(window, watched.get()));
+                if let Some(place) = place
+                    && places.iter().all(|(read, ..)| read != channel)
+                {
+                    let thread = store
+                        .channel(*channel)
+                        .is_some_and(|held| held.ty == ChannelType::Thread);
+                    places.push((*channel, place, thread));
+                }
+            }
+        }
+        let reads = places
+            .into_iter()
+            .map(|(channel, place, thread)| async move {
+                let record = async {
+                    if thread {
+                        self.0
+                            .client
+                            .call(ops::get_channel(&channel))
+                            .await
+                            .map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                };
+                let (read, thread) = futures::try_join!(self.read_placed(channel, place), record)?;
+                let read = WindowRead {
+                    since: None,
+                    ..read.read
+                };
+                Ok::<_, Error>(PlacedRead {
+                    place,
+                    read,
+                    thread,
+                })
+            });
+        futures::future::join_all(reads)
+            .await
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect()
+    }
+
+    async fn read_placed(&self, channel: ChannelId, place: Place) -> Result<PlacedRead, Error> {
+        Ok(PlacedRead {
+            place,
+            read: self.read_messages(channel, place.query()).await?,
+            thread: None,
+        })
+    }
+
+    /// Reads a page of a channel's messages with everything shown with them.
     async fn read_messages(
         &self,
         channel: ChannelId,
@@ -379,27 +540,11 @@ impl Sync {
             .client
             .call(ops::list_channel_messages(&channel, &query))
             .await?;
-        let ids: Vec<MessageId> = read.data.iter().map(|message| message.id).collect();
-        let mut included = read.included;
-        let reactions = included.reactions.take().unwrap_or_default();
-        // What plugins say comes for the messages read and for those the read names (an echo's
-        // reply), each of which has exactly what is listed for it.
-        let annotated: Vec<MessageId> = ids
-            .iter()
-            .copied()
-            .chain(included.messages.iter().flatten().map(|message| message.id))
-            .collect();
-        let annotations = included.message_annotations.take().unwrap_or_default();
-        self.write(|store| {
-            store.batch(|store| {
-                ingest_message_read(store, included, since);
-                store.set_reactions(&ids, reactions, Some(since));
-                store.set_annotations(&annotated, annotations);
-            })
-        });
         Ok(WindowRead {
+            channel,
             messages: read.data,
-            since,
+            included: read.included,
+            since: Some(since),
             more_before: read.more_before,
             more_after: read.more_after,
         })
@@ -775,11 +920,11 @@ impl Sync {
 pub(super) fn ingest_message_read(
     store: &mut crate::store::RecordStore,
     mut included: Included,
-    since: i64,
+    since: Option<i64>,
 ) {
     let memberships = included.user_communities.take().unwrap_or_default();
-    store.ingest(included, Some(since));
-    store.note_memberships(memberships, Some(since));
+    store.ingest(included, since);
+    store.note_memberships(memberships, since);
 }
 
 /// Moves the caller's position in `channel` up to `message` in the store, a thread's apart from
@@ -792,7 +937,7 @@ pub(super) fn read_in_store(
 ) -> bool {
     let thread = store
         .channel(channel)
-        .is_some_and(|channel| channel.ty == aspen_wire::channel::ChannelType::Thread);
+        .is_some_and(|channel| channel.ty == ChannelType::Thread);
     if thread {
         if store
             .thread_read(channel)

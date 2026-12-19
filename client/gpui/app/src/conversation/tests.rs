@@ -11,7 +11,7 @@ use aspen_client_core::net::{
     Response, Runtime, Session, SessionStore as _, Spawn, UnrecordedSession,
 };
 use aspen_client_core::store::Topic;
-use aspen_client_core::sync::{Status, Sync, SyncListener};
+use aspen_client_core::sync::{Status, Sync, SyncListener, Watched};
 use aspen_client_core::testing::{
     Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
     record_json,
@@ -26,7 +26,7 @@ use gpui_kit::{
     Styled as _, TestAppContext, Window, WindowAppearance, div,
 };
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -127,15 +127,27 @@ fn connected(complete: bool) -> Vec<Incoming> {
 /// What the store changed and the sync became, as the app's window hears of both: noted as they
 /// happen and followed later.
 #[derive(Default)]
-struct Notes(RefCell<Vec<Vec<Topic>>>);
+struct Notes {
+    heard: RefCell<Vec<Vec<Topic>>>,
+    /// How often a change left the store without a window of the channel or the thread.
+    away: Cell<usize>,
+    sync: RefCell<Option<Sync>>,
+}
 
 impl SyncListener for Notes {
     fn changed(&self, topics: &[Topic]) {
-        self.0.borrow_mut().push(topics.to_vec());
+        if let Some(sync) = &*self.sync.borrow() {
+            let store = sync.store();
+            let away = [CHANNEL, THREAD]
+                .iter()
+                .any(|channel| store.messages(id(channel)).is_none());
+            self.away.set(self.away.get() + usize::from(away));
+        }
+        self.heard.borrow_mut().push(topics.to_vec());
     }
 
     fn status(&self, _: Status) {
-        self.0.borrow_mut().push(Vec::new());
+        self.heard.borrow_mut().push(Vec::new());
     }
 
     fn arrived(&self, _: &Message, _: bool) {}
@@ -176,7 +188,7 @@ impl Open {
         for round in 0.. {
             cx.run_until_parked();
             self.runtime.now.set(self.runtime.now.get() + 1);
-            let notes = std::mem::take(&mut *self.notes.0.borrow_mut());
+            let notes = std::mem::take(&mut *self.notes.heard.borrow_mut());
             if notes.is_empty() {
                 return;
             }
@@ -223,6 +235,16 @@ impl Open {
                 .any(|element| element.path().last() == Some(&row))
         })
         .unwrap()
+    }
+
+    /// Has the channel's view keep no place, so that no window comes with a bootstrap, as when its
+    /// read fails, and the conversation reads its own.
+    fn keep_no_place(&self, cx: &mut TestAppContext) {
+        self.with(cx, |shown, _, cx| {
+            shown
+                .channel
+                .update(cx, |channel, _| channel.watched = Watched::default())
+        });
     }
 
     /// How many requests went to `to`.
@@ -306,6 +328,7 @@ fn open(linked: Option<&str>, beside: bool, cx: &mut TestAppContext) -> Open {
     )
     .unwrap();
     let notes = Rc::new(Notes::default());
+    *notes.sync.borrow_mut() = Some(sync.clone());
     sync.listen(notes.clone());
     sync.start();
     cx.run_until_parked();
@@ -371,6 +394,7 @@ fn open(linked: Option<&str>, beside: bool, cx: &mut TestAppContext) -> Open {
 fn a_channels_messages_are_read_again_once_a_bootstrap_lets_them_go(cx: &mut TestAppContext) {
     let open = open(None, false, cx);
     assert!(open.draws(STARTER, cx), "the channel never loaded");
+    open.keep_no_place(cx);
     open.reconnect(cx);
     assert!(open.draws(STARTER, cx), "the messages never came back");
     assert_eq!(
@@ -379,8 +403,25 @@ fn a_channels_messages_are_read_again_once_a_bootstrap_lets_them_go(cx: &mut Tes
     );
 }
 
-/// The reader's own doings in a message outlast its being read again: an edit half written is the
-/// same editor, a video goes on in the same player, and what was opened stays open.
+/// The messages of the channel and of the thread beside it are drawn in every frame while
+/// everything is read again, so a press meant for one finds it.
+#[gpui_kit::test]
+fn messages_stay_in_view_while_everything_is_read_again(cx: &mut TestAppContext) {
+    let open = open(None, true, cx);
+    assert!(open.draws(STARTER, cx) && open.draws(REPLY, cx));
+    open.notes.away.set(0);
+    open.reconnect(cx);
+    assert!(open.draws(STARTER, cx) && open.draws(REPLY, cx));
+    assert_eq!(
+        open.notes.away.get(),
+        0,
+        "a view was told of a store without them"
+    );
+}
+
+/// The reader's own doings in a message outlast its being let go and read again by the
+/// conversation itself: an edit half written is the same editor, a video goes on in the same
+/// player, and what was opened stays open.
 #[gpui_kit::test]
 fn what_the_reader_left_in_a_message_outlasts_its_being_read_again(cx: &mut TestAppContext) {
     let open = open(None, false, cx);
@@ -412,7 +453,10 @@ fn what_the_reader_left_in_a_message_outlasts_its_being_read_again(cx: &mut Test
             )
         })
     });
+    open.keep_no_place(cx);
+    open.notes.away.set(0);
     open.reconnect(cx);
+    assert_ne!(open.notes.away.get(), 0, "the messages were never away");
     assert!(open.draws(STARTER, cx), "the messages never came back");
     open.with(cx, |shown, _, cx| {
         let channel = shown.channel.read(cx);
@@ -431,6 +475,7 @@ fn what_the_reader_left_in_a_message_outlasts_its_being_read_again(cx: &mut Test
 fn a_linked_message_is_read_around_again(cx: &mut TestAppContext) {
     let open = open(Some(STARTER), false, cx);
     assert!(open.draws(STARTER, cx), "the message never loaded");
+    open.keep_no_place(cx);
     open.reconnect(cx);
     assert!(open.draws(STARTER, cx), "the message never came back");
     let around = format!("around={STARTER}");

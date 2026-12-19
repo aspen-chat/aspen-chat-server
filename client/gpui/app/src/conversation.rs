@@ -559,6 +559,9 @@ impl Conversation {
         };
         conversation.follow_line();
         conversation.settle_shown();
+        conversation
+            .sync
+            .keep_place(conversation.channel, &conversation.watched);
         conversation.refresh(cx);
         conversation
     }
@@ -768,10 +771,11 @@ impl Conversation {
     /// arrival, a deletion) is spliced in or out, so the list keeps its place by the rows that
     /// stayed (`paging::splices`).
     ///
-    /// A store that holds no window yet has let its messages go to read everything again (`let_go`),
-    /// after a connection that missed more than it could replay. The list is empty until they are
-    /// back, but nothing the reader left in them is given up before a window says which are gone:
-    /// an edit half written, a video playing, a spoiler opened.
+    /// A store that reads everything again, after a connection that missed more than it could
+    /// replay, takes in this channel's window in the same step (`Sync::keep_place`). Where that
+    /// read failed it holds none until the conversation's own is in (`let_go`). The list is empty
+    /// meanwhile, but nothing the reader left in its messages is given up before a window says
+    /// which are gone: an edit half written, a video playing, a spoiler opened.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let window = self
             .sync
