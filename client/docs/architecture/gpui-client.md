@@ -312,6 +312,16 @@ connection is lost first, what it told is applied then, since the next one resum
 made because access widened waits for the replay too. The TypeScript client applies a replay as it
 arrives.
 
+A connection that missed more than it could replay has everything read again, which lets every
+window of messages go. A view that shows one keeps a place with the sync (`Sync::keep_place`, with
+the newest message its reader can see), and the bootstrap reads its window with the rest, at the
+latest or around that message, and installs both in one step: the messages stay in view, where the
+reader was. Where that read fails the conversation finds no window and reads its own
+(`Conversation::refresh`), keeping meanwhile what the reader left in the messages: an edit half
+written, a video playing, a spoiler opened. A page of history asked for before a bootstrap is
+dropped when it lands, since it may not meet the window the bootstrap brought. The TypeScript client
+lets the list go to its skeleton until the channel is read again, and the edit with it.
+
 ## Text
 
 Text in every script is held right by machine, since no one reviewing the client reads them all.
