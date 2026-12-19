@@ -9,6 +9,7 @@ use aspen_client_core::net::{
     Enough, FileBody, FilePut, MediaRead, MediaReader, Request, Response, Runtime, Transport,
     Unanswered,
 };
+use aspen_client_core::signed_out::{PROFILE_ELEMENT_ID, served_profile};
 use aspen_client_core::sync::LocalFile;
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
@@ -84,6 +85,13 @@ impl Io {
     /// The address the page was opened at, as the browser holds it now (`location.href`).
     pub fn page_address(&self) -> Option<String> {
         window().ok()?.location().href().ok()
+    }
+
+    /// The deployment's profile as the page was served with it.
+    pub fn page_profile(&self) -> Option<aspen_client_api::DeploymentProfile> {
+        let window = window().ok()?;
+        let element = window.document()?.get_element_by_id(PROFILE_ELEMENT_ID)?;
+        served_profile(&element.text_content()?, &window.location().origin().ok()?)
     }
 
     /// Changes the address the page shows, and that a reload or a bookmark opens, to `path` on

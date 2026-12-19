@@ -1988,14 +1988,17 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
 `client/docs/architecture/sign-in.md` describes what both clients do; here is where this one does
 it.
 
-- **The signed-out screens** (`app::signed_out`) show one form below the deployment's welcome:
-  signing in (`app::sign_in`), creating an account and the account an identity provider's first
-  sign-in offers (`app::new_account`), resetting a password by email (`app::password_reset`), or a
-  sign-in code opened as a link. Each form says where to go next with a `Go`; the screen follows the
-  client's session rather than any form, so a session stored any way (a password, a passkey, a
-  provider, another device's approval, a new account) moves the root to the app, closing whatever
-  dialog made it. A sign-in code naming another deployment asks before moving there; one opened
-  before any deployment is chosen fills in the server form and says so.
+- **The signed-out screens** (`app::signed_out`) show one form below the deployment's welcome, whose
+  icon and words keep their room until its profile is read, so the form does not move under a person
+  already typing. The web build has the profile from the first frame, from the page it was served
+  with (`signed_out::served_profile`, `embeddedProfile`). The TypeScript client keeps no room where
+  it has no profile yet. The forms are signing in (`app::sign_in`), creating an account and the
+  account an identity provider's first sign-in offers (`app::new_account`), resetting a password by
+  email (`app::password_reset`), or a sign-in code opened as a link. Each form says where to go next
+  with a `Go`; the screen follows the client's session rather than any form, so a session stored any
+  way (a password, a passkey, a provider, another device's approval, a new account) moves the root
+  to the app, closing whatever dialog made it. A sign-in code naming another deployment asks before
+  moving there; one opened before any deployment is chosen fills in the server form and says so.
 - **What a session owes** (`Root`'s `Shown`): a session flagged as owing a second factor shows the
   enrollment screen, and one owing a verified address the verification screen
   (`app::security::gates`, with `app::email::EmailPanel`'s gate), the second factor first; the app

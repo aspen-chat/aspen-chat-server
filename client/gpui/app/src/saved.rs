@@ -35,8 +35,8 @@ pub struct Saved {
     /// `None` in a browser tab, whose sessions are kept in `storage`.
     vault: Option<SessionVault>,
     page_origin: Option<String>,
-    /// The profile last read from each server chosen this run, by origin, which its welcome shows
-    /// while it reads the profile afresh.
+    /// The profile last read from each server chosen this run, by origin, or the one the page was
+    /// served with, which its welcome shows while it reads the profile afresh.
     profiles: Rc<RefCell<HashMap<String, DeploymentProfile>>>,
 }
 

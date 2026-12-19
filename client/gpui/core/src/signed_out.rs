@@ -40,6 +40,19 @@ pub fn starting_server(
     }
 }
 
+/// The `id` of the element holding the profile in the head of the page a deployment serves
+/// (`api::web_client`; both match `spec/web_client_page.json`).
+pub const PROFILE_ELEMENT_ID: &str = "aspen-deployment-profile";
+
+/// The profile the page at `page_origin` was served with, `text` being what its element holds
+/// (`embeddedProfile`): `None` for anything but the profile of the deployment whose page it is.
+pub fn served_profile(text: &str, page_origin: &str) -> Option<DeploymentProfile> {
+    let profile: DeploymentProfile = serde_json::from_str(text).ok()?;
+    let origin = |address: &str| url::Url::parse(address).ok().map(|url| url.origin());
+    let own = origin(&profile.web_client_url)?;
+    (Some(own) == origin(page_origin)).then_some(profile)
+}
+
 /// Where a read of a deployment's profile stands.
 #[derive(Debug, Clone)]
 pub enum ProfileRead {
@@ -188,6 +201,29 @@ mod tests {
             "AspenIcon.tsx no longer declares {declaration}"
         );
         assert_eq!(icon_px(false), 128.);
+    }
+
+    #[test]
+    fn a_page_is_served_with_its_own_deployments_profile_or_none() {
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../spec/web_client_page.json")).unwrap();
+        assert_eq!(spec["profileElementId"], PROFILE_ELEMENT_ID);
+
+        let text = serde_json::to_string(&profile(Some("Gardeners"), true)).unwrap();
+        let served = served_profile(&text, "https://chat.example.org").expect("its own");
+        assert_eq!(served.display_name.as_deref(), Some("Gardeners"));
+        for (text, origin) in [
+            (&*text, "https://other.example.org"),
+            (&*text, "http://chat.example.org"),
+            ("", "https://chat.example.org"),
+            ("null", "https://chat.example.org"),
+            (
+                r#"{"webClientUrl":"https://chat.example.org"}"#,
+                "not an address",
+            ),
+        ] {
+            assert!(served_profile(text, origin).is_none(), "{text} at {origin}");
+        }
     }
 
     #[test]

@@ -23,8 +23,8 @@ pub struct ChangeServer;
 
 /// The welcome to the deployment at `server`. Its profile is read each time the welcome is made,
 /// so a change shows at once; until the read answers it shows the profile last read from that
-/// server this run, and with none it waits rather than showing the general welcome and then the
-/// deployment's own.
+/// server this run, or the one the page was served with, and with none it keeps their room empty
+/// rather than showing the general welcome and then the deployment's own.
 pub struct Welcome {
     saved: Saved,
     server: String,
@@ -167,13 +167,14 @@ impl Render for Welcome {
         let last = self.saved.last_profile(&self.server);
         let shown = shown_profile(&self.read, last.as_ref());
         let side = icon_size(window);
+        let room = || div().size(side).flex_none().into_any_element();
         let icon = match shown.as_ref().map(|shown| &shown.icon) {
-            // Waiting for the read, with nothing to show meanwhile.
-            None => None,
-            Some(None) => Some(aspen_icon(side, cx)),
-            Some(Some(icon)) => Some(match self.own_icon(icon, cx) {
-                // Kept room while it loads, so nothing moves when it arrives.
-                OwnIcon::Loading => div().size(side).flex_none().into_any_element(),
+            // Kept room while the profile and then the picture are read, so the form below moves
+            // for neither.
+            None => room(),
+            Some(None) => aspen_icon(side, cx),
+            Some(Some(icon)) => match self.own_icon(icon, cx) {
+                OwnIcon::Loading => room(),
                 OwnIcon::Unavailable => aspen_icon(side, cx),
                 OwnIcon::Loaded(image) => {
                     let fallback = aspen_icon_image(cx);
@@ -185,24 +186,30 @@ impl Render for Welcome {
                         .with_fallback(move || img(fallback.clone()).size(side).into_any_element())
                         .into_any_element()
                 }
-            }),
+            },
         };
-        let welcome = shown
-            .as_ref()
-            .map(|shown| welcome_text(shown.display_name.as_deref()));
+        // Room for a line of it until it is known.
+        let welcome = shown.as_ref().map_or_else(
+            || div().child("").into_any_element(),
+            |shown| {
+                said("welcome", welcome_text(shown.display_name.as_deref()))
+                    .test_support()
+                    .into_any_element()
+            },
+        );
         v_flex()
             .w_full()
             .max_w(rems(24.))
             .gap_3()
             .items_center()
             .text_center()
-            .children(icon)
-            .children(welcome.map(|welcome| {
-                said("welcome", welcome)
+            .child(icon)
+            .child(
+                div()
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .test_support()
-            }))
+                    .child(welcome),
+            )
             .child(
                 h_flex()
                     .flex_wrap()

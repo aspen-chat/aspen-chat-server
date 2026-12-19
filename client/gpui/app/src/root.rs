@@ -323,6 +323,11 @@ impl Root {
             vault,
             self.profile.page_origin.clone(),
         );
+        if let Some(origin) = &self.profile.page_origin
+            && let Some(profile) = handoff::page_profile(&self.io)
+        {
+            saved.note_profile(origin, profile);
+        }
         let registry = AccountRegistry::new(self.profile.storage.clone());
         let state = registry.state(&Self::chosen_server(&saved));
         let front = window_front(&state, self.window_storage().as_deref());

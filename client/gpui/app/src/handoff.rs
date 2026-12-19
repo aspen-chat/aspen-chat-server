@@ -7,7 +7,7 @@
 //! to the page's `/sign-in/provider` ([`crate::provider_return`]). The TypeScript client's
 //! `passkeyTransport` and `providerHandoff`.
 
-use aspen_client_api::{AuthMethods, IdentityProviderPurpose};
+use aspen_client_api::{AuthMethods, DeploymentProfile, IdentityProviderPurpose};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
     Client, Error, OpenBrowser, PasskeyOutcome, PasskeyRequest, ProviderOutcome,
@@ -238,6 +238,17 @@ pub fn here(io: &Io) -> String {
 pub fn page_address(io: &Io) -> Option<String> {
     #[cfg(target_family = "wasm")]
     return io.page_address();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let _ = io;
+        None
+    }
+}
+
+/// The deployment's profile as the page the app runs in was served with it; `None` off the web.
+pub fn page_profile(io: &Io) -> Option<DeploymentProfile> {
+    #[cfg(target_family = "wasm")]
+    return io.page_profile();
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = io;
