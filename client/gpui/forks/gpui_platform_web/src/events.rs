@@ -1246,7 +1246,7 @@ impl WebWindowInner {
                 if this.suppress_focus_status_events.get() {
                     return;
                 }
-                this.refresh_active_status();
+                this.refresh_active_status_soon();
             },
         )
     }
@@ -1262,7 +1262,7 @@ impl WebWindowInner {
                 if this.suppress_focus_status_events.get() {
                     return;
                 }
-                this.refresh_active_status();
+                this.refresh_active_status_soon();
             },
         )
     }

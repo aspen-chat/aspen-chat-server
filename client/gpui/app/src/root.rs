@@ -62,6 +62,7 @@ pub struct Root {
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
     _system_contrast: Task<()>,
+    _forced_colors: Task<()>,
     #[cfg(target_family = "wasm")]
     _pointer: Task<()>,
     /// The window's title as last set, which the system shows and assistive technology reads.
@@ -216,6 +217,7 @@ impl Root {
             gate_focus: cx.focus_handle(),
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
+            _forced_colors: crate::forced_colors::follow(window, cx),
             #[cfg(target_family = "wasm")]
             _pointer: crate::layout::follow_pointer(cx),
             title: String::new(),

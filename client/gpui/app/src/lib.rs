@@ -40,6 +40,7 @@ mod failure;
 mod files;
 pub mod fonts;
 mod foot;
+pub mod forced_colors;
 mod gallery;
 #[cfg(all(calls, target_os = "linux"))]
 pub mod h264;

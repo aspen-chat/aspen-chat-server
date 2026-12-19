@@ -441,6 +441,14 @@ impl WebWindowInner {
         );
     }
 
+    /// Aspen fork: [`Self::refresh_active_status`] once what runs now is done. The browser says the
+    /// window has or lost the focus as it moves it, which may be while the application is handling
+    /// the key that moved it, and cannot be told of anything.
+    pub(crate) fn refresh_active_status_soon(self: &Rc<Self>) {
+        let this = Rc::clone(self);
+        wasm_bindgen_futures::spawn_local(async move { this.refresh_active_status() });
+    }
+
     pub(crate) fn refresh_active_status(&self) {
         let active = document_is_active(&self.browser_window);
         if std::mem::replace(&mut self.state.borrow_mut().is_active, active) != active {

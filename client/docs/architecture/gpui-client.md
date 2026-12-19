@@ -1488,8 +1488,6 @@ What differs from the TypeScript client:
   hook, so pasting files there is the browser's to give and it gives none.
 - **Dragged text** is not given to the box: GPUI delivers only dragged files.
 - **The web build** reads a chosen file whole into memory before it uploads it.
-- **Unsent messages** are drawn at full strength only at more contrast: GPUI reports no forced
-  colours.
 
 `app/examples/uploads.rs` drops, pastes, describes, and sends files headlessly against a deployment,
 checks that the message names them and that storage holds their bytes, and saves a screen of each
@@ -1945,14 +1943,22 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it
   changes, a desktop with no portal or one that refuses the read drawing Standard; in a browser
   `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no contrast
-  setting, so System draws Standard there. Text follows the system's text size where the platform
-  reports one (see The message list). Fonts, after accessibility, is on Linux, FreeBSD, macOS, and
-  the web (see The reader's fonts). Blocked users open in a dialog of their own, drawn a row at a
-  time as the list scrolls and searched by name or handle without regard to case or accents
-  (`core::profile::finds`). The zoom, the message text size, the line spacing, and the animation
-  speed are sliders (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the
-  zoom's, the sizes', and the spacings' uneven steps, the slider's value is the step's position and
-  its words (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
+  setting, so System draws Standard there. Where the system draws every application in a few colours
+  of its own (Windows' contrast themes), the web build draws in them, whatever the palette and
+  contrast chosen, for as long as `forced-colors: active` holds (`app::forced_colors`, which reads
+  `Canvas`, `CanvasText`, `Highlight`, and `HighlightText` off the page): one ground, one ink for
+  text, lines, and marks, and the highlight for what stands out, or the ink again where the
+  highlight is too near the ground to read. The `gpui` fork outlines what is selected, pressed, and
+  focused in the highlight, so no view has to (`App::set_forced_highlight`, held by
+  `app/tests/forced_colors.rs`; web/drive's `system`). The desktop apps are told of no forced
+  colours by GPUI. Text follows the system's text size where the platform reports one (see The
+  message list). Fonts, after accessibility, is on Linux, FreeBSD, macOS, and the web (see The
+  reader's fonts). Blocked users open in a dialog of their own, drawn a row at a time as the list
+  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+  The zoom, the message text size, the line spacing, and the animation speed are sliders
+  (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the
+  sizes', and the spacings' uneven steps, the slider's value is the step's position and its words
+  (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
   `Slider::accessibility_value_text`); the speed is read out as a share of the normal, as the
   TypeScript client's is. Each is chosen when its thumb is let go, or with each key press, one write
   at a time, the value chosen while one is unanswered going after it, so a key held down leaves the
@@ -3281,8 +3287,9 @@ out what a deployment serves in place of the TypeScript client (see
   of `/assets/` named for its contents, which `worker_address.js` names, so a page only ever asks
   its own build's.
 - **What the browser says of the device.** The reader's text size, more contrast, the system it runs
-  on, and whether its one pointer is a finger (`layout::touch_only`, by the TypeScript client's
-  media query) are the browser's to say, each followed as it changes (`web_page::MediaQuery`).
+  on, the colours it forces, and whether its one pointer is a finger (`layout::touch_only`, by the
+  TypeScript client's media query) are the browser's to say, each followed as it changes
+  (`web_page::MediaQuery`).
 - **The clipboard.** Text goes through the Clipboard API, and where a page has none (one served over
   plain HTTP) or it refuses, through the copy command and a selected field, as `copyText` does (the
   `gpui_platform_web` fork's `clipboard`). A picture is written as a promise of a PNG the browser

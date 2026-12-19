@@ -14,7 +14,7 @@ use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
 use crate::media::{Fit, Media, Seen};
 use crate::message_text;
-use crate::theme::{Contrast, Look};
+use crate::theme::Look;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::{is_image_type, picture_src, plain_file_name};
@@ -322,7 +322,7 @@ impl Conversation {
         });
         let faded = if cx
             .try_global::<Look>()
-            .is_some_and(|look| look.contrast == Contrast::More)
+            .is_some_and(|look| look.full_strength())
         {
             1.
         } else {

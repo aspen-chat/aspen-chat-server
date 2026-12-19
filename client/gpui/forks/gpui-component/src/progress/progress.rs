@@ -139,7 +139,11 @@ impl RenderOnce for Progress {
                 ProgressTrack::new()
                     .absolute()
                     .size_full()
-                    .bg(bg.opacity(0.2))
+                    // Aspen fork: under forced colours, the system's text colour.
+                    .bg(match cx.forced_highlight() {
+                        Some(_) => cx.theme().foreground.into(),
+                        None => bg.opacity(0.2),
+                    })
                     .rounded(radius)
                     .refine_style(&inner_style),
             )

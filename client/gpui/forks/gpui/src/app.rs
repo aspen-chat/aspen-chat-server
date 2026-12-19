@@ -1059,6 +1059,8 @@ pub struct App {
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
+    /// Aspen fork: see [`App::set_forced_highlight`].
+    pub(crate) forced_highlight: Option<crate::Hsla>,
     /// Aspen fork: see [`App::motion_scale`].
     pub(crate) motion_scale: f32,
     /// Origin of the shared clock that phase-locks synced repeating animations.
@@ -1180,6 +1182,7 @@ impl App {
                 quitting: false,
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
+                forced_highlight: None, // Aspen fork
                 motion_scale: 1.0, // Aspen fork
                 synced_animation_epoch,
                 power_mode,
@@ -1558,6 +1561,24 @@ impl App {
     pub fn set_reduce_motion(&mut self, reduce_motion: bool) {
         if self.reduce_motion != reduce_motion {
             self.reduce_motion = reduce_motion;
+            self.refresh_windows();
+        }
+    }
+
+    /// Aspen fork: the colour the system marks things in while it draws every application in a few
+    /// colours of its own (forced colours, Windows' contrast themes), or `None` while it does not.
+    pub fn forced_highlight(&self) -> Option<crate::Hsla> {
+        self.forced_highlight
+    }
+
+    /// Aspen fork: sets [`App::forced_highlight`]. While it is set, every element says by an outline
+    /// in it what its fill cannot once the application's fills are all one colour: that it has the
+    /// keyboard's focus, or is the one selected, current, or pressed (`aria_selected`, and
+    /// `aria_toggled` of a button). Shadows that are blurred are not drawn, and those that are not,
+    /// which draw a ring, are.
+    pub fn set_forced_highlight(&mut self, highlight: Option<crate::Hsla>) {
+        if self.forced_highlight != highlight {
+            self.forced_highlight = highlight;
             self.refresh_windows();
         }
     }

@@ -369,8 +369,14 @@ impl RenderOnce for Slider {
                             .relative()
                             .when(axis.is_horizontal(), |this| this.w_full().h_1p5())
                             .when(axis.is_vertical(), |this| this.h_full().w_1p5())
-                            .bg(bar_color.opacity(0.2))
-                            .active(|this| this.bg(bar_color.opacity(0.4)))
+                            // Aspen fork: under forced colours the track is the system's text
+                            // colour, and the part up to the thumb its highlight.
+                            .map(|this| match cx.forced_highlight() {
+                                Some(_) => this.bg(cx.theme().foreground),
+                                None => this
+                                    .bg(bar_color.opacity(0.2))
+                                    .active(|this| this.bg(bar_color.opacity(0.4))),
+                            })
                             .corner_radii(radius)
                             .child(
                                 div()

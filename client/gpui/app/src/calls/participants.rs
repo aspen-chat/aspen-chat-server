@@ -83,11 +83,20 @@ pub fn list(
     )
 }
 
+/// The colour of the ring around who speaks: under forced colours the system's highlight, which
+/// stands out from the lines drawn in its ink.
+pub fn speaking_color(cx: &App) -> Rgba {
+    match cx.forced_highlight() {
+        Some(highlight) => highlight.into(),
+        None => cx.tokens().online,
+    }
+}
+
 /// A person's picture, ringed while they speak, the ring fading in and out as they start and
 /// stop (`transition-shadow`); the ring's room is kept while they do not, so nothing moves as it
 /// comes and goes.
 pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyElement {
-    let online = cx.tokens().online;
+    let color = speaking_color(cx);
     let label = speaking.then(|| tr::voice::speaking(name));
     motion::transitioned(
         "ring-fade",
@@ -101,8 +110,8 @@ pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyE
                 .border_2()
                 .p(px(1.))
                 .border_color(Rgba {
-                    a: online.a * lit,
-                    ..online
+                    a: color.a * lit,
+                    ..color
                 })
                 .test_support()
                 .when_some(label, |ring, label| {
