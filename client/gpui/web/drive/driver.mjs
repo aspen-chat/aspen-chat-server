@@ -5,12 +5,17 @@
 // checked apart (`mirrored.mjs` and the scenarios that import it).
 
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Playwright as the web client's end-to-end tests have it (`@playwright/test` depends on it).
 const app = createRequire(new URL("../../../packages/app/package.json", import.meta.url));
 const { chromium } = createRequire(app.resolve("@playwright/test"))("playwright");
+
+/** What the app says while it is not yet connected, in the words it draws. */
+const { syncStatus: SYNC_STATUS } = JSON.parse(
+  readFileSync(new URL("../../../packages/app/src/i18n/locales/en.json", import.meta.url), "utf8"),
+);
 
 /** How long something the deployment or a frame must bring may take. */
 const SETTLE_MS = 60_000;
@@ -114,6 +119,14 @@ export class App {
     Object.assign(this, { context, page, origin, directory });
     /** What the page logged as an error, and what it threw. */
     this.errors = [];
+    /** When the app began each read of everything: as a page loads, and again whenever a
+     *  connection missed more than can be replayed. */
+    this.reads = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/v1/users/@me/communities") {
+        this.reads.push(Date.now());
+      }
+    });
     this.shots = 0;
     page.on("pageerror", (error) => this.errors.push(`thrown: ${error.message}`));
     page.on("console", (message) => {
@@ -197,6 +210,16 @@ export class App {
     );
   }
 
+  /** Waits until the app no longer says that it is connecting or catching up. A connection that
+   *  missed more than can be replayed has the app read everything again, and the messages are away
+   *  for a moment while it does, so a press on one may find nothing there. */
+  live() {
+    return this.until(async () => {
+      const names = (await this.read())?.names;
+      return names && !Object.values(SYNC_STATUS).some((text) => names.includes(text));
+    }, "the app to be connected");
+  }
+
   /** Presses the middle of what is named `name`, the pointer moved onto it first. */
   async click(name, role, options) {
     await this.find(name, role);
@@ -207,7 +230,8 @@ export class App {
   }
 
   /** The last press, and where what it was meant for is in `tree`: a row that moved between being
-   *  found and being pressed was missed, and one still there did not answer. */
+   *  found and being pressed was missed, and one still there did not answer, or was away just then
+   *  while everything was read again. */
   pressed(tree) {
     if (!this.last) {
       return "nothing pressed";
@@ -215,8 +239,8 @@ export class App {
     const { name, role, x, y, at } = this.last;
     const now = tree?.all(name, role)[0]?.middle;
     const place = now ? `${Math.round(now.x)},${Math.round(now.y)}` : "nowhere";
-    const when = ((Date.now() - at) / 1000).toFixed(1);
-    return `last pressed: ${name} at ${Math.round(x)},${Math.round(y)}, ${when} s ago; now at ${place}`;
+    const ago = (then) => `${((Date.now() - then) / 1000).toFixed(1)} s ago`;
+    return `last pressed: ${name} at ${Math.round(x)},${Math.round(y)}, ${ago(at)}; now at ${place}; everything read ${this.reads.map(ago).join(", ")}`;
   }
 
   /**

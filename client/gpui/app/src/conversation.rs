@@ -767,15 +767,25 @@ impl Conversation {
     /// messages that came or went (a page read at either end, the end a full window dropped, an
     /// arrival, a deletion) is spliced in or out, so the list keeps its place by the rows that
     /// stayed (`paging::splices`).
+    ///
+    /// A store that holds no window yet has let its messages go to read everything again (`let_go`),
+    /// after a connection that missed more than it could replay. The list is empty until they are
+    /// back, but nothing the reader left in them is given up before a window says which are gone:
+    /// an edit half written, a video playing, a spoiler opened.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (ids, at_latest) = self
+        let window = self
             .sync
             .store()
             .messages(self.channel)
-            .map(|window| (window.ids.clone(), window.at_latest))
-            .unwrap_or((Vec::new(), true));
+            .map(|window| (window.ids.clone(), window.at_latest));
+        let read = window.is_some();
+        let (ids, at_latest) = window.unwrap_or((Vec::new(), true));
         if ids == self.ids {
             self.held_at_latest = at_latest;
+            // Read again and found empty: what was kept for it is of messages since deleted.
+            if read && ids.is_empty() {
+                self.forget_gone();
+            }
             return;
         }
         self.note_departures(&ids, cx);
@@ -820,6 +830,16 @@ impl Conversation {
             .and_then(|channel| channel.community);
         self.arrivals.hear(&self.ids, community, &self.sync, cx);
         self.settle_shown();
+        if read {
+            self.forget_gone();
+        }
+        self.reshape();
+        self.regroup();
+        cx.notify();
+    }
+
+    /// Drops what is kept of each message that is no longer in the window, nor linked to from it.
+    fn forget_gone(&mut self) {
         // What the rows draw: their messages, and those the messages link to.
         let held: HashSet<MessageId> = {
             let store = self.sync.store();
@@ -858,9 +878,6 @@ impl Conversation {
             .get_mut()
             .retain(|id, _| held.contains(id));
         self.trails.get_mut().retain(|id, _| held.contains(id));
-        self.reshape();
-        self.regroup();
-        cx.notify();
     }
 
     /// Finds the runs of messages by people the reader blocked afresh, opening the one a link
@@ -875,6 +892,10 @@ impl Conversation {
                     .is_some_and(|message| store.blocked(message.author))
             })
         };
+        // Nothing to judge by while the messages are read again (`refresh`).
+        if self.ids.is_empty() {
+            return;
+        }
         let starts: HashSet<MessageId> = self.runs.iter().map(|run| self.ids[run.start]).collect();
         self.open_runs.retain(|start| starts.contains(start));
         if let Some(at) = self
