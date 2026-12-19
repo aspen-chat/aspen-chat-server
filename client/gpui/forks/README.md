@@ -261,6 +261,18 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - A finger's pan begins where its slop ended, so what it drags does not jump by the slop, and one
+    that stops something coasting waits out the slop too, so a stop moves nothing. 0.3.0 scrolls by
+    the slop at once.
+  - An element may take a touch: raw `TouchEvent`s go to `Window::on_mouse_event`'s listeners, and
+    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it. 0.3.0
+    keeps raw touches to its recognizer. `Window::touch_time` is when the touch being heard
+    happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
+    by when it hears, so a throw behind a slow frame has the wrong speed.
+  - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
+    sideways over a box that scrolls only sideways, as it turns a wheel.
+  - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the
+    press, and a tap presses and lets go at once, so every other tap on a link does nothing.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -1301,6 +1313,10 @@ it was.
     (`refresh_active_status_soon`). The browser says so as it moves the focus, which may be while
     the application handles the key that moved it; 0.3.0 tells the application then, which cannot
     hear it, so the window is taken to be as it was.
+  - Each move of a finger is passed on with how long it waited to be heard
+    (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into one
+    are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
+    alone, as though it had just happened, and a finger in full flight seems to have stopped.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

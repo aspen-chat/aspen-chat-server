@@ -1334,34 +1334,12 @@ impl Element for InteractiveText {
 
                     let text_layout = text_layout.clone();
                     let mouse_down = interactive_state.mouse_down_index.clone();
-                    if let Some(mouse_down_index) = mouse_down.get() {
-                        let hitbox = hitbox.clone();
-                        let clickable_ranges = mem::take(&mut self.clickable_ranges);
-                        window.on_mouse_event(
-                            move |event: &MouseUpEvent, phase, window: &mut Window, cx| {
-                                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                                    if let Ok(mouse_up_index) =
-                                        text_layout.index_for_position(event.position)
-                                    {
-                                        click_listener(
-                                            &clickable_ranges,
-                                            InteractiveTextClickEvent {
-                                                mouse_down_index,
-                                                mouse_up_index,
-                                            },
-                                            window,
-                                            cx,
-                                        )
-                                    }
-
-                                    mouse_down.take();
-                                    window.refresh();
-                                }
-                            },
-                        );
-                    } else {
-                        let hitbox = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                    // Aspen fork: both are listened for in every frame, since a tap presses and
+                    // lets go within one.
+                    window.on_mouse_event({
+                        let (hitbox, text_layout) = (hitbox.clone(), text_layout.clone());
+                        let mouse_down = mouse_down.clone();
+                        move |event: &MouseDownEvent, phase, window, _| {
                             if phase == DispatchPhase::Bubble
                                 && hitbox.is_hovered(window)
                                 && let Ok(mouse_down_index) =
@@ -1370,8 +1348,38 @@ impl Element for InteractiveText {
                                 mouse_down.set(Some(mouse_down_index));
                                 window.refresh();
                             }
-                        });
-                    }
+                        }
+                    });
+                    let hitbox = hitbox.clone();
+                    let clickable_ranges = mem::take(&mut self.clickable_ranges);
+                    let mut pressed = None;
+                    window.on_mouse_event(
+                        move |event: &MouseUpEvent, phase, window: &mut Window, cx| {
+                            // However it is let go of, that press is over.
+                            if phase == DispatchPhase::Capture {
+                                pressed = mouse_down.take();
+                                if pressed.is_some() {
+                                    window.refresh();
+                                }
+                                return;
+                            }
+                            if let Some(mouse_down_index) = pressed.take()
+                                && hitbox.is_hovered(window)
+                                && let Ok(mouse_up_index) =
+                                    text_layout.index_for_position(event.position)
+                            {
+                                click_listener(
+                                    &clickable_ranges,
+                                    InteractiveTextClickEvent {
+                                        mouse_down_index,
+                                        mouse_up_index,
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            }
+                        },
+                    );
                 }
 
                 window.on_mouse_event({
@@ -1459,6 +1467,59 @@ impl Element for InteractiveText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AppContext as _;
+
+    /// Aspen fork: text whose first word is pressed.
+    struct Pressed(Rc<Cell<usize>>);
+
+    impl crate::Render for Pressed {
+        fn render(&mut self, _: &mut Window, _: &mut crate::Context<Self>) -> impl IntoElement {
+            let pressed = self.0.clone();
+            InteractiveText::new("text", StyledText::new("pressed here"))
+                .on_click(vec![0..7], move |_, _, _| pressed.set(pressed.get() + 1))
+        }
+    }
+
+    #[crate::test]
+    fn a_tap_presses_text_though_nothing_is_drawn_within_it(cx: &mut crate::TestAppContext) {
+        let pressed = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let pressed = pressed.clone();
+            move |_, _| Pressed(pressed)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let mut touch = |id, phase, x: f32| {
+                window.dispatch_event(
+                    crate::PlatformInput::Touch(crate::TouchEvent {
+                        id: crate::TouchId(id),
+                        phase,
+                        position: crate::point(crate::px(x), crate::px(8.)),
+                        predicted_position: None,
+                        force: None,
+                    }),
+                    cx,
+                );
+            };
+            for tap in 1..=3 {
+                touch(tap, crate::TouchPhase::Started, 10.);
+                touch(tap, crate::TouchPhase::Ended, 10.);
+                assert_eq!(pressed.get(), tap as usize);
+            }
+        })
+        .unwrap();
+        // Pressed on the text and let go of beside it, and then the other way about.
+        let cx = &mut crate::VisualTestContext::from_window(window.into(), cx);
+        let (on, beside) = (
+            crate::point(crate::px(10.), crate::px(8.)),
+            crate::point(crate::px(10.), crate::px(300.)),
+        );
+        for (down, up) in [(on, beside), (beside, on)] {
+            cx.simulate_mouse_down(down, crate::MouseButton::Left, crate::Modifiers::none());
+            cx.simulate_mouse_up(up, crate::MouseButton::Left, crate::Modifiers::none());
+        }
+        assert_eq!(pressed.get(), 3);
+    }
 
     #[crate::test]
     fn text_measurement_depends_only_on_its_inputs(cx: &mut crate::TestAppContext) {

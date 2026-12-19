@@ -1520,6 +1520,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     // Mobile platform methods.
 
+    /// Aspen fork: how long ago the input being dispatched happened, where the platform says
+    /// when: an event that waited behind a frame says so, and a finger's speed is told from when
+    /// it moved, not from when that was heard.
+    fn input_delay(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// The regions of this window currently obscured or reserved by the
     /// system. Zero on platforms without such regions.
     fn insets(&self) -> WindowInsets {

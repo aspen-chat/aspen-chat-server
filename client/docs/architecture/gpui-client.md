@@ -722,6 +722,32 @@ channel opens, while a page is on its way and as it lands, and at both ends of a
 moves through them by focus and by scrolling to one, and checks the message reached is shown and
 does not move as a page lands.
 
+## Touch
+
+Nothing here asks whether the device is a phone: what a finger does, it does wherever one touches
+the window, and a mouse's press, wheel, and hover are never taken for a finger's. Where the device
+has nothing but fingers is `layout::touch_only`, the TypeScript client's media query.
+
+- **What a touch becomes** is decided once, by GPUI's recognizer in the gpui fork: a tap, a long
+  press, or, past 8 pixels, a scroll along the axis it moved most on, which keeps that axis until
+  the finger lifts and then coasts. The scroll begins where those 8 pixels ended, so what is dragged
+  never jumps to the finger, and then goes exactly as far as the finger does: the app turns off
+  GPUI's leading of the finger (`Window::set_touch_prediction_enabled`), which at a list's end drew
+  the list back off it. A finger that stops something coasting does only that, however long it is
+  held or where it lifts.
+- **An element may take a touch for itself.** It hears each raw `TouchEvent` and takes the touch by
+  `window.prevent_default()`, at any moment or as the scroll it would be begins
+  (`TouchPhase::Started`), once the axis is known; no tap, long press, scroll, or coasting comes of
+  it after. Its speed is told by `Window::touch_time`, when each move happened, since a move may
+  wait behind a slow frame.
+- **The arithmetic** of a finger (how hard an end pulls back, how a throw slows, how fast a finger
+  was going, where a swipe lands, a pinch's zoom) is `aspen_client_core`'s `touch` and
+  `gallery_zoom`, held to the TypeScript client's by `spec/touch_vectors.json`.
+
+`web/drive`'s `dragging` checks these with fingers sent through Chromium's own input
+(`web/drive/fingers.mjs`): back through 600 messages, each step moving the view by the finger's own
+and the top of what is loaded never coming into view, and stopping a throw.
+
 ## What a message shows besides its text
 
 `core::media` sorts a message's attachments and link previews as `Attachments.tsx` and
