@@ -1,7 +1,8 @@
 //! Drives the context menus headlessly against a running deployment, as a community's owner,
 //! checking what each leaves on the deployment and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example menus -- http://127.0.0.1:20500 <directory>`.
-//! A tag in a message opens its person's menu and card; a link offers Open link and Copy link
+//! A tag in a message opens its person's menu and card; a press beside either only closes it, and a
+//! right click beside the card opens the next menu; a link offers Open link and Copy link
 //! address; selected text, Shift, and the message box keep the menu that is theirs; a menu near
 //! the window's end turns to the side with room; the Roles submenu stays open for several
 //! changes; the channel menu offers Channel mana in its order; and a DM's menu is joined to its
@@ -246,7 +247,13 @@ fn row(window: &Window, name: &str) -> Option<ElementSnapshot> {
     })
 }
 
-fn right_click_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+/// Presses `button` on the row named `name`, once it is there.
+fn press_row(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    name: &str,
+    button: MouseButton,
+) {
     settle(cx, window, &format!("the row {name}"), |window| {
         row(window, name).is_some()
     });
@@ -255,7 +262,7 @@ fn right_click_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &
             row(window, name).unwrap().bounds().center()
         })
         .unwrap();
-    press_at(cx, window, at, MouseButton::Right);
+    press_at(cx, window, at, button);
 }
 
 fn clipboard(cx: &mut HeadlessAppContext) -> Option<String> {
@@ -371,7 +378,12 @@ fn tags(
         );
     })
     .unwrap();
-    close_menus(cx, window);
+    // A press beside the menu closes it, and opens nothing of what it lands on.
+    press_row(cx, window, "random", MouseButton::Left);
+    settle(cx, window, "the menu closed", |window| {
+        menus(window).is_empty()
+    });
+    stays_at(cx, window, general_box);
 
     press_at(cx, window, at, MouseButton::Left);
     settle(cx, window, "the tagged person's card", |window| {
@@ -391,13 +403,39 @@ fn tags(
         );
     })
     .unwrap();
-    press(cx, window, "escape");
-    settle(cx, window, "the card closed", |window| {
-        !window
+    // A right click beside the card opens the menu of what it lands on, over the card, and a press
+    // beside each closes it alone.
+    press_row(cx, window, "random", MouseButton::Right);
+    settle(cx, window, "the channel's menu", |window| {
+        menus(window).len() == 1
+    });
+    save(cx, window, directory, "card-and-menu");
+    let card = |window: &Window| {
+        window
             .elements()
             .iter()
             .any(|element| support::drive::within(element, "card-name"))
+    };
+    press_row(cx, window, "random", MouseButton::Left);
+    settle(cx, window, "the menu closed over the card", |window| {
+        menus(window).is_empty() && card(window)
     });
+    press_row(cx, window, "random", MouseButton::Left);
+    settle(cx, window, "the card closed", |window| !card(window));
+    stays_at(cx, window, general_box);
+}
+
+/// Checks that the channel whose message box is `channel_box` is still the one shown, after time
+/// enough for another to open.
+fn stays_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel_box: &str) {
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            support::drive::shows_box(window, channel_box),
+            "the press that closed what was open went on to what was beneath"
+        );
+    })
+    .unwrap();
 }
 
 /// A link that opens elsewhere offers Open link and Copy link address in the message's menu.
@@ -669,7 +707,7 @@ fn channel_menu(
     random: ChannelId,
     directory: &Path,
 ) {
-    right_click_row(cx, window, "random");
+    press_row(cx, window, "random", MouseButton::Right);
     wait_for(cx, window, &tr::channel_actions::mana());
     let names = cx
         .update_window(window, |_, window, _| item_names(window))
@@ -744,7 +782,7 @@ fn dm_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &Person, d
         click(window, &entry, cx);
     })
     .unwrap();
-    right_click_row(cx, window, &pal.name);
+    press_row(cx, window, &pal.name, MouseButton::Right);
     wait_for(cx, window, &tr::user_menu::profile());
     let names = cx
         .update_window(window, |_, window, _| item_names(window))

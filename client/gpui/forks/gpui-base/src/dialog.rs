@@ -139,6 +139,8 @@ pub struct Dialog {
     overlay_closable: bool,
     topmost: bool,
     dismiss_below_y: Pixels,
+    /// Aspen fork: see [`Dialog::passes_secondary_press`].
+    passes_secondary_press: bool,
     backdrop: Option<AnyElement>,
     popup: Option<AnyElement>,
     children: SmallVec<[AnyElement; 2]>,
@@ -443,6 +445,7 @@ impl Dialog {
             overlay_closable: true,
             topmost: true,
             dismiss_below_y: px(0.),
+            passes_secondary_press: false,
             backdrop: None,
             popup: None,
             children: SmallVec::new(),
@@ -519,6 +522,12 @@ impl Dialog {
         self.dismiss_below_y = value;
         self
     }
+    /// Aspen fork: whether a press of the right button on the backdrop goes on to what is beneath
+    /// the dialog, to open its menu, as beside a popover (`crate::shield`).
+    pub fn passes_secondary_press(mut self, value: bool) -> Self {
+        self.passes_secondary_press = value;
+        self
+    }
     pub(crate) fn role(mut self, role: Role) -> Self {
         self.role = role;
         self
@@ -589,6 +598,7 @@ impl RenderOnce for Dialog {
         let closed = self.on_close.clone();
         let overlay_closable = self.overlay_closable && self.topmost;
         let dismiss_below_y = self.dismiss_below_y;
+        let passes_secondary_press = self.passes_secondary_press;
         let escape_handle = self.handle.clone();
         let confirm_handle = self.handle.clone();
         let backdrop_handle = self.handle.clone();
@@ -679,6 +689,9 @@ impl RenderOnce for Dialog {
                                         return;
                                     }
                                     let button = event.button;
+                                    if button == MouseButton::Right && passes_secondary_press {
+                                        return;
+                                    }
                                     cx.stop_propagation();
                                     let event = ClickEvent::default();
                                     if button == MouseButton::Left

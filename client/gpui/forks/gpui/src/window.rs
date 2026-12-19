@@ -14,8 +14,8 @@ use crate::{
     DispatchTree, DisplayId, Edges, Effect, Empty, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
     Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
     IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
+    MouseDownEvent, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
     Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
@@ -965,6 +965,12 @@ pub enum HitboxBehavior {
     /// inconsistent UI where clicks and moves interact with elements that are not considered to
     /// be hovered.
     BlockMouseExceptScroll,
+
+    /// Aspen fork: as `BlockMouse`, but for a press of the right button without Shift, which goes
+    /// to what is behind this hitbox as though it were not there. What covers a window to keep the
+    /// presses outside an open menu from reaching anything lets the one that asks for another menu
+    /// through. This flag is set by [`InteractiveElement::occlude_except_secondary_press`].
+    BlockMouseExceptSecondaryPress,
 }
 
 /// An identifier for a tooltip.
@@ -1305,6 +1311,12 @@ impl Frame {
     }
 
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
+        self.hit_test_for(position, false)
+    }
+
+    /// Aspen fork: `hit_test`, for a press of the right button without Shift where
+    /// `secondary_press` is set, which `HitboxBehavior::BlockMouseExceptSecondaryPress` lets by.
+    fn hit_test_for(&self, position: Point<Pixels>, secondary_press: bool) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
@@ -1317,8 +1329,12 @@ impl Frame {
                     hit_test.hover_hitbox_count = hit_test.ids.len();
                     set_hover_hitbox_count = true;
                 }
-                if hitbox.behavior == HitboxBehavior::BlockMouse {
-                    break;
+                match hitbox.behavior {
+                    HitboxBehavior::BlockMouse => break,
+                    HitboxBehavior::BlockMouseExceptSecondaryPress if !secondary_press => break,
+                    HitboxBehavior::BlockMouseExceptSecondaryPress
+                    | HitboxBehavior::BlockMouseExceptScroll
+                    | HitboxBehavior::Normal => {}
                 }
             }
         }
@@ -7654,7 +7670,13 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        // Aspen fork: see `HitboxBehavior::BlockMouseExceptSecondaryPress`.
+        let secondary_press = event
+            .downcast_ref::<MouseDownEvent>()
+            .is_some_and(|press| press.button == MouseButton::Right && !press.modifiers.shift);
+        self.mouse_hit_test = self
+            .rendered_frame
+            .hit_test_for(self.mouse_position(), secondary_press);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -7688,6 +7710,10 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+        if secondary_press {
+            // Aspen fork: what the press alone was let by is behind what covers it again.
+            self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        }
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

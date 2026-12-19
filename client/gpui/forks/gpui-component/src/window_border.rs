@@ -114,7 +114,8 @@ struct TitleBarHeights(std::collections::HashMap<gpui::WindowId, Pixels>);
 impl gpui::Global for TitleBarHeights {}
 
 /// Aspen fork: says `window` draws a title bar `height` tall across its top (zero for none),
-/// which the kit's overlays start below from the next frame on.
+/// which the kit's overlays, and the shields beneath its popups, start below from the next frame
+/// on. Said each frame, as what the window's own frame takes of its top changes when it is tiled.
 pub fn set_title_bar_height(window: &Window, height: Pixels, cx: &mut App) {
     let id = window.window_handle().window_id();
     let heights = &mut cx.default_global::<TitleBarHeights>().0;
@@ -123,6 +124,8 @@ pub fn set_title_bar_height(window: &Window, height: Pixels, cx: &mut App) {
     } else {
         heights.remove(&id);
     }
+    let top = overlay_paddings(window, cx).top;
+    gpui_base::set_shield_top(window, top, cx);
 }
 
 /// Aspen fork: what [`set_title_bar_height`] last said of `window`.

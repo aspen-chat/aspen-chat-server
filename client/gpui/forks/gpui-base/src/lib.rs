@@ -76,6 +76,7 @@ mod scrollbar;
 mod select;
 mod selectable_text;
 mod sheet;
+mod shield;
 pub mod slider;
 mod state_style;
 mod styled;
@@ -202,6 +203,7 @@ pub use scrollbar::{
 pub use select::Select;
 pub use selectable_text::SelectableText;
 pub use sheet::Sheet;
+pub use shield::{set_shield_top, shield};
 pub use slider::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 pub use state_style::StateStyle;
 #[cfg(any(feature = "inspector", debug_assertions))]

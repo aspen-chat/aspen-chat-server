@@ -2940,6 +2940,13 @@ by construction where it can:
   menu keeps the selection. A right click on an open menu does nothing, and one behind it closes it
   and opens the next at once. A player has no menu of the platform's to keep, as a browser's playing
   video does: GPUI draws the player. `--example menus` drives each against a deployment.
+- **Beside an open menu or popover** nothing is pressed, scrolled, or hovered, as beneath React
+  Aria's underlay: one layer over the window under its title bar, the `gpui-base` fork's `shield`,
+  which every popover, dropdown menu, and context menu is drawn after, takes it all, so a press
+  there closes what is open and does nothing else. A press on the control that opened it closes it,
+  a press outside a popover opened from another closes the one in front alone, and a page beneath, a
+  player's or a plugin's, is given none of it. Only a right click goes past it, and past a person's
+  card, to open the menu of what it lands on.
 - **A misspelled word** underlined in a text field is a run of the field's text marked as a spelling
   error, which AT-SPI says as browsers do (`invalid: spelling`, the `accesskit_atspi_common` fork);
   AccessKit's macOS adapter says nothing of it, so VoiceOver hears it only by the word's menu. The
@@ -3081,22 +3088,22 @@ chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and ea
 face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
 input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
 the menu, which tells a context menu a control's own right click and a selection beneath it, and
-whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
-written against each other, addresses in brackets, tabs, and what one block makes of the next, as
-micromark does, and any text in time that grows with its length; `accesskit_android`, which sends
-Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
-AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, which nodes are in a live region, which are busy, and a heading's level; `gpui-component`,
-whose Close buttons are named in the app's language, whose icon-only buttons' tooltips are their
-names, whose overlays start below the title bar the app draws, whose context menus open where and as
-a browser's do, whose dialogs can show beside what opened them, whose toasts show in a region the
-app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's
-composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
-late, plays each picture at its time (see Media). The fifteenth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
-dropped.
+whose popups arrive from the side they open on and keep the presses beside them from what is
+beneath; `markdown` (markdown-rs), which reads `*` and `_` written against each other, addresses in
+brackets, tabs, and what one block makes of the next, as micromark does, and any text in time that
+grows with its length; `accesskit_android`, which sends Android no accessibility event while
+accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
+that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
+region, which are busy, and a heading's level; `gpui-component`, whose Close buttons are named in
+the app's language, whose icon-only buttons' tooltips are their names, whose overlays start below
+the title bar the app draws, whose context menus open where and as a browser's do, whose dialogs can
+show beside what opened them, whose toasts show in a region the app draws, and whose sheets slide in
+and out; and `symphonia-format-isomp4`, which reads an MP4's composition offsets, sync samples, and
+first edit, so a video with B-frames, or one that starts late, plays each picture at its time (see
+Media). The fifteenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android`
+names by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and
+is a workspace of its own, its tests run from its own directory. `forks/README.md` says what each
+changes, how to run its tests, and when it can be dropped.
 
 ## Linux
 

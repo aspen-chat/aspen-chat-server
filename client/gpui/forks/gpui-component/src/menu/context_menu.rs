@@ -107,7 +107,6 @@ pub struct ContextMenu<E: ParentElement + Styled + Sized> {
     // This is not in use, just for style refinement forwarding.
     _ignore_style: StyleRefinement,
     anchor: Anchor,
-    occlude: bool,
     keyboard: KeyboardTrigger,
     claims_long_press: Option<Rc<LongPressClaim>>,
 }
@@ -120,7 +119,6 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
             element: Some(element),
             menu: None,
             anchor: Anchor::TopLeft,
-            occlude: false,
             _ignore_style: StyleRefinement::default(),
             keyboard: KeyboardTrigger::default(),
             claims_long_press: None,
@@ -145,14 +143,6 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
     /// menu from outside the element (a list's chosen row, say).
     pub(crate) fn keyboard_trigger(&self) -> KeyboardTrigger {
         self.keyboard.clone()
-    }
-
-    /// Whether the click outside the open menu only closes it, without reaching the
-    /// UI below. Off by default.
-    #[must_use]
-    pub fn occlude(mut self, occlude: bool) -> Self {
-        self.occlude = occlude;
-        self
     }
 
     /// Build the context menu using the given builder function.
@@ -260,39 +250,20 @@ struct DeferredMenu {
     menu_view: Entity<PopupMenu>,
     position: Point<Pixels>,
     anchor: Anchor,
-    occlude: bool,
     /// Aspen fork: set while the dismissed menu leaves.
     departure: Option<gpui_base::Departure>,
     menu: Option<AnyElement>,
 }
 
 impl DeferredMenu {
-    #[cfg(not(feature = "gpui-fast"))]
-    fn build_menu(&self, window: &mut Window, _: &App) -> AnyElement {
-        // Aspen fork: a leaving menu blocks nothing behind it.
-        if self.departure.is_some() {
-            return deferred(self.menu())
-                .with_priority(gpui_base::POPUP_PRIORITY)
-                .into_any();
-        }
-        deferred(anchored().child(self.scroll_blocker(window).child(self.menu())))
-            .with_priority(gpui_base::POPUP_PRIORITY)
-            .into_any()
-    }
-
-    /// The menu is shown beyond the window, in a layer of its own; the scroll
-    /// blocker stays over the window in another.
-    #[cfg(feature = "gpui-fast")]
+    /// Aspen fork: over the shield that keeps a press outside it from what is beneath, which a
+    /// leaving menu has none of.
     fn build_menu(&self, window: &mut Window, cx: &App) -> AnyElement {
         use crate::beyond_window::ExtendBeyondWindow as _;
 
         div()
-            // Aspen fork: a leaving menu blocks nothing behind it.
             .when(self.departure.is_none(), |this| {
-                this.child(
-                    deferred(anchored().child(self.scroll_blocker(window)))
-                        .with_priority(gpui_base::POPUP_PRIORITY),
-                )
+                this.child(gpui_base::shield(window, cx))
             })
             .child(
                 deferred(self.menu())
@@ -328,18 +299,6 @@ impl DeferredMenu {
                     self.menu_view.clone(),
                 )
                 .into_any_element(),
-            })
-    }
-
-    /// Covers the window, so that what is behind the open menu does not
-    /// scroll, nor take the closing click when `occlude` is set.
-    fn scroll_blocker(&self, window: &Window) -> gpui::Div {
-        div()
-            .w(window.bounds().size.width)
-            .h(window.bounds().size.height)
-            .when(self.occlude, |this| this.occlude())
-            .on_scroll(|_, _, cx| {
-                cx.stop_propagation();
             })
     }
 }
@@ -456,7 +415,6 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                         menu_view,
                         position,
                         anchor,
-                        occlude: this.occlude,
                         departure,
                         menu: None,
                     });
@@ -1328,7 +1286,6 @@ mod tests {
     /// A button below an open menu, to see whether the click that closes the
     /// menu also reaches it.
     struct ClickBelowRoot {
-        occlude: bool,
         clicked: Rc<Cell<bool>>,
     }
 
@@ -1341,8 +1298,7 @@ mod tests {
                     div()
                         .id("trigger")
                         .h(px(30.))
-                        .context_menu(|menu, _, _| menu.menu("Close", Box::new(RemoveTab)))
-                        .occlude(self.occlude),
+                        .context_menu(|menu, _, _| menu.menu("Close", Box::new(RemoveTab))),
                 )
                 .child(
                     div()
@@ -1353,9 +1309,9 @@ mod tests {
         }
     }
 
-    /// Opens the menu with a right click, clicks the button below it, and
-    /// tells whether that click reached the button.
-    fn click_below_open_menu(occlude: bool, cx: &mut TestAppContext) -> bool {
+    /// Aspen fork: upstream lets the click through unless each menu asks for it to be kept.
+    #[gpui::test]
+    fn the_click_that_closes_the_menu_does_not_reach_the_ui_below(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(Theme::default());
             super::super::popup_menu::init(cx);
@@ -1363,7 +1319,7 @@ mod tests {
         let clicked = Rc::new(Cell::new(false));
         let (_, cx) = cx.add_window_view({
             let clicked = clicked.clone();
-            move |_, _| ClickBelowRoot { occlude, clicked }
+            move |_, _| ClickBelowRoot { clicked }
         });
         let cx: &mut VisualTestContext = cx;
         cx.update(|window, cx| {
@@ -1384,21 +1340,14 @@ mod tests {
 
         cx.simulate_click(point(px(50.), px(100.)), Default::default());
         cx.run_until_parked();
-        clicked.get()
-    }
+        assert!(!clicked.get());
 
-    #[gpui::test]
-    fn occlude_keeps_the_click_that_closes_the_menu_from_reaching_the_ui_below(
-        cx: &mut TestAppContext,
-    ) {
-        assert!(!click_below_open_menu(true, cx));
-    }
-
-    #[gpui::test]
-    fn without_occlude_the_click_that_closes_the_menu_reaches_the_ui_below(
-        cx: &mut TestAppContext,
-    ) {
-        assert!(click_below_open_menu(false, cx));
+        // The menu closed, the next click reaches it.
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        cx.simulate_click(point(px(50.), px(100.)), Default::default());
+        assert!(clicked.get());
     }
 
     use gpui::AppContext as _;

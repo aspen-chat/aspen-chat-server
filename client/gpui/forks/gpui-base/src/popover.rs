@@ -449,6 +449,7 @@ impl RenderOnce for Popover {
         let parent_view_id = window.current_view();
         let popup = Popup::new(self.id, trigger(open, window, cx))
             .refine_style(&self.style)
+            .shielded()
             .anchor(self.anchor)
             .offset(self.offset)
             .when(self.beside, |this| this.beside())
@@ -503,10 +504,16 @@ impl RenderOnce for Popover {
             .when(self.overlay_closable, |this| {
                 this.on_mouse_down_out({
                     let state = state.clone();
-                    move |_, window, cx| {
+                    move |event, window, cx| {
                         if !state.read(cx).has_nested_popup(cx) {
                             state.update(cx, |state, cx| state.dismiss(window, cx));
                             cx.notify(parent_view_id);
+                            return;
+                        }
+                        // Aspen fork: a press outside the popups closes the one in front alone.
+                        // One of the right button goes on to what is beneath them all, to open
+                        // its menu, so it closes them all.
+                        if event.button != MouseButton::Right {
                             return;
                         }
                         // A popup opened from inside is drawn outside these
@@ -687,7 +694,8 @@ mod tests {
 
     /// A popup opened from inside a popover, such as a select's menu, is drawn
     /// outside the popover's bounds. A press in it is not a press outside the
-    /// popover; a press outside both closes both.
+    /// popover. Aspen fork: a press outside both closes the one in front alone, as a browser's
+    /// popovers do, and the next press closes the other.
     #[gpui::test]
     fn a_press_in_a_nested_popup_keeps_the_popover_open(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -726,9 +734,13 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("inner-popover-content").is_none());
         assert!(
-            cx.debug_bounds("outer-popover-content").is_none(),
-            "a press outside both closes both"
+            cx.debug_bounds("outer-popover-content").is_some(),
+            "a press outside both closes the one in front"
         );
+
+        cx.simulate_click(point(px(300.), px(300.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("outer-popover-content").is_none());
     }
 
     #[gpui::test]

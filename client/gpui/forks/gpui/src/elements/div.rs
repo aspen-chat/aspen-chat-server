@@ -1298,6 +1298,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Aspen fork: [`Self::occlude`], but for a press of the right button, which goes to the
+    /// elements behind this one (`HitboxBehavior::BlockMouseExceptSecondaryPress`).
+    fn occlude_except_secondary_press(mut self) -> Self {
+        self.interactivity().hitbox_behavior = HitboxBehavior::BlockMouseExceptSecondaryPress;
+        self
+    }
+
     /// Set the bounds of this element as a window control area for the platform window.
     /// The fluent API equivalent to [`Interactivity::window_control_area`].
     fn window_control_area(mut self, area: WindowControlArea) -> Self {
