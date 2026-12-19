@@ -378,6 +378,11 @@ mod tests {
         std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
         // A socket nothing listens at, as a crash leaves one.
         drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        // A process another test is starting holds a copy of the listener until it runs its own
+        // program, and the socket answers until then.
+        while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+            std::thread::yield_now();
+        }
         assert!(socket.exists());
         let (first, _) = mpsc::unbounded();
         assert!(matches!(claim(&dir.0, None, first), Claim::First));
