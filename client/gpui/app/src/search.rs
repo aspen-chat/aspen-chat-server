@@ -12,7 +12,7 @@
 //! list by `aspen_client_core::search::merge`, which shows nothing older than where a deployment
 //! with more to give has read to.
 
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::home::{Source, Sources};
 use crate::icons::Icon;
@@ -102,13 +102,18 @@ pub fn button(
                     cx,
                 )
             });
+            let words = panel.read(cx).words.clone();
             let enter = Enter::submits(&panel, |panel, window, cx| panel.search(false, window, cx));
             dialogs::open(window, cx, enter, move |dialog, _, _| {
                 dialog
                     .title(tr::search::heading())
                     .w(px(WIDTH))
-                    .child(panel.clone())
+                    .large_around({
+                        let panel = panel.clone();
+                        move || panel.clone().into_any_element()
+                    })
             });
+            words.update(cx, |words, cx| words.focus(window, cx));
         })
 }
 
@@ -161,7 +166,6 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) -> SearchPanel {
         let words = cx.new(|cx| InputState::new(window, cx));
-        words.update(cx, |words, cx| words.focus(window, cx));
         let subscription = cx.subscribe(&words, |_, _, event: &InputEvent, cx| match event {
             InputEvent::Change => cx.notify(),
             // Enter confirms the dialog, which searches.
@@ -764,13 +768,14 @@ impl Render for SearchPanel {
         let results = self.results(cx);
         v_flex()
             .id("search-panel")
+            .fills_large()
             .gap_4()
             .child(self.form(cx))
             .children(deeper)
             .children(results.map(|results| {
                 div()
                     .id("search-scroll")
-                    .max_h(px(RESULTS_HEIGHT))
+                    .scrolls_in_large(px(RESULTS_HEIGHT))
                     .overflow_y_scroll()
                     .child(results)
             }))

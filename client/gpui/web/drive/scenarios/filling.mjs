@@ -1,0 +1,102 @@
+// A dialog that holds enough to fill a phone's screen fills it, edge to edge but for what the
+// system draws over the edges, and a small one keeps its margins.
+
+import assert from "node:assert/strict";
+import { Finger, PHONE } from "../touch.mjs";
+
+const { width, height } = PHONE.viewport;
+const LATEST = /^Morning! Is everyone around.*\(59\)$/;
+
+/** The colours drawn at the corners of the screen, and where the dialog's title begins. */
+async function ground(app) {
+  const screen = { x: 0, y: 0, width, height };
+  const inset = [2 / width, 2 / height];
+  const [title, ...corners] = await app.colours(screen, [
+    [8 / width, 40 / height],
+    ...[inset[0], 1 - inset[0]].flatMap((x) => [inset[1], 1 - inset[1]].map((y) => [x, y])),
+  ]);
+  return { title, corners };
+}
+
+async function put_away(app, dialog) {
+  await app.page.keyboard.press("Escape");
+  await app.gone(dialog, "Dialog");
+}
+
+export default async function filling({ signed_in }) {
+  const app = await signed_in("/", PHONE);
+  const finger = await Finger.on(app);
+
+  /** Has `open` open the dialog named `dialog`, and checks whether it fills the screen. */
+  const opened = async (dialog, open, { fills = true, writes } = {}) => {
+    await open();
+    await app.find(dialog, "Dialog");
+    await finger.resting("Close", "Button");
+    await app.shot(String(dialog).replaceAll(/\W+/g, "-"));
+    const { title, corners } = await ground(app);
+    const filled = corners.every((corner) => String(corner) === String(title));
+    assert.equal(filled, fills, `${dialog}: ${corners.join("; ")} around ${title}`);
+    // A field that holds the focus as the dialog opens raises the phone's keyboard over it, so
+    // only what is there to be written in has one that does.
+    const { focused } = await app.tree();
+    const field = focused?.role === "TextInput" ? focused.name : undefined;
+    if (fills) {
+      assert.equal(field, writes, `what ${dialog} opened writing in`);
+    }
+  };
+  const pressed = (name) => () => finger.press(name, "Button");
+  // Where a settings dialog has to be scrolled to a button, as a screen reader would press it.
+  const reached = (name) => () => app.press(name, "Button");
+
+  await opened("Settings", pressed("Settings"));
+  // Bots are a developer's.
+  await app.press("Developer mode", "CheckBox");
+  for (const dialog of ["Sign-in and security", "Your bots", "About Aspen"]) {
+    await opened(dialog, reached(dialog));
+    await put_away(app, dialog);
+  }
+  await opened("Your profile", reached("Edit profile"), { writes: "Display name" });
+  await put_away(app, "Your profile");
+  await app.press("Developer mode", "CheckBox");
+  await put_away(app, "Settings");
+  await opened(/ settings$/, pressed("Community settings"));
+  await put_away(app, / settings$/);
+  await opened(/^Invite people/, pressed("Invite people"), { fills: false });
+  await put_away(app, /^Invite people/);
+
+  await finger.press(/^general/, "Link");
+  await opened("Search messages", pressed("Search messages"), { writes: "Words" });
+  await put_away(app, "Search messages");
+  const asked = async () => {
+    await finger.press(/^Add a file or a poll/, "Button");
+    await finger.press(/poll/i, "MenuItem");
+  };
+  await opened("New poll", asked, { writes: "Question" });
+  await put_away(app, "New poll");
+  await opened("Reactions", async () => {
+    await finger.hold(await finger.resting(LATEST));
+    await finger.up();
+    await finger.press("View reactions", "Button");
+  });
+  await put_away(app, "Reactions");
+
+  // Beneath a notch and above a home indicator, which cover what is drawn there.
+  const [notch, indicator] = [47, 34];
+  await finger.session.send("Emulation.setSafeAreaInsetsOverride", {
+    insets: { top: notch, bottom: indicator },
+  });
+  await finger.press("Search messages", "Button");
+  await finger.resting("Close", "Button");
+  await app.shot("beneath-a-notch");
+  const at = (y) => [0.5, y / height];
+  const [covered, first, last, under] = await app.colours({ x: 0, y: 0, width, height }, [
+    at(notch - 2),
+    at(notch + 2),
+    at(height - indicator - 2),
+    at(height - indicator + 2),
+  ]);
+  assert.deepEqual(first, last);
+  assert.notDeepEqual(covered, first);
+  assert.notDeepEqual(under, last);
+  assert.deepEqual(app.errors, []);
+}

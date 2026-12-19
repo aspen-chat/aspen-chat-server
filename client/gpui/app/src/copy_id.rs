@@ -67,8 +67,7 @@ pub fn on(sync: &Sync) -> bool {
     sync.preferences().id_wizard()
 }
 
-/// `menu` with the wizard's entry for `id` at its end, while the wizard is on. An id is copied as
-/// the API writes it, its bare UUID, never as an id type's `Display` names it for logs.
+/// `menu` with the wizard's entry for `id` at its end, while the wizard is on.
 pub fn menu_item(menu: PopupMenu, sync: &Sync, id: uuid::Uuid, thing: IdThing) -> PopupMenu {
     if !on(sync) {
         return menu;
@@ -76,10 +75,14 @@ pub fn menu_item(menu: PopupMenu, sync: &Sync, id: uuid::Uuid, thing: IdThing) -
     menu.item(
         PopupMenuItem::new(tr::bots::copy_id(thing.name()))
             .icon(Icon::IdentificationCard)
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()))
-            }),
+            .on_click(move |_, _, cx| copy(id, cx)),
     )
+}
+
+/// Copies `id` as the API writes it, its bare UUID, never as an id type's `Display` names it for
+/// logs.
+pub fn copy(id: uuid::Uuid, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
 }
 
 /// Whether a copy button copied a moment ago, and what lets that go.
@@ -98,7 +101,7 @@ pub struct CopyIdButton {
 }
 
 impl CopyIdButton {
-    /// `value` is copied as [`menu_item`] copies it.
+    /// `value` is copied as [`copy`] copies it.
     pub fn new(id: impl Into<ElementId>, value: uuid::Uuid, thing: IdThing) -> Self {
         CopyIdButton {
             id: id.into(),

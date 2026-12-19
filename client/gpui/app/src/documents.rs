@@ -187,6 +187,7 @@ impl Render for DocumentPage {
                     channel: None,
                     pointed: None,
                     // The deployment's own words, whose links it vouches for.
+                    selectable: true,
                     links: true,
                 };
                 article

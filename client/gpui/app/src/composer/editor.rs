@@ -6,9 +6,10 @@
 //! each tag, role, and custom emoji read back as a pick of what it names, so they show by name and
 //! are sent again as the references they were.
 //!
-//! Enter saves and Shift+Enter starts a new line; Escape closes what the field has open, then
-//! leaves the message as it was. Saving waits while the text is empty or over the limit; text
-//! unchanged closes the editor at once, as the deployment would change nothing.
+//! Enter saves and Shift+Enter starts a new line, but on a touch screen Enter starts the line and
+//! only Save saves; Escape closes what the field has open, then leaves the message as it was.
+//! Saving waits while the text is empty or over the limit; text unchanged closes the editor at
+//! once, as the deployment would change nothing.
 
 use super::field::{self, Field, StoreNames, Writes};
 use crate::failure::failure_text;

@@ -934,13 +934,13 @@ alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones pl
 
 ## The message box's tools
 
-- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown two ways: docked
+- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown three ways: docked
   below the box as the emoji keyboard, which stays open for several picks, or in a popover by a
-  control (`emoji_picker::popover`, as reactions open it), which closes on a pick. Each hands its
-  pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id; `core::emoji::data`
-  names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
-  kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
-  preferences either client reads.
+  control (`emoji_picker::popover`) or, on a touch screen, a sheet, which close on a pick. Each
+  hands its pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id;
+  `core::emoji::data` names any glyph in any of its tones for assistive technology (`name_of`). The
+  skin tone chosen is kept for the run: the TypeScript client's picker keeps its own in its own
+  storage, not among the preferences either client reads.
 - **A message being edited** (`composer::editor::MessageEditor`) is written in the box's own field
   (`composer::field::Field`, the text, tags and custom emoji as picks, the emoticons, the suggestion
   list, and the emoji keyboard, which opens below the editor), so it decodes and offers what the box
@@ -1542,13 +1542,66 @@ state.
   `MessageContextMenu`'s under-pointer section offers. Picking any other emoji goes through
   `reactions::pick_reaction`, the one place the emoji picker opens from for a reaction: in a dialog
   titled Add a reaction, its search taking the keyboard, closing on a pick, where the TypeScript
-  client opens it in a popover by the control. A refusal is said in a toast once the dialog has
-  gone, where the TypeScript client says it in the picker. A chip's tooltip names the first few to
-  react, as the store keeps them from each read and event; when one of them takes theirs back while
-  others go unnamed, the sync reads the message's reactions again to name the next
-  (`Sync::name_next_reactor`, `AspenSync`'s).
+  client opens it in a popover by the control, or on a touch screen in a sheet. A refusal is said in
+  a toast once the dialog has gone, where the TypeScript client says it in the picker. A chip's
+  tooltip names the first few to react, as the store keeps them from each read and event; when one
+  of them takes theirs back while others go unnamed, the sync reads the message's reactions again to
+  name the next (`Sync::name_next_reactor`, `AspenSync`'s).
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
+
+## On a touch screen
+
+Where the device's one pointer is a finger (`layout::touch_only`), the app works as the TypeScript
+client does there ([Layout and touch](layout.md#touch)).
+
+- **A sheet of choices** (`app/src/bottom_sheet.rs`) is what a menu or a picker is on such a screen:
+  a dialog the gpui-component fork draws across the bottom of the window (`Dialog::bottom_sheet`),
+  with a handle, named for assistive technology alone. A press above it, a pull down, Escape, or the
+  platform's back gesture (Android's back button among them) puts it away. A finger moves the sheet
+  from anywhere on it unless what is under the finger can still scroll up, as what a sheet scrolls
+  itself says, and a list of its own inside it through `bottom_sheet_scrolls_up`. The module's tests
+  hold each of these over touches of exact timing.
+- **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
+  in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
+  finger goes down, when it was sent, and everything the right-click menu offers, from the one list
+  both are drawn from. The device taps the hand as the press takes, in a browser that lets a page
+  ask; GPUI has no way to ask a phone for it, so the phone builds do not. The finger's lift presses
+  nothing. Each choice puts the sheet away first, so what it opens is in the sheet's place. Held on
+  a reaction's chip, a finger shows who reacted with it. The row of actions a pointer hovers up is
+  not drawn there, a message's text is not selected, and a finger shows no tooltip (`tip::Tip`). A
+  screen reader hears how to reach the actions in the row's description, and finds them behind the
+  same unseen button that reaches the row of them elsewhere, which opens the sheet.
+  `conversation/tests/touch.rs` holds these, and `web/drive`'s `touching` the sheets on a phone's
+  page, right to left and in motion too.
+- **A finger held on a picture, a file, a sound, a text card, or a video's poster** opens a menu of
+  its own rather than the message's sheet (`named_menu::NamedHeldMenu`, `attachments::FileMenu` and
+  `PictureMenu`), beneath what is held, or above it without room beneath: what the attachment's
+  right-click menu offers of it, then More options, which opens the message's sheet. A link's chip
+  opens its own menu under a held finger as under a right click. No other context menu opens from a
+  finger: the fork opens one only where its trigger says so.
+- **Every emoji picker but the docked one** opens in a sheet (`emoji_picker::open_sheet`), in the
+  place of the sheet it was opened from: as many whole emoji across as its width holds, in its
+  middle, its search left unfocused so the on-screen keyboard does not rise over them.
+- **Nothing is found only by hovering.** A finger hovers nothing, so what a mouse finds so is drawn
+  at all times there: the options of a channel, a category, a folder of the rail, and a person in a
+  call, and a category's lock. A folder's are drawn though the TypeScript client leaves them to the
+  keyboard, since a finger has no other way to them. A chart reads out the step a tap lands on, and
+  a tap on a video that fills the screen brings its controls back. The handle that drags a channel
+  stays with the keyboard's focus. `web/drive`'s `reaching` holds the options and the lock, and
+  `chart.rs`'s test the chart.
+- **A large dialog fills the screen** (`dialogs::LargeDialog`), as the modals of
+  [Filling a touch-only screen](modals.md#filling-a-touch-only-screen) do: edge to edge, clear only
+  of what the system draws over the edges and of its keyboard, and opening on no field but one that
+  is there to be written in at once (a search's words, a poll's question, a display name), since a
+  focused field raises that keyboard. Its contents scroll beneath its title, by the dialog's own
+  body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
+  where something moves that scroller, as a settings search does. A small dialog keeps its margins.
+  `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
+- **Enter writes a new line** in the message box and in a message's editor (`composer/field.rs`),
+  since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
+  on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a
+  pointer has its Enter send again at once.
 
 ## Activity and saved messages
 
@@ -1879,17 +1932,17 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   closes on a press outside without passing the press on, and keeps the focus, so it opens alike
   from inside another dialog.
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
-  click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
-  `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
-  what the card does, by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three
-  groups parted by rules: Profile, Message, Call (on the builds with calls; it opens the DM and
-  joins its call), Mention, and Copy username; the reader's own Change nickname (which opens their
-  card, where the field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock,
-  Report profile, and Report nickname; and the Roles submenu, Clear nickname, Remove from community
-  (which asks first), Ban from community, and Ban from this server (for a holder of Ban users, on a
-  user of this deployment, opening the dashboard's `admin::users::open_user_ban`); then, while the
-  ID wizard is on, Copy user ID (or bot ID), which a call's participant menu ends with too. Mention
-  writes the person's tag into the box of the channel the menu opened in, as a picked tag
+  click, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and `person_chip`, and
+  after a call's own items on a participant, named Actions for them. It offers what the card does,
+  by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three groups parted by
+  rules: Profile, Message, Call (on the builds with calls; it opens the DM and joins its call),
+  Mention, and Copy username; the reader's own Change nickname (which opens their card, where the
+  field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock, Report profile,
+  and Report nickname; and the Roles submenu, Clear nickname, Remove from community (which asks
+  first), Ban from community, and Ban from this server (for a holder of Ban users, on a user of this
+  deployment, opening the dashboard's `admin::users::open_user_ban`); then, while the ID wizard is
+  on, Copy user ID (or bot ID), which a call's participant menu ends with too. Mention writes the
+  person's tag into the box of the channel the menu opened in, as a picked tag
   (`Composer::insert_tag`), where that box is shown (`Home::composer_in`: the conversation's or the
   open thread's) and the reader may post and tag members there. A member whose membership the reader
   does not hold is read as the menu opens, where the reader could act on members, and the menu is

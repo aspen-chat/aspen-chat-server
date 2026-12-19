@@ -9,7 +9,7 @@
 //! room of its own, so the conversation never moves when it comes or goes.
 
 use super::Composer;
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::manage::bans::open_ban;
 use crate::waiting;
@@ -175,7 +175,7 @@ fn open_top_senders(sync: Sync, io: Io, channel: ChannelId, window: &mut Window,
     );
     let senders = cx.new(|cx| TopSenders::new(sync, io, channel, cx));
     dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
-        dialog.title(heading.clone()).child(senders.clone())
+        dialog.large().title(heading.clone()).child(senders.clone())
     });
 }
 

@@ -440,6 +440,8 @@ pub fn full_screen_layer(window: &mut Window, cx: &mut App) -> Option<AnyElement
         )?
         .test_support()
         .on_mouse_move(|_, _, cx| Players::stir(cx))
+        // A finger moves no pointer.
+        .capture_any_mouse_down(|_, _, cx| Players::stir(cx))
         .capture_key_down(|_, _, cx| Players::stir(cx))
         .children(picture.map(|picture| controls.pressed(picture)))
         // Kept for assistive technology and the keyboard, which bring it back.

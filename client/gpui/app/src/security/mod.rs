@@ -11,7 +11,7 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
-use crate::dialogs::Enter;
+use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::handoff::{self, Passkeys};
@@ -81,16 +81,21 @@ pub fn open(
             // Held by the dialog, so a jump into it is given up once it closes.
             let _open = &surface;
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
-            dialog.w(px(520.)).title(tr::security::title()).child(
-                div()
-                    .id("security-scroll")
-                    .role(Role::ScrollView)
-                    .max_h(room)
-                    .overflow_y_scroll()
-                    .track_scroll(&tracked)
-                    .child(panel.clone())
-                    .test_support(),
-            )
+            let (panel, tracked) = (panel.clone(), tracked.clone());
+            dialog
+                .w(px(520.))
+                .title(tr::security::title())
+                .large_around(move || {
+                    div()
+                        .id("security-scroll")
+                        .role(Role::ScrollView)
+                        .scrolls_in_large(room)
+                        .overflow_y_scroll()
+                        .track_scroll(&tracked)
+                        .child(panel.clone())
+                        .test_support()
+                        .into_any_element()
+                })
         }
     });
 }

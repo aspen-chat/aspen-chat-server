@@ -17,6 +17,7 @@ mod avatar;
 pub mod background;
 mod blocking;
 mod bots;
+mod bottom_sheet;
 pub mod calls;
 pub mod chart;
 mod code_colours;
@@ -45,6 +46,7 @@ mod gallery;
 #[cfg(all(calls, target_os = "linux"))]
 pub mod h264;
 pub mod handoff;
+mod hold;
 mod home;
 pub mod icons;
 mod joining;
