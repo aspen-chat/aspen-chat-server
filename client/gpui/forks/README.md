@@ -202,10 +202,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     used as before. 0.3.0 loads every face it is given at once.
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
-  - `Window::build_a11y_tree` has a window build its accessibility tree with no assistive technology
-    asking for it, and `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical
-    pixels), so the web build's driver finds a control drawn on the canvas. 0.3.0 builds the tree
-    only once the platform asks, which no browser does, and its JSON leaves the bounds out.
+  - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
+    web build's driver finds a control drawn on the canvas. 0.3.0's JSON leaves the bounds out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
