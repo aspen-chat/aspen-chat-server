@@ -344,22 +344,6 @@ describe("FileTransfers", () => {
     expect(sender.state.links).toEqual([]);
   });
 
-  it("shows an offer taken again in place of its ended transfer", async () => {
-    const { sender, receiver } = call();
-    sender.offer(new Blob([new Uint8Array(200_000)]), "notes.bin", true, 60);
-    await settle();
-    receiver.accept(OFFER, "directPreferred");
-    await settle();
-    expect(transferOf(sender.state)).toMatchObject({ status: "completed" });
-    FakeChannel.stalled = true;
-    receiver.accept(OFFER, "directPreferred");
-    await settle();
-    for (const device of [sender, receiver]) {
-      expect(device.state.transfers).toHaveLength(1);
-      expect(transferOf(device.state)).toMatchObject({ status: "moving" });
-    }
-  });
-
   it("relays only when the receiver chose relayOnly", async () => {
     const { sender, receiver } = call();
     sender.offer(new Blob(["x"]), "a.txt", true, 60);

@@ -468,9 +468,6 @@ export class FileTransfers {
       this.#sinks.delete(frame.offer);
       live.state = { ...live.state, toDisk: live.sink !== null };
     }
-    // Transfers are told apart by their offer and other side, so one of an offer taken again takes
-    // the place of the one that ended.
-    this.#finished.delete(key(frame.offer, frame.peer));
     this.#live.set(key(frame.offer, frame.peer), live);
     pc.onicecandidate = (event) => {
       if (event.candidate !== null) {
