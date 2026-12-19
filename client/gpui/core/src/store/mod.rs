@@ -158,6 +158,8 @@ pub struct RecordStore {
     channels: IndexMap<ChannelId, Channel>,
     categories: IndexMap<CategoryId, Category>,
     messages: HashMap<MessageId, Message>,
+    /// How many bootstraps were installed ([`RecordStore::bootstraps`]).
+    bootstraps: u64,
     /// What the caller finds at each message another links to, as read, the oldest read first.
     links: IndexMap<MessageId, LinkedMessage>,
     /// The messages warnings are about, as the warnings show them, the oldest read first.
@@ -348,6 +350,7 @@ impl RecordStore {
             channels: IndexMap::new(),
             categories: IndexMap::new(),
             messages: HashMap::new(),
+            bootstraps: 0,
             links: IndexMap::new(),
             warned: IndexMap::new(),
             attachments: HashMap::new(),
@@ -607,6 +610,12 @@ impl RecordStore {
             .is_some_and(|removed| *removed >= since)
     }
 
+    /// How many bootstraps the store was filled from. Each lets every message and every window
+    /// go, so what a view read on its own before the latest is to be read again.
+    pub fn bootstraps(&self) -> u64 {
+        self.bootstraps
+    }
+
     // Missing records
 
     /// Whether the server said there is no such record; told on the topic its record would come
@@ -734,6 +743,8 @@ impl RecordStore {
             store.touch(Topic::Rings);
             let RecordStore {
                 now: _,
+                // Never starts over, so a view that outlives a sign-out still finds it changed.
+                bootstraps: _,
                 users,
                 missing,
                 communities,
@@ -917,6 +928,7 @@ impl RecordStore {
     pub fn held_size(&self) -> usize {
         let RecordStore {
             now: _,
+            bootstraps: _,
             users,
             missing,
             communities,

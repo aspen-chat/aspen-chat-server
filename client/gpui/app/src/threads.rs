@@ -12,6 +12,7 @@ use crate::conversation::{Conversation, Head};
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::listed::Asked;
 use crate::navigate::Navigate;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -141,8 +142,7 @@ pub struct ThreadPanel {
     starter: MessageId,
     body: Body,
     following: Option<Task<()>>,
-    /// Whether the starter was asked for, so it is asked for once.
-    asked: bool,
+    asked: Asked,
     /// Keeps the starter, drawn at the panel's head, while the panel is open.
     _starter: Shown,
 }
@@ -193,7 +193,7 @@ impl ThreadPanel {
             starter,
             body,
             following: None,
-            asked: false,
+            asked: Asked::default(),
             _starter: shown_starter,
         }
     }
@@ -435,8 +435,11 @@ impl Render for ThreadPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let header = self.header(window, cx);
-        if !self.asked && self.sync.store().message(self.starter).is_none() {
-            self.asked = true;
+        let ask = {
+            let store = self.sync.store();
+            store.message(self.starter).is_none() && self.asked.first(self.starter, &store)
+        };
+        if ask {
             let sync = self.sync.clone();
             let starter = self.starter;
             cx.spawn(async move |_, _| {

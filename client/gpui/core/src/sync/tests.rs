@@ -3321,7 +3321,43 @@ fn a_channel_read_on_demand_is_shown_under_way_until_it_ends_even_when_it_fails(
             .contains(&Topic::Channel(channel_id())),
         "what showed the read under way is told it ended"
     );
-    let store = h.sync.store();
-    assert!(store.channel(channel_id()).is_none());
-    assert!(!store.missing(Missing::Channel(channel_id())));
+    {
+        let store = h.sync.store();
+        assert!(store.channel(channel_id()).is_none());
+        assert!(!store.missing(Missing::Channel(channel_id())));
+    }
+    // What is told draws whatever shows it again, which asks again.
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(
+        h.asked(&channel),
+        1,
+        "a read that failed is asked for on and on"
+    );
+}
+
+#[test]
+fn a_channel_whose_read_failed_is_asked_for_again_on_the_next_connection() {
+    let channel = format!("/api/v1/channels/{CHANNEL}");
+    let answered = channel.clone();
+    let mut h = harness(
+        move |request| (path(request) == answered).then(|| problem(500, "internal")),
+        vec![
+            Connection::ending(vec![ready(true, None), caught_up()]),
+            Connection::open(vec![ready(true, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(h.asked(&channel), 1);
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(h.asked(&channel), 2);
 }

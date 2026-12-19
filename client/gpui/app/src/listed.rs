@@ -393,7 +393,27 @@ impl Render for Bodies {
 /// (`useMessageOnDemand`).
 pub struct OnDemand {
     sync: Sync,
-    asked: RefCell<HashSet<MessageId>>,
+    asked: RefCell<Asked>,
+}
+
+/// The messages a view asked for on its own, so each is asked for once, until a bootstrap lets
+/// the store's messages go and they are to be asked for again.
+#[derive(Default)]
+pub struct Asked {
+    messages: HashSet<MessageId>,
+    /// The store's count of bootstraps when they were asked for.
+    bootstraps: u64,
+}
+
+impl Asked {
+    /// Whether `message`, which `store` lacks, is yet to be asked for; it is noted as asked for.
+    pub fn first(&mut self, message: MessageId, store: &RecordStore) -> bool {
+        if self.bootstraps != store.bootstraps() {
+            self.bootstraps = store.bootstraps();
+            self.messages.clear();
+        }
+        self.messages.insert(message)
+    }
 }
 
 impl OnDemand {
@@ -418,7 +438,7 @@ impl OnDemand {
         if store.missing(Missing::Message(id)) {
             return Err(());
         }
-        if self.asked.borrow_mut().insert(id) {
+        if self.asked.borrow_mut().first(id, store) {
             let sync = self.sync.clone();
             cx.spawn(async move |_| {
                 if let Err(error) = sync.load_message(id).await {
