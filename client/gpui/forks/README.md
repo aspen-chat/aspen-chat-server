@@ -256,6 +256,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `HitboxBehavior::BlockMouseExceptSecondaryPress`, which `occlude_except_secondary_press` gives
     an element, blocks the mouse as `BlockMouse` does but for a press of the right button without
     Shift, which what is behind it hears (`Frame::hit_test_for`). 0.3.0 can let only scrolling by.
+  - `App::hide_cursor_until_mouse_moves` hides the pointer until it moves, as 0.3.0 does only for a
+    key typed.
   - Under forced colours (`App::set_forced_highlight`, which the client sets while the system draws
     in a few colours of its own), every element outlines in the highlight what its fill no longer
     shows: that it is selected or a button pressed, within its bounds, and that it has the
