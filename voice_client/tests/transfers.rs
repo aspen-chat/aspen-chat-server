@@ -599,7 +599,7 @@ async fn the_other_sides_cancel_closes_the_transfer_and_discards_what_was_writte
     assert_eq!(sink.written_bytes().len() as u64, CHUNK_BYTES);
 }
 
-/// Transfers are told apart by their offer and other side, so two of one name are never listed.
+/// `transfers.test.ts`: "shows an offer taken again in place of its ended transfer".
 #[tokio::test(start_paused = true)]
 async fn an_offer_taken_again_shows_in_place_of_its_ended_transfer() {
     let (w, server, _, _) = in_call(pattern(200_000)).await;

@@ -62,7 +62,7 @@ async function signalling_of(app) {
   return sockets;
 }
 
-export default async function calling({ signed_in, open, launch_own, directory, name, other }) {
+export default async function calling({ signed_in, open, launch_own, directory, other }) {
   const browser = await launch_own(with_devices(directory));
   const owner = await signed_in(null, { init: noting }, browser);
   const signalling = await signalling_of(owner);
