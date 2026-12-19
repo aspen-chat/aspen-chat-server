@@ -1530,6 +1530,25 @@ impl Conversation {
         self.note_seen_soon(window, cx);
     }
 
+    /// Has this frame tell assistive technology of more of the rows out of view, outward from those
+    /// on screen ([`Hearing::tell_more`]). Whether it then tells of them all.
+    fn tell_more(&self) -> bool {
+        let count = self.ids.len();
+        // Before the list was first laid out, the newest are nearest.
+        let drawn = match self.newest_on_screen() {
+            Some(newest) => self.list.laid_out_scroll_top().item_ix..newest + 1,
+            None => count..count,
+        };
+        let outward = (1..=count).flat_map(|away| {
+            let above = drawn.start.checked_sub(away);
+            let below = Some(drawn.end + away - 1).filter(|at| *at < count);
+            [above, below].into_iter().flatten()
+        });
+        let id = |at| self.ids[at];
+        self.hearing
+            .tell_more(drawn.clone().map(id), outward.map(id))
+    }
+
     /// The row at `at`, out of view and so not drawn, as assistive technology reads it: who wrote
     /// the message, when, and what it says, or of a closed run how many messages it holds. With
     /// the first row goes what heads a thread. Says too whether all of it was read in time
@@ -1538,6 +1557,10 @@ impl Conversation {
         let Some(id) = self.ids.get(at).copied() else {
             return (Vec::new(), true);
         };
+        if !self.hearing.tells(id) {
+            // Told of by a frame after this one, which `Self::tell_more` has drawn.
+            return (Vec::new(), true);
+        }
         let mut whole = true;
         let mut message = |id: MessageId| {
             let (item, read) = self.unseen_message(id)?;
@@ -3465,6 +3488,11 @@ impl Render for Conversation {
         self.note_seen_soon(window, cx);
         let entity = cx.entity();
         self.hearing.begin();
+        if !window.is_a11y_active() {
+            self.hearing.stop_telling();
+        } else if !self.tell_more() {
+            cx.defer_in(window, |_, _, cx| cx.notify());
+        }
         let messages = self.text.scaled(
             list(self.list.clone(), {
                 let entity = entity.clone();

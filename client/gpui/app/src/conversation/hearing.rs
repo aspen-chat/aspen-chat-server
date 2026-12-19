@@ -15,6 +15,11 @@ use web_time::Instant;
 /// input; the rest are read by the frames after.
 const ALLOWANCE: Duration = Duration::from_millis(4);
 
+/// How many rows out of view one frame tells of for the first time. A browser makes elements of
+/// each and lays them out within the frame (`accesskit_dom`): a full window's at once held a fast
+/// desktop for 50 milliseconds, and these hold it for about 5.
+pub const NEW_ROWS: usize = 24;
+
 /// One message as it is told.
 #[derive(Clone)]
 pub struct Told {
@@ -34,6 +39,9 @@ pub struct Hearing {
     locale: RefCell<String>,
     /// When the frame being drawn stops reading, set by the first message it reads.
     until: Cell<Option<Instant>>,
+    /// The rows told of since assistive technology began to listen, which every later frame tells
+    /// of.
+    begun: RefCell<HashSet<MessageId>>,
 }
 
 impl Hearing {
@@ -45,6 +53,33 @@ impl Hearing {
             self.told.borrow_mut().clear();
             self.locale.replace(shown);
         }
+    }
+
+    /// Begins telling of rows: of those `drawn`, which are told of as drawn and must go on being
+    /// once out of view, and of the first [`NEW_ROWS`] not yet told of in `outward`, every other
+    /// row from the nearest to the farthest. Whether that leaves none for the frames after.
+    pub fn tell_more(
+        &self,
+        drawn: impl Iterator<Item = MessageId>,
+        outward: impl Iterator<Item = MessageId>,
+    ) -> bool {
+        let mut begun = self.begun.borrow_mut();
+        begun.extend(drawn);
+        let mut waiting = outward.filter(|id| !begun.contains(id));
+        let next: Vec<_> = waiting.by_ref().take(NEW_ROWS).collect();
+        let all = waiting.next().is_none();
+        begun.extend(next);
+        all
+    }
+
+    /// Whether the row of `id` is told of yet.
+    pub fn tells(&self, id: MessageId) -> bool {
+        self.begun.borrow().contains(&id)
+    }
+
+    /// Nothing listens: whatever listens next is told of every row anew.
+    pub fn stop_telling(&self) {
+        self.begun.borrow_mut().clear();
     }
 
     /// Message `id` as `label` and `text` have it, and whether it is told whole: the text of one
@@ -116,12 +151,13 @@ impl Hearing {
     /// Keeps what is told of the messages `held` alone.
     pub fn retain(&mut self, held: &HashSet<MessageId>) {
         self.told.get_mut().retain(|id, _| held.contains(id));
+        self.begun.get_mut().retain(|id| held.contains(id));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ALLOWANCE, Hearing, Told};
+    use super::{ALLOWANCE, Hearing, NEW_ROWS, Told};
     use aspen_client_core::store::Topic;
     use aspen_wire::MessageId;
     use uuid::Uuid;
@@ -163,5 +199,28 @@ mod tests {
             tell(&hearing, first, "changed", false).0.text.as_deref(),
             Some("changed")
         );
+    }
+
+    #[test]
+    fn a_frame_tells_of_the_nearest_rows_and_the_next_goes_on() {
+        let mut hearing = Hearing::default();
+        let ids: Vec<_> = (0..NEW_ROWS as u128 * 2 + 3)
+            .map(|id| MessageId::from(Uuid::from_u128(id)))
+            .collect();
+        let told = |hearing: &Hearing| ids.iter().filter(|id| hearing.tells(**id)).count();
+        let frame = |hearing: &Hearing| {
+            hearing.tell_more(ids[..2].iter().copied(), ids[2..].iter().copied())
+        };
+        assert!(!frame(&hearing));
+        assert_eq!(told(&hearing), 2 + NEW_ROWS);
+        assert!(hearing.tells(ids[1 + NEW_ROWS]) && !hearing.tells(ids[2 + NEW_ROWS]));
+        assert!(!frame(&hearing));
+        assert!(frame(&hearing), "the last of them is told of");
+        assert_eq!(told(&hearing), ids.len());
+
+        hearing.retain(&ids[..5].iter().copied().collect());
+        assert_eq!(told(&hearing), 5);
+        hearing.stop_telling();
+        assert_eq!(told(&hearing), 0);
     }
 }

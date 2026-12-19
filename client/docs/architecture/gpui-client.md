@@ -549,10 +549,12 @@ and holds the view by the row at its top and an offset into it. It does what the
   the row is first drawn, never a page's as it lands (`Conversation::naming` passes over a message
   not yet read); pictures are decoded off the main thread; a font's file is opened only for a family
   text asks for (the `cosmic-text` fork's `FontSystem::varies_to`); what assistive technology is
-  told of the messages out of view is kept as it was read, and no more than 4 milliseconds of it is
-  read in a frame (`conversation::hearing`); and the one face too large to decompress within a frame
-  is decompressed ahead (`fonts::bundled`). It holds memory too: 300 short messages add no more than
-  its `ROWS_MEMORY` to an empty channel's.
+  told of the messages out of view is kept as it was read, no more than 4 milliseconds of it is read
+  in a frame, and no more than 24 of them are told of for the first time in one
+  (`conversation::hearing`), since a browser makes elements of each and lays them out within the
+  frame; and the one face too large to decompress within a frame is decompressed ahead
+  (`fonts::bundled`). It holds memory too: 300 short messages add no more than its `ROWS_MEMORY` to
+  an empty channel's.
 - **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
@@ -578,11 +580,13 @@ and holds the view by the row at its top and an offset into it. It does what the
   message the window holds is told to assistive technology, drawn or not: a message out of view is
   an article of the same name with its text within it, made from the store as the tree is written
   (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
-  no height, along the edge of the list it lies past. Focusing one, or asking for it to be scrolled
-  to, brings its row into view as a row key does (`Conversation::reach_row`), and it is drawn from
-  then on; a closed blocked run is told as the one line it draws. On a computer, the time a grouped
-  message does not show appears while the pointer is over the row or focus is in it, after what the
-  message ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
+  no height, along the edge of the list it lies past. A channel opening or a page landing tells of
+  them over the frames that follow, the nearest to what is on screen first, so a full window takes
+  about a dozen; one told of stays told of. Focusing one, or asking for it to be scrolled to, brings
+  its row into view as a row key does (`Conversation::reach_row`), and it is drawn from then on; a
+  closed blocked run is told as the one line it draws. On a computer, the time a grouped message
+  does not show appears while the pointer is over the row or focus is in it, after what the message
+  ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
   (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
   faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
   drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the

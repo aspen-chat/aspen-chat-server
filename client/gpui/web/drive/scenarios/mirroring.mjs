@@ -48,6 +48,55 @@ async function zoomed(signed_in, times) {
   }
 }
 
+/** The most rows out of view one frame writes for the first time (`conversation::hearing`). */
+const NEW_ROWS = 24;
+
+/** Opening a channel writes the messages out of view a few a frame, however many are loaded, so
+ *  the browser never lays them all out at once, and goes on until each is there. Counted rather than
+ *  timed, which would judge the machine. */
+async function opened_in_slices(app) {
+  await app.click("random", "Link");
+  await app.gone(LATEST);
+  await app.page.evaluate(() => {
+    window.slices = [];
+    window.observer = new MutationObserver((records) => {
+      const rows = new Set(
+        records
+          .flatMap(({ addedNodes }) => [...addedNodes])
+          .filter((node) => node instanceof Element)
+          .flatMap((node) => [node, ...node.querySelectorAll("*")])
+          .filter((node) => node.role === "article" && node.style.height === "0px"),
+      );
+      window.slices.push(rows.size);
+    });
+    window.observer.observe(document.querySelector("[data-accesskit]"), {
+      childList: true,
+      subtree: true,
+    });
+  });
+  await app.click("general", "Link");
+  await app.find(LATEST);
+  const rows = await app.until(async () => {
+    const rows = () =>
+      app.page.evaluate(() => document.querySelectorAll("[data-accesskit] [role=article]").length);
+    const before = await rows();
+    await app.page.waitForTimeout(500);
+    return before > 0 && before === (await rows()) && before;
+  }, "the channel's rows to be written");
+  const slices = await app.page.evaluate(() => {
+    window.observer.disconnect();
+    return window.slices.filter((rows) => rows > 0);
+  });
+  console.log(`${rows} rows, those out of view in slices of ${slices}`);
+  assert.ok(Math.max(...slices) <= NEW_ROWS, `a frame wrote ${slices} rows out of view`);
+  const unseen = slices.reduce((sum, rows) => sum + rows, 0);
+  assert.ok(unseen > NEW_ROWS, `only ${unseen} rows were out of view, too few to show it`);
+  assert.ok(rows >= PAGE, `${rows} rows were written of a page of ${PAGE}`);
+}
+
+/** The messages a channel opens with (`MESSAGE_PAGE_SIZE`), fewer than the channel has. */
+const PAGE = 50;
+
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
 
 export default async function mirroring({ open, signed_in }) {
@@ -71,6 +120,8 @@ export default async function mirroring({ open, signed_in }) {
   await app.page.keyboard.press("Escape");
   await app.gone("Settings", "Dialog");
   await mirrored(app, "the conversation come back to");
+
+  await opened_in_slices(app);
 
   await app.click(/^Message/, "MultilineTextInput");
   await app.page.keyboard.type("a");
