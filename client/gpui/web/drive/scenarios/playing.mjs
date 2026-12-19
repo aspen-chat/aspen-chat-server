@@ -218,6 +218,11 @@ async function videos({ signed_in, launch_own }, backend) {
   const alike = ({ own, shown }) =>
     own.flat().every((part, index) => Math.abs(part - shown.flat()[index]) <= 3);
   const brightest = (colour) => colour.indexOf(Math.max(...colour));
+  // Until its first picture, which is red, the poster stands there: its second, the green one.
+  await app.until(
+    async () => brightest((await drawn()).shown[1]) === 0,
+    "the first picture to take the poster's place",
+  );
   // Each second's colour in its turn, on the frame the browser presents then.
   const seen = new Set();
   await app.until(async () => {
