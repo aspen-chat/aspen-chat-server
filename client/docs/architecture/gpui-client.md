@@ -1581,6 +1581,13 @@ client does there ([Layout and touch](layout.md#touch)).
 - **Every emoji picker but the docked one** opens in a sheet (`emoji_picker::open_sheet`), in the
   place of the sheet it was opened from: as many whole emoji across as its width holds, in its
   middle, its search left unfocused so the on-screen keyboard does not rise over them.
+- **Nothing is found only by hovering.** A finger hovers nothing, so what a mouse finds so is drawn
+  at all times there: the options of a channel, a category, a folder of the rail, and a person in a
+  call, and a category's lock. A folder's are drawn though the TypeScript client leaves them to the
+  keyboard, since a finger has no other way to them. A chart reads out the step a tap lands on, and
+  a tap on a video that fills the screen brings its controls back. The handle that drags a channel
+  stays with the keyboard's focus. `web/drive`'s `reaching` holds the options and the lock, and
+  `chart.rs`'s test the chart.
 
 ## Activity and saved messages
 

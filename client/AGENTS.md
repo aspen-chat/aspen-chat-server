@@ -555,9 +555,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   and on WebGPU), picture and sound to stay in step, a machine too slow for a video to drop its
   frames rather than hold up a key press, a DM to ring, and a file to arrive whole. `embedding` and
   `plugin_view` hold the pages the app shows to their place, their frames, and the pointer and the
-  keyboard where they show, and `playing` plays a message's sounds and videos. `plugin_view` and
-  part of `auditing` need the operator command, as `ASPEN_OPERATOR`, and the first the
-  `wasm32-wasip2` target, since it builds `plugins/calendar`. A change to `web/`, to
+  keyboard where they show, and `playing` plays a message's sounds and videos. `reaching` is a
+  finger's alone, on a page opened as a phone's (`touch.mjs`): what hovering shows a mouse is drawn
+  outright. `plugin_view` and part of `auditing` need the operator command, as `ASPEN_OPERATOR`, and
+  the first the `wasm32-wasip2` target, since it builds `plugins/calendar`. A change to `web/`, to
   `accesskit_dom`, or to what the app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the

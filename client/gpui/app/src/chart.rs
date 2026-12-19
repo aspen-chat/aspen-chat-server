@@ -338,7 +338,20 @@ impl RenderOnce for LineChart {
         };
 
         let hover_state = state.clone();
-        let move_state = state.clone();
+        let read_state = state.clone();
+        let read_at: Rc<dyn Fn(Point<Pixels>, &mut App)> = Rc::new(move |at, cx| {
+            read_state.update(cx, |state, cx| {
+                let drawn = state.bounds.get();
+                let plot = Plot::of(drawn, lone, count, &scale);
+                let offset = f32::from(at.x - drawn.origin.x) - MARGIN_LEFT;
+                let at = nearest_step(f64::from(offset), f64::from(plot.width), count);
+                if state.hovered != at {
+                    state.hovered = at;
+                    cx.notify();
+                }
+            });
+        });
+        let read_pressed = read_at.clone();
         let key_state = state.clone();
         let frame = div()
             .id(self.id.clone())
@@ -361,17 +374,10 @@ impl RenderOnce for LineChart {
                     });
                 }
             })
-            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-                move_state.update(cx, |state, cx| {
-                    let drawn = state.bounds.get();
-                    let plot = Plot::of(drawn, lone, count, &scale);
-                    let offset = f32::from(event.position.x - drawn.origin.x) - MARGIN_LEFT;
-                    let at = nearest_step(f64::from(offset), f64::from(plot.width), count);
-                    if state.hovered != at {
-                        state.hovered = at;
-                        cx.notify();
-                    }
-                });
+            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| read_at(event.position, cx))
+            // A finger hovers nothing: its tap reads the values where it lands.
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                read_pressed(event.position, cx)
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let key = match event.keystroke.key.as_str() {
@@ -654,4 +660,80 @@ pub fn caption(id: &str, title: String, hint: Option<String>, cx: &App) -> Div {
                 .text_xs()
                 .text_color(tokens.ink_muted)
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChartSeries, LineChart};
+    use crate::theme::{self, Choices};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        Context, InputEvent as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+        Styled as _, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window,
+        WindowAppearance, black, div, point, px,
+    };
+    use std::rc::Rc;
+
+    /// Five steps, the first 0, the last 4.
+    struct Charted;
+
+    impl Render for Charted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let series = ChartSeries {
+                name: "Members".into(),
+                color: black(),
+                values: (0..5).map(|value| Some(f64::from(value))).collect(),
+            };
+            let step = |at: i64| format!("step {at}");
+            div().w(px(400.)).child(LineChart::new(
+                "chart",
+                "Members".to_owned(),
+                (0..5).collect(),
+                vec![series],
+                Rc::new(step),
+                Rc::new(step),
+            ))
+        }
+    }
+
+    /// Draws the window and answers whether the readout says `values`.
+    fn says(values: &str, cx: &mut VisualTestContext) -> bool {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            !window.find_all_by_label(values).is_empty()
+        })
+    }
+
+    /// A finger hovers nothing, so its tap reads the values of the step it lands on, and the next
+    /// tap another's.
+    #[gpui_kit::test]
+    fn a_tap_reads_the_values_where_it_lands(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Charted);
+        assert!(!says("0, step 0", cx));
+        let chart = cx.update(|window, _| window.find("chart").bounds());
+        let tap = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                cx.update(|window, cx| {
+                    let touch = TouchEvent {
+                        id: TouchId(1),
+                        phase,
+                        position: at,
+                        predicted_position: None,
+                        force: None,
+                    };
+                    window.dispatch_event(touch.to_platform_input(), cx);
+                });
+            }
+        };
+        tap(point(chart.left() + px(45.), chart.center().y), cx);
+        assert!(says("0, step 0", cx));
+        tap(chart.center(), cx);
+        assert!(says("2, step 2", cx));
+    }
 }
