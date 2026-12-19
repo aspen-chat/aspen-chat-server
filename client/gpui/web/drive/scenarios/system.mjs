@@ -15,10 +15,19 @@ async function drawn(app) {
   return app.page.screenshot({ clip: { x: 0, y: 0, width: bounds.x - SCROLL_BAR, height } });
 }
 
-/** What is `drawn` once nothing is on its way, the last fonts among it, and it has stayed the same
- *  for half a second, which a font takes to be unpacked and drawn. */
+/** What is `drawn` once nothing is on its way, the last fonts among it, unpacked and drawn, and it
+ *  has stayed the same for half a second. */
 async function settled(app) {
   await app.page.waitForLoadState("networkidle");
+  // Asked of no text, which needs no font of its own.
+  await app.until(
+    () =>
+      app.page.evaluate(async () => {
+        const module = await import(new URL("/aspen_web.js", window.location.href).href);
+        return JSON.parse(module.text_drawn("")).waiting === 0;
+      }),
+    "the fonts to arrive",
+  );
   let last;
   let since;
   return app.until(async () => {

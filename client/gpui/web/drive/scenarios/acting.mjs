@@ -160,19 +160,22 @@ export default async function acting({ signed_in }) {
   const slider = await app.find(/./, "Slider");
   const before = slider.aria.numeric_value;
   const { min_numeric_value: least, max_numeric_value: most } = slider.aria;
-  const wanted = before === most ? least : most;
-  await page.evaluate(
-    ([id, value]) => {
-      const element = document.getElementById(`node-${id}`);
-      element.value = value;
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    },
-    [slider.id, String(wanted)],
-  );
-  await app.until(async () => {
-    const { aria } = await app.find(slider.name, "Slider");
-    return aria.numeric_value !== before;
-  }, "the slider to move");
+  const set = async (value) => {
+    await page.evaluate(
+      ([id, value]) => {
+        const element = document.getElementById(`node-${id}`);
+        element.value = value;
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      [slider.id, String(value)],
+    );
+  };
+  const reads = async () => (await app.find(slider.name, "Slider")).aria.numeric_value;
+  await set(before === most ? least : most);
+  await app.until(async () => (await reads()) !== before, "the slider to move");
   await mirrored(app, "the settings");
+  // The account keeps it, and the scenarios after this one share the account.
+  await set(before);
+  await app.until(async () => (await reads()) === before, "the slider to be put back");
   assert.deepEqual(app.errors, []);
 }
