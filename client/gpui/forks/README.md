@@ -1166,6 +1166,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     its presence has gone, as it keeps a closing dialog. Where the device reduces motion
     (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
     pixels over 150 ms as it opens and removes it at once when it closes.
+  - A finger may hold a sheet partly out (`WindowExt::hold_sheet`), which then follows it with its
+    dim as far along, and let go of it (`release_sheet`, or `close_sheet`), which takes it the rest
+    of the way from where it is; `Sheet::on_scroll` hears the pans over it and over what it darkens.
+    1.0.0's sheets only open and close.
   - Where the application sets gpui-base's `PopupDeparture` (above), a dismissed context menu and a
     dismissed dropdown menu are drawn, without the context menu's cover over the window, while they
     leave (`Departing`; a dropdown's through its `Popover`), and a dropdown menu keeps the menu it

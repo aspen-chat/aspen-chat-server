@@ -2,13 +2,26 @@
 //! End, so what lies past its edge is read without a pointer, as a browser lets a focused
 //! `tabindex="0"` region be scrolled. A pointer's wheel or a touch pad scrolls it along the axis
 //! the gesture moves on, as a browser's does: a sideways swipe scrolls it, and a swipe or a
-//! wheel's turn up or down scrolls what holds it, not it. clippy's `disallowed-methods`
+//! wheel's turn up or down scrolls what holds it, not it. A finger's sideways move is its own while
+//! it has room left that way, and otherwise whatever holds it may take it, as the member drawer
+//! does (`home/drawer_swipe.rs`). clippy's `disallowed-methods`
 //! (`clippy.toml`) holds every sideways scroll to this one, but for a row of controls, each of
 //! which Tab reaches itself.
 
 use crate::theme::ActiveTokens as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+/// Whether the region had room to go the way a finger has just moved it by `moved`, its offset
+/// already past it.
+fn had_room(scroll: &ScrollHandle, moved: Pixels) -> bool {
+    let before = scroll.offset().x - moved;
+    if moved < px(0.) {
+        before > px(1.) - scroll.max_offset().x
+    } else {
+        moved > px(0.) && before < px(-1.)
+    }
+}
 
 /// How far one press of an arrow key scrolls.
 const STEP: Pixels = px(48.);
@@ -75,7 +88,7 @@ impl RenderOnce for Sideways {
             .read(cx)
             .clone();
         let ring = cx.tokens().accent;
-        let keyed = scroll.clone();
+        let (keyed, panned) = (scroll.clone(), scroll.clone());
         // As the last layout left it, which is all there is to go on before this one.
         let scrolls = scroll.max_offset().x > px(0.);
         let reached = !self.while_scrolling || scrolls;
@@ -106,6 +119,12 @@ impl RenderOnce for Sideways {
                     .focus_visible(|style| style.border_1().border_color(ring))
             })
             .track_scroll(&scroll)
+            .on_scroll(move |event, _, cx| {
+                let moved = event.delta.pixel_delta(px(0.)).x;
+                if event.source == ScrollSource::Touch && had_room(&panned, moved) {
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(move |event, window, cx| {
                 // The offset runs from zero, where the region starts, down to minus its overflow.
                 let at = keyed.offset();

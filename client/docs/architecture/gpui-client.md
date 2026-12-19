@@ -743,10 +743,19 @@ has nothing but fingers is `layout::touch_only`, the TypeScript client's media q
 - **The arithmetic** of a finger (how hard an end pulls back, how a throw slows, how fast a finger
   was going, where a swipe lands, a pinch's zoom) is `aspen_client_core`'s `touch` and
   `gallery_zoom`, held to the TypeScript client's by `spec/touch_vectors.json`.
+- **The member drawer** (`home::drawer_swipe`, `Drawer.tsx`'s `useSwipe`) comes out under a finger
+  that moves toward the inline start across the channel or a thread, and goes back under one that
+  moves toward the inline end across it, the channel, or what it darkens. It stays under the finger,
+  and let go of it goes the way it was thrown, or whichever way it is more than half. A move mostly
+  up or down is the list's, one over a region that scrolls sideways is that region's while it has
+  room that way (`app::sideways`), and a second finger breaks the swipe off. The gpui-component
+  fork's `Window::hold_sheet` and `release_sheet` place it. With motion reduced it follows the
+  finger alike, and settles by fading.
 
-`web/drive`'s `dragging` checks these with fingers sent through Chromium's own input
+`web/drive`'s `dragging` and `drawer` check these with fingers sent through Chromium's own input
 (`web/drive/fingers.mjs`): back through 600 messages, each step moving the view by the finger's own
-and the top of what is loaded never coming into view, and stopping a throw.
+and the top of what is loaded never coming into view; stopping a throw; and the drawer each way, in
+right to left too.
 
 ## What a message shows besides its text
 
