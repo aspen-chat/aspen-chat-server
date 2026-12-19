@@ -3,8 +3,8 @@
 //! camera, and a shared screen, with a game's sound from the capture helper beside it. Each track
 //! this opens is closed once the engine lets it go, the voice server refuses it, or the call is
 //! left, so the system shows a device in use only while it is. The engine runs on a thread of its
-//! own, or in a browser as a task of the page, and tells `observer` of each snapshot there; everything here is called on the UI thread,
-//! where the account's `Client` lives.
+//! own, or in a browser as a task of the page, and tells `observer` of each snapshot there;
+//! everything here is called on the UI thread, where the account's `Client` lives.
 
 use aspen_client_core::net::Client;
 #[cfg(native_media)]
@@ -13,9 +13,9 @@ use aspen_client_io::Io;
 use aspen_client_io::call::{CallCredentials, CallFiles, CallNetwork};
 #[cfg(native_media)]
 use aspen_client_webrtc::{Audio, H264Library, Speaker, VideoCodecs};
-use aspen_client_webrtc::{
-    CameraChoice, CameraError, ScreenChoice, ScreenContent, ShareEvents, WebRtc,
-};
+#[cfg(native_media)]
+use aspen_client_webrtc::{CameraChoice, CameraError};
+use aspen_client_webrtc::{ScreenChoice, ScreenContent, ShareEvents, WebRtc};
 use aspen_wire::ChannelId;
 use futures::future::LocalBoxFuture;
 use std::cell::RefCell;
@@ -85,6 +85,12 @@ struct Opened {
     clear: bool,
     /// Whether it has been given to the engine: a screen is once the user picks what to share.
     given: bool,
+}
+
+/// A camera closed for another to be sent in its place.
+pub struct Released {
+    /// The closed one's `Opened::clear`.
+    clear: bool,
 }
 
 /// What became of a track at a snapshot.
@@ -230,60 +236,77 @@ impl CallEngine {
         }
     }
 
-    /// Opens a camera, `choice`, and sends it, unless one is open already. `refused` is whether
-    /// the latest snapshot observed shows the voice server's refusal of an earlier camera, which
-    /// this clears.
+    /// Opens a camera, `choice`, and sends it as `give_camera` does, unless one is open already.
+    #[cfg(native_media)]
     pub fn start_camera(&self, choice: &CameraChoice, refused: bool) -> Result<(), CameraError> {
-        let mut camera = self.camera.borrow_mut();
-        if camera.is_some() {
-            return Ok(());
+        if self.camera.borrow().is_none() {
+            self.give_camera(self.webrtc.open_camera(choice)?, refused);
         }
-        let track = self.webrtc.open_camera(choice)?;
+        Ok(())
+    }
+
+    /// Sends `track`, a camera just opened, where none is open. `refused` is whether the latest
+    /// snapshot observed shows the voice server's refusal of an earlier camera, which this
+    /// clears.
+    pub fn give_camera(&self, track: TrackId, refused: bool) {
         if refused {
             self.engine.clear_source_refusal();
         }
         self.engine.start_source(MediaSource::Camera, track.clone());
-        *camera = Some(Opened {
+        *self.camera.borrow_mut() = Some(Opened {
             track,
             held: false,
             clear: !refused,
             given: true,
         });
-        Ok(())
     }
 
-    /// Sends the camera `choice` in place of the one open, on the camera's sender with no new
-    /// offer (`voice.ts`'s `#swapCamera`). The open camera closes first, since a camera may be
-    /// open once at a time; one that cannot open stops the camera, as it would have stopped had
-    /// the user turned it off. Nothing changes while no camera is open.
+    /// Sends the camera `choice` in place of the one open (`release_camera`); one that cannot open
+    /// stops the camera, as it would have stopped had the user turned it off. Nothing changes
+    /// while no camera is open.
+    #[cfg(native_media)]
     pub fn swap_camera(&self, choice: &CameraChoice) -> Result<(), CameraError> {
-        let mut camera = self.camera.borrow_mut();
-        let Some(open) = camera.take() else {
+        let Some(released) = self.release_camera() else {
             return Ok(());
         };
-        self.webrtc.close_track(&open.track);
-        match self.webrtc.open_camera(choice) {
+        let opened = self.webrtc.open_camera(choice);
+        match opened {
             Ok(track) => {
-                self.engine
-                    .replace_source(MediaSource::Camera, track.clone());
-                *camera = Some(Opened {
-                    track,
-                    held: false,
-                    clear: open.clear,
-                    given: true,
-                });
+                self.replace_camera(released, track);
                 Ok(())
             }
             Err(error) => {
-                self.engine.stop_source(MediaSource::Camera);
+                self.stop_camera();
                 Err(error)
             }
         }
     }
 
+    /// Closes the camera open while the call goes on sending it, for another to take its place
+    /// (`replace_camera`) on its sender with no new offer (`voice.ts`'s `#swapCamera`), since a
+    /// camera may be open once at a time; `None` where none is open.
+    pub fn release_camera(&self) -> Option<Released> {
+        let open = self.camera.borrow_mut().take()?;
+        self.webrtc.close_track(&open.track);
+        Some(Released { clear: open.clear })
+    }
+
+    /// Sends `track`, a camera just opened, in place of the one released.
+    pub fn replace_camera(&self, released: Released, track: TrackId) {
+        self.engine
+            .replace_source(MediaSource::Camera, track.clone());
+        *self.camera.borrow_mut() = Some(Opened {
+            track,
+            held: false,
+            clear: released.clear,
+            given: true,
+        });
+    }
+
+    /// Stops sending a camera, and closes it if it is open.
     pub fn stop_camera(&self) {
+        self.engine.stop_source(MediaSource::Camera);
         if let Some(camera) = self.camera.borrow_mut().take() {
-            self.engine.stop_source(MediaSource::Camera);
             self.webrtc.close_track(&camera.track);
         }
     }

@@ -717,11 +717,13 @@ impl Settings {
         let capabilities = crate::calls::CAPABILITIES;
         section("settings-audio", tr::settings::audio(), cx)
             .when(capabilities.audio_device_choice, |section| {
-                section.children(notice(calls, cx)).child(anchor(
-                    Setting::UserAudioMicrophone,
-                    device_select(Kind::Microphone, &self.sync, calls, cx),
-                    cx,
-                ))
+                section
+                    .children(notice(Kind::Microphone, calls, cx))
+                    .child(anchor(
+                        Setting::UserAudioMicrophone,
+                        device_select(Kind::Microphone, &self.sync, calls, cx),
+                        cx,
+                    ))
             })
             .when(capabilities.input_volume, |section| {
                 section.child(anchor(
@@ -749,11 +751,13 @@ impl Settings {
                 cx,
             ))
             .when(capabilities.video, |section| {
-                section.child(anchor(
-                    Setting::UserAudioCamera,
-                    device_select(Kind::Camera, &self.sync, calls, cx),
-                    cx,
-                ))
+                section
+                    .children(notice(Kind::Camera, calls, cx))
+                    .child(anchor(
+                        Setting::UserAudioCamera,
+                        device_select(Kind::Camera, &self.sync, calls, cx),
+                        cx,
+                    ))
             })
             .children(h264_entry(cx))
             .into_any_element()

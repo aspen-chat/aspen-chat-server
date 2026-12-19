@@ -12,7 +12,7 @@
 use super::engine::CallEngine;
 use super::files::HeldFile;
 use super::source_picker::{self, Offered, Picker};
-use super::video::{Bound, Videos, Wanted};
+use super::video::{Bound, Picture, Videos, Wanted};
 use crate::sounds::{Looping, Sound};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
@@ -118,7 +118,10 @@ pub struct Devices {
     /// Whether the browser names the microphones and speakers, which are listed only then;
     /// `None` until it has answered.
     #[cfg(target_family = "wasm")]
-    pub access: Option<crate::web_devices::Access>,
+    pub microphone: Option<crate::web_devices::Access>,
+    /// The same of the cameras.
+    #[cfg(target_family = "wasm")]
+    pub camera: Option<crate::web_devices::Access>,
 }
 
 /// The device preferences as last given to WebRTC.
@@ -145,11 +148,14 @@ pub fn chosen<'a>(choice: &DeviceChoice, devices: &'a [Device]) -> Option<&'a De
 }
 
 /// Why the camera is not sent, until dismissed or tried again (`CameraProblem` in the
-/// TypeScript client). A desktop asks no permission of its cameras, so none is denied.
+/// TypeScript client).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraFailure {
     /// The system lists no camera.
     None,
+    /// The user or the system refused it. A desktop asks no permission of its cameras.
+    #[cfg(target_family = "wasm")]
+    Denied,
     /// None of the cameras opened.
     Failed,
     /// The voice server would not take it.
@@ -309,19 +315,6 @@ pub fn connected(status: CallStatus) -> bool {
             false
         }
     }
-}
-
-/// The camera to open: the one `CallCamera` names, else the one the user chose, else the first
-/// that opens.
-fn camera_choice(sync: &Sync, engine: &CallEngine, cx: &App) -> CameraChoice {
-    cx.try_global::<CallCamera>().map_or_else(
-        || {
-            let choice = sync.preferences().device(&VIDEO_INPUT);
-            let cameras = engine.webrtc().cameras();
-            CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
-        },
-        |camera| camera.0.clone(),
-    )
 }
 
 /// Every account's calls at every deployment it uses, in every window: the user is in one call
@@ -823,36 +816,14 @@ impl Calls {
         }
     }
 
-    /// Turns the camera on: the one `CallCamera` names, else the one the user chose, else the
-    /// first that opens.
-    pub fn start_camera(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        self.camera_failure = None;
-        let choice = camera_choice(&self.sync, engine, cx);
-        let opened = engine.start_camera(&choice, self.refused(MediaSource::Camera));
-        self.camera_opened(opened, cx);
-    }
-
-    /// Moves the camera sent to the one chosen now, on its sender with no new offer
-    /// (`CallEngine::swap_camera`); a camera that cannot open turns the camera off, saying why.
-    fn swap_camera(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        self.camera_failure = None;
-        let choice = camera_choice(&self.sync, engine, cx);
-        let opened = engine.swap_camera(&choice);
-        self.camera_opened(opened, cx);
-    }
-
     fn camera_opened(&mut self, opened: Result<(), CameraError>, cx: &mut Context<Self>) {
         if let Err(error) = opened {
             log::warn!("the camera did not open: {error:?}");
             self.camera_failure = Some(match error {
                 CameraError::NoCamera => CameraFailure::None,
                 CameraError::Failed(_) => CameraFailure::Failed,
+                #[cfg(target_family = "wasm")]
+                CameraError::Denied => CameraFailure::Denied,
             });
         }
         self.follow_video(cx);
@@ -860,6 +831,7 @@ impl Calls {
     }
 
     pub fn stop_camera(&mut self, cx: &mut Context<Self>) {
+        self.forget_camera();
         if let Some(engine) = &self.engine {
             engine.stop_camera();
         }
@@ -1084,25 +1056,25 @@ impl Calls {
     }
 
     /// The newest picture of the user's own camera, mirrored, while video shows.
-    pub fn own_camera(&self) -> Option<Arc<RenderImage>> {
+    pub fn own_camera(&self) -> Option<Picture> {
         let track = self.engine.as_ref()?.camera()?;
-        self.videos.as_ref()?.image(&track)
+        self.videos.as_ref()?.picture(&track)
     }
 
     /// The newest picture of the user's own share, while video shows.
-    pub fn own_screen(&self) -> Option<Arc<RenderImage>> {
+    pub fn own_screen(&self) -> Option<Picture> {
         let track = self.sent(MediaSource::Screen)?;
-        self.videos.as_ref()?.image(&track)
+        self.videos.as_ref()?.picture(&track)
     }
 
     /// The newest picture of `user`'s `source`, while it is watched and video shows.
-    pub fn picture(&self, user: Uuid, source: MediaSource) -> Option<Arc<RenderImage>> {
+    pub fn picture(&self, user: Uuid, source: MediaSource) -> Option<Picture> {
         let video = self
             .state
             .videos
             .iter()
             .find(|video| video.user == user && video.source == source)?;
-        self.videos.as_ref()?.image(&video.track)
+        self.videos.as_ref()?.picture(&video.track)
     }
 
     /// The track of `source` the engine sends, or is asked to.
@@ -1171,8 +1143,8 @@ impl Calls {
                 }
             };
             wanted.extend(engine.camera().map(|track| Wanted {
+                mirror: platform::mirrors(engine.webrtc(), &track),
                 track,
-                mirror: true,
                 bound: Bound::Camera,
             }));
             wanted.extend(
@@ -1265,7 +1237,7 @@ impl Calls {
     }
 
     /// The newest picture of what is full screen, once one has arrived.
-    pub fn expanded_picture(&self) -> Option<Arc<RenderImage>> {
+    pub fn expanded_picture(&self) -> Option<Picture> {
         let me = self.sync.store().me().map(|me| me.id);
         match self.expanded()? {
             Expanded::Camera(user) if Some(user) == me => self.own_camera(),
@@ -1409,6 +1381,7 @@ impl Calls {
         }
         self.state = state;
         if left {
+            self.forget_camera();
             self.told.clear();
             self.held_files.clear();
             self.camera_failure = None;

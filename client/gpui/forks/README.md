@@ -236,6 +236,16 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     driver measures how long input waits. 0.3.0's headless context draws a window as soon as
     anything in it changes and runs tasks until none is left.
 
+  - `LiveImage` (`src/live_image.rs`, the web build's alone) is a picture read from a page's
+    `<video>`: `surface` draws it fitted, clipped, rounded, faded, covered, and, where asked,
+    mirrored as any picture is (`Window::paint_live_image`), through the part of `paint_image` that
+    paints a tile, which both share. A new frame neither lays out nor paints: the window presents
+    the scene last drawn again, and the renderer copies the frame as it does. Several videos' frames
+    that come between two of the window's are one present. Only a frame of another size asks for a
+    paint. In a window GPUI draws less often (one without focus) videos keep their pace over the
+    scene last drawn. 0.3.0 has `paint_surface`, which Metal alone draws, and an `img` whose every
+    frame is another image in the atlas.
+
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
 
@@ -379,6 +389,13 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
   Its manifest names `tiny-skia`, marked. `tests/colr.rs` draws `tests/colr/aspen-colr-test.ttf`,
   which `tests/colr/build.py` writes with fontTools, and a COLRv1 and a bitmap emoji font where one
   is installed (or named by `ASPEN_COLRV1_EMOJI_FONT`).
+
+- **Live images** (`src/live_images.rs`, the web build's alone) holds a texture for each
+  `gpui::LiveImage`, drawn by the pipeline that draws every picture. Before a frame is drawn, the
+  newest frame of each image the scene shows is copied into its texture by the browser
+  (`Queue::copy_external_image_to_texture`), on the GPU where the browser decoded it there; none is
+  copied for an image no scene shows. A texture goes with its image's last clone, when the video's
+  size changes, and with every other when the WebGL context or the WebGPU device is lost.
 
 - **Vulkan before GL:** a native window's context is made on an instance with Vulkan alone, refusing
   software adapters, and only when that gives none that configures the surface on one with Vulkan
@@ -1210,6 +1227,9 @@ it was.
   - On a Mac, where Safari and Chrome give a mouse wheel's notches in pixels, they are told apart
     from a trackpad's travel (`wheel.rs`) and sent as `ScrollSource::Notches`. 0.3.0 sends both as
     the same precise scrolling.
+  - Full screen is the whole page's, the elements over the canvas with it, and the application hears
+    of the window entering and leaving it, as the browser leaves it on Escape without the page
+    seeing the key. 0.3.0 makes the canvas alone full screen and says nothing.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

@@ -36,16 +36,18 @@ function write_voice(path) {
   writeFileSync(path, Buffer.concat([header, samples]));
 }
 
-/** What launches a browser whose devices are Chromium's fake ones, its microphones sounding like
- *  a voice written in `directory`, and which every page may use. */
-export function with_devices(directory) {
+/** What launches a browser whose devices are Chromium's fake ones, `cameras` of them cameras, its
+ *  microphones sounding like a voice written in `directory`, and which every page may use. `args`
+ *  are further arguments of the browser's. */
+export function with_devices(directory, { cameras = 1, args = [] } = {}) {
   const voice = join(directory, "voice.wav");
   write_voice(voice);
   return {
     args: [
-      "--use-fake-device-for-media-stream",
+      `--use-fake-device-for-media-stream=device-count=${cameras}`,
       `--use-file-for-fake-audio-capture=${voice}`,
       "--use-fake-ui-for-media-stream",
+      ...args,
     ],
   };
 }

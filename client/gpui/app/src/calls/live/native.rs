@@ -98,7 +98,53 @@ pub struct DeviceWatch {
     _polling: Task<()>,
 }
 
+/// The camera to open: the one `CallCamera` names, else the one the user chose, else the first
+/// that opens.
+fn camera_choice(sync: &Sync, engine: &CallEngine, cx: &App) -> CameraChoice {
+    cx.try_global::<CallCamera>().map_or_else(
+        || {
+            let choice = sync.preferences().device(&VIDEO_INPUT);
+            let cameras = engine.webrtc().cameras();
+            CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
+        },
+        |camera| camera.0.clone(),
+    )
+}
+
+/// Whether the user's own picture from `track`, a camera, is shown as a mirror would: a desktop's
+/// cameras all face whoever uses them.
+pub(super) fn mirrors(_: &WebRtc, _: &TrackId) -> bool {
+    true
+}
+
 impl Calls {
+    /// Turns the camera on: the one `CallCamera` names, else the one the user chose, else the
+    /// first that opens.
+    pub fn start_camera(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        self.camera_failure = None;
+        let choice = camera_choice(&self.sync, engine, cx);
+        let opened = engine.start_camera(&choice, self.refused(MediaSource::Camera));
+        self.camera_opened(opened, cx);
+    }
+
+    /// Moves the camera sent to the one chosen now, on its sender with no new offer
+    /// (`CallEngine::swap_camera`); a camera that cannot open turns the camera off, saying why.
+    pub(super) fn swap_camera(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        self.camera_failure = None;
+        let choice = camera_choice(&self.sync, engine, cx);
+        let opened = engine.swap_camera(&choice);
+        self.camera_opened(opened, cx);
+    }
+
+    /// No camera is ever still opening.
+    pub(super) fn forget_camera(&mut self) {}
+
     /// Reads the system's devices again, as a list of them opens; nothing where WebRTC cannot
     /// start.
     pub fn list_devices(&mut self, cx: &mut Context<Self>) {

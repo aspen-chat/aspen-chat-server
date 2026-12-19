@@ -496,6 +496,11 @@ features = [
     "js",
 ]
 
+# Aspen fork: the element a live image is read from (`src/live_image.rs`).
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys]
+version = "0.3"
+features = ["HtmlVideoElement"]
+
 [target.'cfg(target_family = "wasm")'.dev-dependencies.wasm-bindgen]
 version = "0.2.120"
 

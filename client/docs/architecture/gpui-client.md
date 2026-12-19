@@ -2755,9 +2755,7 @@ desktop's; In a browser, below, says where the web build differs.
 The web build runs the same engine on the page's one thread, so it needs no cross-origin isolation:
 `voice_client::runtime` gives it the page's timers and tasks where tokio's are elsewhere,
 `aspen_client_io::call` its HTTP, WebSockets, and files, and `aspen_client_webrtc::web` its peer
-connections over the browser's. Voice, files, and a DM's rings work as the desktop's do. Cameras and
-screens are neither sent nor drawn (`CAPABILITIES.video`), and a call with them is heard without
-them.
+connections over the browser's. Voice, files, cameras, and a DM's rings work as the desktop's do.
 
 - **The microphone** opens only once the call says the user may speak
   (`CallObserver::microphone_wanted`), since opening it is what asks them, so someone joining to
@@ -2773,9 +2771,22 @@ them.
   zero in the connection's statistics, so a check measures what the second element plays
   (`data-voice-track`).
 - **Devices** are listed by the browser and followed as it tells of changes (`web_devices`); it
-  names them only once the page may use the microphone, so until then Settings and the call bar's
-  menus say why none are listed, with Allow microphone where the user has not been asked
-  (`AccessNotice`). Safari lets a page choose no speaker, and both say so.
+  names microphones and speakers only once the page may use the microphone, and cameras once it may
+  use the camera, so until then Settings and the call bar's menus say why none are listed, with
+  Allow microphone or Allow camera where the user has not been asked (`AccessNotice`). Safari lets a
+  page choose no speaker, and both say so.
+- **What is seen** is drawn on the app's canvas like everything else. Each track plays in a
+  `<video>` in no document (`webrtc/src/web/video.rs`), which the renderer copies into a texture the
+  track keeps (`gpui::LiveImage`, the `gpui` and `gpui_renderer_wgpu` forks), so what clips, rounds,
+  and covers a picture does so to a video, and a hole in the canvas is not needed. A new frame
+  presents the scene last drawn again with that texture renewed, and the call screen is drawn again
+  only for a first frame or one of another shape (`calls/video/web.rs`). Nothing is copied for a
+  video out of view, and its texture goes with the track.
+- **The camera** is asked for at 1080p30, the chosen one first and then each other until one opens,
+  as `browserMedia.ts` does (`webrtc/src/web/camera.rs`). One the user or the browser refuses, none
+  at all, and none that starts are told apart in the call bar. Another is opened before the one it
+  replaces closes. The user sees their own mirrored, unless the browser says it faces away from
+  them. Cameras are named, and listed, once the page may use one, as microphones are below.
 - **The call's cues, the ringtone, and the dial tone** play through Web Audio like the app's other
   sounds (`sounds::web_speaker`), since the browser cancels the echo of everything the page plays. A
   page nobody has pressed yet may play nothing, so a ring that comes then is seen and not heard.
@@ -2784,8 +2795,12 @@ them.
   Firefox and Safari have none, so there it is held in the browser's memory until it has arrived and
   Save on its row downloads it, until it is dismissed or the call is left.
 
-`web/drive`'s `calling`, `ringing`, and `transferring` scenarios check all of this between two
-browser pages on a deployment.
+A picture made full screen makes the whole page full screen, and the browser's own way out of that,
+Escape, leaves both.
+
+`web/drive`'s `calling`, `watching`, `ringing`, and `transferring` scenarios check all of this
+between two browser pages on a deployment, `watching` what is drawn of the cameras, through WebGL
+and through WebGPU.
 
 ## Accessibility
 

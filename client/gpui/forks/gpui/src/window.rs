@@ -1715,6 +1715,9 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// Aspen fork: whether a live image the window shows has a frame it has not presented.
+    #[cfg(target_family = "wasm")]
+    live_image_fresh: Rc<Cell<bool>>,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -1796,6 +1799,31 @@ impl FramePacer {
             self.last_frame = Some(now);
         }
         false
+    }
+}
+
+/// Aspen fork: the radii that keep `visible`, a picture drawn within `frame`, inside `frame`
+/// rounded by `radii`: each less what the picture leaves bare beside its corner. Where it leaves
+/// none they are the frame's, and where it leaves the whole corner it needs none; between, they cut
+/// no less than the frame's corner does, so the picture never shows past it.
+#[cfg(any(target_family = "wasm", test))]
+fn rounded_within(
+    frame: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+) -> Corners<Pixels> {
+    let left = visible.left() - frame.left();
+    let right = frame.right() - visible.right();
+    let top = visible.top() - frame.top();
+    let bottom = frame.bottom() - visible.bottom();
+    let bare = |radius: Pixels, across: Pixels, down: Pixels| {
+        (radius - across.max(down)).max(Pixels::ZERO)
+    };
+    Corners {
+        top_left: bare(radii.top_left, left, top),
+        top_right: bare(radii.top_right, right, top),
+        bottom_right: bare(radii.bottom_right, right, bottom),
+        bottom_left: bare(radii.bottom_left, left, bottom),
     }
 }
 
@@ -2167,6 +2195,8 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        #[cfg(target_family = "wasm")]
+        let live_image_fresh = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
@@ -2336,6 +2366,8 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            #[cfg(target_family = "wasm")]
+            let live_image_fresh = live_image_fresh.clone();
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
@@ -2428,6 +2460,15 @@ impl Window {
                 // Idle display-link ticks must neither consume a frame slot nor
                 // wake a demand-driven frame source.
                 if has_frame_demand && frame_pacer.should_defer(now, min_frame_interval) {
+                    // Aspen fork: what is drawn waits for its turn, as in a window without focus;
+                    // a video goes on, over the scene last drawn.
+                    #[cfg(target_family = "wasm")]
+                    if live_image_fresh.get() {
+                        handle
+                            .update(&mut cx, |_, window, _| window.present())
+                            .context("presenting live images")
+                            .log_err();
+                    }
                     // Don't lose a pending forced render to throttling.
                     deferred_force_render |= force_render;
                     // Deferred by throttling: ask demand-driven platforms to retry.
@@ -2498,6 +2539,9 @@ impl Window {
                     || needs_present.get()
                     || scene_animation_interval.get().is_some()
                     || high_rate_input;
+                // Aspen fork: a video's new frame is presented over the scene last drawn.
+                #[cfg(target_family = "wasm")]
+                let needs_present = needs_present || live_image_fresh.get();
                 if should_draw {
                     measure("frame duration", || {
                         handle
@@ -2933,6 +2977,8 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            #[cfg(target_family = "wasm")]
+            live_image_fresh,
             scene_animation_interval,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -4797,6 +4843,8 @@ impl Window {
             self.scene_animation_interval.get().is_some(),
         );
         self.needs_present.set(false);
+        #[cfg(target_family = "wasm")]
+        self.live_image_fresh.set(false);
         profiling::finish_frame!();
     }
 
@@ -6483,9 +6531,74 @@ impl Window {
         self.image_atlas_cache
             .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
 
+        self.paint_picture_tile(
+            tile,
+            visible_bounds,
+            image_bounds,
+            corner_radii,
+            grayscale,
+            false,
+        );
+        Ok(())
+    }
+
+    /// Aspen fork: paints what `<video>` `image` reads, which the renderer keeps up to date, as
+    /// [`Self::paint_image`] paints a picture: what `bounds` shows of `image_bounds`. A new frame
+    /// needs no paint until its size changes.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    #[cfg(target_family = "wasm")]
+    pub fn paint_live_image(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        image: &crate::LiveImage,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        let visible_bounds = bounds.intersect(&image_bounds);
+        if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
+            return;
+        }
+        let Some(tile) = self.sprite_atlas.live_image_tile(image) else {
+            return;
+        };
+        image.painted(
+            || {
+                let live_image_fresh = self.live_image_fresh.clone();
+                let invalidator = self.invalidator.clone();
+                Rc::new(move || {
+                    live_image_fresh.set(true);
+                    invalidator.wake_platform();
+                })
+            },
+            &self.sprite_atlas,
+        );
+        self.paint_picture_tile(
+            tile,
+            visible_bounds,
+            image_bounds,
+            rounded_within(bounds, visible_bounds, corner_radii),
+            false,
+            image.mirrored(),
+        );
+    }
+
+    /// Aspen fork: paints what `visible_bounds` shows of the picture that fills `image_bounds`
+    /// from `tile`, as a mirror shows it if `mirrored`.
+    fn paint_picture_tile(
+        &mut self,
+        tile: AtlasTile,
+        visible_bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        grayscale: bool,
+        mirrored: bool,
+    ) {
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
-        let sub_tile = if visible_bounds == image_bounds {
+        let mut sub_tile = if visible_bounds == image_bounds {
             tile
         } else {
             let x_offset_ratio =
@@ -6524,6 +6637,12 @@ impl Window {
                 ..tile
             }
         };
+        if mirrored {
+            // The same part counted from the tile's other edge, read from its right to its left.
+            sub_tile.bounds.origin.x =
+                tile.bounds.left() + tile.bounds.right() - sub_tile.bounds.left();
+            sub_tile.bounds.size.width = DevicePixels(-sub_tile.bounds.size.width.0);
+        }
 
         let content_mask = self.snapped_content_mask();
         let scaled = self.element_scale;
@@ -6542,7 +6661,6 @@ impl Window {
             tile: sub_tile,
             opacity,
         });
-        Ok(())
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.
@@ -9563,6 +9681,37 @@ mod tests {
     };
 
     // Aspen fork: the tests of the fork's own changes.
+    #[test]
+    fn test_aspen_a_letterboxed_picture_stays_within_its_frame_s_corners() {
+        let radii = Corners::all(px(8.));
+        let frame = bounds(point(px(10.), px(20.)), size(px(160.), px(90.)));
+        assert_eq!(rounded_within(frame, frame, radii), radii);
+
+        // Three pixels bare on either side leave five of each corner, and ten leave none.
+        let inset = |across: f32| {
+            bounds(
+                point(px(10. + across), px(20.)),
+                size(px(160. - 2. * across), px(90.)),
+            )
+        };
+        assert_eq!(
+            rounded_within(frame, inset(3.), radii),
+            Corners::all(px(5.))
+        );
+        assert_eq!(rounded_within(frame, inset(10.), radii), Corners::default());
+
+        let left_half = bounds(frame.origin, size(px(80.), px(90.)));
+        assert_eq!(
+            rounded_within(frame, left_half, radii),
+            Corners {
+                top_left: px(8.),
+                top_right: Pixels::ZERO,
+                bottom_right: Pixels::ZERO,
+                bottom_left: px(8.),
+            }
+        );
+    }
+
     #[gpui::test]
     fn test_aspen_window_title_reads_back(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| EmptyView);

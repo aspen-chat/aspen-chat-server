@@ -150,6 +150,8 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             } = held.unsent();
             let camera = camera.map(|failure| match failure {
                 CameraFailure::None => tr::voice::camera_none(),
+                #[cfg(target_family = "wasm")]
+                CameraFailure::Denied => tr::voice::camera_denied(),
                 CameraFailure::Failed => tr::voice::camera_failed(),
                 CameraFailure::Unsent => tr::voice::camera_unsent(),
             });

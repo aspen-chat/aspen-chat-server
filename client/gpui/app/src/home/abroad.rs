@@ -318,7 +318,11 @@ impl Home {
             home.follow_rings(window, cx);
             cx.notify();
         });
-        (calls, changed)
+        let resized = cx.observe_window_bounds(window, {
+            let calls = calls.clone();
+            move |home, window, cx| home.full_screen.window_changed(&calls, window, cx)
+        });
+        (calls, Subscription::join(changed, resized))
     }
 
     /// The calls the user is in, joining, or failed to join or start, wherever it is, with the

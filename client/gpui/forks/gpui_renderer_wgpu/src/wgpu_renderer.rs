@@ -1080,6 +1080,8 @@ impl WgpuRenderer {
                 log::error!(
                     "Browser graphics context was lost; rendering has stopped. Reload the page to recover."
                 );
+                // Aspen fork: a live image holds a texture as large as its video.
+                self.atlas.clear();
                 self.unconfigure_surface();
             }
             return false;
@@ -1339,6 +1341,8 @@ impl WgpuRendererCore {
         );
 
         self.atlas.before_frame();
+        #[cfg(target_family = "wasm")]
+        self.atlas.fill_live_images(scene);
 
         let gamma_params = GammaParams {
             gamma_ratios: self.rendering_params.gamma_ratios,

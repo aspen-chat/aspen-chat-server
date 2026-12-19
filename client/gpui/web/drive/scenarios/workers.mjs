@@ -66,19 +66,15 @@ async function attach(app, name, mimeType, buffer) {
 /** The colours in the middle of the quarters of the picture whose button is `name`, as drawn. */
 async function quarters(app, name) {
   const { bounds } = await app.find(name, "Button");
-  const shot = (await app.page.screenshot({ clip: bounds })).toString("base64");
-  return app.page.evaluate(async (png) => {
-    const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes]));
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-    context.drawImage(bitmap, 0, 0);
-    const at = (x, y) =>
-      [...context.getImageData(bitmap.width * x, bitmap.height * y, 1, 1).data]
-        .slice(0, 3)
-        .map((level) => Math.round(level / 255))
-        .join("");
-    return [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)];
-  }, shot);
+  const points = [
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+  ];
+  return (await app.colours(bounds, points)).map((colour) =>
+    colour.map((level) => Math.round(level / 255)).join(""),
+  );
 }
 
 async function pictures(app, name) {

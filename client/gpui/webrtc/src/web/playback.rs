@@ -95,7 +95,9 @@ impl Page {
         Ok(Player { audio, scaled })
     }
 
-    pub(super) fn stop(&self, id: &TrackId) {
+    /// Lets go of a track that is received no longer.
+    pub(super) fn lose(&self, id: &TrackId) {
+        self.received.borrow_mut().remove(id);
         if self.players.borrow_mut().remove(id).is_some() {
             self.close_when_unused();
         }

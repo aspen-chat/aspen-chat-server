@@ -273,7 +273,9 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
                 let (sync, calls) = (sync.clone(), calls.clone());
                 move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
                     let menu = match kind {
-                        Kind::Microphone if lists => with_notice(menu, &calls, cx),
+                        Kind::Microphone | Kind::Camera if lists => {
+                            with_notice(menu, kind, &calls, cx)
+                        }
                         Kind::Speaker if lists => match no_speaker_choice() {
                             Some(words) => with_words(menu, words),
                             None => menu,
@@ -331,67 +333,88 @@ fn keep_current(
     .detach();
 }
 
-/// What stands in for the microphones and speakers the browser will not name yet, and whether the
-/// user can be asked to allow them; `None` once they are listed, and where the system lists them
-/// unasked.
+/// What stands in for devices of `kind` the browser will not name yet, and, while the user can be
+/// asked to allow them, what the button that asks says; `None` once they are listed, and where
+/// the system lists them unasked.
 #[cfg(target_family = "wasm")]
-fn withheld(calls: &Calls) -> Option<(String, bool)> {
-    use crate::web_devices::Access;
-    match calls.devices().access? {
-        Access::Granted => None,
-        Access::Locked => Some((tr::settings::microphone_locked(), true)),
-        Access::Denied => Some((tr::settings::microphone_denied(), false)),
-        Access::Absent => Some((tr::settings::no_microphone(), false)),
+fn withheld(kind: Kind, calls: &Calls) -> Option<(String, Option<String>)> {
+    use crate::web_devices::{Access, Permission};
+    let (devices, permission) = (calls.devices(), permission_of(kind));
+    let access = match permission {
+        Permission::Microphone => devices.microphone?,
+        Permission::Camera => devices.camera?,
+    };
+    match (access, permission) {
+        (Access::Granted, _) => None,
+        (Access::Locked, Permission::Microphone) => Some((
+            tr::settings::microphone_locked(),
+            Some(tr::settings::allow_microphone()),
+        )),
+        (Access::Locked, Permission::Camera) => Some((
+            tr::settings::camera_locked(),
+            Some(tr::settings::allow_camera()),
+        )),
+        (Access::Denied, Permission::Microphone) => Some((tr::settings::microphone_denied(), None)),
+        (Access::Denied, Permission::Camera) => Some((tr::settings::camera_denied(), None)),
+        (Access::Absent, Permission::Microphone) => Some((tr::settings::no_microphone(), None)),
+        (Access::Absent, Permission::Camera) => Some((tr::settings::no_camera(), None)),
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn withheld(_: &Calls) -> Option<(String, bool)> {
+fn withheld(_: Kind, _: &Calls) -> Option<(String, Option<String>)> {
     None
 }
 
-/// Asks the user for the microphone, whose permission names the devices.
-fn allow(calls: &Entity<Calls>, cx: &mut App) {
-    #[cfg(target_family = "wasm")]
-    calls.update(cx, |calls, cx| calls.allow_devices(cx));
-    #[cfg(not(target_family = "wasm"))]
-    let _ = (calls, cx);
+/// The permission that names devices of `kind`.
+#[cfg(target_family = "wasm")]
+fn permission_of(kind: Kind) -> crate::web_devices::Permission {
+    use crate::web_devices::Permission;
+    match kind {
+        Kind::Microphone | Kind::Speaker | Kind::NotificationSpeaker => Permission::Microphone,
+        Kind::Camera => Permission::Camera,
+    }
 }
 
-/// Settings' words for what the browser withholds (`AccessNotice`): a button that asks for the
-/// permission while it can still be asked, or what to do once it was refused.
-pub fn notice(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
-    let (words, asks) = withheld(calls.read(cx))?;
+/// Asks the user for the permission that names devices of `kind`.
+fn allow(kind: Kind, calls: &Entity<Calls>, cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    calls.update(cx, |calls, cx| calls.allow_devices(permission_of(kind), cx));
+    #[cfg(not(target_family = "wasm"))]
+    let _ = (kind, calls, cx);
+}
+
+/// Settings' words for the devices of `kind` the browser withholds (`AccessNotice`): a button that
+/// asks for the permission while it can still be asked, or what to do once it was refused.
+pub fn notice(kind: Kind, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+    let (words, asks) = withheld(kind, calls.read(cx))?;
     let calls = calls.clone();
     Some(
         v_flex()
             .gap_1p5()
             .items_start()
             .child(muted(words, cx))
-            .children(asks.then(|| {
-                Button::new("settings-allow-microphone")
+            .children(asks.map(|asks| {
+                Button::new(SharedString::from(format!("settings-allow-{}", kind.id())))
                     .outline()
-                    .label(tr::settings::allow_microphone())
-                    .on_click(move |_, _, cx| allow(&calls, cx))
+                    .label(asks)
+                    .on_click(move |_, _, cx| allow(kind, &calls, cx))
             }))
             .into_any_element(),
     )
 }
 
-/// [`notice`] at the head of the call bar's menu of microphones.
-fn with_notice(menu: PopupMenu, calls: &Entity<Calls>, cx: &App) -> PopupMenu {
-    let Some((words, asks)) = withheld(calls.read(cx)) else {
+/// [`notice`] at the head of the call bar's menu of microphones or cameras.
+fn with_notice(menu: PopupMenu, kind: Kind, calls: &Entity<Calls>, cx: &App) -> PopupMenu {
+    let Some((words, asks)) = withheld(kind, calls.read(cx)) else {
         return menu;
     };
     let menu = with_words(menu, words);
-    if !asks {
+    let Some(asks) = asks else {
         return menu;
-    }
+    };
     let calls = calls.clone();
-    menu.item(
-        PopupMenuItem::new(tr::settings::allow_microphone())
-            .on_click(move |_, _, cx| allow(&calls, cx)),
-    )
+    menu.item(PopupMenuItem::new(asks).on_click(move |_, _, cx| allow(kind, &calls, cx)))
 }
 
 fn with_words(menu: PopupMenu, words: String) -> PopupMenu {

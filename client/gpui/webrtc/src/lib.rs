@@ -131,6 +131,9 @@ pub enum CameraError {
     /// No camera would start, each named with why in WebRTC's words: in use by a program that
     /// holds it alone, or not readable by this user.
     Failed(String),
+    /// The user or the system refused it to the page. A desktop's cameras ask no permission.
+    #[cfg(target_family = "wasm")]
+    Denied,
 }
 
 /// Where a shared screen's picture comes from.
@@ -245,8 +248,8 @@ pub use web::{
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(any(webrtc_linked, target_family = "wasm"));
 
-/// Whether this build's WebRTC is Google's library, which captures screens and cameras and hands
-/// the app each frame it receives. The browser's does neither for this app yet.
+/// Whether this build's WebRTC is Google's library, which captures screens. The browser's does not
+/// for this app yet.
 const LIBRARY: bool = cfg!(webrtc_linked);
 
 /// What a call through this WebRTC can do that another call's may not (the TypeScript client's
@@ -266,10 +269,10 @@ pub struct Capabilities {
 }
 
 /// This build's [`Capabilities`]: every one where it carries the library, whose shim does each on
-/// every platform it is built for; those of sound alone in a browser; and none in a build without
-/// either.
+/// every platform it is built for; all but capturing a screen in a browser; and none in a build
+/// without either.
 pub const CAPABILITIES: Capabilities = Capabilities {
-    video: LIBRARY,
+    video: AVAILABLE,
     screen_capture: LIBRARY,
     audio_device_choice: AVAILABLE,
     input_volume: AVAILABLE,

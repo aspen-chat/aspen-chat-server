@@ -6,9 +6,10 @@
 //! echo of everything the page plays.
 
 use super::*;
+use crate::calls::engine::Released;
 use crate::sounds::{media_output, notification_output, start_loop};
-use crate::web_devices::{WebDevices, microphone_of, speaker_of};
-use aspen_client_webrtc::MicrophoneError;
+use crate::web_devices::{Permission, WebDevices, camera_of, microphone_of, speaker_of};
+use aspen_client_webrtc::{CameraError, MicrophoneError};
 use send_wrapper::SendWrapper;
 use voice_client::sounds::SoundCue;
 
@@ -58,6 +59,8 @@ pub(super) struct Own {
     opening: u64,
     /// Why the microphone last asked for did not open, until dismissed or asked for again.
     refusal: Option<MicrophoneError>,
+    /// As `opening`, of the camera.
+    opening_camera: u64,
     _routing: Option<Task<()>>,
 }
 
@@ -70,6 +73,12 @@ pub(super) enum Opening {
     Replacing,
 }
 
+/// Whether the user's own picture from `track`, a camera, is shown as a mirror would: every one's
+/// but the back camera of a phone.
+pub(super) fn mirrors(webrtc: &WebRtc, track: &TrackId) -> bool {
+    webrtc.faces_user(track)
+}
+
 /// [`Calls::devices`] is current for as long as the calls are, once this has been asked for: the
 /// browser tells of each change, and nothing polls it.
 #[must_use = "the devices are kept current only while the watch is held"]
@@ -80,13 +89,7 @@ impl Calls {
         if self.own.listing.is_none() {
             let listing = cx.new(WebDevices::new);
             let following = cx.observe(&listing, |calls, listing, cx| {
-                let (microphones, speakers) = listing.read(cx).shown();
-                let devices = Devices {
-                    microphones,
-                    speakers,
-                    cameras: Vec::new(),
-                    access: listing.read(cx).access(),
-                };
+                let devices = listing.read(cx).shown();
                 if calls.devices != devices {
                     calls.devices = devices;
                     cx.notify();
@@ -97,10 +100,10 @@ impl Calls {
         DeviceWatch
     }
 
-    /// Asks the user for the microphone, whose permission names the devices, and lists them.
-    pub fn allow_devices(&mut self, cx: &mut Context<Self>) {
+    /// Asks the user for `permission`, and lists the devices it names.
+    pub fn allow_devices(&mut self, permission: Permission, cx: &mut Context<Self>) {
         if let Some((listing, _)) = &self.own.listing {
-            listing.update(cx, |listing, cx| listing.ask(cx));
+            listing.update(cx, |listing, cx| listing.ask(permission, cx));
         }
     }
 
@@ -188,6 +191,113 @@ impl Calls {
     /// Lets go of a microphone still opening, which is closed as soon as it has.
     pub(super) fn forget_microphone(&mut self) {
         self.own.opening += 1;
+    }
+
+    /// Turns the camera on: the one the user chose, else the first that opens, which asks them
+    /// where they have not allowed it.
+    pub fn start_camera(&mut self, cx: &mut Context<Self>) {
+        if self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.camera().is_none())
+            && !self.camera_on()
+        {
+            self.open_camera(None, cx);
+        }
+    }
+
+    /// Moves the camera sent to the one chosen now, on its sender with no new offer; a camera
+    /// that cannot open turns the camera off, saying why.
+    pub(super) fn swap_camera(&mut self, cx: &mut Context<Self>) {
+        let released = self.engine.as_ref().and_then(CallEngine::release_camera);
+        if released.is_some() {
+            self.open_camera(released, cx);
+        }
+    }
+
+    /// Opens the camera chosen and sends it, in place of the one `released`.
+    fn open_camera(&mut self, released: Option<Released>, cx: &mut Context<Self>) {
+        let Some(webrtc) = self.webrtc.clone() else {
+            return;
+        };
+        self.camera_failure = None;
+        self.own.opening_camera += 1;
+        let serial = self.own.opening_camera;
+        let choice = self.sync.preferences().device(&VIDEO_INPUT);
+        // Not held, as the microphone's is not.
+        cx.spawn(async move |calls, cx| {
+            let id = camera_of(&choice).await;
+            let opened = webrtc.open_camera(id.as_deref()).await;
+            let track = opened.as_ref().ok().cloned();
+            let taken = calls.update(cx, |calls, cx| {
+                calls.own.opening_camera == serial
+                    && calls.camera_answered(released, &choice, opened, cx)
+            });
+            let Some(track) = track else {
+                return;
+            };
+            if !matches!(taken, Ok(true)) {
+                return webrtc.close_track(&track);
+            }
+            // A camera that goes, unplugged or taken by the system, is turned off.
+            if webrtc.ended(&track).await.is_ok() {
+                let _ = calls.update(cx, |calls, cx| {
+                    let sent = calls.engine.as_ref().and_then(CallEngine::camera);
+                    if sent.as_ref() == Some(&track) {
+                        calls.stop_camera(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Sends the camera `opened`, or turns the camera off; whether it took one.
+    fn camera_answered(
+        &mut self,
+        released: Option<Released>,
+        choice: &DeviceChoice,
+        opened: Result<TrackId, CameraError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let refused = self.refused(MediaSource::Camera);
+        let Some(engine) = &self.engine else {
+            return false;
+        };
+        let opened = match (opened, released) {
+            (Ok(track), Some(released)) => {
+                engine.replace_camera(released, track);
+                Ok(())
+            }
+            (Ok(_), None) if !connected(self.state.status) || !self.state.grants.camera => {
+                return false;
+            }
+            (Ok(track), None) => {
+                engine.give_camera(track, refused);
+                Ok(())
+            }
+            (Err(error), released) => {
+                if released.is_some() {
+                    engine.stop_camera();
+                }
+                Err(error)
+            }
+        };
+        let took = opened.is_ok();
+        if took && let Some((listing, _)) = &self.own.listing {
+            listing.update(cx, |listing, cx| listing.read_again(cx));
+        }
+        self.camera_opened(opened, cx);
+        if took && self.sync.preferences().device(&VIDEO_INPUT) != *choice {
+            self.swap_camera(cx);
+        }
+        took
+    }
+
+    /// Lets go of a camera still opening, which is closed as soon as it has.
+    pub(super) fn forget_camera(&mut self) {
+        self.own.opening_camera += 1;
     }
 
     /// Whether the call would send a microphone that could not be opened.

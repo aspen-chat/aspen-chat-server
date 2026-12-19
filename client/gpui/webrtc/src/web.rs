@@ -7,16 +7,16 @@
 //! A page has one thread and its objects belong to it, while the engine's traits ask for `Send`:
 //! [`SendWrapper`] answers that, and panics if the claim were ever false.
 
+mod camera;
 mod connection;
 mod microphone;
 mod playback;
+mod video;
 
 pub use microphone::MicrophoneError;
+pub use video::VideoWatch;
 
-use crate::{
-    CameraChoice, CameraError, Device, FrameSink, ScreenChoice, ScreenContent, ShareEvents,
-    Shareable,
-};
+use crate::{ScreenChoice, ScreenContent, ShareEvents, Shareable};
 use send_wrapper::SendWrapper;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use std::sync::Arc;
 use voice_client::peer_connection::{PeerConnectionError, TrackId};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AudioContext, AudioContextState, MediaDevices};
+use web_sys::{AudioContext, AudioContextState, MediaDevices, MediaStreamTrack};
 
 /// Settles once none of the app's sounds play, which a microphone let go of waits for before its
 /// device closes (`microphone`).
@@ -36,6 +36,10 @@ pub struct WebRtc(SendWrapper<Rc<Page>>);
 
 struct Page {
     microphones: RefCell<HashMap<TrackId, microphone::Microphone>>,
+    /// The cameras and screens open now.
+    captures: RefCell<HashMap<TrackId, camera::Capture>>,
+    /// Every video received now, whichever connection it comes on.
+    received: RefCell<HashMap<TrackId, MediaStreamTrack>>,
     players: RefCell<HashMap<TrackId, playback::Player>>,
     /// What the microphone and every received track play through, open only while one of them
     /// uses it (`close_when_unused`), so each call opens its own. One left open between calls
@@ -53,6 +57,8 @@ impl WebRtc {
     pub fn new(sounds_ended: SoundsEnded) -> Arc<WebRtc> {
         Arc::new(WebRtc(SendWrapper::new(Rc::new(Page {
             microphones: RefCell::default(),
+            captures: RefCell::default(),
+            received: RefCell::default(),
             players: RefCell::default(),
             context: RefCell::default(),
             output: RefCell::default(),
@@ -78,17 +84,7 @@ impl WebRtc {
     }
 }
 
-/// The call's video, which the page has no place to draw yet (`Capabilities::video`), so nothing
-/// offers it: no camera or screen opens, and no track is watched.
 impl WebRtc {
-    pub fn cameras(&self) -> Vec<Device> {
-        Vec::new()
-    }
-
-    pub fn open_camera(&self, _: &CameraChoice) -> Result<TrackId, CameraError> {
-        Err(CameraError::NoCamera)
-    }
-
     pub fn open_screen(
         &self,
         _: ScreenChoice,
@@ -97,20 +93,7 @@ impl WebRtc {
     ) -> Option<TrackId> {
         None
     }
-
-    pub fn watch(
-        &self,
-        _: &TrackId,
-        _mirror: bool,
-        _bound: Option<(u32, u32)>,
-        _: FrameSink,
-    ) -> Option<VideoWatch> {
-        None
-    }
 }
-
-/// Never made: no track is watched.
-pub enum VideoWatch {}
 
 /// This build shares no screen.
 pub fn screen_picker_available() -> bool {
@@ -128,6 +111,12 @@ pub fn shareable_sources() -> Option<Vec<Shareable>> {
 }
 
 impl Page {
+    /// The video of this name that the page sends or receives.
+    fn track(&self, track: &TrackId) -> Option<MediaStreamTrack> {
+        self.captured(track)
+            .or_else(|| self.received.borrow().get(track).cloned())
+    }
+
     /// The context, opened if none is, and woken if the browser suspended it; `None` in a browser
     /// without Web Audio, which plays and sends every track at its own level.
     fn context(&self) -> Option<AudioContext> {
@@ -152,11 +141,15 @@ impl Page {
     }
 }
 
-/// A microphone belongs to the page until it is stopped, whoever still holds it.
+/// A device belongs to the page until it is stopped, whoever still holds it.
 impl Drop for Page {
     fn drop(&mut self) {
         for microphone in self.microphones.borrow().values() {
             microphone.stop();
+        }
+        let captures: Vec<TrackId> = self.captures.borrow().keys().cloned().collect();
+        for track in captures {
+            self.close_capture(&track);
         }
         if let Some(context) = self.context.borrow_mut().take() {
             quietly(context.close());

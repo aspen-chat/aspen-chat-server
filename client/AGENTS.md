@@ -548,10 +548,11 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   with the page's pointer and keys. What a screen reader is handed is checked against that tree:
   `mirroring` that each node is an element of its role, name, and states, where it is drawn, at any
   zoom; `acting` that presses, focus, values, and an input method's text go each way; `hearing` what
-  a live region adds; and `auditing` every screen by axe's rules. `calling`, `ringing`, and
-  `transferring` join two pages in one call, each with a microphone that plays a recording, and
-  require each to play what the other says, a DM to ring, and a file to arrive whole. A change to
-  `web/`, to `accesskit_dom`, or to what the app does only on the web, runs it.
+  a live region adds; and `auditing` every screen by axe's rules. `calling`, `watching`, `ringing`,
+  and `transferring` join two pages in one call, each with a microphone that plays a recording, and
+  require each to play what the other says, to draw the other's camera (a known picture, read back
+  from the page's pixels, on WebGL and on WebGPU), a DM to ring, and a file to arrive whole. A
+  change to `web/`, to `accesskit_dom`, or to what the app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

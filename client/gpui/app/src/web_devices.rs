@@ -1,16 +1,16 @@
-//! The microphones and speakers the browser lists (`useAudioDevices.ts`), kept current as devices
-//! come and go, and those the user's choices mean among them. Browsers name devices only once the
-//! page may use the microphone, and asking shows the user a prompt, so lists the browser will not
-//! name are left empty until the user presses the button that asks, or a call opens the
-//! microphone.
+//! The microphones, speakers, and cameras the browser lists (`useAudioDevices.ts`), kept current
+//! as devices come and go, and those the user's choices mean among them. Browsers name microphones
+//! and speakers only once the page may use the microphone, and cameras once it may use the camera,
+//! and asking shows the user a prompt, so a list the browser will not name is left empty until the
+//! user presses the button that asks, or a call opens the device.
 
-use crate::calls::live::chosen;
+use crate::calls::live::{Devices, chosen};
 use crate::sounds::can_choose_speaker;
 use crate::web_page::Events;
 use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_webrtc::{Device, media_devices};
 use futures::StreamExt as _;
-use futures::future::{self, Either};
+use futures::stream;
 use gpui_kit::*;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
@@ -20,7 +20,25 @@ use web_sys::{
     MediaStreamTrack, PermissionState, PermissionStatus,
 };
 
-/// Whether the devices can be listed (`DeviceAccess`).
+/// What the user allows a page, which names the devices of it (`DeviceKind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    /// Which names the speakers too.
+    Microphone,
+    Camera,
+}
+
+impl Permission {
+    /// The browser's name for it.
+    fn name(self) -> &'static str {
+        match self {
+            Permission::Microphone => "microphone",
+            Permission::Camera => "camera",
+        }
+    }
+}
+
+/// Whether the devices a permission names can be listed (`DeviceAccess`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     /// The user has not been asked.
@@ -28,7 +46,7 @@ pub enum Access {
     Granted,
     /// The user or the system refused.
     Denied,
-    /// Asking found no microphone.
+    /// Asking found no such device.
     Absent,
 }
 
@@ -37,20 +55,42 @@ pub enum Access {
 struct Listed {
     microphones: Vec<Device>,
     speakers: Vec<Device>,
-    /// Whether it lists any microphone, its own entries for the default among them.
-    any_microphone: bool,
-    /// Whether it names the microphones, and so the speakers.
+    cameras: Vec<Device>,
+    microphone: Found,
+    camera: Found,
+}
+
+/// What the browser lists of the devices a permission names.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Found {
+    /// Whether it lists any, its own entries for the default among them.
+    any: bool,
+    /// Whether it names them.
     named: bool,
+}
+
+impl Found {
+    fn take(&mut self, name: &str) {
+        self.any = true;
+        self.named |= !name.is_empty();
+    }
+}
+
+/// What is known of a permission beside the devices it names.
+#[derive(Default)]
+struct Answered {
+    /// The page's standing permission; `None` where the browser cannot say.
+    standing: Option<PermissionState>,
+    /// How asking for it last failed.
+    refused: Option<Access>,
 }
 
 /// The devices the browser lists, followed for as long as this is held.
 pub(crate) struct WebDevices {
     /// `None` until the browser has answered.
     listed: Option<Listed>,
-    /// The page's standing permission for the microphone; `None` where the browser cannot say.
-    standing: Option<PermissionState>,
-    /// How asking for the microphone last failed.
-    refused: Option<Access>,
+    microphone: Answered,
+    camera: Answered,
     _following: Task<()>,
 }
 
@@ -59,84 +99,100 @@ impl WebDevices {
         let following = cx.spawn(async move |devices, cx| {
             // A browser that does not know the permission's name refuses the query, and is left
             // to say through the lists alone.
-            let permission = microphone_permission().await.ok();
-            let mut allowed = permission
-                .as_ref()
-                .map(|permission| Events::of(permission, "change"));
-            let mut changes = media_devices().map(|media| Events::of(&media, "devicechange"));
+            let microphone = standing_permission(Permission::Microphone).await.ok();
+            let camera = standing_permission(Permission::Camera).await.ok();
+            let mut changes = stream::select_all(
+                media_devices()
+                    .map(|media| Events::of(&media, "devicechange"))
+                    .into_iter()
+                    .chain(
+                        [&microphone, &camera]
+                            .into_iter()
+                            .flatten()
+                            .map(|permission| Events::of(permission, "change")),
+                    ),
+            );
             loop {
-                let standing = permission.as_ref().map(PermissionStatus::state);
-                let told = devices.update(cx, |devices, _| devices.standing = standing);
+                let told = devices.update(cx, |devices, _| {
+                    devices.microphone.standing = microphone.as_ref().map(PermissionStatus::state);
+                    devices.camera.standing = camera.as_ref().map(PermissionStatus::state);
+                });
                 if told.is_err() || !read_into(&devices, cx).await {
                     return;
                 }
-                let changed = match (&mut changes, &mut allowed) {
-                    (Some(changes), Some(allowed)) => {
-                        match future::select(changes.next(), allowed.next()).await {
-                            Either::Left((told, _)) | Either::Right((told, _)) => told,
-                        }
-                    }
-                    (Some(events), None) | (None, Some(events)) => events.next().await,
-                    (None, None) => None,
-                };
-                if changed.is_none() {
+                if changes.next().await.is_none() {
                     return;
                 }
             }
         });
         WebDevices {
             listed: None,
-            standing: None,
-            refused: None,
+            microphone: Answered::default(),
+            camera: Answered::default(),
             _following: following,
         }
     }
 
-    /// `None` until the browser has answered.
-    pub(crate) fn access(&self) -> Option<Access> {
+    /// Whether what `permission` names can be listed; `None` until the browser has answered.
+    pub(crate) fn access(&self, permission: Permission) -> Option<Access> {
         let listed = self.listed.as_ref()?;
-        if listed.named {
+        let (found, answered) = match permission {
+            Permission::Microphone => (listed.microphone, &self.microphone),
+            Permission::Camera => (listed.camera, &self.camera),
+        };
+        if found.named {
             return Some(Access::Granted);
         }
-        Some(match self.standing {
-            Some(PermissionState::Granted) if listed.any_microphone => Access::Granted,
+        Some(match answered.standing {
+            Some(PermissionState::Granted) if found.any => Access::Granted,
             Some(PermissionState::Granted) => Access::Absent,
             Some(PermissionState::Denied) => Access::Denied,
-            _ => match self.refused {
+            _ => match answered.refused {
                 // A device plugged in since asking found none is worth asking for again.
-                Some(Access::Absent) if listed.any_microphone => Access::Locked,
+                Some(Access::Absent) if found.any => Access::Locked,
                 refused => refused.unwrap_or(Access::Locked),
             },
         })
     }
 
-    /// The microphones, and the speakers where the browser lets a page choose one; none of
-    /// either until it names them.
-    pub(crate) fn shown(&self) -> (Vec<Device>, Vec<Device>) {
-        match (self.access(), &self.listed) {
-            (Some(Access::Granted), Some(listed)) => (
-                listed.microphones.clone(),
+    /// The devices the browser names, the speakers among them only where it lets a page choose
+    /// one.
+    pub(crate) fn shown(&self) -> Devices {
+        let (microphone, camera) = (
+            self.access(Permission::Microphone),
+            self.access(Permission::Camera),
+        );
+        let mut shown = Devices {
+            microphone,
+            camera,
+            ..Devices::default()
+        };
+        if let Some(listed) = &self.listed {
+            if microphone == Some(Access::Granted) {
+                shown.microphones = listed.microphones.clone();
                 if can_choose_speaker() {
-                    listed.speakers.clone()
-                } else {
-                    Vec::new()
-                },
-            ),
-            (
-                Some(Access::Granted | Access::Locked | Access::Denied | Access::Absent) | None,
-                _,
-            ) => (Vec::new(), Vec::new()),
+                    shown.speakers = listed.speakers.clone();
+                }
+            }
+            if camera == Some(Access::Granted) {
+                shown.cameras = listed.cameras.clone();
+            }
         }
+        shown
     }
 
-    /// Asks the user for the microphone, and reads the lists again.
-    pub(crate) fn ask(&mut self, cx: &mut Context<Self>) {
+    /// Asks the user for `permission`, and reads the lists again.
+    pub(crate) fn ask(&mut self, permission: Permission, cx: &mut Context<Self>) {
         // Asked for within the press, which a browser may require.
-        let asked = ask_for_microphone();
+        let asked = ask_for(permission);
         cx.spawn(async move |devices, cx| {
             let refused = asked.await.err();
             let told = devices.update(cx, |devices, cx| {
-                devices.refused = refused;
+                let answered = match permission {
+                    Permission::Microphone => &mut devices.microphone,
+                    Permission::Camera => &mut devices.camera,
+                };
+                answered.refused = refused;
                 cx.notify();
             });
             if told.is_ok() {
@@ -158,6 +214,12 @@ impl WebDevices {
 /// gone.
 pub(crate) async fn microphone_of(choice: &DeviceChoice) -> Option<String> {
     found(choice, |listed| &listed.microphones).await
+}
+
+/// The id of the camera `choice` means now; `None` for the browser's own choice and one that is
+/// gone.
+pub(crate) async fn camera_of(choice: &DeviceChoice) -> Option<String> {
+    found(choice, |listed| &listed.cameras).await
 }
 
 /// The id of the speaker `choice` means now; `None` for the system's default, one that is gone,
@@ -208,11 +270,14 @@ async fn read() -> Result<Listed, JsValue> {
         let (id, name) = (device.device_id(), device.label());
         let kind = match device.kind() {
             MediaDeviceKind::Audioinput => {
-                listed.any_microphone = true;
-                listed.named |= !name.is_empty();
+                listed.microphone.take(&name);
                 &mut listed.microphones
             }
             MediaDeviceKind::Audiooutput => &mut listed.speakers,
+            MediaDeviceKind::Videoinput => {
+                listed.camera.take(&name);
+                &mut listed.cameras
+            }
             _ => continue,
         };
         // The browser's own entries for the system's default, and for Windows' second one, are
@@ -225,21 +290,24 @@ async fn read() -> Result<Listed, JsValue> {
     Ok(listed)
 }
 
-async fn microphone_permission() -> Result<PermissionStatus, JsValue> {
+async fn standing_permission(permission: Permission) -> Result<PermissionStatus, JsValue> {
     let navigator = web_sys::window()
         .ok_or("this page has no window")?
         .navigator();
     let asked = js_sys::Object::new();
-    js_sys::Reflect::set(&asked, &"name".into(), &"microphone".into())?;
+    js_sys::Reflect::set(&asked, &"name".into(), &permission.name().into())?;
     let status = JsFuture::from(navigator.permissions()?.query(&asked)?).await?;
     Ok(status.unchecked_into())
 }
 
-/// Asks for the microphone at once, and answers how that went; what it records is let go of.
-fn ask_for_microphone() -> impl Future<Output = Result<(), Access>> {
+/// Asks for `permission` at once, and answers how that went; what it captures is let go of.
+fn ask_for(permission: Permission) -> impl Future<Output = Result<(), Access>> {
     let asked = media_devices().and_then(|media| {
         let wanted = MediaStreamConstraints::new();
-        wanted.set_audio(&JsValue::TRUE);
+        match permission {
+            Permission::Microphone => wanted.set_audio(&JsValue::TRUE),
+            Permission::Camera => wanted.set_video(&JsValue::TRUE),
+        }
         media.get_user_media_with_constraints(&wanted).ok()
     });
     async move {

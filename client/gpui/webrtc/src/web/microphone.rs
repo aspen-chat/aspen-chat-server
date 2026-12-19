@@ -78,13 +78,16 @@ impl WebRtc {
         Ok(track)
     }
 
-    /// Lets go of a microphone `open_microphone` gave. Its device closes once the app's sounds
-    /// have ended: while a capture with echo cancellation is open, Chromium mixes everything the
+    /// Lets go of a microphone, camera, or screen this opened. A microphone's device closes once
+    /// the app's sounds have ended: while a capture with echo cancellation is open, Chromium mixes everything the
     /// page plays, so it can take that out of what the microphone hears, and when the last such
     /// capture closes it takes the page's outputs out of that mix, which a sound playing then
     /// (the one that says the user left the call) is heard to click in. A sound the close leads
     /// to is asked for in the same task, so the wait starts in the next.
     pub fn close_track(&self, track: &TrackId) {
+        if self.0.close_capture(track) {
+            return;
+        }
         let Some(microphone) = self.0.microphones.borrow_mut().remove(track) else {
             return;
         };
@@ -168,7 +171,7 @@ async fn capture(id: Option<&str>) -> Result<MediaStreamTrack, JsValue> {
 }
 
 /// Whether `error` is the `DOMException` of this name.
-fn named(error: &JsValue, name: &str) -> bool {
+pub(super) fn named(error: &JsValue, name: &str) -> bool {
     error
         .dyn_ref::<DomException>()
         .is_some_and(|error| error.name() == name)

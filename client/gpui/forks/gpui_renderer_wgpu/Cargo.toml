@@ -231,7 +231,8 @@ optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-sys]
 version = "0.3"
-features = ["HtmlCanvasElement"]
+# Aspen fork: `HtmlVideoElement` and `VideoFrame`, for live images (`src/live_images.rs`).
+features = ["HtmlCanvasElement", "HtmlVideoElement", "VideoFrame"]
 optional = true  # Aspen fork: the `renderer` feature's.
 
 [target.'cfg(target_family = "wasm")'.dependencies.wgpu]

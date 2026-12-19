@@ -14,6 +14,8 @@ use std::{
 };
 
 use crate::WgpuContext;
+#[cfg(target_family = "wasm")]
+use crate::live_images::{self, LiveImages};
 
 const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
     width: DevicePixels(1024),
@@ -48,6 +50,9 @@ struct ReclaimPollState {
 
 pub struct WgpuAtlas {
     state: Mutex<AtlasState<WgpuAtlasTextures>>,
+    /// Aspen fork: the textures of live images.
+    #[cfg(target_family = "wasm")]
+    live: Mutex<LiveImages>,
     glyphs_invalidated: AtlasInvalidationFlag,
 }
 
@@ -106,6 +111,8 @@ impl WgpuAtlas {
         let glyphs_invalidated = state.glyphs_invalidated_flag();
         WgpuAtlas {
             state: Mutex::new(state),
+            #[cfg(target_family = "wasm")]
+            live: Mutex::default(),
             glyphs_invalidated,
         }
     }
@@ -120,6 +127,20 @@ impl WgpuAtlas {
 
     pub fn before_frame(&self) {
         self.state.lock().backend.flush_uploads();
+    }
+
+    /// Aspen fork: brings the textures of the live images `scene` draws up to date, for the frame
+    /// about to be drawn.
+    #[cfg(target_family = "wasm")]
+    pub fn fill_live_images(&self, scene: &gpui::Scene) {
+        let (device, queue) = {
+            let state = self.state.lock();
+            (
+                Arc::clone(&state.backend.device),
+                Arc::clone(&state.backend.queue),
+            )
+        };
+        self.live.lock().fill(&device, &queue, scene);
     }
 
     pub fn take_dropped_textures(&self) -> bool {
@@ -234,6 +255,10 @@ impl WgpuAtlas {
     /// replays a paint from before the image was dropped, so callers must skip
     /// those sprites rather than assume the texture exists.
     pub fn get_texture_info(&self, id: AtlasTextureId) -> Option<WgpuTextureInfo> {
+        #[cfg(target_family = "wasm")]
+        if live_images::is_live(id) {
+            return self.live.lock().texture_info(id);
+        }
         let lock = self.state.lock();
         let texture = lock.backend.storage.get(id)?;
         Some(WgpuTextureInfo {
@@ -250,6 +275,8 @@ impl WgpuAtlas {
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
         });
+        #[cfg(target_family = "wasm")]
+        self.live.lock().clear();
     }
 
     /// Handles device lost by clearing all textures and cached tiles.
@@ -268,6 +295,8 @@ impl WgpuAtlas {
                 textures.reclaim_poll = Arc::new(Mutex::new(ReclaimPollState::default()));
             }
         });
+        #[cfg(target_family = "wasm")]
+        self.live.lock().clear();
     }
 }
 
@@ -333,11 +362,32 @@ impl PlatformAtlas for WgpuAtlas {
     }
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
+        #[cfg(target_family = "wasm")]
+        if live_images::is_live(texture_id) {
+            return self.live.lock().texture_bytes(texture_id);
+        }
         self.state.lock().texture_bytes(texture_id)
     }
 
     fn take_glyphs_invalidated(&self) -> bool {
         self.glyphs_invalidated.take()
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn live_image_tile(&self, image: &gpui::LiveImage) -> Option<AtlasTile> {
+        let (device, max_texture_size) = {
+            let state = self.state.lock();
+            (
+                Arc::clone(&state.backend.device),
+                state.backend.max_texture_size,
+            )
+        };
+        self.live.lock().tile(&device, max_texture_size, image)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn sweep_live_images(&self) {
+        self.live.lock().sweep();
     }
 }
 
