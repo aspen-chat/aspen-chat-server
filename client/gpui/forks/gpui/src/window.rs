@@ -9698,6 +9698,9 @@ mod tests {
     };
 
     // Aspen fork: the tests of the fork's own changes.
+    use super::rounded_within;
+    use crate::bounds;
+
     #[test]
     fn test_aspen_a_letterboxed_picture_stays_within_its_frame_s_corners() {
         let radii = Corners::all(px(8.));
