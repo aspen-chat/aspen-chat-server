@@ -242,6 +242,11 @@ fn node_to_json(
         aria.insert("on_action".into(), json!(on_action));
     }
 
+    // Aspen fork: whether what is outside the node is out of reach.
+    if node.is_modal() {
+        aria.insert("modal".into(), json!(true));
+    }
+
     // String properties.
     if let Some(v) = node.label() {
         aria.insert("label".into(), json!(v));
