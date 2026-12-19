@@ -1,8 +1,9 @@
 # voice_client
 
-The mobile apps' call engine: a client's side of a call without a browser, which drives the
-platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android layers implement.
-`src/lib.rs` describes the crate; this file is about reaching it from Swift and Kotlin.
+A client's side of a call, which drives the platform's WebRTC, HTTP, and WebSockets through
+interfaces the iOS and Android layers and the GPUI client implement, its web build among them
+(`client/docs/architecture/gpui-client.md`). `src/lib.rs` describes the crate; this file is about
+reaching it from Swift and Kotlin.
 
 ## What the platform layers lean on
 
@@ -25,7 +26,11 @@ platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android l
 - **No microphone, no join where the user may speak.** `set_microphone(None)` before `join` is how a
   plugin joins when the system refused the microphone: the engine fails the join with
   `ErrorKind::Microphone` where the channel grants Speak, and joins to listen where it does not, as
-  the web client does when the browser refuses it.
+  the web client does when the browser refuses it. A platform on which opening the microphone is
+  what asks the user, as a browser is, joins without one and says in
+  `CallObserver::microphone_wanted`, which the engine calls only where the user may speak, that it
+  is opening one: the join waits for the `set_microphone` that says how it went. The bindings do not
+  carry it, since the phones ask before joining.
 
 - **Hold.** `set_held` is the system's hold (CallKit's `CXSetHeldCallAction` and an interruption on
   iOS, Telecom's `onSetInactive` on Android): the engine sends `setState {muted, deafened, held}`,
@@ -88,6 +93,12 @@ platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android l
   with that reason; `stop` ends the watch with no report when this phone answered or declined.
   Answering is the engine's ordinary `join` of the ring's channel; declining is the platform's own
   `DELETE /channels/{channel}/voice/rings/@me`. Nothing is pushed to end a ring.
+
+## Building it without the bindings
+
+The default feature, `bindings`, is the engine as Swift and Kotlin reach it, and the ring watch only
+the phones run. The GPUI client, which is Rust, turns it off. The engine runs on tokio on a thread
+of its own, and in a browser on the page's event loop (`src/runtime.rs`).
 
 ## The bindings
 

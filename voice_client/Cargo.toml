@@ -3,7 +3,7 @@ name = "voice_client"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "A client's side of a call without a browser: the mobile apps' call engine, which drives the platform's WebRTC through an interface each platform implements."
+description = "A client's side of a call: the engine of the mobile apps and the GPUI client, which drives the platform's WebRTC through an interface each platform implements."
 
 # Only `lib`, since Cargo builds every crate type a library declares for each crate that depends
 # on it, and the API server depends on this one for `call_bridge_schema.json`. What needs another
@@ -20,27 +20,45 @@ required-features = ["bindgen"]
 [[bin]]
 name = "call-bridge-schema"
 
+[[test]]
+name = "ring"
+required-features = ["bindings"]
+
 [features]
+default = ["bindings"]
+# The engine as Swift and Kotlin reach it, through UniFFI (`bindings`), and the ring watch only the
+# phones run (`ring`). A client written in Rust turns it off: UniFFI exports its functions from
+# whatever links them, which in a WebAssembly module keeps what no page calls.
+bindings = ["dep:uniffi", "dep:aspen_wire", "dep:humantime"]
 # The bindings generator (`src/bin/uniffi-bindgen.rs`), which the apps' builds never need.
-bindgen = ["uniffi/cli"]
+bindgen = ["bindings", "uniffi/cli"]
 
 [dependencies]
 # The events the API server sends, decoded as it writes them; without its database impls.
-aspen_wire = { version = "0.1.0", path = "../server/wire" }
+aspen_wire = { version = "0.1.0", path = "../server/wire", optional = true }
 async-trait = "0.1"
 schemars = { version = "1.2.1", features = ["uuid1"] }
 # Reading the other side's description of a transfer's connection for the largest message its
 # data channel takes (`a=max-message-size`, RFC 8841).
 sdp = "0.17.4"
 # Reading the RFC 3339 times a ring and `ready` carry (`ring::unix_millis`).
-humantime = "2.4.0"
+humantime = { version = "2.4.0", optional = true }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 thiserror = "2.0.18"
-tokio = { version = "1.44.2", features = ["macros", "rt", "sync", "time"] }
-uniffi = "0.32.2"
+tokio = { version = "1.44.2", features = ["macros", "sync"] }
+uniffi = { version = "0.32.2", optional = true }
 uuid = { version = "1.16.0", features = ["serde", "v7"] }
 voice_protocol = { version = "0.1.0", path = "../voice_protocol", default-features = false }
+
+# What the engine runs on (`runtime`): tokio, or a browser's own tasks and timers.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { version = "1.44.2", features = ["rt", "time"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen-futures = "0.4"
+# tokio's timers and the standard library's clocks over `setTimeout` and `performance.now` (MIT).
+wasmtimer = { version = "0.4.6", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 # The scenarios run on a paused clock (`start_paused`, `tokio::time::advance`).
