@@ -48,3 +48,15 @@ pub fn text_runs(content: &str, mut each: impl FnMut(&str)) {
     }
     each(&run);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list item whose text is only a definition, with a line of spaces after it, is one
+    /// pulldown-cmark before 0.13.6 panics at.
+    #[test]
+    fn a_list_item_of_only_a_definition_is_read() {
+        assert!(parser("- [a]: b\n      \n- c").count() > 0);
+    }
+}
