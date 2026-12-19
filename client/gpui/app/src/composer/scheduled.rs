@@ -106,7 +106,9 @@ impl Composer {
             .text_sm()
             .text_color(theme.muted_foreground)
             .cursor_pointer()
+            .tab_index(0)
             .hover(|strip| strip.bg(theme.accent))
+            .focus_visible(|strip| strip.bg(theme.accent))
             .on_click(cx.listener(|composer, _, window, cx| composer.open_scheduled(window, cx)))
             .child(Glyph::new(Icon::Clock).small())
             .child(

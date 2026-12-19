@@ -437,6 +437,7 @@ impl EmojiPicker {
                 .justify_center()
                 .rounded_md()
                 .cursor_pointer()
+                .tab_index(0)
                 .border_b_2()
                 .border_color(if current {
                     theme.primary
@@ -444,6 +445,7 @@ impl EmojiPicker {
                     gpui_kit::transparent_black()
                 })
                 .hover(|button| button.bg(theme.accent))
+                .focus_visible(|button| button.bg(theme.accent))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |picker, _, _, cx| {
                     picker
@@ -479,8 +481,10 @@ impl EmojiPicker {
                 .rounded_md()
                 .cursor_pointer()
                 .font(fonts::emoji_unscaled(cx))
+                .tab_index(0)
                 .text_size(px(20.))
                 .hover(|button| button.bg(theme.accent))
+                .focus_visible(|button| button.bg(theme.accent))
                 .when(tone == chosen, |button| button.bg(theme.selection))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(glyph)

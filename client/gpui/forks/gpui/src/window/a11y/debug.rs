@@ -281,6 +281,10 @@ fn node_to_json(
     if let Some(v) = node.orientation() {
         aria.insert("orientation".into(), json!(format!("{v:?}")));
     }
+    // Aspen fork: what keeps a driver, and a test, from taking a disabled control for one that works.
+    if node.is_disabled() {
+        aria.insert("disabled".into(), json!(true));
+    }
     // Aspen fork: the sort `aria_sort` sets.
     if let Some(v) = node.sort_direction() {
         aria.insert("sort".into(), json!(format!("{v:?}")));

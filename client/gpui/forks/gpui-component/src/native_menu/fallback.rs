@@ -143,10 +143,11 @@ fn build_popup(
 }
 
 impl Render for FallbackMenuOverlay {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut root = div();
         if let Some(active) = self.active.as_ref() {
-            root = root.child(
+            // Aspen fork: a press outside the menu closes it alone, as beside any other.
+            root = root.child(gpui_base::shield(window, cx)).child(
                 deferred(
                     anchored()
                         .position(active.position)

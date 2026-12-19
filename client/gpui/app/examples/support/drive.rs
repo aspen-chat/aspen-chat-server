@@ -391,17 +391,21 @@ pub fn click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
     window.pointer_up(center, MouseButton::Left, cx);
 }
 
-/// Double clicks the middle of `element`: two presses, the second counted as the platform
-/// counts a double click's.
+/// Double clicks the middle of `element`.
 pub fn double_click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
-    let center = element.bounds().center();
-    window.pointer_move(center, None, cx);
+    double_click_at(window, element.bounds().center(), cx);
+}
+
+/// Double clicks at `position`: two presses, the second counted as the platform counts a double
+/// click's.
+pub fn double_click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.pointer_move(position, None, cx);
     for click_count in 1..=2 {
         let modifiers = window.modifiers();
         window.dispatch_event(
             MouseDownEvent {
                 button: MouseButton::Left,
-                position: center,
+                position,
                 modifiers,
                 click_count,
                 first_mouse: false,
@@ -413,7 +417,7 @@ pub fn double_click(window: &mut Window, element: &ElementSnapshot, cx: &mut App
         window.dispatch_event(
             MouseUpEvent {
                 button: MouseButton::Left,
-                position: center,
+                position,
                 modifiers,
                 click_count,
             }

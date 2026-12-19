@@ -884,6 +884,10 @@ impl Render for Root {
             } => Some(home.clone()),
             _ => None,
         };
+        #[cfg(calls)]
+        let full_video = crate::players::full_screen_layer(window, cx);
+        #[cfg(not(calls))]
+        let full_video: Option<AnyElement> = None;
         crate::menu_bar::on_window_actions(v_flex())
             .when_some(front_home, |root, home| {
                 let about = home.clone();
@@ -928,5 +932,6 @@ impl Render for Root {
                     .child(crate::announce::announcer(cx)),
             )
             .children(crate::embed::full_screen_layer(window, cx))
+            .children(full_video)
     }
 }

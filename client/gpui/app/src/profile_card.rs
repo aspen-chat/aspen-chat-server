@@ -190,9 +190,11 @@ pub fn name_button(
             .id(id)
             .role(Role::Button)
             .aria_label(tr::profile::show(&name))
+            .tab_index(0)
             .rounded_sm()
             .cursor_pointer()
             .hover(|style| style.underline())
+            .focus_visible(|style| style.underline())
             .on_click(move |event, window, cx| {
                 open(&sync, user, place, at_click(event), window, cx)
             })
@@ -221,6 +223,7 @@ pub fn row_button(
             .id(id)
             .role(Role::Button)
             .aria_label(tr::profile::show(name))
+            .tab_index(0)
             .cursor_pointer()
             .on_click(move |event, window, cx| {
                 open(&sync, user, place, at_click(event), window, cx)
@@ -229,7 +232,8 @@ pub fn row_button(
     )
 }
 
-/// `user`'s picture, a button showing their card, as a message's author is drawn.
+/// `user`'s picture, a button showing their card, as a message's author is drawn. Their name is
+/// drawn beside it and opens the same card, so this is no Tab stop, which would be one twice.
 pub fn picture_button(
     id: impl Into<ElementId>,
     sync: &Sync,
@@ -251,6 +255,7 @@ pub fn picture_button(
             .id(id)
             .role(Role::Button)
             .aria_label(tr::profile::show(name))
+            .focusable()
             .flex()
             .items_center()
             .justify_center()
@@ -861,8 +866,10 @@ impl Render for ProfileCard {
                         .gap(px(6.))
                         .text_sm()
                         .text_color(tokens.accent)
+                        .tab_index(0)
                         .cursor_pointer()
                         .hover(|style| style.underline())
+                        .focus_visible(|style| style.underline())
                         .on_click(move |_, _, cx| cx.open_url(&address))
                         .child(KitIcon::new(Icon::EnvelopeSimple).xsmall())
                         .child(email),

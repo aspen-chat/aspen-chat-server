@@ -20,6 +20,7 @@ use crate::named_menu::NamedContextMenu as _;
 #[cfg(calls)]
 use crate::players;
 use crate::sideways::Sideways;
+use crate::spoiler::SpoilerCover;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::groups;
@@ -327,7 +328,8 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
 }
 
 /// An attachment as an item of the message's list, offering its own actions on a right click
-/// before the message's.
+/// before the message's. Covered as a spoiler, a right click offers the message's alone, and a
+/// finger's long press its own under a name that does not say what it is (`FileItem`).
 fn item(drawing: &MediaDrawing, file: &Shown, contents: AnyElement) -> AnyElement {
     let menu = FileMenu {
         url: file.download_url.clone(),
@@ -337,14 +339,21 @@ fn item(drawing: &MediaDrawing, file: &Shown, contents: AnyElement) -> AnyElemen
         on_media: drawing.on_media.clone(),
         message_menu: drawing.message_menu.clone(),
     };
-    div()
+    let item = div()
         .id(SharedString::from(format!("attachment-{}", file.id.0)))
         .role(Role::ListItem)
         .relative()
         .min_w_0()
         .max_w_full()
-        .child(contents)
-        .named_context_menu(file.file_name.clone(), move |popup, _, _| menu.menu(popup))
+        .child(contents);
+    let name = if !covered(drawing, file) {
+        file.file_name.clone()
+    } else if crate::layout::touch_only() {
+        tr::attachment_menu::label().to_string()
+    } else {
+        return item.into_any_element();
+    };
+    item.named_context_menu(name, move |popup, _, _| menu.menu(popup))
         .into_any_element()
 }
 
@@ -460,7 +469,8 @@ fn beside(contents: AnyElement, controls: Option<AnyElement>) -> AnyElement {
     }
 }
 
-/// `contents` with `controls` over its top end corner.
+/// `contents` with `controls` over its top end corner, whose presses are theirs alone: what lies
+/// beneath is often a button itself.
 fn over(contents: AnyElement, controls: Option<AnyElement>, cx: &App) -> AnyElement {
     match controls {
         Some(controls) => div()
@@ -474,6 +484,7 @@ fn over(contents: AnyElement, controls: Option<AnyElement>, cx: &App) -> AnyElem
                     .top_1()
                     .inset_e(px(4.), cx)
                     .gap_1()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(controls),
             )
             .into_any_element(),
@@ -507,14 +518,9 @@ fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
             files::save_from(&io, url.clone(), name.clone(), window, cx)
         });
     if covered(drawing, file) {
-        return spoiler_cover(
-            drawing,
-            file.id,
-            still_chip(&file.file_name, cx),
-            true,
-            None,
-            cx,
-        );
+        return spoiler_cover(drawing, file.id, still_chip(&file.file_name, cx))
+            .compact()
+            .into_any_element();
     }
     chip.into_any_element()
 }
@@ -526,7 +532,7 @@ fn sound_player(drawing: &MediaDrawing, sound: &Shown, cx: &App) -> AnyElement {
     if players::AVAILABLE {
         if covered(drawing, sound) {
             let still = players::StillSound::new(sound, drawing.column).into_any_element();
-            return spoiler_cover(drawing, sound.id, still, false, None, cx);
+            return spoiler_cover(drawing, sound.id, still).into_any_element();
         }
         return players::SoundPlayer::new(players::Playing {
             owner: drawing.owner.clone(),
@@ -540,7 +546,7 @@ fn sound_player(drawing: &MediaDrawing, sound: &Shown, cx: &App) -> AnyElement {
     chip(drawing, sound, cx)
 }
 
-/// A chip as it is drawn under a cover: its look and room, and nothing to press or hear.
+/// A chip as it is drawn under a cover: its look and room.
 fn still_chip(name: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     h_flex()
@@ -556,53 +562,18 @@ fn still_chip(name: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Something in a message covered until the reader reveals it, keeping its own room: `covered`
-/// is laid out but not drawn, and `blurred`, where given, draws over it a blur of what it shows;
-/// otherwise a plain cover does. `covered` holds nothing with an id, which assistive technology
-/// would hear though it is not drawn, so only the button is heard and pressed.
-/// `compact` draws the button's words without their pill, for a cover as small as a line of text.
+/// `covered`, drawn still, under the cover of `attachment`, a spoiler ([`SpoilerCover`]).
 fn spoiler_cover(
     drawing: &MediaDrawing,
     attachment: AttachmentId,
     covered: AnyElement,
-    compact: bool,
-    blurred: Option<AnyElement>,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
+) -> SpoilerCover {
     let on_media = drawing.on_media.clone();
-    let ground = match blurred {
-        Some(blurred) => div().absolute().inset_0().child(blurred),
-        None => div().absolute().inset_0().bg(theme.muted),
-    };
-    div()
-        .relative()
-        .overflow_hidden()
-        .rounded_md()
-        .when(compact, |cover| cover.min_w(rems(9.)))
-        // Kept for its room, hidden from the pointer, the keyboard, and assistive technology.
-        .child(div().invisible().child(covered))
-        .child(ground)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Button::new(SharedString::from(format!("reveal-{}", attachment.0)))
-                        .when(!compact, |button| button.rounded(px(999.)))
-                        .when(compact, |button| button.ghost())
-                        .compact()
-                        .icon(Icon::Eye.weight(Weight::Bold))
-                        .label(tr::reveal_spoiler_card())
-                        .on_click(move |_, window, cx| {
-                            on_media(MediaAction::Reveal(attachment), window, cx)
-                        }),
-                ),
-        )
-        .into_any_element()
+    SpoilerCover::new(
+        SharedString::from(format!("reveal-{}", attachment.0)),
+        covered,
+        move |window, cx| on_media(MediaAction::Reveal(attachment), window, cx),
+    )
 }
 
 /// A text or code file's first lines under its chip, as a code block is drawn, ending in
@@ -614,8 +585,8 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
     let file = &text.file;
     let media = Media::global(cx);
     let head = media.text_head(&file.download_url, &file.mime_type, cx);
-    // Under a cover the card is drawn still: nothing in it has an id, so nothing is heard or
-    // pressed, and the cover's own button is all there is.
+    // Under a cover the card is drawn still: its look and room, without the controls it would
+    // have.
     let still = covered(drawing, file);
     let lines_id = SharedString::from(format!("lines-{}", file.id.0));
     let lines = match head {
@@ -729,7 +700,7 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
         .into_any_element();
     if still {
         // The card's controls lie over its cover, to be used without revealing it.
-        let cover = spoiler_cover(drawing, file.id, card, false, None, cx);
+        let cover = spoiler_cover(drawing, file.id, card).into_any_element();
         over(cover, controls(drawing, file.id, true, cx), cx)
     } else {
         card
@@ -764,7 +735,9 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
     if covered(drawing, video) {
         let blurred = picture(media.blurred(&poster.src, fit, cx));
         let room = div().w(px(width)).h(px(height)).into_any_element();
-        return spoiler_cover(drawing, video.id, room, false, Some(blurred), cx);
+        return spoiler_cover(drawing, video.id, room)
+            .blurred(blurred)
+            .into_any_element();
     }
     let url = video.download_url.clone();
     // Where the build does not play it, or cannot, the system's browser does; a browser that
@@ -932,14 +905,9 @@ fn picture_item(
     .child(drawn);
     let shown = if let Some(attachment) = picture.attachment.filter(|_| covered) {
         let room = sized(div()).into_any_element();
-        spoiler_cover(
-            drawing,
-            attachment,
-            room,
-            false,
-            Some(frame.into_any_element()),
-            cx,
-        )
+        spoiler_cover(drawing, attachment, room)
+            .blurred(frame)
+            .into_any_element()
     } else {
         let (on_media, all) = (drawing.on_media.clone(), all.clone());
         Button::new(SharedString::from(format!("open-picture-{at}")))
@@ -959,15 +927,7 @@ fn picture_item(
             })
             .into_any_element()
     };
-    let menu = PictureMenu {
-        pictures: all.clone(),
-        at,
-        attachment: picture.attachment.filter(|_| drawing.may_remove),
-        io: drawing.io.clone(),
-        on_media: drawing.on_media.clone(),
-        message_menu: drawing.message_menu.clone(),
-    };
-    div()
+    let item = div()
         .id(SharedString::from(format!("picture-{at}")))
         .role(Role::ListItem)
         .relative()
@@ -979,8 +939,20 @@ fn picture_item(
                 .attachment
                 .and_then(|attachment| controls(drawing, attachment, true, cx)),
             cx,
-        ))
-        .named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
+        ));
+    if covered {
+        // The message's own actions alone, as its picture's would say what it is.
+        return item.into_any_element();
+    }
+    let menu = PictureMenu {
+        pictures: all.clone(),
+        at,
+        attachment: picture.attachment.filter(|_| drawing.may_remove),
+        io: drawing.io.clone(),
+        on_media: drawing.on_media.clone(),
+        message_menu: drawing.message_menu.clone(),
+    };
+    item.named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
         .into_any_element()
 }
 
@@ -990,13 +962,17 @@ fn link_text(address: &str, cx: &App) -> AnyElement {
     let target = aspen_client_core::safe_url::web_page_url(address);
     div()
         .id(SharedString::from(format!("link-{address}")))
+        .role(Role::Link)
+        .aria_label(address.to_owned())
         .text_sm()
         .text_color(theme.link)
         .underline()
         .cursor_pointer()
         .child(address.to_owned())
         .when_some(target, |link, target| {
-            link.on_click(move |_, _, cx| cx.open_url(&target))
+            link.tab_index(0)
+                .focus_visible(|link| link.bg(theme.muted))
+                .on_click(move |_, _, cx| cx.open_url(&target))
         })
         .into_any_element()
 }

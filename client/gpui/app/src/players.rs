@@ -6,9 +6,13 @@
 //! a volume, a play control, its position, and the time played against its length. Drawing it
 //! opens its player, which reads only the start of its file, for its length, until it is played.
 //! A video is drawn by its poster until it is played, and then plays in the poster's room, its
-//! controls along its foot. Each player starts at the volume last chosen in any (`chosen`), for
-//! as long as the app runs. A file the build cannot play, or that cannot be read, is offered as a
-//! file to save instead, as the TypeScript client does when the browser cannot play it.
+//! controls along its foot, those its room holds ([`Fitted`]); a press on its picture plays or
+//! pauses it. Its full-screen button, or a double click, has the same player fill the window
+//! ([`full_screen_layer`], `calls::full_screen`), so it plays on as it goes there and back.
+//!
+//! Each player starts at the volume last chosen in any (`chosen`), for as long as the app runs. A
+//! file the build cannot play, or that cannot be read, is offered as a file to save instead, as the
+//! TypeScript client does when the browser cannot play it.
 //!
 //! A player belongs to the view that drew it, by the view's entity and the attachment: one that
 //! scrolls out of the list plays on, as an element the browser keeps does, and goes with its
@@ -27,6 +31,7 @@ use native::{File, sets_volume};
 #[cfg(target_family = "wasm")]
 use web::{File, sets_volume};
 
+use crate::calls::full_screen::Filling;
 use crate::files;
 use crate::icons::{Icon, Weight};
 use crate::media::Media;
@@ -40,13 +45,14 @@ use aspen_client_core::preferences::DeviceChoice;
 use aspen_wire::AttachmentId;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _, POPUP_PRIORITY};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -67,6 +73,13 @@ const IDLE_KEPT: Duration = Duration::from_secs(60);
 /// go.
 const MOST_KEPT: usize = 32;
 
+/// How long the controls of a video full screen stay once the pointer and the keyboard rest while
+/// it plays.
+const CONTROLS_REST: Duration = Duration::from_secs(3);
+
+/// Over the dialogs and popups a video may be played among, and under its own buttons' tooltips.
+const FULL_SCREEN_PRIORITY: usize = POPUP_PRIORITY + 1;
+
 /// The floor of a sound player's width (`min-w-[min(24rem,100%)]`), in rems.
 const SOUND_MIN_WIDTH: f32 = 24.;
 
@@ -83,6 +96,19 @@ pub struct Players {
     /// The volume last chosen in any player, which each starts at (`chosenVolume`).
     chosen: f32,
     wake: Wake,
+    full: Option<Full>,
+}
+
+/// The video filling a window.
+struct Full {
+    key: Key,
+    /// What its controls are drawn with, as in its message.
+    id: String,
+    title: String,
+    window: AnyWindowHandle,
+    filling: Filling,
+    /// When the pointer or the keyboard last stirred over it.
+    stirred: Instant,
 }
 
 /// What a player tells the app through that it has changed, from any thread. Many told before the
@@ -134,6 +160,9 @@ struct Slot {
     scrubbing: Option<f64>,
     position: Entity<SliderState>,
     level: Entity<SliderState>,
+    /// The focus of a video's full-screen button, which it has again once the video is back in its
+    /// message.
+    full_screen: FocusHandle,
     /// The steps the position slider was last given, which change when the length is known.
     steps: Option<u32>,
     drawn: Instant,
@@ -154,6 +183,7 @@ impl Players {
                 tell,
                 waiting: waiting.clone(),
             },
+            full: None,
         });
         cx.spawn(async move |cx| {
             loop {
@@ -285,6 +315,7 @@ impl Players {
             scrubbing: None,
             position,
             level,
+            full_screen: cx.focus_handle(),
             steps: None,
             drawn: Instant::now(),
             _events: [on_position, on_level],
@@ -314,6 +345,148 @@ impl Players {
         }
         slot.file.set_gain(slot.volume.gain());
         cx.refresh_windows();
+    }
+
+    /// Has the video of `controls` fill the window, or takes it back to its message.
+    fn press_full_screen(controls: &Controls, window: &mut Window, cx: &mut App) {
+        if cx.global::<Players>().full.is_some() {
+            Players::leave_full_screen(window, cx);
+            return;
+        }
+        // Its button, wherever in the player it was asked for, so the keyboard comes back there.
+        window.focus(&controls.full_screen, cx);
+        let mut filling = Filling::default();
+        filling.enter(window, cx);
+        cx.global_mut::<Players>().full = Some(Full {
+            key: controls.key,
+            id: controls.id.clone(),
+            title: controls.title.clone(),
+            window: window.window_handle(),
+            filling,
+            stirred: Instant::now(),
+        });
+        cx.refresh_windows();
+    }
+
+    fn leave_full_screen(window: &mut Window, cx: &mut App) {
+        if full_screen_shown(window, cx)
+            && let Some(mut full) = cx.global_mut::<Players>().full.take()
+        {
+            full.filling.leave(window, cx);
+            cx.refresh_windows();
+        }
+    }
+
+    /// The pointer or the keyboard stirred over the video full screen, whose controls show.
+    fn stir(cx: &mut App) {
+        if let Some(full) = &mut cx.global_mut::<Players>().full {
+            let rested = full.stirred.elapsed() >= CONTROLS_REST;
+            full.stirred = Instant::now();
+            if rested {
+                cx.refresh_windows();
+            }
+        }
+    }
+}
+
+/// Whether a video fills `window`.
+pub fn full_screen_shown(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Players>()
+        .and_then(|players| players.full.as_ref())
+        .is_some_and(|full| full.window == window.window_handle())
+}
+
+/// What the root of a window draws over everything else in it: the video that fills it, with every
+/// control along its foot, gone while it plays and nothing stirs. It goes back to its message when
+/// the window leaves full screen by itself, and goes with its player.
+pub fn full_screen_layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    if !full_screen_shown(window, cx) {
+        return None;
+    }
+    let players = cx.global_mut::<Players>();
+    let full = players.full.as_mut()?;
+    let (key, stirred) = (full.key, full.stirred);
+    let (id, title) = (full.id.clone(), full.title.clone());
+    let left = full.filling.window_left(window);
+    let there = players
+        .slots
+        .get(&key)
+        .is_some_and(|slot| slot.owner.upgrade().is_some());
+    let controls = there
+        .then(|| Controls::read(key, id, title, window, cx))
+        .flatten()
+        .filter(|controls| !controls.failed());
+    if left || controls.is_none() {
+        window.defer(cx, Players::leave_full_screen);
+    }
+    let controls = controls?;
+    let size = window.viewport_size();
+    let picture = picture(key, (size.width.into(), size.height.into()), window, cx);
+    let playing = matches!(controls.state.status, Status::Playing);
+    let rested = playing && stirred.elapsed() >= CONTROLS_REST;
+    let fitted = Fitted::in_room(size.width, size.height, window.rem_size());
+    let foot = controls.foot(fitted, true, cx);
+    let full = cx.global::<Players>().full.as_ref()?;
+    let overlay = full
+        .filling
+        .overlay(
+            "video-full-screen",
+            controls.title.clone(),
+            Players::leave_full_screen,
+        )?
+        .test_support()
+        .on_mouse_move(|_, _, cx| Players::stir(cx))
+        .capture_key_down(|_, _, cx| Players::stir(cx))
+        .children(picture.map(|picture| controls.pressed(picture)))
+        // Kept for assistive technology and the keyboard, which bring it back.
+        .child(foot.when(rested, |foot| foot.opacity(0.)));
+    Some(
+        deferred(overlay)
+            .with_priority(FULL_SCREEN_PRIORITY)
+            .into_any_element(),
+    )
+}
+
+/// `key`'s picture as it is now, made for `room` in logical pixels and fitted to the whole of its
+/// parent; `None` before its first.
+fn picture(key: Key, room: (f32, f32), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let scale = window.scale_factor();
+    let room = (
+        (room.0 * scale).round() as u32,
+        (room.1 * scale).round() as u32,
+    );
+    let slot = cx.global_mut::<Players>().slots.get_mut(&key)?;
+    slot.file.picture(room).draw(window, cx)
+}
+
+/// Which of a video's controls its room holds: always play, and then, as it has room, full screen,
+/// the position, mute, the times, and the volume, as Chromium keeps those of a `<video>` too small
+/// for all of them. What is left out is there full screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fitted {
+    full_screen: bool,
+    position: bool,
+    /// Whether the position has a line of its own, beneath the rest, which are smaller.
+    below: bool,
+    mute: bool,
+    times: bool,
+    volume: bool,
+}
+
+impl Fitted {
+    fn in_room(width: Pixels, height: Pixels, rem: Pixels) -> Fitted {
+        let (width, height) = (width / rem, height / rem);
+        // A button is 1.5 rems wide where they have a line of their own, and 2 beside the position;
+        // the times take up to 7, and the volume 5.
+        let whole = width >= 22.;
+        Fitted {
+            full_screen: width >= 3.75,
+            position: whole || height >= 5.,
+            below: !whole,
+            mute: width >= 5.5,
+            times: width >= 13.,
+            volume: whole,
+        }
     }
 }
 
@@ -370,6 +543,11 @@ impl Playing {
         }
     }
 
+    /// The attachment's id, which names the elements of its controls.
+    fn id(&self) -> String {
+        self.file.id.0.to_string()
+    }
+
     /// What the player is called: its description, or else its file's name (`description ??
     /// fileName`).
     fn title(&self) -> String {
@@ -393,12 +571,19 @@ struct Controls {
     volume: Volume,
     position: Entity<SliderState>,
     level: Entity<SliderState>,
+    full_screen: FocusHandle,
 }
 
 impl Controls {
     /// Reads `key`'s player for a frame, moving its sliders to it; `None` where it has no
-    /// player.
-    fn read(key: Key, playing: &Playing, window: &mut Window, cx: &mut App) -> Option<Controls> {
+    /// player. `id` is its attachment's, and `title` what it is called.
+    fn read(
+        key: Key,
+        id: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Rc<Controls>> {
         let slot = cx.global_mut::<Players>().slots.get_mut(&key)?;
         slot.drawn = Instant::now();
         let state = slot.file.state();
@@ -408,17 +593,18 @@ impl Controls {
         slot.steps = steps;
         let controls = Controls {
             key,
-            id: playing.file.id.0.to_string(),
-            title: playing.title(),
+            id,
+            title,
             state,
             shown,
             steps,
             volume: slot.volume,
             position: slot.position.clone(),
             level: slot.level.clone(),
+            full_screen: slot.full_screen.clone(),
         };
         controls.follow(steps_changed, window, cx);
-        Some(controls)
+        Some(Rc::new(controls))
     }
 
     fn failed(&self) -> bool {
@@ -536,6 +722,92 @@ impl Controls {
         )
     }
 
+    /// Has the video fill the window, or, where it does (`full`), takes it back to its message.
+    fn full_screen_button(self: &Rc<Self>, full: bool) -> Button {
+        let (icon, label) = if full {
+            (Icon::CornersIn, tr::voice::exit_full_screen())
+        } else {
+            (Icon::CornersOut, tr::voice::full_screen())
+        };
+        let controls = self.clone();
+        Button::new(SharedString::from(format!("full-screen-{}", self.id)))
+            .ghost()
+            .compact()
+            .icon(icon)
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            // Full screen the overlay holds the focus that is given back to this one.
+            .when(!full, |button| button.track_focus(&self.full_screen))
+            .on_click(move |_, window, cx| Players::press_full_screen(&controls, window, cx))
+    }
+
+    /// The controls along a video's foot, white over the picture's scrim as the theme's colours
+    /// are not: those `fitted` holds, the video filling the window or not (`full`).
+    fn foot(self: &Rc<Self>, fitted: Fitted, full: bool, cx: &App) -> Div {
+        let white = gpui_kit::white();
+        let position = fitted
+            .position
+            .then(|| self.position_slider(Some(white)).into_any_element());
+        let (beside, below) = if fitted.below {
+            (None, position)
+        } else {
+            (position, None)
+        };
+        let button = |button: Button| {
+            button
+                .text_color(white)
+                .when(fitted.below, |button| button.small())
+        };
+        let row = h_flex()
+            .flex_row_dir(cx)
+            .gap_1()
+            .items_center()
+            .child(button(self.play_button(cx).ghost().compact()))
+            .child(match beside {
+                Some(position) => position,
+                None => div().flex_1().into_any_element(),
+            })
+            .when(fitted.times, |row| row.child(self.times()))
+            .when(fitted.mute, |row| row.child(button(self.mute_button())))
+            .when(fitted.volume, |row| {
+                row.children(self.volume_slider(Some(white)))
+            })
+            .when(fitted.full_screen, |row| {
+                row.child(button(self.full_screen_button(full)))
+            });
+        v_flex()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .px(rems(if fitted.below { 0.25 } else { 0.5 }))
+            .py_1()
+            .bg(gpui_kit::black().opacity(0.6))
+            .text_color(white)
+            // A press beside its controls is not one on the picture.
+            .block_mouse_except_scroll()
+            .child(row)
+            .children(below.map(|position| h_flex().child(position)))
+    }
+
+    /// `picture`, which a press plays or pauses and a double click has fill the window, as a
+    /// browser's `<video>` does. Its controls say the same to assistive technology.
+    fn pressed(self: &Rc<Self>, picture: AnyElement) -> impl IntoElement + use<> {
+        let controls = self.clone();
+        div()
+            .id(SharedString::from(format!("picture-{}", self.id)))
+            .aria_hidden(true)
+            .size_full()
+            .child(picture)
+            .on_click(move |event, window, cx| {
+                Players::press_play(controls.key, cx);
+                if event.click_count() == 2 {
+                    cx.stop_propagation();
+                    Players::press_full_screen(&controls, window, cx);
+                }
+            })
+    }
+
     /// The time played against the length, which the position's slider reads out.
     fn times(&self) -> Div {
         div()
@@ -565,7 +837,8 @@ impl RenderOnce for SoundPlayer {
         Players::install(cx);
         let opening = playing.opening(None, window);
         Players::open_once(key, &opening, cx);
-        let Some(controls) = Controls::read(key, &playing, window, cx) else {
+        let (id, title) = (playing.id(), playing.title());
+        let Some(controls) = Controls::read(key, id, title, window, cx) else {
             return playing.fallback;
         };
         if controls.failed() {
@@ -713,7 +986,18 @@ impl RenderOnce for VideoPlayer {
                 .into_any_element(),
             None => div().size_full().bg(cx.theme().muted).into_any_element(),
         };
-        let Some(controls) = Controls::read(key, &playing, window, cx) else {
+        let face = crate::attachments::poster_face(cx)
+            .w(px(width))
+            .h(px(height))
+            .bg(gpui_kit::black());
+        if full_screen_shown(window, cx)
+            && let Some(full) = &cx.global::<Players>().full
+            && full.key == key
+        {
+            return face.into_any_element();
+        }
+        let (id, title) = (playing.id(), playing.title());
+        let Some(controls) = Controls::read(key, id, title, window, cx) else {
             let opening = playing.opening(Some(device_room), window);
             return Button::new(SharedString::from(format!("play-{}", playing.file.id.0)))
                 .text()
@@ -735,42 +1019,126 @@ impl RenderOnce for VideoPlayer {
         if controls.failed() {
             return playing.fallback;
         }
-        let picture = cx
-            .global_mut::<Players>()
-            .slots
-            .get_mut(&key)
-            .map(|slot| slot.file.picture(device_room))
-            .and_then(|picture| picture.draw(window, cx))
-            .unwrap_or_else(|| still(poster, cx));
-        let white = gpui_kit::white();
-        let foot = h_flex()
-            .flex_row_dir(cx)
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .items_center()
-            .bg(gpui_kit::black().opacity(0.6))
-            .text_color(white)
-            .child(controls.play_button(cx).ghost().compact().text_color(white))
-            // White over the picture's scrim, as the theme's colours are not.
-            .child(controls.position_slider(Some(white)))
-            .child(controls.times())
-            .child(controls.mute_button().text_color(white))
-            .children(controls.volume_slider(Some(white)));
-        crate::attachments::poster_face(cx)
-            .id(SharedString::from(format!("video-{}", controls.id)))
+        let picture =
+            picture(key, (width, height), window, cx).unwrap_or_else(|| still(poster, cx));
+        let fitted = Fitted::in_room(px(width), px(height), window.rem_size());
+        face.id(SharedString::from(format!("video-{}", controls.id)))
             .role(Role::Group)
             .aria_label(controls.title.clone())
-            .w(px(width))
-            .h(px(height))
-            .bg(gpui_kit::black())
-            .child(picture)
-            .child(foot)
+            .child(controls.pressed(picture))
+            .child(controls.foot(fitted, false, cx))
             .test_support()
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Controls, Fitted, Key, State, Status};
+    use crate::theme::{self, Choices};
+    use aspen_client_core::i18n::tr;
+    use aspen_client_core::media::playing::Volume;
+    use gpui_kit::component::slider::SliderState;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Render,
+        Role, Size, Styled as _, TestAppContext, Window, WindowAppearance, div, px, size,
+    };
+    use std::rc::Rc;
+
+    /// A video's controls on a picture of `room`.
+    struct Foot {
+        controls: Rc<Controls>,
+        room: Size<Pixels>,
+    }
+
+    impl Render for Foot {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let fitted = Fitted::in_room(self.room.width, self.room.height, window.rem_size());
+            div()
+                .relative()
+                .w(self.room.width)
+                .h(self.room.height)
+                .child(self.controls.foot(fitted, false, cx))
+        }
+    }
+
+    /// What a person operates of the controls drawn on a video of `room`, each by its name and
+    /// where it is.
+    fn drawn(room: Size<Pixels>, cx: &mut TestAppContext) -> Vec<(String, Bounds<Pixels>)> {
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let attachment = serde_json::from_str("\"abababab-abab-7bab-8bab-000000000001\"");
+            let controls = Controls {
+                key: Key {
+                    owner: cx.entity_id(),
+                    attachment: attachment.unwrap(),
+                },
+                id: "clip".into(),
+                title: "clip".into(),
+                state: State {
+                    status: Status::Playing,
+                    position: 61.,
+                    duration: Some(754.),
+                },
+                shown: 61.,
+                steps: Some(754),
+                volume: Volume::starting(1.),
+                position: cx.new(|_| SliderState::new()),
+                level: cx.new(|_| SliderState::new()),
+                full_screen: cx.focus_handle(),
+            };
+            Foot {
+                controls: Rc::new(controls),
+                room,
+            }
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            [Role::Button, Role::Slider]
+                .into_iter()
+                .flat_map(|role| window.find_all_by_role(role))
+                .map(|control| (control.label().unwrap_or("").to_owned(), control.bounds()))
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_videos_controls_lie_on_it_however_narrow_it_is(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        });
+        let mut rooms: Vec<_> = (64..=640)
+            .step_by(8)
+            .map(|width| size(px(width as f32), px(320.)))
+            .collect();
+        rooms.extend([size(px(64.), px(36.)), size(px(320.), px(40.))]);
+        for room in rooms {
+            let controls = drawn(room, cx);
+            let names: Vec<_> = controls.iter().map(|(name, _)| name.as_str()).collect();
+            assert!(
+                names.contains(&&*tr::audio::pause("clip")),
+                "{room:?}: {names:?}"
+            );
+            assert!(
+                names.contains(&&*tr::voice::full_screen()),
+                "{room:?}: {names:?}"
+            );
+            let picture = Bounds::new(Point::default(), room);
+            for (at, (name, bounds)) in controls.iter().enumerate() {
+                assert!(
+                    bounds.intersect(&picture) == *bounds,
+                    "{name} lies at {bounds:?}, off a video of {room:?}"
+                );
+                for (other, its) in &controls[at + 1..] {
+                    assert!(
+                        !bounds.intersects(its),
+                        "{name} at {bounds:?} lies over {other} at {its:?} in {room:?}"
+                    );
+                }
+            }
+        }
+        let whole = drawn(size(px(640.), px(360.)), cx);
+        assert_eq!(whole.len(), 5, "{whole:?}");
     }
 }

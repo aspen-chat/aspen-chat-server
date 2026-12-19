@@ -389,7 +389,9 @@ impl Window {
                 .iter()
                 .filter(|hitbox| match hitbox.behavior {
                     HitboxBehavior::Normal => false,
-                    HitboxBehavior::BlockMouse | HitboxBehavior::BlockMouseExceptScroll => true,
+                    HitboxBehavior::BlockMouse
+                    | HitboxBehavior::BlockMouseExceptScroll
+                    | HitboxBehavior::BlockMouseExceptSecondaryPress => true,
                 })
                 .map(|hitbox| visible(hitbox).intersect(&view))
                 .filter(|cover| !cover.is_empty())

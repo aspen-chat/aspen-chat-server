@@ -461,7 +461,12 @@ impl BrowserView {
         window.on_mouse_event({
             let entity = entity.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble || !pressed.is_hovered(window) {
+                // Where a menu is open over the page, a right press that goes past it to open
+                // another is not the page's.
+                if phase != DispatchPhase::Bubble
+                    || !pressed.is_hovered(window)
+                    || !pressed.is_hovered_at(event.position, window)
+                {
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| this.pointer_down(event, window, cx));

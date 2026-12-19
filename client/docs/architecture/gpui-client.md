@@ -744,8 +744,8 @@ What differs from the TypeScript client:
 
 - **Blur.** GPUI has no blur, so a spoilered picture or poster is covered by a picture of itself
   shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
-  What lies under a cover is drawn with no ids, so assistive technology hears only the button that
-  reveals it.
+  What lies under a cover keeps its room, neither drawn nor told to assistive technology, which
+  hears only the button over the whole of it that reveals it (`spoiler::SpoilerCover`).
 - **Playing.** Sounds and videos play in place where the build has a speaker for them, and otherwise
   a sound is a file to save and a video opens in the system's browser (see Media). A link to a
   player the TypeScript client frames plays in its card: pressing play swaps the provider's player
@@ -894,8 +894,24 @@ not known cannot be scrubbed until it has played to its end. Each player starts 
 chosen in any, zero drawn as muted, and unmuting from zero gives full volume
 (`core::media::playing::Volume`). A video is its poster until pressed, then plays in the poster's
 room, its picture drawn each frame while it plays and its controls along its foot, drawn whether or
-not the pointer is over it. A spoiler covers the player as it covers a file, reading nothing until
-revealed. A file that cannot be read, or a sound this build cannot decode, is the file to save.
+not the pointer is over it. A press on the picture plays or pauses it, as on a browser's `<video>`.
+
+Its foot holds the controls its room does (`players::Fitted`), as Chromium keeps those of a small
+`<video>`: play, then full screen, the position, mute, the times, and the volume. One too narrow for
+all of them has the position on a line of its own beneath smaller buttons, and one 64 pixels wide
+has play, full screen, and the position; what is left out is there full screen.
+
+The full-screen button, or a double click on the picture, has the video fill the window
+(`players::full_screen_layer`), through what makes a call's picture full screen
+(`calls::full_screen::Filling`): the window is made full screen unless it already was, and Escape,
+F, a double click, the button, the window leaving full screen by itself, or the player's end takes
+it back, the button having the keyboard again. It is the one player drawn elsewhere, so it plays on
+without a break. While it plays, its controls go three seconds after the pointer and the keyboard
+rest, and come back with either; assistive technology is told of them throughout. The pointer itself
+stays shown, where a browser hides it, since GPUI hides one only as a key is typed.
+
+A spoiler covers the player as it covers a file, reading nothing until revealed. A file that cannot
+be read, or a sound this build cannot decode, is the file to save.
 
 A player belongs to the view that drew it (by the view's entity and the attachment, `players::Key`):
 one scrolled out of the list plays on, and goes when its view does, as switching channels makes a
@@ -906,10 +922,11 @@ While one plays the windows are drawn again four times a second for its time, as
 `app/examples/media.rs` drives sounds and a video against a deployment and saves each state: sounds
 at rest, playing (heard through a tone factory's cues), ended, muted and heard again, scrubbed by
 the keyboard, of unknown length, covered and revealed, and unplayable; a video by its poster,
-playing, and ended; and the sounds right to left. The accessibility audit (`--example a11y`) reads a
-sound's player through AT-SPI. `app/examples/h264.rs` drives H.264's question both ways, Settings'
-entry, and the players it feeds, serving a copy of Cisco's release from a listener of its own so it
-never downloads from Cisco.
+playing, and ended; one 64 pixels wide, there and back over the whole window, playing on; and the
+sounds right to left. The accessibility audit (`--example a11y`) reads a sound's player through
+AT-SPI. `app/examples/h264.rs` drives H.264's question both ways, Settings' entry, and the players
+it feeds, serving a copy of Cisco's release from a listener of its own so it never downloads from
+Cisco.
 
 What remains: Windows has no speaker for a player (the WebRTC library is linked on Linux and macOS
 alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones play neither.
@@ -2950,6 +2967,13 @@ by construction where it can:
   menu keeps the selection. A right click on an open menu does nothing, and one behind it closes it
   and opens the next at once. A player has no menu of the platform's to keep, as a browser's playing
   video does: GPUI draws the player. `--example menus` drives each against a deployment.
+- **Beside an open menu or popover** nothing is pressed, scrolled, or hovered, as beneath React
+  Aria's underlay: one layer over the window under its title bar, the `gpui-base` fork's `shield`,
+  which every popover, dropdown menu, and context menu is drawn after, takes it all, so a press
+  there closes what is open and does nothing else. A press on the control that opened it closes it,
+  a press outside a popover opened from another closes the one in front alone, and a page beneath, a
+  player's or a plugin's, is given none of it. Only a right click goes past it, and past a person's
+  card, to open the menu of what it lands on.
 - **A misspelled word** underlined in a text field is a run of the field's text marked as a spelling
   error, which AT-SPI says as browsers do (`invalid: spelling`, the `accesskit_atspi_common` fork);
   AccessKit's macOS adapter says nothing of it, so VoiceOver hears it only by the word's menu. The
@@ -3015,22 +3039,23 @@ by construction where it can:
 window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of
 its own with an AT-SPI bus, reads it back through `gi.repository.Atspi`
 (`examples/support/atspi_audit.py`), and audits each screen by rules after axe's: every control
-named and pressable, images named, headings and labels not empty, dialogs named, list items in
-lists, every landmark saying its kind, one main landmark, a heading of level 1 titling the page (but
-on the age gate, which as the TypeScript client's has none), named regions named by their headings,
-no content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A
-screen may expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or
-a channel alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of
-level 2 beside the sidebar, whose title is the page's. It presses Settings' announce switch through
-AT-SPI, as a screen reader would, and checks that a message posted by someone else is heard and the
-reader's own is not, and that nothing is heard while the setting is off. It checks the
-conversation's tree, and that of community settings' Emoji tab, is the same in every palette,
-scheme, and contrast, whose colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar
-Linux's window draws where the app decorates it, it audits the conversation again and checks nothing
-of the strip, its window buttons included, is in the tree: the strip is hidden from assistive
-technology (`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is,
-since the window's title says what it shows. A violation the kit causes and this client does not
-fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
+named, every one that works pressable and reached from the keyboard, none that is disabled
+pressable, images named, headings and labels not empty, dialogs named, list items in lists, every
+landmark saying its kind, one main landmark, a heading of level 1 titling the page (but on the age
+gate, which as the TypeScript client's has none), named regions named by their headings, no content
+outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A screen may
+expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or a channel
+alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of level 2
+beside the sidebar, whose title is the page's. It presses Settings' announce switch through AT-SPI,
+as a screen reader would, and checks that a message posted by someone else is heard and the reader's
+own is not, and that nothing is heard while the setting is off. It checks the conversation's tree,
+and that of community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose
+colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar Linux's window draws where
+the app decorates it, it audits the conversation again and checks nothing of the strip, its window
+buttons included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`,
+through the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what
+it shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
+the reason, and the run fails when one is no longer found.
 
 ### In a browser
 
@@ -3057,8 +3082,10 @@ fork gives it each frame's tree.
   waited for half a second before its own focus is put back.
 - **Presses, values, and focus** a screen reader asks for are AccessKit's actions on the node.
 - **The audit** is the web driver's (`web/drive`): the elements against the tree the app built, as
-  Chromium computes what assistive technology is told, and axe's rules over the screens
-  `--example a11y` audits. axe cannot see a canvas's colours, which `theme.rs`'s tests hold.
+  Chromium computes what assistive technology is told, whether each control is disabled among it,
+  and over the screens `--example a11y` audits, axe's rules and that audit's of what works, is
+  disabled, and is reached from the keyboard. axe cannot see a canvas's colours, which `theme.rs`'s
+  tests hold.
 - **A page the app shows**, a player or a plugin's view, takes its place in the reading order by the
   node that holds its place: an `Iframe` whose `author_id` is the `id` of the element that shows the
   page (`accessibility_id`), which that node's element owns (`aria-owns`) and says nothing beside,
@@ -3088,22 +3115,22 @@ chose with Core Text (see Text); `cosmic-text`, which shapes a line whole and ea
 face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose
 input draws and moves its selection by cluster, whose popovers can be named and leave a menu to be
 the menu, which tells a context menu a control's own right click and a selection beneath it, and
-whose popups arrive from the side they open on; `markdown` (markdown-rs), which reads `*` and `_`
-written against each other, addresses in brackets, tabs, and what one block makes of the next, as
-micromark does, and any text in time that grows with its length; `accesskit_android`, which sends
-Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which tells
-AT-SPI which landmark a landmark is, that a disabled button is disabled, which way a sorted heading
-sorts, which nodes are in a live region, which are busy, and a heading's level; `gpui-component`,
-whose Close buttons are named in the app's language, whose icon-only buttons' tooltips are their
-names, whose overlays start below the title bar the app draws, whose context menus open where and as
-a browser's do, whose dialogs can show beside what opened them, whose toasts show in a region the
-app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`, which reads an MP4's
-composition offsets, sync samples, and first edit, so a video with B-frames, or one that starts
-late, plays each picture at its time (see Media). The fifteenth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
-dropped.
+whose popups arrive from the side they open on and keep the presses beside them from what is
+beneath; `markdown` (markdown-rs), which reads `*` and `_` written against each other, addresses in
+brackets, tabs, and what one block makes of the next, as micromark does, and any text in time that
+grows with its length; `accesskit_android`, which sends Android no accessibility event while
+accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
+that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
+region, which are busy, and a heading's level; `gpui-component`, whose Close buttons are named in
+the app's language, whose icon-only buttons' tooltips are their names, whose overlays start below
+the title bar the app draws, whose context menus open where and as a browser's do, whose dialogs can
+show beside what opened them, whose toasts show in a region the app draws, and whose sheets slide in
+and out; and `symphonia-format-isomp4`, which reads an MP4's composition offsets, sync samples, and
+first edit, so a video with B-frames, or one that starts late, plays each picture at its time (see
+Media). The fifteenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android`
+names by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and
+is a workspace of its own, its tests run from its own directory. `forks/README.md` says what each
+changes, how to run its tests, and when it can be dropped.
 
 ## Linux
 

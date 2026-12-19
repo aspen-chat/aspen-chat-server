@@ -172,8 +172,10 @@ fn shown_original(
         .items_center()
         .gap_1p5()
         .rounded_sm()
+        .tab_index(0)
         .cursor_pointer()
         .hover(|style| style.text_color(theme.foreground))
+        .focus_visible(|style| style.text_color(theme.foreground).underline())
         .on_click(move |_, window, cx| on_jump(id, window, cx))
         .child(picture)
         .child(match name {

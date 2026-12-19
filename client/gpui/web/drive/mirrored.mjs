@@ -221,6 +221,7 @@ function states(said, aria, element, found) {
   same("expanded state", aria.expanded, computed.expanded);
   const toggled = { True: "true", False: "false", Mixed: "mixed" }[aria.toggled];
   same("toggled state", toggled, computed.pressed ?? computed.checked);
+  same("disabled state", aria.disabled ?? false, computed.disabled ?? false);
   if ("selected" in computed) {
     same("selected state", aria.selected, computed.selected);
   }

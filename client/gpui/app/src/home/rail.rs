@@ -784,7 +784,8 @@ impl Home {
             .text_color(tokens.ink_muted)
             .cursor_pointer()
             .hover(|tile| tile.border_color(tokens.accent).text_color(tokens.accent))
-            .focusable()
+            .tab_index(0)
+            .focus_visible(|tile| tile.border_color(tokens.accent).text_color(tokens.accent))
             .on_click(
                 cx.listener(|home, _: &ClickEvent, window, cx| home.add_community(window, cx)),
             )

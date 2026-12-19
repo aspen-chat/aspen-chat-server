@@ -280,6 +280,13 @@ impl BaseDialogRoot {
             Self::AlertDialog(root) => Self::AlertDialog(root),
         }
     }
+    /// Aspen fork: an alert is never drawn beside what opened it, so only a dialog is.
+    fn passes_secondary_press(self, value: bool) -> Self {
+        match self {
+            Self::Dialog(root) => Self::Dialog(root.passes_secondary_press(value)),
+            Self::AlertDialog(root) => Self::AlertDialog(root),
+        }
+    }
     fn dismiss_below_y(self, value: Pixels) -> Self {
         map_base_root!(self, dismiss_below_y(value))
     }
@@ -814,7 +821,12 @@ impl RenderOnce for Dialog {
                     .test_support()
                     // A closing dialog is leaving: it must not swallow input
                     // aimed at what is already usable again beneath it.
-                    .when(!closing, |this| this.occlude())
+                    .map(|this| match (closing, self.props.beside) {
+                        (true, _) => this,
+                        (false, None) => this.occlude(),
+                        // Aspen fork: a popover, which a right click beside goes past.
+                        (false, Some(_)) => this.occlude_except_secondary_press(),
+                    })
                     .w(view_size.width)
                     .h(view_size.height)
                     .when(paint_overlay, |this| {
@@ -840,6 +852,7 @@ impl RenderOnce for Dialog {
                             .close_on_escape(self.props.keyboard && !closing)
                             .close_on_backdrop_press(self.props.overlay_closable && !closing)
                             .dismiss_below_y(TITLE_BAR_HEIGHT)
+                            .passes_secondary_press(self.props.beside.is_some())
                             .when(self.props.overlay && !closing, |this| {
                                 this.backdrop(
                                     div()

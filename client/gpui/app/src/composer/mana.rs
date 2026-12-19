@@ -149,7 +149,9 @@ impl Bar {
                                 .aria_label(tr::mana::top_senders())
                                 .cursor_pointer()
                                 .text_color(theme.link)
+                                .tab_index(0)
                                 .hover(|link| link.underline())
+                                .focus_visible(|link| link.underline())
                                 .on_click(move |_, window, cx| {
                                     open_top_senders(sync.clone(), io.clone(), opening, window, cx)
                                 })

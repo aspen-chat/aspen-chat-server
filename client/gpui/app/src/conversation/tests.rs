@@ -1,14 +1,17 @@
 //! What a conversation shows as the store it draws from is filled again.
 
 use super::Conversation;
+use crate::media::Media;
 use crate::theme::{self, Choices};
 use crate::threads::ThreadPanel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::deployments::{Deployments, DeploymentsOptions};
+use aspen_client_core::i18n::tr;
 use aspen_client_core::net::stream::{Connector, Incoming};
 use aspen_client_core::net::{
-    Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage, Request,
-    Response, Runtime, Session, SessionStore as _, Spawn, UnrecordedSession,
+    Client, ClientOptions, Enough, MediaRead, MediaReader, MemoryDeviceCredentialStore,
+    MemorySessionStore, MemoryStorage, Request, Response, Runtime, Session, SessionStore as _,
+    Spawn, Unanswered, UnrecordedSession,
 };
 use aspen_client_core::store::Topic;
 use aspen_client_core::sync::{Status, Sync, SyncListener, Watched};
@@ -20,14 +23,18 @@ use aspen_client_io::Io;
 use aspen_wire::limits::LIMITS;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{ChannelId, MessageId};
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use futures::future::LocalBoxFuture;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, TestAppContext, Window, WindowAppearance, div,
+    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, MouseButton,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    WindowAppearance, div, point, px,
 };
+use image::{ImageFormat, RgbaImage};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::rc::Rc;
 
 const ORIGIN: &str = "https://chat.example.org";
@@ -108,6 +115,98 @@ fn deployment(request: &Request) -> Response {
         _ => return problem(404, "notFound"),
     };
     json(200, body)
+}
+
+/// What spoilers cover in the message [`covering`] has: files of every kind and the cards of two
+/// links, each named with this.
+const SECRET: &str = "the secret ending";
+
+/// The files of [`covering`]'s message: a picture where one is drawn, and otherwise text.
+struct Files;
+
+impl MediaReader for Files {
+    fn read_media(
+        &self,
+        url: String,
+        _: usize,
+        _: Enough,
+    ) -> LocalBoxFuture<'static, Result<MediaRead, Unanswered>> {
+        let mut body = Vec::new();
+        if url.ends_with("preview") || url.ends_with(".png") {
+            RgbaImage::new(64, 36)
+                .write_to(&mut Cursor::new(&mut body), ImageFormat::Png)
+                .unwrap();
+        } else {
+            body.extend(format!("{SECRET}, written").as_bytes());
+        }
+        let read = MediaRead {
+            status: 200,
+            content_type: None,
+            body,
+            complete: true,
+        };
+        Box::pin(async move { Ok(read) })
+    }
+}
+
+/// `deployment`, its message one whose every file and link is a spoiler.
+fn covering(request: &Request) -> Response {
+    if path(request) != format!("/api/v1/channels/{CHANNEL}/messages") {
+        return deployment(request);
+    }
+    let files = [
+        ("picture.png", "image/png"),
+        ("video.mp4", "video/mp4"),
+        ("sound.mp3", "audio/mpeg"),
+        ("page.txt", "text/plain"),
+        ("archive.zip", "application/zip"),
+    ];
+    let files = files
+        .into_iter()
+        .enumerate()
+        .map(|(at, (name, mime_type))| {
+            let preview = json!({
+                "url": "https://files.invalid/preview", "mimeType": "image/webp",
+                "width": 640, "height": 360,
+            });
+            let seen = mime_type.starts_with("image") || mime_type.starts_with("video");
+            record_json(
+                "attachment",
+                json!({
+                    "id": format!("abababab-abab-7bab-8bab-{at:012}"),
+                    "fileName": format!("{SECRET} {name}"), "mimeType": mime_type,
+                    "downloadUrl": format!("https://files.invalid/{name}"), "inline": true,
+                    "preview": seen.then_some(preview), "spoiler": true,
+                    "description": format!("{SECRET}, described"),
+                }),
+            )
+        });
+    let files: Vec<Value> = files.collect();
+    let card = |url: &str, video: Value| {
+        json!({
+            "url": url, "title": format!("{SECRET}, titled"),
+            "description": format!("{SECRET}, told"), "siteName": format!("{SECRET}'s site"),
+            "imageUrl": null, "imageWidth": null, "imageHeight": null, "themeColor": null,
+            "video": video,
+        })
+    };
+    let (page, video) = (
+        "https://page.invalid/a",
+        "https://www.youtube.com/watch?v=a",
+    );
+    let player = json!({
+        "src": "https://www.youtube-nocookie.com/embed/a", "width": 560, "height": 315,
+    });
+    let mut message = message(STARTER, CHANNEL, &format!("||{page}|| ||{video}||"), None);
+    message["attachments"] = files.iter().map(|file| file["id"].clone()).collect();
+    message["linkPreviews"] = json!([card(page, Value::Null), card(video, player)]);
+    json(
+        200,
+        json!({
+            "data": [message], "included": { "attachments": files },
+            "moreBefore": false, "moreAfter": false,
+        }),
+    )
 }
 
 /// A `ready` that vouches for everything missed, or does not, and the end of its replay.
@@ -247,6 +346,17 @@ impl Open {
         });
     }
 
+    /// What assistive technology is told of each thing the window shows.
+    fn heard(&self, cx: &mut TestAppContext) -> Vec<Value> {
+        let tree = cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.debug_a11y_tree_json()
+        });
+        let tree: Value = serde_json::from_str(&tree.unwrap().expect("a tree")).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap().values();
+        nodes.map(|node| node["aria"].clone()).collect()
+    }
+
     /// How many requests went to `to`.
     fn asked(&self, to: &str) -> usize {
         self.script
@@ -278,6 +388,16 @@ impl Open {
 /// when `beside`, over a connection that ends once it has caught up; the next cannot vouch for
 /// what was missed.
 fn open(linked: Option<&str>, beside: bool, cx: &mut TestAppContext) -> Open {
+    open_on(deployment, linked, beside, cx)
+}
+
+/// [`open`], on a deployment that answers as `deployment` does.
+fn open_on(
+    deployment: fn(&Request) -> Response,
+    linked: Option<&str>,
+    beside: bool,
+    cx: &mut TestAppContext,
+) -> Open {
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -498,4 +618,51 @@ fn a_threads_replies_and_record_are_read_again(cx: &mut TestAppContext) {
         open.sync.store().channel(id(THREAD)).is_some(),
         "the thread's record never came back"
     );
+}
+
+/// What of `heard` names what the spoilers cover.
+fn telling(heard: &[Value]) -> Vec<&Value> {
+    let tells = |node: &&Value| node.to_string().contains(SECRET);
+    heard.iter().filter(tells).collect()
+}
+
+#[gpui_kit::test]
+fn nothing_names_what_a_spoiler_covers(cx: &mut TestAppContext) {
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    let open = open_on(covering, None, false, cx);
+    VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+    let reveal = tr::reveal_spoiler_card().to_string();
+    let covers = |heard: &[Value]| {
+        let is = |node: &&Value| node["role"] == "Button" && node["label"] == *reveal;
+        heard.iter().filter(is).count()
+    };
+    let heard = open.heard(cx);
+    assert_eq!(covers(&heard), 7, "five files and two cards: {heard:#?}");
+    assert_eq!(telling(&heard), Vec::<&Value>::new());
+    for left in (0..7).rev() {
+        cx.update_window(open.window, |_, window, cx| {
+            // Its edge: the whole cover reveals, not its words alone.
+            let cover = window.find_all_by_label(&reveal)[0].bounds();
+            let edge = cover.origin + point(px(3.), cover.size.height / 2.);
+            window.pointer_move(edge, None, cx);
+            window.pointer_down(edge, MouseButton::Left, cx);
+            window.pointer_up(edge, MouseButton::Left, cx);
+        })
+        .unwrap();
+        open.settle(cx);
+        let heard = open.heard(cx);
+        assert_eq!(covers(&heard), left, "{heard:#?}");
+    }
+    let heard = open.heard(cx);
+    assert!(telling(&heard).len() > 7, "{heard:#?}");
+    // What they covered is pressed and reached with Tab: the cards' links, as the files' buttons.
+    let of = |role: &'static str| heard.iter().filter(move |node| node["role"] == *role);
+    assert_eq!(of("Link").count(), 2, "{heard:#?}");
+    for control in of("Link").chain(of("Button")) {
+        let actions = control["on_action"].as_array().unwrap();
+        for action in ["Click", "Focus"] {
+            assert!(actions.contains(&json!(action)), "{control}");
+        }
+    }
 }

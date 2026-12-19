@@ -238,7 +238,17 @@ async function playing({ signed_in, launch_own }, backend) {
   await mouse.click(...last);
   await app.until(async () => (await seen()).at === "last", "the last button to be pressed");
   await keyboard.press("Tab");
-  await app.until(async () => (await focused(app)) === "Remove your 👍", "Tab to leave the player");
+  // To the card's title under it, a link named by its words.
+  const at_title = async () => {
+    const { focused: link, nodes } = await app.tree();
+    const words = nodes.filter(({ key }) => link?.children.includes(key));
+    return link?.role === "Link" && words.some(({ name }) => name === VIDEO.title);
+  };
+  await app.until(at_title, "Tab to leave the player");
+  await keyboard.press("Tab");
+  await app.until(async () => (await focused(app)) === "Remove your 👍", "Tab to leave the card");
+  await keyboard.press("Shift+Tab");
+  await app.until(at_title, "Shift+Tab to reach the card's title");
   await player().evaluate(() => (window.seen.at = undefined));
   await keyboard.press("Shift+Tab");
   for (const button of ["last", "whole", "first"]) {
@@ -273,12 +283,23 @@ async function playing({ signed_in, launch_own }, backend) {
   await mouse.click(item.middle.x, item.middle.y);
   await app.gone("Copy text", "MenuItem");
   assert.equal((await seen()).presses, presses, "the menu's press reached the player");
-  // A press beside a menu leaves it, the player's as any other.
+  // A press beside a menu only closes it, and while it is open the page is given nothing else.
   await mouse.click(x + 30, y - 17, { button: "right" });
   await app.find("Copy text", "MenuItem");
+  await mouse.move(x + 5, y + height - 30);
+  await mouse.wheel(0, 50);
   await mouse.click(...last);
   await app.gone("Copy text", "MenuItem");
-  assert.equal((await seen()).presses, presses + 1);
+  assert.equal(
+    (await seen()).presses,
+    presses,
+    "the press that closed the menu reached the player",
+  );
+  const scrolled_to = await player().evaluate(() => window.list.scrollTop);
+  assert.equal(scrolled_to, 0, "the wheel reached the player under a menu");
+  assert.equal((await frame()).y, y, "the messages scrolled under a menu");
+  await mouse.click(...last);
+  await app.until(async () => (await seen()).presses === presses + 1, "the next press to reach it");
 
   // So does what a dialog dims, and the dialog itself.
   await app.click("Invite people", "Button");

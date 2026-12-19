@@ -43,6 +43,8 @@ pub struct Popup {
     content: Option<AnyElement>,
     /// Aspen fork: see [`Popup::departs`].
     departure: Option<Departure>,
+    /// Aspen fork: see [`Popup::shielded`].
+    shielded: bool,
 }
 
 impl Popup {
@@ -60,6 +62,7 @@ impl Popup {
             trigger: trigger.into_any_element(),
             content: None,
             departure: None,
+            shielded: false,
         }
     }
 
@@ -105,6 +108,14 @@ impl Popup {
     /// Aspen fork: the content is a closed popup's, leaving as [`Positioner::departs`] says.
     pub fn departs(mut self, departure: Departure) -> Self {
         self.departure = Some(departure);
+        self
+    }
+
+    /// Aspen fork: while the popup is open, presses outside it reach nothing beneath it
+    /// ([`crate::shield`]). One that only shows something of its trigger, as a hover card does,
+    /// leaves the page as it is.
+    pub fn shielded(mut self) -> Self {
+        self.shielded = true;
         self
     }
 
@@ -257,6 +268,7 @@ impl RenderOnce for Popup {
             positioner
         };
         let positioner = positioner.margin(WINDOW_MARGIN);
+        let shield = (self.shielded && self.departure.is_none()).then(|| crate::shield(window, cx));
         let positioner = match self.departure {
             // Aspen fork: closed, it leaves where it rests.
             Some(departure) => positioner.departs(departure),
@@ -267,7 +279,7 @@ impl RenderOnce for Popup {
                 // Aspen fork: it arrives from the side it opened on.
                 .arrives("popup-arrival"),
         };
-        root.child(
+        root.children(shield).child(
             deferred(positioner.child(content))
                 .with_priority(POPUP_PRIORITY)
                 .extend_beyond_window(cx),

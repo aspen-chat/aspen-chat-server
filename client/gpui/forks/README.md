@@ -225,7 +225,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `ShapedGlyphs::ids_mut` lets a platform's text system draw another of a font's glyphs in a
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
-    web build's driver finds a control drawn on the canvas. 0.3.0's JSON leaves the bounds out.
+    web build's driver finds a control drawn on the canvas, and which controls are `disabled`, so a
+    driver or a test does not take one for a control that works. 0.3.0's JSON leaves both out.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -252,6 +253,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     the hole a view shows through, and `NativeView::surface` is the view without the element that
     tracks its focus, for an element of the caller's that does. On the web the view lets scrolling
     through to what is behind it, since the window hears only the scrolling the page left.
+  - `HitboxBehavior::BlockMouseExceptSecondaryPress`, which `occlude_except_secondary_press` gives
+    an element, blocks the mouse as `BlockMouse` does but for a press of the right button without
+    Shift, which what is behind it hears (`Frame::hit_test_for`). 0.3.0 can let only scrolling by.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -696,10 +700,25 @@ rm Cargo.lock
     public, so a participant of the client's own is ordered by where it is painted and redraws when
     what it adds to a copy changes, as the crate's own `SelectableText` does.
 
+  And in what a disabled control tells assistive technology: `A11yDisabledExt::a11y_disabled` takes
+  back every action but focus (`src/a11y_disabled.rs`), since a control that only keeps a press from
+  what is beneath it offers one like any other, and a text field's node says the field is disabled
+  (`src/input/base/state.rs`), which upstream says on the frame around it, which has no node.
+
   And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
   is a dialog named by `Popover::accessibility_label`, and one marked `Popover::menu` takes no role,
   so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
   dialog, so every menu is read as an unnamed dialog with a menu in it.
+
+  And in what is beside an open popup: `shield` (`src/shield.rs`) is a layer over the window, drawn
+  before every popup that a press outside closes, which keeps the press, the wheel, and the pointer
+  from what is beneath, the popup's own trigger included, and lets only a right click by, to open
+  the next menu. `Popup::shielded` draws it (so `Popover`, and `gpui-component`'s menus),
+  `set_shield_top` leaves the title bar the application draws within reach, and
+  `Dialog::passes_secondary_press` lets the right click past a dialog shown as a popover. A press
+  outside a popover and one opened from it closes the one in front alone. Upstream's popovers let
+  all of it through, so the press that closes one also presses what it lands on, and one press
+  closes both; the test of that is changed, marked.
 
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
@@ -770,7 +789,8 @@ a menu arriving and leaving, and a popover leaving, in the app:
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip::
+cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: \
+  shield::
 rm Cargo.lock
 ```
 
@@ -1074,6 +1094,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - A context menu opens on the side of the point with room, turning up or to the left near the
     window's edges (`DeferredMenu::menu`, through `anchored().attach`), as a browser's does. 1.0.0
     only shifts a menu that would overflow, so it covers the point it was opened at.
+  - An open context menu, and the fallback native menu, is drawn over gpui-base's `shield` (above),
+    so the press that closes it presses nothing else and a right click opens the next menu. 1.0.0
+    blocks scrolling alone, and its option to block presses too (`occlude`) blocks the right click.
   - A right click opens no menu with Shift held, which leaves the press to the platform, nor one a
     control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
     inside a trigger; over text selected within the trigger it opens a menu that copies it (a
