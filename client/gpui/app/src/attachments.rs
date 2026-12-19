@@ -17,7 +17,7 @@ use crate::fonts::CodeFont;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
-#[cfg(native_media)]
+#[cfg(calls)]
 use crate::players;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
@@ -28,7 +28,7 @@ use aspen_client_core::media::{
     self as sorting, Held, INLINE_IMAGE_LIMIT, MAX_PICTURE_HEIGHT, Picture, Shown, Sorted,
     TextFile, kept_room, split_inline,
 };
-#[cfg(native_media)]
+#[cfg(calls)]
 use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
@@ -90,10 +90,10 @@ pub struct MediaDrawing<'a> {
     /// Whether each file offers to copy its id: while the ID wizard is on (`copy_id::on`).
     pub ids: bool,
     /// The view drawing the message, which the players of its sounds and videos belong to.
-    #[cfg(native_media)]
+    #[cfg(calls)]
     pub owner: AnyWeakEntity,
     /// The speaker its sounds and videos play through (`sounds::media_output`).
-    #[cfg(native_media)]
+    #[cfg(calls)]
     pub output: DeviceChoice,
 }
 
@@ -522,7 +522,7 @@ fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
 /// A sound: its player where this build plays sounds (`InlineAudio`), covered as a spoiler's
 /// where it is one, and otherwise the file to save.
 fn sound_player(drawing: &MediaDrawing, sound: &Shown, cx: &App) -> AnyElement {
-    #[cfg(native_media)]
+    #[cfg(calls)]
     if players::AVAILABLE {
         if covered(drawing, sound) {
             let still = players::StillSound::new(sound, drawing.column).into_any_element();
@@ -736,8 +736,8 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
     }
 }
 
-/// A video the server took a poster of: the poster at its size with a play control, which opens
-/// the video in the system's browser. Nothing of the video itself is read here.
+/// A video the server took a poster of: the poster at its size with a play control, which plays it
+/// there. Nothing of the video itself is read before it is pressed.
 fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
     let Some(poster) = &video.preview else {
         return chip(drawing, video, cx);
@@ -767,7 +767,8 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         return spoiler_cover(drawing, video.id, room, false, Some(blurred), cx);
     }
     let url = video.download_url.clone();
-    // Where the build does not play it, or cannot, the system's browser does.
+    // Where the build does not play it, or cannot, the system's browser does; a browser that
+    // cannot play it is offered the file instead.
     let in_browser = Button::new(SharedString::from(format!("play-{}", video.id.0)))
         .text()
         .w(px(width))
@@ -781,7 +782,7 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         )
         .on_click(move |_, _, cx| cx.open_url(&url))
         .into_any_element();
-    #[cfg(native_media)]
+    #[cfg(calls)]
     if players::AVAILABLE {
         let poster = match seen {
             Seen::Ready(image) => Some(image),
@@ -793,7 +794,11 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
                 file: video.clone(),
                 output: drawing.output.clone(),
                 column: drawing.column,
-                fallback: in_browser,
+                fallback: if cfg!(target_family = "wasm") {
+                    chip(drawing, video, cx)
+                } else {
+                    in_browser
+                },
             },
             (width, height),
             poster,

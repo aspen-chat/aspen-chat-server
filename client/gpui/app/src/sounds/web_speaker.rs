@@ -27,7 +27,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AudioBuffer, AudioContext, AudioContextOptions, AudioContextState, AudioNode,
-    AudioScheduledSourceNode, HtmlAudioElement,
+    AudioScheduledSourceNode, HtmlAudioElement, HtmlMediaElement,
 };
 
 const RATE: f32 = super::RATE as f32;
@@ -165,6 +165,19 @@ fn sets_sink(interface: &str) -> bool {
     sets().unwrap_or(false)
 }
 
+/// Has `element` play through `device`, in a browser where an element can (`element_chooses_device`),
+/// which what this answers settles on.
+fn set_sink(element: &HtmlMediaElement, device: &str) -> Result<js_sys::Promise, JsValue> {
+    let set: js_sys::Function = Reflect::get(element, &"setSinkId".into())?.dyn_into()?;
+    Ok(set.call1(element, &device.into())?.unchecked_into())
+}
+
+/// Moves `element`, a media player's, to `device`.
+pub(crate) async fn route(element: &HtmlMediaElement, device: &str) -> Result<(), JsValue> {
+    JsFuture::from(set_sink(element, device)?).await?;
+    Ok(())
+}
+
 /// One of a sound's [`MAX_PLAYING_PER_SOUND`] places, given back when dropped.
 struct Place(Sound);
 
@@ -270,13 +283,8 @@ impl Speaker {
             let stream = context.create_media_stream_destination()?;
             let element = HtmlAudioElement::new()?;
             element.set_src_object(Some(&stream.stream()));
-            let set: js_sys::Function =
-                Reflect::get(&element, &"setSinkId".into())?.unchecked_into();
-            let routed = set.call1(&element, &device.as_str().into())?;
-            let element = Element {
-                element,
-                routed: routed.unchecked_into(),
-            };
+            let routed = set_sink(&element, &device)?;
+            let element = Element { element, routed };
             (stream.into(), Some(element))
         };
         Ok(Speaker {

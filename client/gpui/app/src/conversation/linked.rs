@@ -176,9 +176,9 @@ impl Conversation {
                 message_menu: no_actions,
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 owner: self.this.clone().into(),
-                #[cfg(native_media)]
+                #[cfg(calls)]
                 output: crate::sounds::media_output(&self.sync),
             },
             &media,

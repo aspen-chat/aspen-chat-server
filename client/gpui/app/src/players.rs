@@ -1,5 +1,6 @@
-//! The players of the sounds and videos messages carry, on the desktops (`InlineAudio` and
-//! `InlineVideo` in `Attachments.tsx`), over `aspen_client_media`.
+//! The players of the sounds and videos messages carry (`InlineAudio` and `InlineVideo` in
+//! `Attachments.tsx`): their controls and the order they are kept in, over a desktop's player
+//! (`native`, `aspen_client_media`'s) or the browser's own (`web`, an `<audio>` or `<video>`).
 //!
 //! A sound is drawn as its player from the first: its name, which saves it, a mute control and
 //! a volume, a play control, its position, and the time played against its length. Drawing it
@@ -14,7 +15,17 @@
 //! view. One that is neither playing nor drawn for [`IDLE_KEPT`] is let go, and at most
 //! [`MOST_KEPT`] are kept, so a long scroll through sounds holds no file and no thread for each.
 //! Players tell the app when they change, and while one plays the windows are drawn again each
-//! [`TICK`] for its time, and a video's each frame for its pictures.
+//! [`TICK`] for its time. A video's pictures are drawn as each platform's `Picture` says.
+
+#[cfg(native_media)]
+mod native;
+#[cfg(target_family = "wasm")]
+mod web;
+
+#[cfg(native_media)]
+use native::{File, sets_volume};
+#[cfg(target_family = "wasm")]
+use web::{File, sets_volume};
 
 use crate::files;
 use crate::icons::{Icon, Weight};
@@ -26,9 +37,6 @@ use aspen_client_core::media::playing::{
     Control, Loudness, Times, Volume, scrub_steps, seconds_at, step_of,
 };
 use aspen_client_core::preferences::DeviceChoice;
-use aspen_client_media::frame::Picture;
-use aspen_client_media::player::{OpenSpeaker, Options, PlayFailure, Player, State, Status};
-use aspen_client_media::video::{Chain, VideoDecoders};
 use aspen_wire::AttachmentId;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -41,7 +49,8 @@ use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Whether this build plays sounds and videos in place: where it has a speaker for them.
 /// Elsewhere a sound is a file to save, and a video opens in the system's browser.
@@ -73,9 +82,44 @@ pub struct Players {
     slots: HashMap<Key, Slot>,
     /// The volume last chosen in any player, which each starts at (`chosenVolume`).
     chosen: f32,
-    wake: mpsc::UnboundedSender<()>,
-    /// Whether a wake has been sent that has not been taken.
+    wake: Wake,
+}
+
+/// What a player tells the app through that it has changed, from any thread. Many told before the
+/// app looks are one.
+#[derive(Clone)]
+struct Wake {
+    tell: mpsc::UnboundedSender<()>,
+    /// Whether one has been sent that has not been taken.
     waiting: Arc<AtomicBool>,
+}
+
+impl Wake {
+    fn wake(&self) {
+        if !self.waiting.swap(true, Ordering::AcqRel) {
+            let _ = self.tell.unbounded_send(());
+        }
+    }
+}
+
+/// Where a player is, as its controls show it.
+struct State {
+    status: Status,
+    /// How far into the file, in seconds.
+    position: f64,
+    /// How long the file plays, where known: from its start, or once it has ended.
+    duration: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    /// Not playing, its file read yet or not.
+    Paused,
+    Playing,
+    /// Played to its end.
+    Ended,
+    /// Its file cannot be read, or this build cannot play it.
+    Failed,
 }
 
 impl Global for Players {}
@@ -83,7 +127,7 @@ impl Global for Players {}
 /// One player and what its controls hold.
 struct Slot {
     owner: AnyWeakEntity,
-    player: Player,
+    file: File,
     volume: Volume,
     /// Where the position's thumb is while it is dragged; the player moves there when it is let
     /// go.
@@ -92,22 +136,8 @@ struct Slot {
     level: Entity<SliderState>,
     /// The steps the position slider was last given, which change when the length is known.
     steps: Option<u32>,
-    /// The picture last drawn of a video, and its image.
-    picture: Option<(Arc<Picture>, Arc<RenderImage>)>,
-    /// The room its pictures are made for, in device pixels.
-    room: (u32, u32),
     drawn: Instant,
-    /// Where the file opens if this build turns out unable to decode it: a video, whose poster
-    /// the reader pressed to play it.
-    hand_off: Option<HandOff>,
     _events: [Subscription; 2],
-}
-
-/// A pressed video's address, opened in the system's browser if this build cannot decode it, and
-/// the window it was pressed in.
-struct HandOff {
-    url: String,
-    window: AnyWindowHandle,
 }
 
 impl Players {
@@ -115,13 +145,15 @@ impl Players {
         if cx.has_global::<Players>() {
             return;
         }
-        let (wake, mut woken) = mpsc::unbounded();
+        let (tell, mut woken) = mpsc::unbounded();
         let waiting = Arc::new(AtomicBool::new(false));
         cx.set_global(Players {
             slots: HashMap::new(),
             chosen: 1.,
-            wake,
-            waiting: waiting.clone(),
+            wake: Wake {
+                tell,
+                waiting: waiting.clone(),
+            },
         });
         cx.spawn(async move |cx| {
             loop {
@@ -140,6 +172,7 @@ impl Players {
                 waiting.store(false, Ordering::Release);
                 cx.update(|cx| {
                     Players::sweep(cx);
+                    #[cfg(native_media)]
                     Players::hand_off(cx);
                     cx.refresh_windows();
                 });
@@ -151,18 +184,18 @@ impl Players {
     fn any_playing(&self) -> bool {
         self.slots
             .values()
-            .any(|slot| matches!(slot.player.state().status, Status::Playing))
+            .any(|slot| matches!(slot.file.state().status, Status::Playing))
     }
 
     /// Lets go of the players whose view is gone, those idle past [`IDLE_KEPT`], and the
-    /// longest idle past [`MOST_KEPT`], giving their pictures back.
+    /// longest idle past [`MOST_KEPT`], closing their files.
     fn sweep(cx: &mut App) {
         let now = Instant::now();
         let players = cx.global_mut::<Players>();
         let mut gone: Vec<Key> = Vec::new();
         let mut idle: Vec<(Instant, Key)> = Vec::new();
         for (key, slot) in &players.slots {
-            let playing = matches!(slot.player.state().status, Status::Playing);
+            let playing = matches!(slot.file.state().status, Status::Playing);
             if slot.owner.upgrade().is_none() {
                 gone.push(*key);
             } else if !playing {
@@ -176,117 +209,36 @@ impl Players {
         let over = (players.slots.len() - gone.len()).saturating_sub(MOST_KEPT);
         idle.sort_by_key(|(drawn, _)| *drawn);
         gone.extend(idle.into_iter().take(over).map(|(_, key)| key));
-        let pictures: Vec<Arc<RenderImage>> = gone
+        let gone: Vec<Slot> = gone
             .iter()
             .filter_map(|key| players.slots.remove(key))
-            .filter_map(|slot| slot.picture.map(|(_, image)| image))
             .collect();
-        for picture in pictures {
-            cx.drop_image(picture, None);
+        for slot in gone {
+            slot.file.close(cx);
         }
     }
 
-    /// Opens in the system's browser each pressed video this build cannot decode (H.264 where
-    /// it has no decoder of it), as the press asked for it to play. An H.264 video that opens there
-    /// for want of a library the reader can download says where Settings offers it, in the
-    /// window it was pressed in.
-    fn hand_off(cx: &mut App) {
-        let handed: Vec<(HandOff, bool)> = cx
-            .global_mut::<Players>()
-            .slots
-            .values_mut()
-            .filter_map(|slot| {
-                let h264 = match slot.player.state().status {
-                    Status::Failed(PlayFailure::NoDecoder { codec, .. }) => {
-                        codec == aspen_client_media::video::codecs::CODEC_ID_H264
-                    }
-                    Status::Failed(PlayFailure::Unplayable(_)) => false,
-                    Status::Failed(PlayFailure::Read(_))
-                    | Status::Opening
-                    | Status::Playing
-                    | Status::Paused
-                    | Status::Ended => return None,
-                };
-                Some((slot.hand_off.take()?, h264))
-            })
-            .collect();
-        for (HandOff { url, window }, h264) in handed {
-            cx.open_url(&url);
-            #[cfg(target_os = "linux")]
-            if h264 && crate::h264::missing(cx) {
-                let _ = window.update(cx, |_, window, cx| crate::h264::handed_off(window, cx));
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = (window, h264);
-        }
-    }
-
-    /// Opens `key`'s player where it has none.
+    /// Opens `key`'s player where it has none; the log says why one could not be made.
     fn open_once(key: Key, opening: &Opening, cx: &mut App) {
         Players::install(cx);
         if !cx.global::<Players>().slots.contains_key(&key) {
-            let slot = Players::open(key, opening, cx);
-            cx.global_mut::<Players>().slots.insert(key, slot);
-            Players::sweep(cx);
+            match Players::open(key, opening, cx) {
+                Ok(slot) => {
+                    cx.global_mut::<Players>().slots.insert(key, slot);
+                    Players::sweep(cx);
+                }
+                Err(reason) => log::error!("a file has no player: {reason}"),
+            }
         }
     }
 
-    /// The picture `key`'s player shows now, made an image when it changes, drawn in `room`
-    /// (device pixels); and the image it replaced, for the caller to give back.
-    fn picture(
-        key: Key,
-        room: (u32, u32),
-        cx: &mut App,
-    ) -> (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>) {
-        let Some(slot) = cx.global_mut::<Players>().slots.get_mut(&key) else {
-            return (None, None);
-        };
-        if slot.room != room {
-            slot.player.set_room(room.0, room.1);
-            slot.room = room;
-        }
-        let mut replaced = None;
-        if let Some(picture) = slot.player.picture(Instant::now())
-            && slot
-                .picture
-                .as_ref()
-                .is_none_or(|(shown, _)| !Arc::ptr_eq(shown, &picture))
-            && let Some(buffer) =
-                image::RgbaImage::from_raw(picture.width, picture.height, picture.bgra.clone())
-        {
-            let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-            replaced = slot
-                .picture
-                .replace((picture, image))
-                .map(|(_, image)| image);
-        }
-        (
-            slot.picture.as_ref().map(|(_, image)| image.clone()),
-            replaced,
-        )
-    }
-
-    fn open(key: Key, opening: &Opening, cx: &mut App) -> Slot {
+    fn open(key: Key, opening: &Opening, cx: &mut App) -> Result<Slot, String> {
         let players = cx.global::<Players>();
         let volume = Volume::starting(players.chosen);
-        let (wake, waiting) = (players.wake.clone(), players.waiting.clone());
-        let notify = Arc::new(move || {
-            if !waiting.swap(true, Ordering::AcqRel) {
-                let _ = wake.unbounded_send(());
-            }
-        });
-        let player = Player::open(Options {
-            fetch: Arc::new(Media::global(cx).io().clone()),
-            url: opening.url.clone(),
-            content_type: Some(opening.mime_type.clone()),
-            speaker: opening.speaker.clone(),
-            decoders: decoders(cx),
-            notify,
-            room: opening.room,
-            gain: volume.gain(),
-        });
-        if opening.play {
-            player.play();
+        let wake = players.wake.clone();
+        let file = File::open(opening, volume.gain(), wake, cx)?;
+        if opening.room.is_some() {
+            file.play();
         }
         let position = cx.new(|_| SliderState::new().min(0.).max(1.).step(1.));
         let level = cx.new(|_| {
@@ -300,7 +252,7 @@ impl Players {
             let Some(slot) = cx.global_mut::<Players>().slots.get_mut(&key) else {
                 return;
             };
-            let state = slot.player.state();
+            let state = slot.file.state();
             let (Some(duration), Some(steps)) = (state.duration, slot.steps) else {
                 return;
             };
@@ -309,7 +261,7 @@ impl Players {
                     slot.scrubbing = Some(seconds_at(value.start(), duration, steps));
                 }
                 SliderEvent::Release(value) => {
-                    slot.player.seek(seconds_at(value.start(), duration, steps));
+                    slot.file.seek(seconds_at(value.start(), duration, steps));
                     slot.scrubbing = None;
                 }
             }
@@ -322,36 +274,30 @@ impl Players {
                 return;
             };
             slot.volume.set_level(value.start());
-            slot.player.set_gain(slot.volume.gain());
+            slot.file.set_gain(slot.volume.gain());
             players.chosen = slot.volume.level;
             cx.refresh_windows();
         });
-        Slot {
+        Ok(Slot {
             owner: opening.owner.clone(),
-            player,
+            file,
             volume,
             scrubbing: None,
             position,
             level,
             steps: None,
-            picture: None,
-            hand_off: opening.play.then(|| HandOff {
-                url: opening.url.clone(),
-                window: opening.window,
-            }),
-            room: opening.room,
             drawn: Instant::now(),
             _events: [on_position, on_level],
-        }
+        })
     }
 
     /// Plays or pauses `key`'s player, as its control says, starting over once it has ended.
     fn press_play(key: Key, cx: &mut App) {
         if let Some(slot) = cx.global_mut::<Players>().slots.get_mut(&key) {
-            match slot.player.state().status {
-                Status::Playing => slot.player.pause(),
-                Status::Opening | Status::Paused | Status::Ended | Status::Failed(_) => {
-                    slot.player.play();
+            match slot.file.state().status {
+                Status::Playing => slot.file.pause(),
+                Status::Paused | Status::Ended | Status::Failed => {
+                    slot.file.play();
                 }
             }
         }
@@ -366,7 +312,7 @@ impl Players {
         if let Some(chosen) = slot.volume.toggle_mute() {
             players.chosen = chosen;
         }
-        slot.player.set_gain(slot.volume.gain());
+        slot.file.set_gain(slot.volume.gain());
         cx.refresh_windows();
     }
 }
@@ -376,29 +322,16 @@ impl Players {
 struct Opening {
     owner: AnyWeakEntity,
     url: String,
+    #[cfg(native_media)]
     mime_type: String,
-    speaker: Option<OpenSpeaker>,
-    /// The room its pictures are drawn in, in device pixels.
-    room: (u32, u32),
-    /// Whether it plays as soon as it opens: a video, opened by pressing its poster.
-    play: bool,
+    /// The speaker its sound plays through.
+    output: DeviceChoice,
+    /// The room its pictures are drawn in, in device pixels; `None` for a sound. A video plays as
+    /// soon as it opens, its poster having been pressed.
+    room: Option<(u32, u32)>,
     /// The window it is drawn in.
+    #[cfg(native_media)]
     window: AnyWindowHandle,
-}
-
-/// The video decoders this build has: the WebRTC library's VP8, VP9, and AV1 where it links it,
-/// on Linux OpenH264's H.264 where a library is there (`h264`), and on macOS VideoToolbox's
-/// H.264 and HEVC.
-fn decoders(cx: &App) -> Arc<dyn VideoDecoders> {
-    let mut decoders: Vec<Arc<dyn VideoDecoders>> =
-        vec![Arc::new(aspen_client_webrtc::LibraryDecoders)];
-    #[cfg(target_os = "linux")]
-    decoders.extend(crate::h264::decoders(cx));
-    #[cfg(not(target_os = "linux"))]
-    let _ = cx;
-    #[cfg(target_os = "macos")]
-    decoders.push(Arc::new(aspen_client_media::videotoolbox::VideoToolbox));
-    Arc::new(Chain(decoders))
 }
 
 /// What a sound's or a video's player is drawn with.
@@ -424,15 +357,16 @@ impl Playing {
         })
     }
 
-    fn opening(&self, room: (u32, u32), play: bool, window: &Window, cx: &App) -> Opening {
+    fn opening(&self, room: Option<(u32, u32)>, _window: &Window) -> Opening {
         Opening {
-            window: window.window_handle(),
+            #[cfg(native_media)]
+            window: _window.window_handle(),
             owner: self.owner.clone(),
             url: self.file.download_url.clone(),
+            #[cfg(native_media)]
             mime_type: self.file.mime_type.clone(),
-            speaker: Some(crate::sounds::media_speaker(&self.output, cx)),
+            output: self.output.clone(),
             room,
-            play,
         }
     }
 
@@ -467,7 +401,7 @@ impl Controls {
     fn read(key: Key, playing: &Playing, window: &mut Window, cx: &mut App) -> Option<Controls> {
         let slot = cx.global_mut::<Players>().slots.get_mut(&key)?;
         slot.drawn = Instant::now();
-        let state = slot.player.state();
+        let state = slot.file.state();
         let shown = slot.scrubbing.unwrap_or(state.position);
         let steps = scrub_steps(state.duration);
         let steps_changed = slot.steps != steps;
@@ -488,7 +422,7 @@ impl Controls {
     }
 
     fn failed(&self) -> bool {
-        matches!(self.state.status, Status::Failed(_))
+        matches!(self.state.status, Status::Failed)
     }
 
     /// Moves the sliders to what the player and the reader's volume say.
@@ -566,14 +500,20 @@ impl Controls {
             .on_click(move |_, _, cx| Players::press_mute(key, cx))
     }
 
-    /// The volume, its bar in `bar` where given, and the theme's otherwise.
-    fn volume_slider(&self, bar: Option<Hsla>) -> impl IntoElement {
+    /// The volume, its bar in `bar` where given, and the theme's otherwise; `None` where it is the
+    /// device's alone to set.
+    fn volume_slider(&self, bar: Option<Hsla>) -> Option<impl IntoElement> {
+        if !sets_volume() {
+            return None;
+        }
         let percent = (self.volume.shown_level() * 100.).round() as u32;
-        div().w(rems(5.)).flex_none().child(
-            Slider::new(&self.level)
-                .when_some(bar, |slider, bar| slider.bg(bar))
-                .accessibility_label(tr::audio::volume(&self.title))
-                .accessibility_value_text(i18n::percent(percent)),
+        Some(
+            div().w(rems(5.)).flex_none().child(
+                Slider::new(&self.level)
+                    .when_some(bar, |slider, bar| slider.bg(bar))
+                    .accessibility_label(tr::audio::volume(&self.title))
+                    .accessibility_value_text(i18n::percent(percent)),
+            ),
         )
     }
 
@@ -623,7 +563,7 @@ impl RenderOnce for SoundPlayer {
             return playing.fallback;
         };
         Players::install(cx);
-        let opening = playing.opening((0, 0), false, window, cx);
+        let opening = playing.opening(None, window);
         Players::open_once(key, &opening, cx);
         let Some(controls) = Controls::read(key, &playing, window, cx) else {
             return playing.fallback;
@@ -659,7 +599,7 @@ impl RenderOnce for SoundPlayer {
                     .child(name_link)
                     .child(div().flex_1())
                     .child(controls.mute_button().text_color(tokens.ink_muted))
-                    .child(controls.volume_slider(None)),
+                    .children(controls.volume_slider(None)),
             )
             .child(
                 h_flex()
@@ -774,7 +714,7 @@ impl RenderOnce for VideoPlayer {
             None => div().size_full().bg(cx.theme().muted).into_any_element(),
         };
         let Some(controls) = Controls::read(key, &playing, window, cx) else {
-            let opening = playing.opening(device_room, true, window, cx);
+            let opening = playing.opening(Some(device_room), window);
             return Button::new(SharedString::from(format!("play-{}", playing.file.id.0)))
                 .text()
                 .w(px(width))
@@ -795,13 +735,13 @@ impl RenderOnce for VideoPlayer {
         if controls.failed() {
             return playing.fallback;
         }
-        let (shown, old) = Players::picture(key, device_room, cx);
-        if let Some(old) = old {
-            cx.drop_image(old, Some(window));
-        }
-        if matches!(controls.state.status, Status::Playing) {
-            window.request_animation_frame();
-        }
+        let picture = cx
+            .global_mut::<Players>()
+            .slots
+            .get_mut(&key)
+            .map(|slot| slot.file.picture(device_room))
+            .and_then(|picture| picture.draw(window, cx))
+            .unwrap_or_else(|| still(poster, cx));
         let white = gpui_kit::white();
         let foot = h_flex()
             .flex_row_dir(cx)
@@ -820,7 +760,7 @@ impl RenderOnce for VideoPlayer {
             .child(controls.position_slider(Some(white)))
             .child(controls.times())
             .child(controls.mute_button().text_color(white))
-            .child(controls.volume_slider(Some(white)));
+            .children(controls.volume_slider(Some(white)));
         crate::attachments::poster_face(cx)
             .id(SharedString::from(format!("video-{}", controls.id)))
             .role(Role::Group)
@@ -828,7 +768,7 @@ impl RenderOnce for VideoPlayer {
             .w(px(width))
             .h(px(height))
             .bg(gpui_kit::black())
-            .child(still(shown.or(poster), cx))
+            .child(picture)
             .child(foot)
             .test_support()
             .into_any_element()

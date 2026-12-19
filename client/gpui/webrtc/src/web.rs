@@ -16,7 +16,7 @@ mod video;
 
 pub use microphone::MicrophoneError;
 pub use screen::{Screen, ScreenError, screen_capture_available};
-pub use video::VideoWatch;
+pub use video::{Frames, VideoWatch};
 
 use send_wrapper::SendWrapper;
 use std::cell::{Cell, RefCell};

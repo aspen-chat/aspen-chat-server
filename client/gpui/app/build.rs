@@ -1,10 +1,10 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
 //! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), lists the fonts the web
 //! build fetches and plugins' views may (see `build/web_fonts.rs`), sets `calls` on the builds that
-//! have calls, the desktops and the web, and `native_media` on those whose media is Google's WebRTC
-//! library, the media players, and the capture helper, the desktops alone, as `Cargo.toml` gives
-//! them each (a build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
-//! version, which every package of `client/` carries in its `package.json` and
+//! have calls and play sounds and videos, the desktops and the web, and `native_media` on those
+//! whose media is Google's WebRTC library, the media players, and the capture helper, the desktops
+//! alone, as `Cargo.toml` gives them each (a build where the two differ does not compile), and sets
+//! `ASPEN_CLIENT_VERSION` to the client's version, which every package of `client/` carries in its `package.json` and
 //! `client/packages/desktop/src/release/version.ts` sets in one commit, refusing one the client is
 //! not released as (see `build/version.rs`). The GPUI crates' own
 //! versions in their manifests are not it.

@@ -757,27 +757,44 @@ What differs from the TypeScript client:
 ## Media
 
 The sounds and videos messages carry play in place (`InlineAudio` and `InlineVideo` in
-`Attachments.tsx`) on the desktops whose build links the WebRTC library (`players::AVAILABLE`, which
-is `aspen_client_webrtc::AVAILABLE`): Linux and macOS today. Elsewhere a sound is drawn as a file to
-save and a video's poster opens it in the system's browser, as before a player existed; the web
-build and the phones play neither in place yet.
+`Attachments.tsx`) in the web build and on the desktops whose build links the WebRTC library
+(`players::AVAILABLE`, which is `aspen_client_webrtc::AVAILABLE`): Linux and macOS today. Elsewhere,
+on Windows and the phones, a sound is drawn as a file to save and a video's poster opens it in the
+system's browser. The app draws the same controls over either kind of player (`players::native`,
+over `aspen_client_media`, and `players::web`).
 
-**The player** (`media`, `aspen_client_media`) reads a file from the deployment's storage a range at
-a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in blocks of
-256 KiB with the last 64 kept, so the demuxer's small reads and looks back cost one request each. A
-file is read only as far as its length needs until it is played, and then only as far as it has
-played; storage that answers with the whole file is read whole, up to 64 MiB. Symphonia demuxes MP4
-and QuickTime (through the fork `symphonia-format-isomp4`, which reads composition offsets, sync
-samples, and edit lists, see Forks), Matroska and WebM, Ogg, WAV, FLAC, and MP3, and decodes AAC,
-MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is mixed to stereo (ITU-R
-BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay taken off. A video's
-pictures are decoded by what the app hands the player: the WebRTC library's libvpx and dav1d for
-VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room it is drawn in before
-it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it also decodes H.264
-through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed while no library
-is there opens in the system's browser instead (`Players::hand_off`), as does any video whose
-picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec). On macOS VideoToolbox
-decodes H.264 and HEVC (`media::videotoolbox`, see VideoToolbox below).
+**On the web** the browser plays the file itself: a sound through an `<audio>` and a video through a
+`<video>`, in no document, each made and let go as a desktop's player is. A sound drawn asks for its
+metadata alone (`preload="metadata"`), and nothing of a video is asked for before its poster is
+pressed, as in the TypeScript client. A video's picture is a `gpui::LiveImage`, as a call's is (see
+Calls): the renderer copies each frame into a texture as it presents, so it is clipped, rounded,
+scrolled, and covered like any picture, and a frame neither lays out nor paints. A browser lets a
+page read only the pixels of a video whose storage answers any origin, so the video is asked for
+across origins (`crossorigin="anonymous"`), which the operator guide has every storage allow and the
+app's pictures need too; a transparent hole, as a provider's player shows through, would need no
+such answer, and would put every video on a surface of its own beneath the canvas. A sound is asked
+for plainly. A player is at the speaker the voice chat plays through before it starts, where the
+browser lets a page choose one (`setSinkId`; not Safari), and has no volume slider where the page
+cannot set a volume (iOS), where muting still works. A file the browser cannot play is the file to
+save. `web/drive`'s `playing` checks this with WebGL and WebGPU, each picture against what the
+browser itself draws of the frame.
+
+**The desktop's player** (`media`, `aspen_client_media`) reads a file from the deployment's storage
+a range at a time through `io` (`io::ranges`, a `Range` request asking for the bytes as stored), in
+blocks of 256 KiB with the last 64 kept, so the demuxer's small reads and looks back cost one
+request each. A file is read only as far as its length needs until it is played, and then only as
+far as it has played; storage that answers with the whole file is read whole, up to 64 MiB.
+Symphonia demuxes MP4 and QuickTime (through the fork `symphonia-format-isomp4`, which reads
+composition offsets, sync samples, and edit lists, see Forks), Matroska and WebM, Ogg, WAV, FLAC,
+and MP3, and decodes AAC, MP3, Vorbis, FLAC, ALAC, PCM, and ADPCM; Opus is `opus-pure`'s. Sound is
+mixed to stereo (ITU-R BS.775 for more channels) and resampled to 48 kHz by `rubato`, its delay
+taken off. A video's pictures are decoded by what the app hands the player: the WebRTC library's
+libvpx and dav1d for VP8, VP9, and AV1 (`webrtc::LibraryDecoders`), each picture scaled to the room
+it is drawn in before it is made BGRA (`media::frame`, `yuv` and `fast_image_resize`). On Linux it
+also decodes H.264 through OpenH264 (`media::openh264`, see H.264 below), and an H.264 video pressed
+while no library is there opens in the system's browser instead (`Players::hand_off`), as does any
+video whose picture no decoder opens (`PlayFailure::NoDecoder`, which names the codec). On macOS
+VideoToolbox decodes H.264 and HEVC (`media::videotoolbox`, see VideoToolbox below).
 
 **H.264** on Linux (`app::h264`) is decoded by OpenH264, loaded at run time from one of two places,
 the system's first (`openh264::find`):
@@ -885,8 +902,7 @@ entry, and the players it feeds, serving a copy of Cisco's release from a listen
 never downloads from Cisco.
 
 What remains: Windows has no speaker for a player (the WebRTC library is linked on Linux and macOS
-alone), nor a decoder of H.264 (Media Foundation, as decided); the web build would play through the
-browser's own `<audio>` and `<video>`; the phones play neither.
+alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones play neither.
 
 ## The message box's tools
 
@@ -2625,16 +2641,17 @@ desktop's; In a browser, below, says where the web build differs.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets and the web, those
-  the engine and WebRTC are dependencies of, and `cfg(native_media)` on the desktops alone, for what
-  only Google's library, the media players, and the capture helper give; what the two kinds of
-  platform do apart in a call is `calls/live/native.rs` and `calls/live/web.rs`. On the phones'
-  builds the call screen and the lists of who is in a call still draw, without the buttons that
-  join. What calls differ in is read from `calls::CAPABILITIES` (whether the build makes calls,
-  sends and shows cameras and screens, captures a screen, chooses the microphone and speakers, and
-  sets how loud the microphone is sent, the TypeScript client's `Call.hasScreenCapture`,
-  `Call.hasAudioDeviceChoice`, and `Call.hasInputVolume`): a profile card's Call, the share control
-  (which offers nothing where it would share the screen alone and the call captures none), Settings'
-  Audio and video and its search, and the call bar's device menus. The call engine answers it
+  the engine and WebRTC are dependencies of (which are also those that play a message's sounds and
+  videos), and `cfg(native_media)` on the desktops alone, for what only Google's library, the media
+  players, and the capture helper give; what the two kinds of platform do apart in a call is
+  `calls/live/native.rs` and `calls/live/web.rs`. On the phones' builds the call screen and the
+  lists of who is in a call still draw, without the buttons that join. What calls differ in is read
+  from `calls::CAPABILITIES` (whether the build makes calls, sends and shows cameras and screens,
+  captures a screen, chooses the microphone and speakers, and sets how loud the microphone is sent,
+  the TypeScript client's `Call.hasScreenCapture`, `Call.hasAudioDeviceChoice`, and
+  `Call.hasInputVolume`): a profile card's Call, the share control (which offers nothing where it
+  would share the screen alone and the call captures none), Settings' Audio and video and its
+  search, and the call bar's device menus. The call engine answers it
   (`calls::engine::CallEngine::CAPABILITIES`, from what its WebRTC can do,
   `aspen_client_webrtc::CAPABILITIES`: all of it where the library is linked, none where it is not),
   and a build without the engine has none; `app/tests/rules.rs` refuses `cfg!(calls)` anywhere, so
