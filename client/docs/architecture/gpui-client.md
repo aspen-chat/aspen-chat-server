@@ -887,9 +887,18 @@ room, its picture drawn each frame while it plays and its controls along its foo
 not the pointer is over it. A press on the picture plays or pauses it, as on a browser's `<video>`.
 
 Its foot holds the controls its room does (`players::Fitted`), as Chromium keeps those of a small
-`<video>`: play, then the position, mute, the times, and the volume. One too narrow for all of them
-has the position on a line of its own beneath smaller buttons, and one 64 pixels wide has play and
-the position.
+`<video>`: play, then full screen, the position, mute, the times, and the volume. One too narrow for
+all of them has the position on a line of its own beneath smaller buttons, and one 64 pixels wide
+has play, full screen, and the position; what is left out is there full screen.
+
+The full-screen button, or a double click on the picture, has the video fill the window
+(`players::full_screen_layer`), through what makes a call's picture full screen
+(`calls::full_screen::Filling`): the window is made full screen unless it already was, and Escape,
+F, a double click, the button, the window leaving full screen by itself, or the player's end takes
+it back, the button having the keyboard again. It is the one player drawn elsewhere, so it plays on
+without a break. While it plays, its controls go three seconds after the pointer and the keyboard
+rest, and come back with either; assistive technology is told of them throughout. The pointer itself
+stays shown, where a browser hides it, since GPUI hides one only as a key is typed.
 
 A spoiler covers the player as it covers a file, reading nothing until revealed. A file that cannot
 be read, or a sound this build cannot decode, is the file to save.
@@ -903,10 +912,11 @@ While one plays the windows are drawn again four times a second for its time, as
 `app/examples/media.rs` drives sounds and a video against a deployment and saves each state: sounds
 at rest, playing (heard through a tone factory's cues), ended, muted and heard again, scrubbed by
 the keyboard, of unknown length, covered and revealed, and unplayable; a video by its poster,
-playing, and ended; and the sounds right to left. The accessibility audit (`--example a11y`) reads a
-sound's player through AT-SPI. `app/examples/h264.rs` drives H.264's question both ways, Settings'
-entry, and the players it feeds, serving a copy of Cisco's release from a listener of its own so it
-never downloads from Cisco.
+playing, and ended; one 64 pixels wide, there and back over the whole window, playing on; and the
+sounds right to left. The accessibility audit (`--example a11y`) reads a sound's player through
+AT-SPI. `app/examples/h264.rs` drives H.264's question both ways, Settings' entry, and the players
+it feeds, serving a copy of Cisco's release from a listener of its own so it never downloads from
+Cisco.
 
 What remains: Windows has no speaker for a player (the WebRTC library is linked on Linux and macOS
 alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones play neither.

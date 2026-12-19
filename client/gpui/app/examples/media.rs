@@ -2,7 +2,8 @@
 //! deployment, saving each state as a PNG: sounds at rest, one described, one with a long name,
 //! one of unknown length, one covered as a spoiler, and one that cannot be played; a sound
 //! playing, muted, scrubbed by the keyboard, and played to its end; the same right to left; and
-//! a video by its poster, then playing in the poster's room; and on macOS an H.264 video, which
+//! a video by its poster, then playing in the poster's room; a video 64 pixels wide, whose controls
+//! its room holds, playing on over the whole window and back; and on macOS an H.264 video, which
 //! VideoToolbox decodes, playing in place to its end rather than opening in the browser.
 //! `cargo run -p aspen_gpui --example media -- http://127.0.0.1:19060 <directory>`.
 //! Registers an account to sign in with, so the deployment must allow registration without an
@@ -30,11 +31,13 @@ use gpui_kit::base::LayoutDirection;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, linger, save, settle, shows_box};
+use support::drive::{
+    click, click_box, click_label, double_click_at, linger, save, settle, shows_box,
+};
 use support::upload;
 
 macro_rules! fixture {
@@ -237,7 +240,7 @@ fn main() {
     save(&mut cx, window, &directory, "sounds-odd-revealed");
 
     // A video by its poster, then playing in the poster's room.
-    if let Some(video) = video() {
+    if let Some(video) = video("640x360", 3) {
         let clip = upload(&me, &io, video, "clip.webm", "video/webm", json!({}));
         wait_for_previews(&me, &[clip]);
         post(&me, channel, "A clip", &[clip]);
@@ -250,6 +253,15 @@ fn main() {
         save(&mut cx, window, &directory, "video-playing");
         shows(&mut cx, window, &tr::audio::replay("clip.webm"));
         save(&mut cx, window, &directory, "video-ended");
+    }
+    if let Some(video) = video("128x640", 30) {
+        let clip = upload(&me, &io, video, "tall.webm", "video/webm", json!({}));
+        wait_for_previews(&me, &[clip]);
+        // More than the list shows at once, its foot in view.
+        post(&me, channel, &"A tall clip\n".repeat(40), &[clip]);
+        shows(&mut cx, window, &tr::play_video("tall.webm"));
+        linger(&mut cx, window, Duration::from_secs(1));
+        over_the_window(&mut cx, window, &directory);
     }
 
     #[cfg(target_os = "macos")]
@@ -275,6 +287,130 @@ fn main() {
     right_to_left(&mut cx, window, &me);
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "sounds-rtl");
+}
+
+/// Plays `tall.webm`, 64 pixels wide in its message, there, over the whole window, and there again,
+/// never stopping or starting over.
+fn over_the_window(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let title = "tall.webm";
+    let plays_on = |cx: &mut HeadlessAppContext, from: u32, what: &str| {
+        let mut at = 0;
+        until(cx, window, &format!("{what}, playing on"), |window| {
+            at = seconds(window, title);
+            at > from
+        });
+        assert!(
+            at <= from + 3,
+            "it went from {from} s to {at} s as it went {what}"
+        );
+        cx.update_window(window, |_, window, _| {
+            let playing = window.find_all_by_label(&tr::audio::pause(title));
+            assert_eq!(playing.len(), 1, "it stopped as it went {what}");
+        })
+        .unwrap();
+        at
+    };
+    let width = cx
+        .update_window(window, |_, window, _| {
+            let poster = window.find_by_label(&tr::play_video(title));
+            poster.bounds().size.width
+        })
+        .unwrap();
+    assert!(width < px(70.), "the video is {width} wide");
+    // The video above, which has ended, has a larger button of the same name.
+    let button = |window: &Window| {
+        let buttons = window.find_all_by_label(&tr::voice::full_screen());
+        let mut narrow = buttons
+            .into_iter()
+            .filter(|button| button.bounds().size.width < px(28.));
+        narrow.next()
+    };
+    click_label(cx, window, &tr::play_video(title));
+    until(cx, window, "its full-screen button", |window| {
+        button(window).is_some()
+    });
+    let at = plays_on(cx, 0, "in its message");
+    save(cx, window, directory, "video-narrow");
+
+    cx.update_window(window, |_, window, cx| {
+        let button = button(window).unwrap();
+        click(window, &button, cx);
+    })
+    .unwrap();
+    shows(cx, window, &tr::voice::exit_full_screen());
+    let at = plays_on(cx, at, "over the window");
+    save(cx, window, directory, "video-full-screen");
+    // Whole, as tall as the window and between bands of black.
+    let shown = cx.capture_screenshot(window).expect("the window drawn");
+    let (middle, height) = (shown.width() / 2, shown.height());
+    let black = |x: u32| shown.get_pixel(x, height / 2).0[..3] == [0, 0, 0];
+    let strip = height / 5;
+    assert!(
+        black(middle - strip * 3 / 4) && black(middle + strip * 3 / 4),
+        "the video is not drawn whole"
+    );
+    assert!(
+        (middle - strip / 2..middle + strip / 2).any(|x| !black(x)),
+        "the video is not drawn"
+    );
+    cx.update_window(window, |_, window, _| {
+        assert!(window.is_fullscreen(), "the window is not full screen");
+        let overlay = window.find("video-full-screen").bounds();
+        assert_eq!(overlay.size, window.viewport_size());
+        for control in [tr::audio::mute_title(title), tr::audio::volume(title)] {
+            assert!(
+                !window.find_all_by_label(&control).is_empty(),
+                "{control} is not there full screen"
+            );
+        }
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    until(cx, window, "its full-screen button again", |window| {
+        button(window).is_some()
+    });
+    plays_on(cx, at, "back in its message");
+    cx.update_window(window, |_, window, _| {
+        assert!(!window.is_fullscreen(), "the window stayed full screen");
+        let button = button(window).unwrap();
+        assert_eq!(button.focused(), Some(true), "the button lost the keyboard");
+    })
+    .unwrap();
+
+    // By a double click on the picture, with focus elsewhere: the list stays as it was.
+    click_box(cx, window, "general");
+    let before = cx
+        .update_window(window, |_, window, cx| {
+            let before = button(window).unwrap().bounds();
+            let picture = before.center() - point(px(0.), px(100.));
+            double_click_at(window, picture, cx);
+            before
+        })
+        .unwrap();
+    shows(cx, window, &tr::voice::exit_full_screen());
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    until(cx, window, "its full-screen button once more", |window| {
+        button(window).is_some()
+    });
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        let after = button(window).unwrap().bounds();
+        assert_eq!(before, after, "the list moved");
+    })
+    .unwrap();
+    click_label(cx, window, &tr::audio::pause(title));
+}
+
+/// How far into the file the player of `title` says it is, in whole seconds.
+fn seconds(window: &Window, title: &str) -> u32 {
+    let read = position(window, title).value().map(str::to_owned);
+    let read = read.expect("the position is read out");
+    let elapsed = read.split(' ').next().unwrap();
+    let (minutes, seconds) = elapsed.split_once(':').expect("a clock's time");
+    minutes.parse::<u32>().unwrap() * 60 + seconds.parse::<u32>().unwrap()
 }
 
 /// The position slider of the player of `title`.
@@ -386,17 +522,18 @@ fn until(
     }
 }
 
-/// Three seconds of a test pattern with a tone as VP9 and Opus in WebM, where `ffmpeg` is on
+/// `seconds` of a test pattern of `size` with a tone as VP9 and Opus in WebM, where `ffmpeg` is on
 /// `PATH`.
-fn video() -> Option<Vec<u8>> {
+fn video(size: &str, seconds: u32) -> Option<Vec<u8>> {
     let made = SCREENS
         .get()
         .unwrap()
         .join(format!("clip-{}.webm", fastrand::u32(..)));
     let status = std::process::Command::new("ffmpeg")
         .args(["-loglevel", "error", "-f", "lavfi", "-i"])
-        .arg("testsrc=duration=3:size=640x360:rate=25")
-        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
+        .arg(format!("testsrc=duration={seconds}:size={size}:rate=25"))
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("sine=frequency=440:duration={seconds}"))
         .args(["-c:v", "libvpx-vp9", "-b:v", "500k", "-c:a", "libopus"])
         .args(["-pix_fmt", "yuv420p", "-y"])
         .arg(&made)

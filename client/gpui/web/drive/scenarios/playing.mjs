@@ -2,8 +2,9 @@
 // the app draws the controls and the pictures of: nothing of a video is asked for before it is
 // played, and of a sound only what tells its length; a covered one asks for nothing, and one the
 // browser cannot play is the file to save. A video's picture is drawn through WebGL and through
-// WebGPU, under whatever the app draws over it. What is played plays through the speaker the voice
-// chat does, and stops with the channel it is in.
+// WebGPU, under whatever the app draws over it, in its message and, with no break, over the whole
+// window. What is played plays through the speaker the voice chat does, and stops with the channel it
+// is in.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -196,6 +197,90 @@ const PLACES = [
   [0.5, 0.5],
 ];
 
+/** Takes the video at `bounds` over the whole window and back, by its button, by a double click of
+ *  its picture, and by the browser's own way out, its one element playing on throughout, slowly so
+ *  it does not end. */
+async function filling_the_window(app, backend, { x, y, width, height }) {
+  const { mouse, keyboard } = app.page;
+  const window_full = () => app.page.evaluate(() => document.fullscreenElement !== null);
+  const filled = (is) =>
+    app.until(async () => (await window_full()) === is, `the window ${is ? "" : "not "}to be full`);
+  const made = (await elements(app)).length;
+  let reached = 0;
+  const plays_on = async (when) => {
+    await app.until(async () => (await last(app)).time > reached, `the video to play on ${when}`);
+    const { time, paused } = await last(app);
+    assert.ok(!paused && time - reached < 1, `it went from ${reached} to ${time} ${when}`);
+    assert.equal((await elements(app)).length, made, `another was made to play it ${when}`);
+    reached = time;
+  };
+  await app.click("Play clip.webm", "Button");
+  await app.page.evaluate(() => (window.played.at(-1).playbackRate = 0.1));
+  reached = (await last(app)).time;
+
+  await app.click("Full screen", "Button");
+  await filled(true);
+  await app.find("Exit full screen", "Button");
+  await plays_on("full screen");
+  // The whole window's width, under its controls and nothing else of the app's.
+  const whole = { x: 0, y: 0, ...app.page.viewportSize() };
+  const across = [
+    [0.01, 0.5],
+    [0.5, 0.5],
+    [0.99, 0.5],
+  ];
+  const shown = await app.colours(whole, across);
+  assert.deepEqual(
+    shown.map(([red, green, blue]) => green > 150 && red < 50 && blue < 50),
+    [true, true, true],
+    `it does not fill the window: ${shown}`,
+  );
+  assert.deepEqual(await audited(app, `${backend}-full-screen`), []);
+  // Its controls go once nothing stirs, and come back with the pointer, as they were.
+  const { bounds: position } = await app.find("Position in clip.webm", "Slider");
+  const controlled = async () => {
+    // The part of it already played, which is white.
+    const [colour] = await app.colours(position, [[0.25, 0.5]]);
+    return colour.every((part) => part > 200);
+  };
+  await app.until(controlled, "its controls to show");
+  await app.until(async () => !(await controlled()), "its controls to go", 10_000);
+  await app.find("Exit full screen", "Button");
+  await mouse.move(whole.width / 2, whole.height / 3);
+  await app.until(controlled, "its controls to come back", 2_000);
+  await app.shot(`${backend}-full-screen-controls`);
+  await app.click("Exit full screen", "Button");
+  await filled(false);
+  await app.find("Full screen", "Button");
+  await plays_on("back in its message");
+  assert.equal((await app.tree()).focused?.name, "Full screen", "its button has the keyboard back");
+
+  // A press of its picture pauses it, and two take it there and back.
+  const middle = [x + width / 2, y + height / 4];
+  const { bounds: button } = await app.find("Full screen", "Button");
+  await mouse.click(...middle);
+  await app.find("Play clip.webm", "Button");
+  await app.page.waitForTimeout(600);
+  await mouse.click(...middle);
+  await app.find("Pause clip.webm", "Button");
+  await app.page.waitForTimeout(600);
+  await mouse.dblclick(...middle);
+  await filled(true);
+  await app.find("Exit full screen", "Button");
+  await plays_on("by a double click");
+  await keyboard.press("Escape");
+  await filled(false);
+  await app.find("Full screen", "Button");
+  await plays_on("after Escape");
+  assert.deepEqual((await app.find("Full screen", "Button")).bounds, button, "the list moved");
+  await app.click("Full screen", "Button");
+  await filled(true);
+  await app.page.evaluate(() => document.exitFullscreen());
+  await filled(false);
+  await app.find("Full screen", "Button");
+  await plays_on("after the browser's own way out");
+}
+
 /** A video a message draws 64 pixels wide, every control of which lies on it, apart from the rest. */
 async function narrow({ signed_in }) {
   const app = await signed_in("/");
@@ -215,11 +300,12 @@ async function narrow({ signed_in }) {
     y + height <= poster.y + poster.height;
   const operated = nodes.filter(
     ({ role, name }) =>
-      (role === "Button" && /^(Pause|Mute) tall\.webm$/.test(name ?? "")) ||
+      (role === "Button" && /^(Pause|Mute) tall\.webm$|^Full screen$/.test(name ?? "")) ||
       (role === "Slider" && /tall\.webm$/.test(name ?? "")),
   );
   const told = operated.map(({ name, bounds }) => `${name} at ${JSON.stringify(bounds)}`);
   assert.deepEqual(operated.map(({ name }) => name).sort(), [
+    "Full screen",
     "Pause tall.webm",
     "Position in tall.webm",
   ]);
@@ -300,6 +386,8 @@ async function videos({ signed_in, launch_own }, backend) {
   assert.ok(brightest(over[0]) !== 1 || over[0][0] > 200, `the menu is under it: ${over}`);
   await app.page.keyboard.press("Escape");
   await app.gone(/./, "Menu");
+
+  await filling_the_window(app, backend, bounds);
 
   // It stops with its channel, and the browser lets go of it.
   await app.until(async () => !(await video()).paused, "the video to play on", 5_000);

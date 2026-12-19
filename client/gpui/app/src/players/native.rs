@@ -139,7 +139,12 @@ impl Picture {
             window.request_animation_frame();
         }
         self.image.map(|image| {
+            // Placed in its parent's bounds, which a share of them alone would not hold it to: its
+            // own shape decides the height where its parent's is not known as it is laid out.
             img(image)
+                .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element()

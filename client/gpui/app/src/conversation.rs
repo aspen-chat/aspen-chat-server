@@ -198,6 +198,11 @@ pub struct Conversation {
     line_after: Option<MessageId>,
     /// Whether what is on screen is to be marked read after the next frame.
     seen_soon: bool,
+    /// Whether a page or a video was full screen over the list as it was last drawn.
+    under_full_screen: bool,
+    /// Whether the list has been drawn without one since, and where focus came back to is yet to be
+    /// looked for.
+    uncovered: bool,
     /// The deployment's addresses, which tell its own links from others'.
     hosts: KnownHosts,
     /// Opens a link to the app where it leads.
@@ -512,6 +517,8 @@ impl Conversation {
             line: NewMessagesLine::default(),
             line_after: None,
             seen_soon: false,
+            under_full_screen: false,
+            uncovered: false,
             hosts,
             navigate,
             linked: None,
@@ -1315,15 +1322,19 @@ impl Conversation {
                     conversation.reach_actions(id, ActionsEnd::First, window, cx);
                 }
                 let settled = (conversation.focus_in, conversation.stop);
-                // A page full screen has the focus it will give its row back, which leaves the row
-                // the one focus is in, not one moved into on its return.
-                if !embed::full_screen_shown(window, cx) {
+                // A page or a video full screen has the focus it will give its row back, which leaves
+                // the row the one focus is in, not one moved into on its return. What held the
+                // focus before is found in its row again once the row is drawn with it.
+                if !conversation.under_full_screen {
                     conversation.settle_stop(window, cx);
                 }
+                let uncovered = std::mem::take(&mut conversation.uncovered);
                 if (conversation.focus_in, conversation.stop) != settled {
                     // A row the keyboard moved focus into is brought into view, as a browser
-                    // brings what it focuses.
+                    // brings what it focuses, but not one given focus as Escape leaves full
+                    // screen: the list is as it was before.
                     if conversation.focus_in != settled.0
+                        && !uncovered
                         && window.last_input_was_keyboard()
                         && let Some(at) = conversation
                             .focus_in
@@ -3519,6 +3530,12 @@ impl Render for Conversation {
             // Nothing is grouped until the list has been laid out once.
             cx.defer_in(window, |_, _, cx| cx.notify());
         }
+        #[cfg(calls)]
+        let video = crate::players::full_screen_shown(window, cx);
+        #[cfg(not(calls))]
+        let video = false;
+        let covered = video || embed::full_screen_shown(window, cx);
+        self.uncovered |= std::mem::replace(&mut self.under_full_screen, covered) && !covered;
         // What is on screen changes with every change drawn.
         self.note_seen_soon(window, cx);
         let entity = cx.entity();

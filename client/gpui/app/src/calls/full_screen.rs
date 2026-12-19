@@ -1,7 +1,8 @@
-//! A picture of the call made full screen: someone's camera or a shared screen, drawn over the
-//! whole window, letterboxed, with the window itself made full screen for as long as it shows.
-//! Escape, F, a double click, or the button in its corner leave it, as does the picture's ceasing
-//! to be shown (the camera turned off, the share ended, the call left, the stage left).
+//! A picture made full screen: drawn over the whole window, letterboxed, with the window itself made
+//! full screen for as long as it shows ([`Filling`]), as a message's video is too (`players`). The
+//! call's are someone's camera or a shared screen. Escape, F, a double click, or the button in its
+//! corner leave it, as does the picture's ceasing to be shown (the camera turned off, the share
+//! ended, the call left, the stage left).
 
 use super::live::{Calls, Expanded};
 use crate::icons::Icon;
@@ -11,6 +12,7 @@ use aspen_client_core::sync::Sync;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// Whether `event` is F, which makes the large shared screen full screen and leaves it
 /// (`isFullScreenKey`): pressed alone, not held down.
@@ -18,9 +20,9 @@ pub fn is_full_screen_key(event: &KeyDownEvent) -> bool {
     !event.is_held && !event.keystroke.modifiers.modified() && event.keystroke.key == "f"
 }
 
-/// What the window was before a picture was made full screen, so leaving puts it back.
+/// A picture filling the window, and what the window was before it did, so leaving puts it back.
 #[derive(Default)]
-pub struct FullScreen {
+pub struct Filling {
     focus: Option<FocusHandle>,
     /// Whether the overlay shows.
     open: bool,
@@ -33,53 +35,118 @@ pub struct FullScreen {
     focused_before: Option<FocusHandle>,
 }
 
+impl Filling {
+    /// Makes the window full screen, if it is not, and takes focus, so Escape and F reach the
+    /// overlay; nothing while it already fills the window.
+    pub fn enter(&mut self, window: &mut Window, cx: &mut App) {
+        if self.open {
+            return;
+        }
+        self.open = true;
+        self.focused_before = window.focused(cx);
+        if !window.is_fullscreen() {
+            window.toggle_fullscreen();
+            self.made_window_full = true;
+            self.window_was_full = false;
+        }
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
+    }
+
+    /// Puts the window and the focus back; nothing where it does not fill the window.
+    pub fn leave(&mut self, window: &mut Window, cx: &mut App) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        if self.made_window_full && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        self.made_window_full = false;
+        if let Some(before) = self.focused_before.take() {
+            window.focus(&before, cx);
+        }
+    }
+
+    /// Whether the window has left full screen by itself, as the system, or a browser on Escape,
+    /// may take it out: the picture leaves it too. Asked whenever the window changes.
+    pub fn window_left(&mut self, window: &Window) -> bool {
+        if !self.made_window_full {
+            return false;
+        }
+        if window.is_fullscreen() {
+            self.window_was_full = true;
+        }
+        self.window_was_full && !window.is_fullscreen()
+    }
+
+    /// What is drawn over the window, named `label`, for the picture to lie in, which `leave`
+    /// leaves; `None` while nothing fills the window.
+    pub fn overlay(
+        &self,
+        id: impl Into<ElementId>,
+        label: String,
+        leave: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Option<Stateful<Div>> {
+        let focus = self.focus.as_ref().filter(|_| self.open)?;
+        let leave = Rc::new(leave);
+        Some(
+            div()
+                .id(id)
+                .role(Role::Dialog)
+                .aria_label(label)
+                .track_focus(focus)
+                .absolute()
+                .inset_0()
+                .bg(black())
+                // Nothing under the picture takes the pointer: the voice channel's header puts
+                // its share button where the leave button sits.
+                .occlude()
+                .on_key_down({
+                    let leave = leave.clone();
+                    move |event, window, cx| {
+                        let keystroke = &event.keystroke;
+                        let escape = !keystroke.modifiers.modified() && keystroke.key == "escape";
+                        if escape || is_full_screen_key(event) {
+                            cx.stop_propagation();
+                            leave(window, cx);
+                        }
+                    }
+                })
+                .on_click(move |event, window, cx| {
+                    if event.click_count() == 2 {
+                        leave(window, cx);
+                    }
+                }),
+        )
+    }
+}
+
+/// The call's picture filling the window.
+#[derive(Default)]
+pub struct FullScreen(Filling);
+
 impl FullScreen {
-    /// Follows `calls`' expanded picture: on entering, makes the window full screen and takes
-    /// focus, so Escape and F reach the overlay; on leaving, undoes both, and forgets a picture
+    /// Follows `calls`' expanded picture, filling the window with it or leaving, and forgets one
     /// that stopped being shown, so coming back to the call does not make it full screen again.
     pub fn follow(&mut self, calls: &Entity<Calls>, window: &mut Window, cx: &mut App) {
         let (wanted, asked) = {
             let calls = calls.read(cx);
             (calls.expanded(), calls.asked_expanded())
         };
-        match (wanted.is_some(), self.open) {
-            (true, false) => {
-                self.open = true;
-                self.focused_before = window.focused(cx);
-                if !window.is_fullscreen() {
-                    window.toggle_fullscreen();
-                    self.made_window_full = true;
-                    self.window_was_full = false;
-                }
-                let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-                window.focus(&focus, cx);
-            }
-            (false, true) => {
-                self.open = false;
-                if self.made_window_full && window.is_fullscreen() {
-                    window.toggle_fullscreen();
-                }
-                self.made_window_full = false;
-                if let Some(before) = self.focused_before.take() {
-                    window.focus(&before, cx);
-                }
-            }
-            (true, true) | (false, false) => {}
+        if wanted.is_some() {
+            self.0.enter(window, cx);
+        } else {
+            self.0.leave(window, cx);
         }
         if wanted.is_none() && asked.is_some() {
             calls.update(cx, |calls, cx| calls.expand(None, cx));
         }
     }
 
-    /// Follows the window, which the system, or a browser on Escape, may take out of full screen
-    /// by itself: the picture leaves it too.
+    /// Follows the window out of full screen ([`Filling::window_left`]).
     pub fn window_changed(&mut self, calls: &Entity<Calls>, window: &Window, cx: &mut App) {
-        if !self.made_window_full {
-            return;
-        }
-        if window.is_fullscreen() {
-            self.window_was_full = true;
-        } else if self.window_was_full && calls.read(cx).asked_expanded().is_some() {
+        if self.0.window_left(window) && calls.read(cx).asked_expanded().is_some() {
             calls.update(cx, |calls, cx| calls.expand(None, cx));
         }
     }
@@ -96,7 +163,6 @@ impl FullScreen {
             let calls = calls.read(cx);
             (calls.expanded()?, calls.expanded_picture())
         };
-        let focus = self.focus.as_ref()?;
         let label = match expanded {
             Expanded::Camera(user) => tr::voice::users_camera(name_in(user, community, sync)),
             Expanded::Screen(None) => tr::voice::your_screen(),
@@ -104,35 +170,12 @@ impl FullScreen {
         };
         let leaving = calls.clone();
         let leave_button = calls.clone();
+        let overlay = self.0.overlay("call-full-screen", label, move |_, cx| {
+            leaving.update(cx, |calls, cx| calls.expand(None, cx));
+        })?;
         Some(
-            div()
-                .id("call-full-screen")
+            overlay
                 .test_support()
-                .role(Role::Dialog)
-                .aria_label(label)
-                .track_focus(focus)
-                .absolute()
-                .inset_0()
-                .bg(black())
-                // Nothing under the picture takes the pointer: the voice channel's header puts
-                // its share button where the leave button sits.
-                .occlude()
-                .on_key_down({
-                    let leaving = leaving.clone();
-                    move |event, _, cx| {
-                        let keystroke = &event.keystroke;
-                        let escape = !keystroke.modifiers.modified() && keystroke.key == "escape";
-                        if escape || is_full_screen_key(event) {
-                            cx.stop_propagation();
-                            leaving.update(cx, |calls, cx| calls.expand(None, cx));
-                        }
-                    }
-                })
-                .on_click(move |event, _, cx| {
-                    if event.click_count() == 2 {
-                        leaving.update(cx, |calls, cx| calls.expand(None, cx));
-                    }
-                })
                 .children(picture.map(|picture| picture.filling(ObjectFit::Contain, Pixels::ZERO)))
                 .child(
                     div()
