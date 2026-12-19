@@ -19,6 +19,10 @@ const sound = (name) => fixture(`../../../media/tests/fixtures/${name}`);
  *  `drawbox=w=160:h=90:color=white:t=fill`, by `concat`, as VP9 and Opus. */
 const CLIP = fixture("../fixtures/three-colours.webm");
 
+/** Three seconds of green, 128 by 640, with a tone: FFmpeg's `color` (00c800) and `sine`, as VP9 and
+ *  Opus. A message draws it 64 pixels wide. */
+const TALL = fixture("../fixtures/tall.webm");
+
 const FILES = [
   ["tone.opus", "audio/ogg", sound("tone.opus")],
   // A recording made as it was streamed, whose file does not say its length.
@@ -192,6 +196,47 @@ const PLACES = [
   [0.5, 0.5],
 ];
 
+/** A video a message draws 64 pixels wide, every control of which lies on it, apart from the rest. */
+async function narrow({ signed_in }) {
+  const app = await signed_in("/");
+  await app.click("random", "Link");
+  await app.find("random", "Heading");
+  await post(app, [["tall.webm", "video/webm", TALL]], "A tall one");
+  const { bounds: poster } = await app.find("Play tall.webm", "Button");
+  assert.ok(poster.width < 70, `it is ${poster.width} wide`);
+  await app.click("Play tall.webm", "Button");
+  await app.find("Pause tall.webm", "Button");
+  await app.shot("narrow");
+  const { nodes } = await app.tree();
+  const on = ({ bounds: { x, y, width, height } }) =>
+    x >= poster.x &&
+    y >= poster.y &&
+    x + width <= poster.x + poster.width &&
+    y + height <= poster.y + poster.height;
+  const operated = nodes.filter(
+    ({ role, name }) =>
+      (role === "Button" && /^(Pause|Mute) tall\.webm$/.test(name ?? "")) ||
+      (role === "Slider" && /tall\.webm$/.test(name ?? "")),
+  );
+  const told = operated.map(({ name, bounds }) => `${name} at ${JSON.stringify(bounds)}`);
+  assert.deepEqual(operated.map(({ name }) => name).sort(), [
+    "Pause tall.webm",
+    "Position in tall.webm",
+  ]);
+  assert.ok(operated.every(on), `some lie outside ${JSON.stringify(poster)}: ${told}`);
+  for (const [at, one] of operated.entries()) {
+    for (const other of operated.slice(at + 1)) {
+      const [a, b] = [one.bounds, other.bounds];
+      const apart =
+        a.x + a.width <= b.x ||
+        b.x + b.width <= a.x ||
+        a.y + a.height <= b.y ||
+        b.y + b.height <= a.y;
+      assert.ok(apart, `${one.name} lies over ${other.name}: ${told}`);
+    }
+  }
+}
+
 async function videos({ signed_in, launch_own }, backend) {
   const browser = await launch_own({ args: BACKENDS[backend] });
   const app = await signed_in("/", { init: noting }, browser);
@@ -257,7 +302,6 @@ async function videos({ signed_in, launch_own }, backend) {
   await app.gone(/./, "Menu");
 
   // It stops with its channel, and the browser lets go of it.
-  await app.click("Play clip.webm", "Button");
   await app.until(async () => !(await video()).paused, "the video to play on", 5_000);
   await app.click("general", "Link");
   await app.until(async () => !(await video()).held, "the video to be let go", 5_000);
@@ -337,4 +381,5 @@ export default async function playing(scenario) {
   }
   await unplayable(scenario);
   await routed(scenario);
+  await narrow(scenario);
 }

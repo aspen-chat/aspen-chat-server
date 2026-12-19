@@ -884,8 +884,15 @@ not known cannot be scrubbed until it has played to its end. Each player starts 
 chosen in any, zero drawn as muted, and unmuting from zero gives full volume
 (`core::media::playing::Volume`). A video is its poster until pressed, then plays in the poster's
 room, its picture drawn each frame while it plays and its controls along its foot, drawn whether or
-not the pointer is over it. A spoiler covers the player as it covers a file, reading nothing until
-revealed. A file that cannot be read, or a sound this build cannot decode, is the file to save.
+not the pointer is over it. A press on the picture plays or pauses it, as on a browser's `<video>`.
+
+Its foot holds the controls its room does (`players::Fitted`), as Chromium keeps those of a small
+`<video>`: play, then the position, mute, the times, and the volume. One too narrow for all of them
+has the position on a line of its own beneath smaller buttons, and one 64 pixels wide has play and
+the position.
+
+A spoiler covers the player as it covers a file, reading nothing until revealed. A file that cannot
+be read, or a sound this build cannot decode, is the file to save.
 
 A player belongs to the view that drew it (by the view's entity and the attachment, `players::Key`):
 one scrolled out of the list plays on, and goes when its view does, as switching channels makes a

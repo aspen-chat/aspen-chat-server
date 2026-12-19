@@ -6,9 +6,12 @@
 //! a volume, a play control, its position, and the time played against its length. Drawing it
 //! opens its player, which reads only the start of its file, for its length, until it is played.
 //! A video is drawn by its poster until it is played, and then plays in the poster's room, its
-//! controls along its foot. Each player starts at the volume last chosen in any (`chosen`), for
-//! as long as the app runs. A file the build cannot play, or that cannot be read, is offered as a
-//! file to save instead, as the TypeScript client does when the browser cannot play it.
+//! controls along its foot, those its room holds ([`Fitted`]); a press on its picture plays or
+//! pauses it.
+//!
+//! Each player starts at the volume last chosen in any (`chosen`), for as long as the app runs. A
+//! file the build cannot play, or that cannot be read, is offered as a file to save instead, as the
+//! TypeScript client does when the browser cannot play it.
 //!
 //! A player belongs to the view that drew it, by the view's entity and the attachment: one that
 //! scrolls out of the list plays on, as an element the browser keeps does, and goes with its
@@ -43,7 +46,7 @@ use futures::channel::mpsc;
 use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -317,6 +320,47 @@ impl Players {
     }
 }
 
+/// `key`'s picture as it is now, made for `room` in logical pixels and fitted to the whole of its
+/// parent; `None` before its first.
+fn picture(key: Key, room: (f32, f32), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let scale = window.scale_factor();
+    let room = (
+        (room.0 * scale).round() as u32,
+        (room.1 * scale).round() as u32,
+    );
+    let slot = cx.global_mut::<Players>().slots.get_mut(&key)?;
+    slot.file.picture(room).draw(window, cx)
+}
+
+/// Which of a video's controls its room holds: always play, and then, as it has room, the
+/// position, mute, the times, and the volume, as Chromium keeps those of a `<video>` too small for
+/// all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fitted {
+    position: bool,
+    /// Whether the position has a line of its own, beneath the rest, which are smaller.
+    below: bool,
+    mute: bool,
+    times: bool,
+    volume: bool,
+}
+
+impl Fitted {
+    fn in_room(width: Pixels, height: Pixels, rem: Pixels) -> Fitted {
+        let (width, height) = (width / rem, height / rem);
+        // A button is 1.5 rems wide where they have a line of their own, and 2 beside the position;
+        // the times take up to 7, and the volume 5.
+        let whole = width >= 22.;
+        Fitted {
+            position: whole || height >= 5.,
+            below: !whole,
+            mute: width >= 5.5,
+            times: width >= 13.,
+            volume: whole,
+        }
+    }
+}
+
 /// What a player is opened with.
 #[derive(Clone)]
 struct Opening {
@@ -370,6 +414,11 @@ impl Playing {
         }
     }
 
+    /// The attachment's id, which names the elements of its controls.
+    fn id(&self) -> String {
+        self.file.id.0.to_string()
+    }
+
     /// What the player is called: its description, or else its file's name (`description ??
     /// fileName`).
     fn title(&self) -> String {
@@ -397,8 +446,14 @@ struct Controls {
 
 impl Controls {
     /// Reads `key`'s player for a frame, moving its sliders to it; `None` where it has no
-    /// player.
-    fn read(key: Key, playing: &Playing, window: &mut Window, cx: &mut App) -> Option<Controls> {
+    /// player. `id` is its attachment's, and `title` what it is called.
+    fn read(
+        key: Key,
+        id: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Controls> {
         let slot = cx.global_mut::<Players>().slots.get_mut(&key)?;
         slot.drawn = Instant::now();
         let state = slot.file.state();
@@ -408,8 +463,8 @@ impl Controls {
         slot.steps = steps;
         let controls = Controls {
             key,
-            id: playing.file.id.0.to_string(),
-            title: playing.title(),
+            id,
+            title,
             state,
             shown,
             steps,
@@ -536,6 +591,64 @@ impl Controls {
         )
     }
 
+    /// The controls along a video's foot, white over the picture's scrim as the theme's colours
+    /// are not: those `fitted` holds.
+    fn foot(&self, fitted: Fitted, cx: &App) -> Div {
+        let white = gpui_kit::white();
+        let position = fitted
+            .position
+            .then(|| self.position_slider(Some(white)).into_any_element());
+        let (beside, below) = if fitted.below {
+            (None, position)
+        } else {
+            (position, None)
+        };
+        let button = |button: Button| {
+            button
+                .text_color(white)
+                .when(fitted.below, |button| button.small())
+        };
+        let row = h_flex()
+            .flex_row_dir(cx)
+            .gap_1()
+            .items_center()
+            .child(button(self.play_button(cx).ghost().compact()))
+            .child(match beside {
+                Some(position) => position,
+                None => div().flex_1().into_any_element(),
+            })
+            .when(fitted.times, |row| row.child(self.times()))
+            .when(fitted.mute, |row| row.child(button(self.mute_button())))
+            .when(fitted.volume, |row| {
+                row.children(self.volume_slider(Some(white)))
+            });
+        v_flex()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .px(rems(if fitted.below { 0.25 } else { 0.5 }))
+            .py_1()
+            .bg(gpui_kit::black().opacity(0.6))
+            .text_color(white)
+            // A press beside its controls is not one on the picture.
+            .block_mouse_except_scroll()
+            .child(row)
+            .children(below.map(|position| h_flex().child(position)))
+    }
+
+    /// `picture`, which a press plays or pauses, as a browser's `<video>` does. Its controls say the
+    /// same to assistive technology.
+    fn pressed(&self, picture: AnyElement) -> impl IntoElement + use<> {
+        let key = self.key;
+        div()
+            .id(SharedString::from(format!("picture-{}", self.id)))
+            .aria_hidden(true)
+            .size_full()
+            .child(picture)
+            .on_click(move |_, _, cx| Players::press_play(key, cx))
+    }
+
     /// The time played against the length, which the position's slider reads out.
     fn times(&self) -> Div {
         div()
@@ -565,7 +678,8 @@ impl RenderOnce for SoundPlayer {
         Players::install(cx);
         let opening = playing.opening(None, window);
         Players::open_once(key, &opening, cx);
-        let Some(controls) = Controls::read(key, &playing, window, cx) else {
+        let (id, title) = (playing.id(), playing.title());
+        let Some(controls) = Controls::read(key, id, title, window, cx) else {
             return playing.fallback;
         };
         if controls.failed() {
@@ -713,7 +827,12 @@ impl RenderOnce for VideoPlayer {
                 .into_any_element(),
             None => div().size_full().bg(cx.theme().muted).into_any_element(),
         };
-        let Some(controls) = Controls::read(key, &playing, window, cx) else {
+        let face = crate::attachments::poster_face(cx)
+            .w(px(width))
+            .h(px(height))
+            .bg(gpui_kit::black());
+        let (id, title) = (playing.id(), playing.title());
+        let Some(controls) = Controls::read(key, id, title, window, cx) else {
             let opening = playing.opening(Some(device_room), window);
             return Button::new(SharedString::from(format!("play-{}", playing.file.id.0)))
                 .text()
@@ -735,42 +854,117 @@ impl RenderOnce for VideoPlayer {
         if controls.failed() {
             return playing.fallback;
         }
-        let picture = cx
-            .global_mut::<Players>()
-            .slots
-            .get_mut(&key)
-            .map(|slot| slot.file.picture(device_room))
-            .and_then(|picture| picture.draw(window, cx))
-            .unwrap_or_else(|| still(poster, cx));
-        let white = gpui_kit::white();
-        let foot = h_flex()
-            .flex_row_dir(cx)
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .items_center()
-            .bg(gpui_kit::black().opacity(0.6))
-            .text_color(white)
-            .child(controls.play_button(cx).ghost().compact().text_color(white))
-            // White over the picture's scrim, as the theme's colours are not.
-            .child(controls.position_slider(Some(white)))
-            .child(controls.times())
-            .child(controls.mute_button().text_color(white))
-            .children(controls.volume_slider(Some(white)));
-        crate::attachments::poster_face(cx)
-            .id(SharedString::from(format!("video-{}", controls.id)))
+        let picture =
+            picture(key, (width, height), window, cx).unwrap_or_else(|| still(poster, cx));
+        let fitted = Fitted::in_room(px(width), px(height), window.rem_size());
+        face.id(SharedString::from(format!("video-{}", controls.id)))
             .role(Role::Group)
             .aria_label(controls.title.clone())
-            .w(px(width))
-            .h(px(height))
-            .bg(gpui_kit::black())
-            .child(picture)
-            .child(foot)
+            .child(controls.pressed(picture))
+            .child(controls.foot(fitted, cx))
             .test_support()
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Controls, Fitted, Key, State, Status};
+    use crate::theme::{self, Choices};
+    use aspen_client_core::i18n::tr;
+    use aspen_client_core::media::playing::Volume;
+    use gpui_kit::component::slider::SliderState;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, Render,
+        Role, Size, Styled as _, TestAppContext, Window, WindowAppearance, div, px, size,
+    };
+
+    /// A video's controls on a picture of `room`.
+    struct Foot {
+        controls: Controls,
+        room: Size<Pixels>,
+    }
+
+    impl Render for Foot {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let fitted = Fitted::in_room(self.room.width, self.room.height, window.rem_size());
+            div()
+                .relative()
+                .w(self.room.width)
+                .h(self.room.height)
+                .child(self.controls.foot(fitted, cx))
+        }
+    }
+
+    /// What a person operates of the controls drawn on a video of `room`, each by its name and
+    /// where it is.
+    fn drawn(room: Size<Pixels>, cx: &mut TestAppContext) -> Vec<(String, Bounds<Pixels>)> {
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let attachment = serde_json::from_str("\"abababab-abab-7bab-8bab-000000000001\"");
+            let controls = Controls {
+                key: Key {
+                    owner: cx.entity_id(),
+                    attachment: attachment.unwrap(),
+                },
+                id: "clip".into(),
+                title: "clip".into(),
+                state: State {
+                    status: Status::Playing,
+                    position: 61.,
+                    duration: Some(754.),
+                },
+                shown: 61.,
+                steps: Some(754),
+                volume: Volume::starting(1.),
+                position: cx.new(|_| SliderState::new()),
+                level: cx.new(|_| SliderState::new()),
+            };
+            Foot { controls, room }
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            [Role::Button, Role::Slider]
+                .into_iter()
+                .flat_map(|role| window.find_all_by_role(role))
+                .map(|control| (control.label().unwrap_or("").to_owned(), control.bounds()))
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_videos_controls_lie_on_it_however_narrow_it_is(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        });
+        let mut rooms: Vec<_> = (64..=640)
+            .step_by(8)
+            .map(|width| size(px(width as f32), px(320.)))
+            .collect();
+        rooms.extend([size(px(64.), px(36.)), size(px(320.), px(40.))]);
+        for room in rooms {
+            let controls = drawn(room, cx);
+            let names: Vec<_> = controls.iter().map(|(name, _)| name.as_str()).collect();
+            assert!(
+                names.contains(&&*tr::audio::pause("clip")),
+                "{room:?}: {names:?}"
+            );
+            let picture = Bounds::new(Point::default(), room);
+            for (at, (name, bounds)) in controls.iter().enumerate() {
+                assert!(
+                    bounds.intersect(&picture) == *bounds,
+                    "{name} lies at {bounds:?}, off a video of {room:?}"
+                );
+                for (other, its) in &controls[at + 1..] {
+                    assert!(
+                        !bounds.intersects(its),
+                        "{name} at {bounds:?} lies over {other} at {its:?} in {room:?}"
+                    );
+                }
+            }
+        }
+        let whole = drawn(size(px(640.), px(360.)), cx);
+        assert_eq!(whole.len(), 4, "{whole:?}");
     }
 }
