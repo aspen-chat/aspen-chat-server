@@ -194,10 +194,6 @@ async function playing({ signed_in, launch_own }, backend) {
   assert.deepEqual(await audited(app, `${backend}-playing`), []);
 
   // The pointer is the page's where it shows, and the app's as soon as it is elsewhere.
-  const on = async (x, y) => {
-    const { x: left, y: top, width, height } = await frame();
-    return [left + x * width, top + y * height];
-  };
   const { x, y, width, height } = await frame();
   const first = [x + 45, y + 80];
   const last = [x + width - 45, y + height - 80];
@@ -243,7 +239,7 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.until(async () => (await seen()).at === "last", "the last button to be pressed");
   await keyboard.press("Tab");
   await app.until(async () => (await focused(app)) === "Remove your 👍", "Tab to leave the player");
-  await player().evaluate(() => (seen.at = undefined));
+  await player().evaluate(() => (window.seen.at = undefined));
   await keyboard.press("Shift+Tab");
   for (const button of ["last", "whole", "first"]) {
     await app.until(async () => (await seen()).at === button, `Shift+Tab to reach ${button}`);
@@ -253,7 +249,7 @@ async function playing({ signed_in, launch_own }, backend) {
     async () => (await focused(app)) !== VIDEO.title,
     "Shift+Tab to leave the player",
   );
-  await player().evaluate(() => (seen.at = undefined));
+  await player().evaluate(() => (window.seen.at = undefined));
   await keyboard.press("Tab");
   await app.until(async () => (await seen()).at === "first", "Tab to reach the player");
   assert.equal(await focused(app), VIDEO.title);
@@ -306,7 +302,10 @@ async function playing({ signed_in, launch_own }, backend) {
   // Scrolling over it scrolls the page it shows first, then the messages; it moves with them.
   await mouse.move(x + 5, y + height - 30);
   await mouse.wheel(0, 50);
-  await app.until(() => player().evaluate(() => list.scrollTop === 50), "the page to scroll");
+  await app.until(
+    () => player().evaluate(() => window.list.scrollTop === 50),
+    "the page to scroll",
+  );
   assert.equal((await frame()).y, y);
   await mouse.move(x + width / 2, y + height / 2);
   await in_step(app, async () => {
@@ -420,7 +419,10 @@ async function touched({ signed_in, launch_own }) {
   const player = app.page.frame({ url: VIDEO.video.src });
   await player.waitForSelector("#first");
   await app.page.touchscreen.tap(x + 45, y + 80);
-  await app.until(() => player.evaluate(() => seen.at === "first"), "the player to be tapped");
+  await app.until(
+    () => player.evaluate(() => window.seen.at === "first"),
+    "the player to be tapped",
+  );
   await swiped(app, x + width / 2, y + height / 2, 120);
   await app.until(
     async () => (await app.find(VIDEO.title, "Iframe")).bounds.y > y + 60,

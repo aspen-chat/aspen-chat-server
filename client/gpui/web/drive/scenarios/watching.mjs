@@ -149,6 +149,10 @@ async function drawn({ signed_in, open, launch_own, directory, name, other }, ba
   // Both at once, with room for both, then each let go of with its texture.
   for (const app of [owner, guest]) {
     await app.page.setViewportSize({ width: 1100, height: 1000 });
+    await app.until(
+      async () => (await app.find("Settings", "Button")).bounds.y > 720,
+      "the app to take its new size",
+    );
   }
   await owner.click("Turn on camera", "Button");
   await shows(owner, (await camera_of(owner, name)).bounds, MIRRORED, "the owner's preview");

@@ -98,7 +98,7 @@ const scrubs = async (app, title) => {
 };
 
 async function sounds({ signed_in }) {
-  const app = await signed_in("/", { init: noting });
+  const app = await signed_in("/", { init: noting, viewport: { width: 1100, height: 1000 } });
   const { keyboard, mouse } = app.page;
   const asked = asking(app);
   await app.click("random", "Link");
@@ -322,7 +322,12 @@ async function routed({ signed_in, launch_own }) {
 
 /** As on iOS, where an element's volume is the device's. */
 const fixed_volume = () => {
-  Object.defineProperty(HTMLMediaElement.prototype, "volume", { get: () => 1, set: () => {} });
+  Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+    get: () => 1,
+    set() {
+      // It is the device's alone.
+    },
+  });
 };
 
 export default async function playing(scenario) {

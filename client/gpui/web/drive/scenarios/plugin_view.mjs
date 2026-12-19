@@ -17,7 +17,8 @@ const VIEW = "calendar, shown by the Calendar plugin";
 /** Builds the calendar, and has the deployment run it everywhere. */
 function install(operator) {
   const directory = fileURLToPath(new URL("plugins/calendar/", repository));
-  const { CARGO_TARGET_DIR, ...env } = process.env;
+  const env = { ...process.env };
+  delete env.CARGO_TARGET_DIR;
   const built = spawnSync("cargo", ["build", "--release", "--target", "wasm32-wasip2"], {
     cwd: directory,
     stdio: "inherit",
@@ -115,6 +116,7 @@ async function calendar({ signed_in }) {
   }
   await app.page.waitForTimeout(1_000);
   assert.equal(asked, 0, "what is posted to the window is taken for the view's");
+  /* global aspen -- the bridge, in the view's own page */
   await view().evaluate((path) => aspen.request("GET", path), `calendars/${channel}/events`);
   assert.equal(asked, 1, "what the view asks for over its port is not asked for");
   await app.page.evaluate(() => document.querySelector("iframe[name=stranger]").remove());
