@@ -807,6 +807,9 @@ impl Transfers {
                 }
             }
         };
+        // Transfers are told apart by their offer and other side, so one of an offer taken again
+        // takes the place of the one that ended.
+        self.dismiss(offer, peer);
         let id = self.id();
         let observer = Arc::new(ConnectionObserver {
             transfer: id,

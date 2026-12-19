@@ -599,6 +599,38 @@ async fn the_other_sides_cancel_closes_the_transfer_and_discards_what_was_writte
     assert_eq!(sink.written_bytes().len() as u64, CHUNK_BYTES);
 }
 
+/// `transfers.test.ts`: "shows an offer taken again in place of its ended transfer".
+#[tokio::test(start_paused = true)]
+async fn an_offer_taken_again_shows_in_place_of_its_ended_transfer() {
+    let (w, server, _, _) = in_call(pattern(200_000)).await;
+    let offer = Uuid::now_v7();
+    let bob = Uuid::now_v7();
+    offer_file(&w, &server, offer, "notes.bin", 60).await;
+    let start = || {
+        server.send(&starting(
+            offer,
+            bob,
+            TransferRole::Sender,
+            TransferMode::DirectPreferred,
+            "notes.bin",
+            200_000,
+        ));
+    };
+    start();
+    settle().await;
+    server.send(&ended(offer, bob, TransferEnd::Completed));
+    settle().await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Completed);
+    start();
+    settle().await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Connecting);
+    assert_eq!(w.state().files.transfers.len(), 1);
+    server.send(&ended(offer, bob, TransferEnd::Cancelled));
+    settle().await;
+    assert_eq!(transfer_of(&w).status, TransferStatus::Cancelled);
+    assert_eq!(w.state().files.transfers.len(), 1);
+}
+
 /// `transfers.test.ts`: "fails a transfer that brings more than was offered".
 #[tokio::test(start_paused = true)]
 async fn a_transfer_bringing_more_than_was_offered_fails() {
