@@ -685,7 +685,10 @@ impl WindowState {
                 visibility: sample.progress,
                 closing: active_dialog.closing,
             });
-            if !active_dialog.closing && active_dialog.initial_focus_pending.replace(false) {
+            if !active_dialog.closing
+                && active_dialog.initial_focus_pending.replace(false)
+                && dialog.focuses_its_first_control()
+            {
                 Self::schedule_initial_focus(active_dialog.focus_handle.clone(), window, cx);
             }
 
@@ -711,7 +714,16 @@ impl WindowState {
             .next_back()
             .or_else(|| rendered.iter().rposition(|(_, dialog)| dialog.dims()));
         if let Some(slot) = overlay_slot {
-            rendered[slot].1.props.overlay_visible = true;
+            // Aspen fork: no lighter than any other dialog that dims the window.
+            let beneath = rendered
+                .iter()
+                .enumerate()
+                .filter(|(other, (_, dialog))| *other != slot && dialog.dims())
+                .filter_map(|(_, (_, dialog))| dialog.motion.map(|motion| motion.visibility))
+                .fold(0., f32::max);
+            let props = &mut rendered[slot].1.props;
+            props.overlay_visible = true;
+            props.overlay_beneath = beneath;
         }
 
         let closing_scopes: Vec<_> = active_dialogs

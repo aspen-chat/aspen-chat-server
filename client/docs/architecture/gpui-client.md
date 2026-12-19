@@ -1549,6 +1549,19 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## On a touch screen
+
+Where the device's one pointer is a finger (`layout::touch_only`), the app works as the TypeScript
+client does there ([Layout and touch](layout.md#touch)).
+
+- **A sheet of choices** (`app/src/bottom_sheet.rs`) is what a menu or a picker is on such a screen:
+  a dialog the gpui-component fork draws across the bottom of the window (`Dialog::bottom_sheet`),
+  with a handle, named for assistive technology alone. A press above it, a pull down, Escape, or the
+  platform's back gesture (Android's back button among them) puts it away. A finger moves the sheet
+  from anywhere on it unless what is under the finger can still scroll up, as what a sheet scrolls
+  itself says, and a list of its own inside it through `bottom_sheet_scrolls_up`. The module's tests
+  hold each of these over touches of exact timing.
+
 ## Activity and saved messages
 
 The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,

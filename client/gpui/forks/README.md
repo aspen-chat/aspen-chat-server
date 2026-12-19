@@ -261,6 +261,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
+    for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
+    throw otherwise scrolls whatever is then where the pan began.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -1116,6 +1119,16 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     menu opened, as the web client's popover does. `Dialog::beside_end` shows one at the end of what
     opened it, centred on it, or at its start where there is no room at its end, as a list row's
     card does (`placement="end"`). 1.0.0 places every dialog in the window's middle over a dim.
+  - `Dialog::bottom_sheet` shows a dialog as a sheet across the window's bottom
+    (`dialog/bottom_sheet.rs`), as tall as what it holds up to most of the window, clear of the
+    system bars and the on-screen keyboard, with a handle in place of its title, which still names
+    it. It slides as a `Sheet` does, follows a finger pulled down, and goes the way the finger was
+    thrown or, let go at rest, the way it is mostly; a pull where something can still scroll up
+    scrolls that (`bottom_sheet_scrolls_up`, for content that scrolls by itself). A press above it,
+    Escape, and the platform's back gesture put it away, and focus starts on the sheet rather than
+    on its first control. The kit's own `Sheet` opens beneath every dialog, one at a time, and
+    follows no finger. A dialog opening over another or in its place dims the window at least as
+    much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
     it, by their anchors and its own margins, as the web client's toasts drop in over the top of a
     channel's messages; while none is drawn, or a dialog or sheet is open over it, they show in the
@@ -1176,10 +1189,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   title bar, opens a menu opened from the keyboard on its first item, lets a field expose a
   placeholder it does not draw, places and chooses context menus, lets a context menu claim a long
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
-  opened it, shows its notifications within a region the app draws, stops a skeleton's pulse where
-  the system reduces motion, slides a sheet its whole size in and out, and moves its popups in from
-  the side they open on and fades them out as they close, and goes on when a dialog, a sheet, or a
-  notification fails to draw, as above.
+  opened it or as a sheet a finger pulls down, shows its notifications within a region the app
+  draws, stops a skeleton's pulse where the system reduces motion, slides a sheet its whole size in
+  and out, and moves its popups in from the side they open on and fades them out as they close, and
+  goes on when a dialog, a sheet, or a notification fails to draw, as above.
 
 ### Running its tests
 

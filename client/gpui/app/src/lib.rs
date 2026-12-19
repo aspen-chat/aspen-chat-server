@@ -17,6 +17,7 @@ mod avatar;
 pub mod background;
 mod blocking;
 mod bots;
+mod bottom_sheet;
 pub mod calls;
 pub mod chart;
 mod code_colours;
