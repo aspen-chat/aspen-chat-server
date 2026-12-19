@@ -10442,6 +10442,1265 @@
       ]
     },
     {
+      "name": "a custom emoji and a tag in a definition's address",
+      "content": "[r]: https://a.example/b,<:01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>c.example/<@01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>https://d.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[r]: "},
+            {
+              "type": "link",
+              "url": "https://a.example/b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/b"}
+              ]
+            },
+            {"type": "text", "value": ","},
+            {
+              "type": "customEmoji",
+              "id": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+              "children": [
+                {"type": "text", "value": "<:01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>"}
+              ]
+            },
+            {"type": "text", "value": "c.example/"},
+            {
+              "type": "mention",
+              "kind": "user",
+              "id": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+              "children": [
+                {"type": "text", "value": "<@01a0da3e-2ad1-71c3-9f7a-c8e1c917695f>"}
+              ]
+            },
+            {
+              "type": "link",
+              "url": "https://d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address that hides a picture after it, whose own address is read as it was written",
+      "content": "https://a.example![b c](https://d.example/a&amp;b \"t\")",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://a.example![b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example![b"}
+              ]
+            },
+            {"type": "text", "value": " c]("},
+            {
+              "type": "link",
+              "url": "https://d.example/a&amp;b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/a&amp;b"}
+              ]
+            },
+            {"type": "text", "value": " \"t\")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "addresses each of which hides a picture in the next",
+      "content": "https://a.example/1![b c](https://a.example/2&amp;b![b c](https://a.example/3&amp;b![b c](https://a.example/4&amp;b \"t\")",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://a.example/1![b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/1![b"}
+              ]
+            },
+            {"type": "text", "value": " c]("},
+            {
+              "type": "link",
+              "url": "https://a.example/2&amp;b![b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/2&amp;b![b"}
+              ]
+            },
+            {"type": "text", "value": " c]("},
+            {
+              "type": "link",
+              "url": "https://a.example/3&amp;b![b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/3&amp;b![b"}
+              ]
+            },
+            {"type": "text", "value": " c]("},
+            {
+              "type": "link",
+              "url": "https://a.example/4&amp;b",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/4&amp;b"}
+              ]
+            },
+            {"type": "text", "value": " \"t\")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address in an address after a bracket",
+      "content": "]www.example.org![[a@b.example](http://d.example \"t\")](e)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "]"},
+            {
+              "type": "link",
+              "url": "https://www.example.org",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "www.example.org"}
+              ]
+            },
+            {"type": "text", "value": "![[a@b.example]("},
+            {
+              "type": "link",
+              "url": "http://d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "http://d.example"}
+              ]
+            },
+            {"type": "text", "value": " \"t\")](e)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address whose domain starts with an emoji",
+      "content": "https://😀[example.com/a](https://d.example/b)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://😀[example.com/a](https://d.example/b)",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://😀[example.com/a](https://d.example/b)"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an escaped character before an email address",
+      "content": "https://a.example/ ahttps://d.example/a\\_bc@e.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://a.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/"}
+              ]
+            },
+            {"type": "text", "value": " a"},
+            {
+              "type": "link",
+              "url": "https://d.example/a_",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/a_"}
+              ]
+            },
+            {
+              "type": "link",
+              "url": "mailto:bc@e.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "bc@e.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address ending in an escaped parenthesis inside brackets",
+      "content": "[https://a.example/b](https://a.example/c\\_d\\) e)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://a.example/b](https://a.example/c\\_d\\)",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/b](https://a.example/c\\_d\\)"}
+              ]
+            },
+            {"type": "text", "value": " e)"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lines ended by a carriage return alone",
+      "content": "- a\r- https://a.example\r\rb https://d.example\r",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b "},
+            {
+              "type": "link",
+              "url": "https://d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis between an emoji and punctuation",
+      "content": "😀*[a https://d.example/*b*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "😀*[a "},
+            {
+              "type": "link",
+              "url": "https://d.example/",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/"}
+              ]
+            },
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "b"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis beside a control character that is no white space",
+      "content": "*https://d.example/*b*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": ""},
+                {
+                  "type": "link",
+                  "url": "https://d.example/*b",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://d.example/*b"}
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "footnotes, in the order they are referred to",
+      "content": "a[^2] b[^1] c[^2]\n\n[^1]: https://one.example and[^3]\n[^2]: https://two.example/a_b_\n\n    https://two.example/c\n[^3]: three.example.com\n[^4]: https://unused.example\n[^1]: https://again.example\n\nhttps://last.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a"},
+            {"type": "footnoteReference", "identifier": "2", "label": "2"},
+            {"type": "text", "value": " b"},
+            {"type": "footnoteReference", "identifier": "1", "label": "1"},
+            {"type": "text", "value": " c"},
+            {"type": "footnoteReference", "identifier": "2", "label": "2"}
+          ]
+        },
+        {
+          "type": "footnoteDefinition",
+          "identifier": "1",
+          "label": "1",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://one.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://one.example"}
+                  ]
+                },
+                {"type": "text", "value": " and"},
+                {"type": "footnoteReference", "identifier": "3", "label": "3"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnoteDefinition",
+          "identifier": "2",
+          "label": "2",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://two.example/a_b_",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://two.example/a_b_"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://two.example/c",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://two.example/c"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnoteDefinition",
+          "identifier": "3",
+          "label": "3",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://three.example.com",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "three.example.com"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnoteDefinition",
+          "identifier": "4",
+          "label": "4",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://unused.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://unused.example"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "footnoteDefinition",
+          "identifier": "1",
+          "label": "1",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "https://again.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "https://again.example"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://last.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://last.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a footnote nothing refers to",
+      "content": "[^a]: https://a.example",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://a.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://a.example"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a definition with a title after which a line is blank in a list",
+      "content": "- [a]: b 'c'\n      \n- https://d.example",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": true,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "[a]: b 'c'"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "https://d.example",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "https://d.example"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a reference to no footnote",
+      "content": "[^a] https://d.example/[^a]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[^a] "},
+            {
+              "type": "link",
+              "url": "https://d.example/[^a]",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/[^a]"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a table in a list item, and text after it",
+      "content": "1. - |a|\n     |-|\n\tkate@example.com",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": true,
+          "start": 1,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "list",
+                  "ordered": false,
+                  "start": null,
+                  "spread": false,
+                  "children": [
+                    {
+                      "type": "listItem",
+                      "checked": null,
+                      "spread": false,
+                      "children": [
+                        {
+                          "type": "table",
+                          "align": [null],
+                          "children": [
+                            {
+                              "type": "tableRow",
+                              "children": [
+                                {
+                                  "type": "tableCell",
+                                  "children": [
+                                    {"type": "text", "value": "a"}
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "link",
+                      "url": "mailto:kate@example.com",
+                      "title": null,
+                      "children": [
+                        {"type": "text", "value": "kate@example.com"}
+                      ]
+                    },
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an address in a table cell past its head's width",
+      "content": "|a|\n|-|\n|b|https://a.example|",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "a"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "b"}
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {
+                          "type": "link",
+                          "url": "https://a.example",
+                          "title": null,
+                          "children": [
+                            {"type": "text", "value": "https://a.example"}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a table without outer pipes right after a line of text",
+      "content": "a\nb|c\n-|-\n`d|https://a.example`",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null, null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "b"}
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "c"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "`d"}
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {
+                          "type": "link",
+                          "url": "https://a.example`",
+                          "title": null,
+                          "children": [
+                            {"type": "text", "value": "https://a.example`"}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an indented line right after a table",
+      "content": "|a|\n|-|\n    https://a.example",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {"type": "code", "lang": null, "meta": null, "value": "https://a.example"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a line of a lone tag right after a quote's text",
+      "content": "> a\n<br>\n    https://a.example",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "a"}
+              ]
+            },
+            {"type": "html", "value": "<br>"}
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {"type": "code", "lang": null, "meta": null, "value": "https://a.example"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a definition whose title in parentheses holds another",
+      "content": "[a]: b\n(c ![https://a.example/d](https://e.example)",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]: b\n(c !["},
+            {
+              "type": "link",
+              "url": "https://a.example/d](https://e.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/d](https://e.example"}
+              ]
+            },
+            {"type": "text", "value": ")"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a definition whose address closes a parenthesis it does not open",
+      "content": "[a]: https://a.example/b)c`https://d.example`",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]: "},
+            {
+              "type": "link",
+              "url": "https://a.example/b)c`https://d.example`",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/b)c`https://d.example`"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "strikethrough between a word and a bracket",
+      "content": "a~~(b https://a.example/c~~",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a~~(b "},
+            {
+              "type": "link",
+              "url": "https://a.example/c~~",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/c~~"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "backticks that start a line before an address with more",
+      "content": "```https://a.example/`b`c",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "```"},
+            {
+              "type": "link",
+              "url": "https://a.example/`b`c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://a.example/`b`c"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address right after a letter outside ASCII, after an open bracket",
+      "content": "[ªa@b.example and (c@d.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[ªa@b.example and ("},
+            {
+              "type": "link",
+              "url": "mailto:c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "c@d.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address's domain running into a web address, after an open bracket",
+      "content": "[é@b.example@a.b-https://d.example/e]",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[é@b.example@a.b-"},
+            {
+              "type": "link",
+              "url": "https://d.example/e]",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://d.example/e]"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address starting within a refused domain, after an open bracket",
+      "content": "[https://_www.a/b.c@d.example and https://http://e.example/f.g@h.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "["},
+            {
+              "type": "link",
+              "url": "https://_www.a/b.c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://_www.a/b.c@d.example"}
+              ]
+            },
+            {"type": "text", "value": " and "},
+            {
+              "type": "link",
+              "url": "https://http://e.example/f.g@h.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://http://e.example/f.g@h.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address after an escape and a character reference, after an open bracket",
+      "content": "[\\*a@b.example &eacute;c@d.example e\\_f@g.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[*"},
+            {
+              "type": "link",
+              "url": "mailto:a@b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "a@b.example"}
+              ]
+            },
+            {"type": "text", "value": " éc@d.example "},
+            {
+              "type": "link",
+              "url": "mailto:e_f@g.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "e_f@g.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address after an escaped underscore",
+      "content": "\\_a@b.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:_a@b.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "_a@b.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis marks in and around email addresses",
+      "content": "_a@b.example_ _c@d.example e@f.g_h*i*",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "emphasis",
+              "children": [
+                {
+                  "type": "link",
+                  "url": "mailto:a@b.example",
+                  "title": null,
+                  "children": [
+                    {"type": "text", "value": "a@b.example"}
+                  ]
+                }
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "mailto:_c@d.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "_c@d.example"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "mailto:e@f.g_h",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "e@f.g_h"}
+              ]
+            },
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "i"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an email address before another and before a web address",
+      "content": "a@b.c_d@e.example f@g.h_www.i.example",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "mailto:a@b.c_d",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "a@b.c_d"}
+              ]
+            },
+            {"type": "text", "value": "@e.example "},
+            {
+              "type": "link",
+              "url": "mailto:f@g.h_www.i.example",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "f@g.h_www.i.example"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address whose domain starts with punctuation, before an escape",
+      "content": "https://.a.example/b\\*c https://-d.example/&amp;e",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "link",
+              "url": "https://.a.example/b*c",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://.a.example/b*c"}
+              ]
+            },
+            {"type": "text", "value": " "},
+            {
+              "type": "link",
+              "url": "https://-d.example/&e",
+              "title": null,
+              "children": [
+                {"type": "text", "value": "https://-d.example/&e"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address before the end of a table's cell",
+      "content": "|https://a.example/b&amp;|www.c.example.|\n|-|-|",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null, null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {
+                          "type": "link",
+                          "url": "https://a.example/b&",
+                          "title": null,
+                          "children": [
+                            {"type": "text", "value": "https://a.example/b&"}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "www.c.example."}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a web address right after the mark of a quote in a quote",
+      "content": "> > a\n>www.b.example",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "blockquote",
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a\nwww.b.example"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis right after the mark of a quote",
+      "content": ">*'a/**",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "emphasis",
+                  "children": [
+                    {"type": "text", "value": "'a/"}
+                  ]
+                },
+                {"type": "text", "value": "*"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "emphasis beside an emoji",
+      "content": "a😀_b_ *😀**!",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a😀_b_ "},
+            {
+              "type": "emphasis",
+              "children": [
+                {"type": "text", "value": "😀"}
+              ]
+            },
+            {"type": "text", "value": "*!"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
       "name": "spoiler vector: Reddit's markers",
       "content": ">!hidden!< and >!also hidden!<",
       "tree": [

@@ -71,9 +71,9 @@ client reads the same for the system notification of a message that arrives whil
   is all spoilers is still the message's text, so it never reads "New message". An attachment's
   spoiler mark changes nothing here: a message of files alone says what kind they are and shows none
   of them.
-- A spoiler is whatever the client draws as one. `notification::spoilers` reads pulldown-cmark's
-  events into the tree the client's renderer has and looks through it as `remarkSpoilers.ts` does
-  (the client's
+- A spoiler is whatever the client draws as one. `markdown::tree` reads pulldown-cmark's events into
+  the tree the client's renderer has, and `notification::spoilers` looks through it as
+  `remarkSpoilers.ts` does (the client's
   [Markdown](../../client/docs/architecture/message-rendering/markdown.md#what-makes-a-spoiler) has
   the grammar in full):
   - markers pair within one parent's text, across markup and code but never from inside code;
@@ -81,12 +81,14 @@ client reads the same for the system notification of a message that arrives whil
     character reference (`&#124;`) is text, but for a table cell's `\|`, the only way a cell writes
     a pipe, so `\|\|text\|\|` is a cell's spoiler. pulldown-cmark starts a new text after each
     escape's backslash and gives a reference as text that differs from its source, which is how
-    `Builder::text` tells them;
+    `markdown::tree`'s `Builder::text` tells them;
   - openers are tried from left to right, each closing at the nearest closer after it (`opening`).
     After markers holding only blank text (`|| ||`) the search goes on from the end of the closer,
     and after markers holding nothing (`||||`) from the second, which may open; an opener nothing
     closes in its own text closes in a later text of the same parent, or not at all;
   - a named link, a picture, and a definition are the text they were written as;
+  - an address with no markup around it is the text it was written as too, so a `*` or a backtick in
+    one is no markup, though a marker in one is a marker;
   - a quote starting `!` and holding `!<`, each written as itself, is a `>!` spoiler;
   - a message nested deeper than the client draws (`MAX_NESTING`) is read with no Markdown, or, when
     its lines open too many quotes and lists, with no spoilers.
@@ -95,11 +97,10 @@ client reads the same for the system notification of a message that arrives whil
   two together.
 
 - Where pulldown-cmark and the client's parser build different trees the two can differ. What
-  pulldown-cmark reports nothing of is not read: a definition of a label already defined, and a
-  table cell past its table's width, both of which the client shows. A table too large for the
-  client to draw is code to it and a table here. In each the server may show a spoiler as written; a
-  spoiler is a courtesy of its author's, not a secret, and the message itself is readable by whoever
-  is told.
+  pulldown-cmark reports nothing of is not read: a table cell past its table's width, which the
+  client shows. `DIFFERENCES` in `link_preview/urls.rs` names the other places the two are known to
+  differ. In each the server may show a spoiler as written; a spoiler is a courtesy of its author's,
+  not a secret, and the message itself is readable by whoever is told.
 - The email digest's excerpts are written out by the same function (`notification::written_out`), so
   they hide the same spoilers (see [the daily digest](email/digest.md#what-a-digest-holds)).
 - A person or role is named only when the message tags it (`Message.mentions`, what its author was

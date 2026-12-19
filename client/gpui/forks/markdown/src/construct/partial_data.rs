@@ -6,6 +6,7 @@
 //! [string]: crate::construct::string
 //! [text]: crate::construct::text
 
+use crate::construct::gfm_autolink_literal::begins_email;
 use crate::event::{Kind, Name};
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
@@ -39,7 +40,7 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn at_break(tokenizer: &mut Tokenizer) -> State {
     if let Some(byte) = tokenizer.current {
-        if !tokenizer.tokenize_state.markers.contains(&byte) {
+        if !tokenizer.tokenize_state.markers.contains(&byte) && !begins_email(tokenizer) {
             if byte == b'\n' {
                 tokenizer.enter(Name::LineEnding);
                 tokenizer.consume();
@@ -62,7 +63,10 @@ pub fn at_break(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn inside(tokenizer: &mut Tokenizer) -> State {
     if let Some(byte) = tokenizer.current {
-        if byte != b'\n' && !tokenizer.tokenize_state.markers.contains(&byte) {
+        if byte != b'\n'
+            && !tokenizer.tokenize_state.markers.contains(&byte)
+            && !begins_email(tokenizer)
+        {
             tokenizer.consume();
             return State::Next(StateName::DataInside);
         }

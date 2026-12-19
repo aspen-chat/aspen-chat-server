@@ -88,6 +88,11 @@ pub fn kind_after_index(bytes: &[u8], index: usize) -> Kind {
 ///
 /// * [`micromark-util-classify-character` in `micromark`](https://github.com/micromark/micromark/blob/main/packages/micromark-util-classify-character/dev/index.js)
 pub fn classify(char: char) -> Kind {
+    // Aspen fork: micromark reads one UTF-16 unit, and neither of a character's two is either.
+    if char.len_utf16() == 2 {
+        return Kind::Other;
+    }
+
     // Aspen fork: whitespace as micromark's `/\s/` has it, which is Unicode's but for U+0085, and
     // U+FEFF besides.
     if char.is_whitespace() && char != '\u{85}' || char == '\u{feff}' {

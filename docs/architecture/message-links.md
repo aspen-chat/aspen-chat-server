@@ -3,12 +3,12 @@
 A message whose text links to messages of this deployment shows each beneath it, as a link preview
 shows a page.
 
-| Part          | Where                                                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| Logic         | `app::message_link`                                                                                |
-| Finding links | `app::link_preview::extract_urls`, the same walk over the Markdown as link previews, skipping code |
-| Stored        | `message.linked_messages`; on the record, `linkedMessages`                                         |
-| Sideload      | `include=linked`, as `included.linkedMessages`                                                     |
+| Part          | Where                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Logic         | `app::message_link`                                                                              |
+| Finding links | `app::link_preview::extract_urls`, which finds the links both clients show, as for link previews |
+| Stored        | `message.linked_messages`; on the record, `linkedMessages`                                       |
+| Sideload      | `include=linked`, as `included.linkedMessages`                                                   |
 
 ## What counts as a link
 

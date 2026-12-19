@@ -22,7 +22,7 @@
 //! ; Restriction: the code before must be `email_autolink_before`.
 //! ; Restriction: `ascii_digit` may not occur in the last label part of the label.
 //! email_autolink ::= 1*('+' | '-' | '.' | '_' | ascii_alphanumeric) '@' 1*(1*label_segment label_dot_cont) 1*label_segment
-//! email_autolink_before ::= byte - ascii_alpha - '/'
+//! email_autolink_before ::= byte - ('+' | '-' | '.' | '_' | ascii_alphanumeric) - '/'
 //!
 //! ; Restriction: `_` may not occur in the last two domain parts.
 //! domain ::= 1*(url_ampt_cont | domain_punct_cont | '-' | byte - eof - ascii_control - unicode_whitespace - unicode_punctuation)
@@ -82,14 +82,8 @@
 //! <p><a href="http://www.a%F0%9F%91%8Db%25">www.a👍b%</a></p>
 //! ```
 //!
-//! There is a big difference between how www and protocol literals work
-//! compared to how email literals work.
-//! The first two are done when parsing, and work like anything else in
-//! markdown.
-//! But email literals are handled afterwards: when everything is parsed, we
-//! look back at the events to figure out if there were email addresses.
-//! This particularly affects how they interleave with character escapes and
-//! character references.
+//! Aspen fork: email literals are found when parsing, as www and protocol
+//! literals are, where upstream looks for them in the events afterwards.
 //!
 //! ## HTML
 //!
@@ -123,10 +117,8 @@
 //! ## Tokens
 //!
 //! * [`GfmAutolinkLiteralEmail`][Name::GfmAutolinkLiteralEmail]
-//! * [`GfmAutolinkLiteralMailto`][Name::GfmAutolinkLiteralMailto]
 //! * [`GfmAutolinkLiteralProtocol`][Name::GfmAutolinkLiteralProtocol]
 //! * [`GfmAutolinkLiteralWww`][Name::GfmAutolinkLiteralWww]
-//! * [`GfmAutolinkLiteralXmpp`][Name::GfmAutolinkLiteralXmpp]
 //!
 //! ## References
 //!
@@ -134,7 +126,8 @@
 //! * [*§ 6.9 Autolinks (extension)* in `GFM`](https://github.github.com/gfm/#autolinks-extension-)
 //!
 //! > 👉 **Note**: `mailto:` and `xmpp:` protocols before email autolinks were
-//! > added in `cmark-gfm@0.29.0.gfm.5` and are as of yet undocumented.
+//! > added in `cmark-gfm@0.29.0.gfm.5` and are as of yet undocumented. Aspen
+//! > fork: as in micromark, they are no part of the link.
 //!
 //! [text]: crate::construct::text
 //! [definition]: crate::construct::definition
@@ -144,14 +137,13 @@
 //! [sanitize_uri]: crate::util::sanitize_uri
 //! [html_a]: https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-a-element
 
-use crate::event::{Event, Kind, Name};
+use crate::event::Name;
 use crate::state::{Name as StateName, State};
 use crate::tokenizer::Tokenizer;
 use crate::util::{
-    char::{before_index, classify, kind_after_index, Kind as CharacterKind},
-    slice::{Position, Slice},
+    char::{kind_after_index, Kind as CharacterKind},
+    slice::Slice,
 };
-use alloc::vec::Vec;
 
 /// Aspen fork: whether a `[` or `![` before here has no `]` of its own yet, where micromark starts
 /// no autolink literal (its `previousUnbalanced`), so the text of a link is read as Markdown.
@@ -159,25 +151,60 @@ fn after_unbalanced(tokenizer: &Tokenizer) -> bool {
     !tokenizer.tokenize_state.label_starts.is_empty()
 }
 
-/// Aspen fork: whether an email address starts here (`www.contact@example.org`), which micromark
-/// looks for before a `www` address. [`resolve`] makes a link of it.
+/// Aspen fork: whether an email address starts here, which micromark looks for before a `www` address
+/// (`www.contact@example.org`), emphasis (`_contact@example.org`), and data.
 ///
-/// The answer is that of the whole run of the characters a name may have, remembered so that each
-/// `www` in one run does not read the run again.
-fn begins_email(tokenizer: &mut Tokenizer) -> bool {
+/// One starts only where a run of the characters a name may have does, so none of a run is read again
+/// from within it.
+pub fn begins_email(tokenizer: &mut Tokenizer) -> bool {
+    if !tokenizer.tokenize_state.emails
+        || !tokenizer.current.is_some_and(is_atext)
+        || tokenizer
+            .previous
+            .is_some_and(|byte| byte == b'/' || is_atext(byte))
+        || after_unbalanced(tokenizer)
+    {
+        return false;
+    }
+
     let bytes = tokenizer.parse_state.bytes;
     let start = tokenizer.point.index;
-    if start >= tokenizer.tokenize_state.atext.0 {
-        let end = start
-            + bytes[start..]
-                .iter()
-                .take_while(|byte| is_atext(**byte))
-                .count();
-        let email = bytes.get(end) == Some(&b'@')
-            && peek_bytes_email_domain(bytes, end + 1, false).is_some();
-        tokenizer.tokenize_state.atext = (end, email);
+    let name = bytes[start..].iter().take_while(|byte| is_atext(**byte));
+    let sign = start + name.count();
+    let end = if bytes.get(sign) == Some(&b'@') {
+        peek_bytes_email_domain(bytes, sign + 1)
+    } else {
+        None
+    };
+    tokenizer.tokenize_state.email_end = end.unwrap_or(0);
+    end.is_some()
+}
+
+/// Aspen fork: start of an email autolink literal, which [`begins_email`] found here.
+///
+/// ```markdown
+/// > | a contact@example.org b
+///       ^
+/// ```
+pub fn email_start(tokenizer: &mut Tokenizer) -> State {
+    tokenizer.enter(Name::GfmAutolinkLiteralEmail);
+    State::Retry(StateName::GfmAutolinkLiteralEmailInside)
+}
+
+/// Aspen fork: in an email autolink literal.
+///
+/// ```markdown
+/// > | a contact@example.org b
+///       ^^^^^^^^^^^^^^^^^^^
+/// ```
+pub fn email_inside(tokenizer: &mut Tokenizer) -> State {
+    if tokenizer.point.index < tokenizer.tokenize_state.email_end {
+        tokenizer.consume();
+        State::Next(StateName::GfmAutolinkLiteralEmailInside)
+    } else {
+        tokenizer.exit(Name::GfmAutolinkLiteralEmail);
+        State::Retry(StateName::TextBefore)
     }
-    tokenizer.tokenize_state.atext.1
 }
 
 /// Aspen fork: whether `byte` may be in the name of an email address, simplified.
@@ -186,15 +213,6 @@ fn begins_email(tokenizer: &mut Tokenizer) -> bool {
 /// Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L301>.
 fn is_atext(byte: u8) -> bool {
     matches!(byte, b'+' | b'-' | b'.' | b'0'..=b'9' | b'A'..=b'Z' | b'_' | b'a'..=b'z')
-}
-
-/// Aspen fork: the kind of the character here, as JavaScript reads it: one of two UTF-16 units
-/// (`😀`) is neither whitespace nor punctuation.
-fn kind_here(tokenizer: &Tokenizer) -> CharacterKind {
-    match tokenizer.current {
-        Some(0xF0..) => CharacterKind::Other,
-        _ => kind_after_index(tokenizer.parse_state.bytes, tokenizer.point.index),
-    }
 }
 
 /// Start of protocol autolink literal.
@@ -287,19 +305,26 @@ pub fn protocol_prefix_inside(tokenizer: &mut Tokenizer) -> State {
 ///           ^^
 /// ```
 pub fn protocol_slashes_inside(tokenizer: &mut Tokenizer) -> State {
-    if tokenizer.current == Some(b'/') {
+    if tokenizer.current == Some(b'/') && tokenizer.tokenize_state.size == 0 {
         tokenizer.consume();
-        if tokenizer.tokenize_state.size == 0 {
-            tokenizer.tokenize_state.size += 1;
-            State::Next(StateName::GfmAutolinkLiteralProtocolSlashesInside)
-        } else {
-            tokenizer.tokenize_state.size = 0;
-            State::Ok
-        }
+        tokenizer.tokenize_state.size += 1;
+        State::Next(StateName::GfmAutolinkLiteralProtocolSlashesInside)
+    } else if tokenizer.current == Some(b'/') && begins_domain(tokenizer) {
+        tokenizer.consume();
+        tokenizer.tokenize_state.size = 0;
+        State::Ok
     } else {
         tokenizer.tokenize_state.size = 0;
         State::Nok
     }
+}
+
+/// Aspen fork: whether the character after this one may be a domain's first after a protocol, as
+/// micromark has it: no punctuation, such as `.` or `-`.
+fn begins_domain(tokenizer: &Tokenizer) -> bool {
+    let bytes = tokenizer.parse_state.bytes;
+    let next = tokenizer.point.index + 1;
+    kind_after_index(bytes, next) == CharacterKind::Other && !bytes[next].is_ascii_control()
 }
 
 /// Start of www autolink literal.
@@ -320,7 +345,6 @@ pub fn www_start(tokenizer: &mut Tokenizer) -> State {
             && !after_unbalanced(tokenizer)
             // Aspen fork: the last domain refused for a `_` holds this one, and that `_` is ahead.
             && tokenizer.point.index >= tokenizer.tokenize_state.underscore.1
-            && !begins_email(tokenizer)
     {
         tokenizer.enter(Name::GfmAutolinkLiteralWww);
         tokenizer.attempt(
@@ -413,7 +437,9 @@ pub fn domain_inside(tokenizer: &mut Tokenizer) -> State {
         }
         _ => {
             // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L12>.
-            if kind_here(tokenizer) == CharacterKind::Other {
+            if kind_after_index(tokenizer.parse_state.bytes, tokenizer.point.index)
+                == CharacterKind::Other
+            {
                 tokenizer.tokenize_state.seen = true;
                 tokenizer.consume();
                 State::Next(StateName::GfmAutolinkLiteralDomainInside)
@@ -626,8 +652,10 @@ pub fn trail(tokenizer: &mut Tokenizer) -> State {
         }
         _ => {
             // Whitespace is the end of the URL, anything else is continuation.
-            if kind_after_index(tokenizer.parse_state.bytes, tokenizer.point.index)
-                == CharacterKind::Whitespace
+            // Aspen fork: so is the end of a table’s cell, which a `|` is after.
+            if tokenizer.current.is_none()
+                || kind_after_index(tokenizer.parse_state.bytes, tokenizer.point.index)
+                    == CharacterKind::Whitespace
             {
                 ended(tokenizer, true)
             } else {
@@ -694,346 +722,14 @@ pub fn trail_char_ref_inside(tokenizer: &mut Tokenizer) -> State {
     }
 }
 
-/// Resolve: postprocess text to find email autolink literals.
-pub fn resolve(tokenizer: &mut Tokenizer) {
-    tokenizer.map.consume(&mut tokenizer.events);
-
-    let unbalanced = tokenizer.tokenize_state.unbalanced.split_off(0);
-    let mut index = 0;
-    let mut links = 0;
-
-    while index < tokenizer.events.len() {
-        let event = &tokenizer.events[index];
-
-        if event.kind == Kind::Enter {
-            if event.name == Name::Link {
-                links += 1;
-            }
-        } else {
-            if event.name == Name::Data && links == 0 {
-                let slice = Slice::from_position(
-                    tokenizer.parse_state.bytes,
-                    &Position::from_exit_event(&tokenizer.events, index),
-                );
-                let bytes = slice.bytes;
-                let mut byte_index = 0;
-                let mut replace = Vec::new();
-                let mut point = tokenizer.events[index - 1].point.clone();
-                let start_index = point.index;
-                let mut min = 0;
-
-                let mut host = Host::default();
-
-                // Aspen fork: where the address the bytes before `byte_index` are in ends.
-                let mut address = 0;
-
-                while byte_index < bytes.len() {
-                    if !unbalanced.is_empty() && byte_index >= address {
-                        address = address_end(bytes, byte_index, &mut host).unwrap_or(0);
-                    }
-
-                    // Aspen fork: an `@` in an address inside brackets is the address's own.
-                    if bytes[byte_index] == b'@'
-                        && !(byte_index < address
-                            && is_within(&unbalanced, start_index + byte_index))
-                    {
-                        let mut range = (0, 0, Name::GfmAutolinkLiteralEmail);
-
-                        if let Some(start) = peek_bytes_atext(bytes, min, byte_index) {
-                            let (start, kind) = peek_protocol(bytes, min, start);
-
-                            if let Some(end) = peek_bytes_email_domain(
-                                bytes,
-                                byte_index + 1,
-                                kind == Name::GfmAutolinkLiteralXmpp,
-                            ) {
-                                // Note: normally we’d truncate trailing
-                                // punctuation from the link.
-                                // However, email autolink literals cannot
-                                // contain any of those markers, except for
-                                // `.`, but that can only occur if it isn’t
-                                // trailing.
-                                // So we can ignore truncating while
-                                // postprocessing!
-                                range = (start, end, kind);
-                            }
-                        }
-
-                        if range.1 != 0 {
-                            byte_index = range.1;
-                            address = 0;
-
-                            // If there is something between the last link
-                            // (or `min`) and this link.
-                            if min != range.0 {
-                                replace.push(Event {
-                                    kind: Kind::Enter,
-                                    name: Name::Data,
-                                    point: point.clone(),
-                                    link: None,
-                                });
-                                point = point
-                                    .shift_to(tokenizer.parse_state.bytes, start_index + range.0);
-                                replace.push(Event {
-                                    kind: Kind::Exit,
-                                    name: Name::Data,
-                                    point: point.clone(),
-                                    link: None,
-                                });
-                            }
-
-                            // Add the link.
-                            replace.push(Event {
-                                kind: Kind::Enter,
-                                name: range.2.clone(),
-                                point: point.clone(),
-                                link: None,
-                            });
-                            point =
-                                point.shift_to(tokenizer.parse_state.bytes, start_index + range.1);
-                            replace.push(Event {
-                                kind: Kind::Exit,
-                                name: range.2.clone(),
-                                point: point.clone(),
-                                link: None,
-                            });
-                            min = range.1;
-                        }
-                    }
-
-                    byte_index += 1;
-                }
-
-                // If there was a link, and we have more bytes left.
-                if min != 0 && min < bytes.len() {
-                    replace.push(Event {
-                        kind: Kind::Enter,
-                        name: Name::Data,
-                        point: point.clone(),
-                        link: None,
-                    });
-                    replace.push(Event {
-                        kind: Kind::Exit,
-                        name: Name::Data,
-                        point: event.point.clone(),
-                        link: None,
-                    });
-                }
-
-                // If there were links.
-                if !replace.is_empty() {
-                    tokenizer.map.add(index - 1, 2, replace);
-                }
-            }
-
-            if event.name == Name::Link {
-                links -= 1;
-            }
-        }
-
-        index += 1;
-    }
-}
-
-/// Aspen fork: a run of the characters a domain is made of, remembered so that each `www` in one
-/// run does not read the run again.
-#[derive(Default)]
-struct Host {
-    /// Where the run ends; 0 before any was read.
-    end: usize,
-    /// Whether its last label could end a domain.
-    last: bool,
-    /// Where its last label starts, after the `.`; none without a `.`.
-    last_start: Option<usize>,
-    /// Whether the label before that could be a domain's, read from where the run was entered.
-    before_last: bool,
-}
-
-impl Host {
-    fn read(bytes: &[u8], start: usize) -> Self {
-        let length = bytes[start..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
-            .count();
-        let mut labels = bytes[start..start + length].rsplit(|byte| *byte == b'.');
-        // An empty label passes, as in a name that ends in a `.`.
-        let allowed = |label: &[u8]| {
-            label.is_empty()
-                || !label.contains(&b'_') && label.iter().any(u8::is_ascii_alphanumeric)
-        };
-        let last = labels.next().unwrap_or_default();
-        let before_last = labels.next();
-
-        Self {
-            end: start + length,
-            last: allowed(last),
-            last_start: before_last.map(|_| start + length - last.len()),
-            before_last: before_last.is_some_and(allowed),
-        }
-    }
-}
-
-/// Aspen fork: whether `index` is in one of `ranges`, which are in order and apart.
-fn is_within(ranges: &[(usize, usize)], index: usize) -> bool {
-    let after = ranges.partition_point(|(start, _)| *start <= index);
-    after > 0 && index < ranges[after - 1].1
-}
-
-/// Aspen fork: where the address starting at `start` ends, if one does.
-///
-/// This is what `mdast-util-gfm-autolink-literal` finds in the text its tokenizer made no link of,
-/// which is the text inside brackets (see [`after_unbalanced`]). It looks there for addresses
-/// before email addresses, so `[https://example.com/?to=contact@example.org]` holds one address.
-fn address_end(bytes: &[u8], start: usize, host: &mut Host) -> Option<usize> {
-    let rest = &bytes[start..];
-    let begins = |prefix: &[u8]| {
-        rest.get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-    };
-    let www = begins(b"www.");
-    let host_start = if www {
-        start
-    } else if begins(b"http://") {
-        start + 7
-    } else if begins(b"https://") {
-        start + 8
-    } else {
-        return None;
-    };
-
-    // JavaScript reads the UTF-16 unit before the address, which for a character of two units is
-    // neither whitespace nor punctuation.
-    if let Some(previous) = before_index(bytes, start) {
-        if previous.len_utf16() == 2 || classify(previous) == CharacterKind::Other {
-            return None;
-        }
-    }
-
-    if host.end <= host_start {
-        *host = Host::read(bytes, host_start);
-    }
-
-    // A `www` that is itself the label before the last is a label a domain may have.
-    let domain = host.last
-        && host.last_start.is_some_and(|last| {
-            last > host_start && (host.before_last || www && last == start + 4)
-        });
-
-    // An address of nothing but the punctuation that is trimmed from its end is none.
-    if !domain
-        || host.end == host_start
-        || rest[host_start - start..]
-            .iter()
-            .take_while(|byte| !is_address_end(**byte))
-            .all(|byte| {
-                matches!(
-                    byte,
-                    b'!' | b'"'
-                        | b'&'
-                        | b'\''
-                        | b')'
-                        | b','
-                        | b'.'
-                        | b':'
-                        | b';'
-                        | b'<'
-                        | b'>'
-                        | b'?'
-                        | b']'
-                        | b'}'
-                )
-            })
-    {
-        return None;
-    }
-
-    Some(
-        host.end
-            + bytes[host.end..]
-                .iter()
-                .take_while(|byte| !is_address_end(**byte))
-                .count(),
-    )
-}
-
-/// Aspen fork: whether `byte` ends an address in text.
-fn is_address_end(byte: u8) -> bool {
-    matches!(byte, b'\t' | b'\n' | b'\r' | b' ')
-}
-
-/// Move back past atext.
-///
-/// Moving back is only used when post processing text: so for the email address
-/// algorithm.
-///
-/// ```markdown
-/// > | a contact@example.org b
-///              ^-- from
-///       ^-- to
-/// ```
-fn peek_bytes_atext(bytes: &[u8], min: usize, end: usize) -> Option<usize> {
-    let mut index = end;
-
-    while index > min && is_atext(bytes[index - 1]) {
-        index -= 1;
-    }
-
-    // Do not allow a slash “inside” atext.
-    // The reference code is a bit weird, but that’s what it results in.
-    // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L307>.
-    // Other than slash, every preceding character is allowed.
-    if index == end || (index > min && bytes[index - 1] == b'/') {
-        None
-    } else {
-        Some(index)
-    }
-}
-
-/// Move back past a `mailto:` or `xmpp:` protocol.
-///
-/// Moving back is only used when post processing text: so for the email address
-/// algorithm.
-///
-/// ```markdown
-/// > | a mailto:contact@example.org b
-///              ^-- from
-///       ^-- to
-/// ```
-fn peek_protocol(bytes: &[u8], min: usize, end: usize) -> (usize, Name) {
-    let mut index = end;
-
-    if index > min && bytes[index - 1] == b':' {
-        index -= 1;
-
-        // Take alphanumerical.
-        while index > min && matches!(bytes[index - 1], b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z') {
-            index -= 1;
-        }
-
-        let slice = Slice::from_indices(bytes, index, end - 1);
-        let name = slice.as_str().to_ascii_lowercase();
-
-        if name == "xmpp" {
-            return (index, Name::GfmAutolinkLiteralXmpp);
-        } else if name == "mailto" {
-            return (index, Name::GfmAutolinkLiteralMailto);
-        }
-    }
-
-    (end, Name::GfmAutolinkLiteralEmail)
-}
-
 /// Move past email domain.
-///
-/// Peeking like this only used when post processing text: so for the email
-/// address algorithm.
 ///
 /// ```markdown
 /// > | a contact@example.org b
 ///               ^-- from
 ///                         ^-- to
 /// ```
-fn peek_bytes_email_domain(bytes: &[u8], start: usize, xmpp: bool) -> Option<usize> {
+fn peek_bytes_email_domain(bytes: &[u8], start: usize) -> Option<usize> {
     let mut index = start;
     let mut dot = false;
 
@@ -1044,7 +740,6 @@ fn peek_bytes_email_domain(bytes: &[u8], start: usize, xmpp: bool) -> Option<usi
         match bytes[index] {
             // Alphanumerical, `-`, and `_`.
             b'-' | b'0'..=b'9' | b'A'..=b'Z' | b'_' | b'a'..=b'z' => {}
-            b'/' if xmpp => {}
             // Dot followed by alphanumerical (not `-` or `_`).
             b'.' if index + 1 < bytes.len()
                 && matches!(bytes[index + 1], b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z') =>

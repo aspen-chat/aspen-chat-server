@@ -16,6 +16,7 @@ use aspen_schema::{community_role, community_user, mention};
 pub use aspen_wire::mention::Mentions;
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use std::ops::Range;
 use uuid::Uuid;
 
 /// The most distinct people and roles one message may tag; any beyond are plain text.
@@ -94,16 +95,26 @@ pub(crate) fn tokens(run: &str, mut each: impl FnMut(Token, usize)) {
             previous = Some('>');
             continue;
         }
-        if c == '@'
-            && rest.starts_with(EVERYONE)
-            && !previous.is_some_and(is_word)
-            && !rest[EVERYONE.len()..].chars().next().is_some_and(is_word)
-        {
+        if c == '@' && starts_with_everyone(rest, previous) {
             each(Token::Everyone, EVERYONE.len());
         }
         previous = Some(c);
         rest = &rest[c.len_utf8()..];
     }
+}
+
+/// Where `text` tags everyone.
+pub(crate) fn everyone_in(text: &str) -> impl Iterator<Item = Range<usize>> {
+    text.match_indices(EVERYONE)
+        .filter(|(at, _)| starts_with_everyone(&text[*at..], text[..*at].chars().next_back()))
+        .map(|(at, tag)| at..at + tag.len())
+}
+
+/// Whether `rest`, text after `previous`, starts with a tag of everyone.
+fn starts_with_everyone(rest: &str, previous: Option<char>) -> bool {
+    rest.strip_prefix(EVERYONE)
+        .is_some_and(|after| !after.chars().next().is_some_and(is_word))
+        && !previous.is_some_and(is_word)
 }
 
 fn is_word(c: char) -> bool {

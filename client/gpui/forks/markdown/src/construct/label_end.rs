@@ -353,7 +353,6 @@ pub fn reference_not_full(tokenizer: &mut Tokenizer) -> State {
 pub fn ok(tokenizer: &mut Tokenizer) -> State {
     // Remove the start.
     let label_start = tokenizer.tokenize_state.label_starts.pop().unwrap();
-    note_unbalanced(tokenizer, label_start.start.0, tokenizer.point.index);
 
     // If this is a link or footnote, we need to mark earlier link starts as no
     // longer viable for use (as they would otherwise contain a link).
@@ -394,21 +393,9 @@ pub fn ok(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn nok(tokenizer: &mut Tokenizer) -> State {
     let start = tokenizer.tokenize_state.label_starts.pop().unwrap();
-    note_unbalanced(tokenizer, start.start.0, tokenizer.point.index);
     tokenizer.tokenize_state.label_starts_loose.push(start);
     tokenizer.tokenize_state.end = 0;
     State::Nok
-}
-
-/// Aspen fork: notes that the text from the label start whose events begin at `start` to `end`
-/// comes after a bracket with no end yet, once no label start is left open in it.
-///
-/// Used when resolving [autolink literals][crate::construct::gfm_autolink_literal].
-fn note_unbalanced(tokenizer: &mut Tokenizer, start: usize, end: usize) {
-    if tokenizer.tokenize_state.label_starts.is_empty() {
-        let start = tokenizer.events[start].point.index;
-        tokenizer.tokenize_state.unbalanced.push((start, end));
-    }
 }
 
 /// At a resource.
@@ -711,13 +698,6 @@ pub fn reference_collapsed_open(tokenizer: &mut Tokenizer) -> State {
 pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
     // Inject labels.
     let labels = tokenizer.tokenize_state.labels.split_off(0);
-    let open = tokenizer.tokenize_state.label_starts.first();
-    if let Some(start) = open.map(|start| tokenizer.events[start.start.0].point.index) {
-        tokenizer
-            .tokenize_state
-            .unbalanced
-            .push((start, usize::MAX));
-    }
     inject_labels(tokenizer, &labels);
     // Handle loose starts.
     let starts = tokenizer.tokenize_state.label_starts.split_off(0);

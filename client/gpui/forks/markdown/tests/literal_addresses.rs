@@ -1,5 +1,4 @@
-//! Aspen fork: literal addresses inside brackets (`../README.md`), read as micromark and
-//! `mdast-util-gfm-autolink-literal` read them.
+//! Aspen fork: literal addresses inside brackets (`../README.md`), read as micromark reads them.
 
 use markdown::{mdast::Node, to_mdast, ParseOptions};
 
@@ -48,29 +47,45 @@ fn the_words_of_a_link_are_markdown_around_an_address() {
     ));
 }
 
+/// `aspen_client_markup` looks for those in the text once it is parsed, as
+/// `mdast-util-gfm-autolink-literal` does.
 #[test]
-fn an_email_address_inside_an_address_is_the_addresss_own() {
+fn no_email_address_starts_after_a_bracket_with_no_end_yet() {
     for source in [
+        "[a@b.example",
+        "[a@b.example]",
+        "![a [b] c@d.example",
         "[https://a.example/?to=b@c.example",
-        "[(www.a.example/b@c.example",
-        "[www._www.a.example/b@c.example",
-        "[http://a_b.c.example./b@c.example",
     ] {
         assert!(links(source).is_empty(), "{}", source);
     }
-    for source in [
-        // No domain.
-        "[https://a/?to=b@c.example",
-        "[https://a_b.c/?to=b@c.example",
-        "[www.a_b/?to=b@c.example",
-        // After a letter, and after a character of two UTF-16 units.
-        "[ahttps://a.example/?to=b@c.example",
-        "[\u{1F600}https://a.example/?to=b@c.example",
-        // After white space.
-        "[https://a.example b@c.example",
+    assert_eq!(links("[a] b@c.example"), ["mailto:b@c.example"]);
+}
+
+#[test]
+fn an_email_address_is_found_before_emphasis_and_other_addresses() {
+    for (source, found) in [
+        ("_a@b.example c_", "mailto:_a@b.example"),
+        ("a@b.c_www.*", "mailto:a@b.c_www"),
+        ("xmpp:a@b.example/c", "mailto:a@b.example"),
     ] {
-        assert_eq!(links(source), ["mailto:b@c.example"], "{}", source);
+        assert_eq!(links(source), [found], "{}", source);
     }
+    for none in ["\\_a@b.example", "/a@b.example", "a@b.1", "a@b"] {
+        assert!(links(none).is_empty(), "{}", none);
+    }
+}
+
+#[test]
+fn no_address_starts_with_punctuation() {
+    for none in ["https://.a.example", "https://-a.example", "https://"] {
+        assert!(links(none).is_empty(), "{}", none);
+    }
+}
+
+#[test]
+fn the_byte_before_a_line_is_its_line_ending() {
+    assert_eq!(links("> a\n>www.b.example"), ["http://www.b.example"]);
 }
 
 #[test]

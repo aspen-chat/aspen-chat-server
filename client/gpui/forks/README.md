@@ -835,26 +835,33 @@ cargo test
   sources, and license, without cargo's `Cargo.toml.orig` and `.cargo_vcs_info.json`, its
   `Cargo.lock`, or the README.
 - **What differs:** it reads what Aspen's messages hold as `remark-parse` and `remark-gfm`
-  (micromark-core-commonmark 2.0.4, micromark-extension-gfm-autolink-literal, and
-  mdast-util-gfm-autolink-literal) do, which is what `aspen_client_markup` needs to read a message
-  as the TypeScript client does. Its vectors (`spec/markup/trees.json`) hold the two together. Each
-  change in the sources is marked "Aspen fork".
+  (micromark-core-commonmark 2.0.4 and micromark-extension-gfm-autolink-literal) do, which is what
+  `aspen_client_markup` needs to read a message as the TypeScript client does. Its vectors
+  (`spec/markup/trees.json`) hold the two together. Each change in the sources is marked "Aspen
+  fork".
   - `*` and `_` written against each other open and close as CommonMark's flanking rules say.
     Upstream's `construct::attention::get_sequences` lets either marker open whenever the other
     follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
     CommonMark and micromark read `x*`, an emphasis, and `*y`. The fork drops those two arms; `~`
     keeps its exception, as micromark gives it. Before a line's first character is the line ending,
-    not the quote's `>` that upstream finds there, so `>**` alone on a line closes nothing.
+    or nothing on the first line, not the quote's `>` that upstream finds there, so `>**` alone on a
+    line closes nothing.
   - `to_mdast_with_parts` (`src/written_parts.rs`) gives the tree `to_mdast` does and, beside it,
     where the label, destination, title, and reference of each link, image, and definition were
     written, and each code span. The events hold these and the tree does not. `aspen_client_markup`
     reads the addresses in each part alone.
   - No literal address starts after a `[` or `![` with no `]` yet (`after_unbalanced`), so the words
     of ``[https://a.example/`b`](c)`` are an address and code, not one address.
-  - In such brackets an `@` inside an address is the address's own (`resolve`, `address_end`):
-    `[https://a.example/?to=b@c.example]` holds no email address.
-  - `www.b@c.example` is an email address (`begins_email`), where upstream reads `www.b` as an
-    address first.
+  - An email address is found as the text is read (`begins_email`), as micromark finds it, where
+    upstream looks for an `@` in what is left once it has read the rest: so `www.b@c.example` and
+    `_b@c.example` are one, and `mailto:` and `xmpp:` before one are text. None starts right after a
+    letter or digit of ASCII, `.`, `-`, `_`, `+`, or `/`, or in brackets with no end yet. The
+    addresses that `mdast-util-gfm-autolink-literal` finds in the text of the tree afterwards are
+    found by `aspen_client_markup` (`parsed_addresses`).
+  - Punctuation after `https://` makes it no address (`begins_domain`), and the end of a table's
+    cell ends one as white space does (`trail`).
+  - What is before the first byte of a line is the line ending, whatever mark of a container the
+    line starts with (`Tokenizer::move_to`), so `www.` starts an address right after a `>`.
   - Four texts upstream panics on, or nests wrongly, are read: a list item after one that ends in
     code with no closing fence (` - ``` ` and then `- b`, or `1. b`), as `list_item::resolve` finds
     where each item ends by the item's own events; a heading whose paragraph starts with an
@@ -894,7 +901,8 @@ cargo test
   - A label keeps the space after its first word (`normalize_identifier`), so `[a b]` is not defined
     by `[ab]: …`.
   - White space is JavaScript's `\s` (`util::char::classify`), without U+0085 and with U+FEFF, and a
-    character of two UTF-16 units may begin an address's domain (`https://😀.example`).
+    character of two UTF-16 units is neither that nor punctuation: it may begin an address's domain
+    (`https://😀.example`), and `a😀_b_` holds no emphasis.
   - It reads a text in time that grows with its length, whatever it holds. The client reads messages
     on the thread that draws, and upstream takes time in the square of the length over many shapes
     (0.6 seconds over 10,000 characters of ` ``\ `). The trees are the same. What a construct looked

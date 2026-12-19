@@ -24,7 +24,7 @@
 //! > 👉 **Note**: for performance reasons, hard break (trailing) is formed by
 //! > [whitespace][crate::construct::partial_whitespace].
 
-use crate::construct::gfm_autolink_literal::resolve as resolve_gfm_autolink_literal;
+use crate::construct::gfm_autolink_literal::begins_email;
 use crate::construct::partial_whitespace::resolve_whitespace;
 use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
@@ -63,6 +63,11 @@ const MARKERS: [u8; 16] = [
 /// ```
 pub fn start(tokenizer: &mut Tokenizer) -> State {
     tokenizer.tokenize_state.markers = &MARKERS;
+    tokenizer.tokenize_state.emails = tokenizer
+        .parse_state
+        .options
+        .constructs
+        .gfm_autolink_literal;
     tokenizer.attempt(
         State::Next(StateName::TextBefore),
         State::Next(StateName::TextBefore),
@@ -77,6 +82,10 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
 ///     ^
 /// ```
 pub fn before(tokenizer: &mut Tokenizer) -> State {
+    if begins_email(tokenizer) {
+        return State::Retry(StateName::GfmAutolinkLiteralEmailStart);
+    }
+
     match tokenizer.current {
         None => {
             tokenizer.register_resolver(ResolveName::Data);
@@ -249,15 +258,6 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
         tokenizer.parse_state.options.constructs.hard_break_trailing,
         true,
     );
-
-    if tokenizer
-        .parse_state
-        .options
-        .constructs
-        .gfm_autolink_literal
-    {
-        resolve_gfm_autolink_literal(tokenizer);
-    }
 
     tokenizer.map.consume(&mut tokenizer.events);
     None

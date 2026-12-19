@@ -257,6 +257,21 @@ mod tests {
         assert_eq!(links(&content), vec![a, b, c]);
     }
 
+    /// In the order the text writes them, so a link's words before its destination.
+    #[test]
+    fn reads_links_written_in_a_links_words_a_picture_and_a_definition() {
+        let ids: Vec<MessageId> = (0..4).map(|_| MessageId::new()).collect();
+        let link = |id: MessageId| format!("https://chat.example/dms/{}/messages/{}", id.0, id.0);
+        let content = format!(
+            "[{}]({}) ![a]({})\n\n[b]: {}",
+            link(ids[0]),
+            link(ids[1]),
+            link(ids[2]),
+            link(ids[3]),
+        );
+        assert_eq!(links(&content), ids);
+    }
+
     #[test]
     fn leaves_other_links_and_other_deployments_routes_alone() {
         let id = uuid::Uuid::now_v7();

@@ -285,9 +285,10 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                 let exit = &tokenizer.events[end];
 
                 let marker = tokenizer.parse_state.bytes[enter.point.index];
-                // Aspen fork: what is before a line’s first character is the line ending, not the
-                // mark of a container that the line continues (`>` in `>**`).
-                let starts_line = index > 0 && tokenizer.events[index - 1].name == Name::LineEnding;
+                // Aspen fork: what is before a line’s first character is the line ending or the
+                // text’s start, not the mark of a container that the line is in (`>` in `>**`).
+                let starts_line =
+                    index == 0 || tokenizer.events[index - 1].name == Name::LineEnding;
                 let before_char = if starts_line {
                     Some('\n')
                 } else {

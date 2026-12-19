@@ -4,7 +4,8 @@
 //!
 //! A body is parsed as `remark-parse` and `remark-gfm` parse it, and the TypeScript client's
 //! plugins then run over the tree, in its order and by its algorithms, each a module here:
-//! [`markers`] (`remarkMarkerText`), [`limits`] (`remarkLimits`, and `opensTooDeeply` before
+//! [`markers`] (`remarkMarkerText`), `parsed_addresses` (the part of `remark-gfm` that finds
+//! addresses in text already parsed), [`limits`] (`remarkLimits`, and `opensTooDeeply` before
 //! parsing), [`literal_links`] (`remarkLiteralLinks`), [`spoilers`] (`remarkSpoilers`),
 //! [`mentions`] (`remarkMentions`), [`custom_emoji`] (`remarkCustomEmoji`), [`bare_links`]
 //! (`remarkBareLinks`), and [`after_text`] (`remarkAfterText`). [`draw`] makes of the tree what
@@ -34,6 +35,7 @@ pub mod literal_links;
 pub mod markers;
 mod mask;
 pub mod mentions;
+mod parsed_addresses;
 pub mod pictures;
 pub mod prose;
 pub mod reply_preview;
@@ -56,6 +58,7 @@ pub fn spoiler_tree(content: &str) -> Option<Node> {
     }
     let (mut tree, parts) = syntax::parsed_with_parts(content);
     markers::split_literals(&mut tree, content, false);
+    parsed_addresses::link(&mut tree, content);
     literal_links::write_out(&mut tree, content, &parts);
     spoilers::wrap(&mut tree);
     Some(tree)

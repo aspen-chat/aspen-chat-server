@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use utoipa::ToSchema;
 
-mod spoilers;
+pub(crate) mod spoilers;
 
 /// What a notification says of one message, ready to show.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]

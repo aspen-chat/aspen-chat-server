@@ -1,5 +1,7 @@
 import type { Code, Nodes, Parent, Root, Table, TableRow } from "mdast";
 import type { Options } from "react-markdown";
+import type { Processor } from "unified";
+import { containerLimit } from "@/features/messages/containerLimit";
 
 /**
  * How deeply a message's syntax tree may nest (quotes in quotes, lists in lists, emphasis in
@@ -26,9 +28,8 @@ const CONTAINER_MARKER = /[ \t]{0,3}(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t\r\n]|$))[ 
 
 /**
  * Whether a line of `source` opens more than `MAX_NESTING` quotes and lists at once, read from
- * the text alone, in one pass, before anything parses it. This is where nesting a message's
- * length could make deep comes from; nesting built some other way (indented lists, which cost
- * more text per level the deeper they go) is caught after parsing by `remarkLimits`.
+ * the text alone, in one pass, before anything parses it. Nesting built some other way (footnotes,
+ * or indented lists) is caught after parsing by `remarkLimits`.
  */
 export function opensTooDeeply(source: string): boolean {
   let start = 0;
@@ -55,8 +56,13 @@ export function opensTooDeeply(source: string): boolean {
  * `MAX_NESTING` with one paragraph holding the message's source as text, and a table wider than
  * `MAX_TABLE_COLUMNS` or larger than `MAX_TABLE_CELLS` with a code block holding its source. It
  * walks the tree with a stack of its own, since recursing is what it guards against.
+ *
+ * It also has the parser open no more quotes, lists, and footnotes than make a tree that deep
+ * (`containerLimit`), so a text of thousands is read no further than it takes to be such a paragraph.
  */
-export function remarkLimits() {
+export function remarkLimits(this: Processor) {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push(containerLimit(MAX_NESTING));
   return (tree: Root, file: { value: unknown }) => {
     const source = typeof file.value === "string" ? file.value : String(file.value);
     const tables: { parent: Parent; index: number; table: Table }[] = [];

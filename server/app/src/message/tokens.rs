@@ -5,6 +5,7 @@
 
 use crate::mention::{self, Found};
 use crate::{CustomEmojiId, RoleId, UserId};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Token {
@@ -55,17 +56,14 @@ pub(crate) fn rewritten(text: &str, mut name: impl FnMut(Token) -> Option<String
 
 /// Gives `each` every token in `text`, in the order written.
 pub(crate) fn each(text: &str, mut each: impl FnMut(Token)) {
-    let mut rest = text;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start..];
-        match token_at(rest) {
-            Some((token, len)) => {
-                each(token);
-                rest = &rest[len..];
-            }
-            None => rest = &rest[1..],
-        }
-    }
+    places(text).for_each(|(token, _)| each(token));
+}
+
+/// Every token in `text` with where it is, in the order written.
+pub(crate) fn places(text: &str) -> impl Iterator<Item = (Token, Range<usize>)> {
+    // No token holds the start of another.
+    text.match_indices('<')
+        .filter_map(|(at, _)| token_at(&text[at..]).map(|(token, len)| (token, at..at + len)))
 }
 
 #[cfg(test)]

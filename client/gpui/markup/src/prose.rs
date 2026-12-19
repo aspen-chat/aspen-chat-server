@@ -5,7 +5,7 @@
 
 use crate::linkify::{TextRun, linkify};
 use crate::syntax::{Kind, Node};
-use crate::{custom_emoji, limits, mentions, reply_preview, syntax};
+use crate::{custom_emoji, limits, mentions, parsed_addresses, reply_preview, syntax};
 use std::ops::Range;
 
 /// The stretches of `source`, in order and apart, that are prose, as byte ranges. A text that
@@ -59,6 +59,7 @@ fn of_text(text: &str) -> Vec<Range<usize>> {
         }
         at = end;
     }
+    left_out.extend(parsed_addresses::emails_in(text));
     left_out.extend(mentions::written_in(text));
     left_out.extend(custom_emoji::written_in(text));
     left_out.extend(reply_preview::shortcodes_in(text));
