@@ -230,7 +230,15 @@ export class App {
     await this.gone("Username");
   }
 
-  close() {
-    return this.context.close();
+  /** Leaves the call this page is in, if any, and closes it. A page that only closes stays in its
+   *  call until the voice server gives it up, and its row goes from the channels of whoever is
+   *  looking at some moment after, moving what lies below. */
+  async close() {
+    const tree = await this.read().catch(() => undefined);
+    if (tree?.all("Leave call", "Button").length > 0) {
+      await this.press("Leave call", "Button");
+      await this.gone("Leave call", "Button");
+    }
+    await this.context.close();
   }
 }

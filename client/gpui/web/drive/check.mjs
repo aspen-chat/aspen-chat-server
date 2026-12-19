@@ -125,7 +125,10 @@ for (const scenario of asked.length > 0 ? asked : known) {
     }
   }
   for (const app of opened) {
-    await app.close();
+    await app.close().catch((error) => {
+      failed += 1;
+      console.log(`FAIL ${scenario}, closing: ${error.stack}`);
+    });
   }
   for (const own of launched) {
     await own.close();
