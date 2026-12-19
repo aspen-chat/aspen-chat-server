@@ -13,7 +13,7 @@
 // the example that registers the accounts into CARGO_TARGET_DIR where it is set.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { App, launch } from "./driver.mjs";
@@ -33,7 +33,8 @@ if (unknown.length > 0) {
   process.exit(2);
 }
 
-/** Registers an account with a community and some history, and answers its name. */
+/** Registers an account with a community and some history, and the account it shares them with,
+ *  and answers their names. */
 function register() {
   const run = spawnSync(
     "cargo",
@@ -47,7 +48,7 @@ function register() {
   if (run.status !== 0) {
     throw new Error(`registering an account failed (${run.status ?? run.error})`);
   }
-  return run.stdout.trim();
+  return run.stdout.trim().split("\n");
 }
 
 const command = process.env.ASPEN_OPERATOR?.split(" ");
@@ -65,18 +66,26 @@ const browser = await launch();
 let failed = 0;
 // The deployment limits how often one address signs in, so the scenarios share an account, and
 // the sessions of `signed_in` a browser storage.
-const name = register();
+const [name, other] = register();
 let storage;
 for (const scenario of asked.length > 0 ? asked : known) {
   const { default: run } = await import(new URL(`${scenario}.mjs`, scenarios));
   const opened = [];
+  const launched = [];
   const at = join(resolve(directory), scenario);
   // Only what an earlier run of this scenario saved.
   rmSync(at, { recursive: true, force: true });
+  mkdirSync(at, { recursive: true });
   const open = async (context, within = browser) => {
     const app = await App.open(within, origin, at, context);
     opened.push(app);
     return app;
+  };
+  // A browser of the scenario's own, closed once the scenario is over and what it failed at saved.
+  const launch_own = async (options) => {
+    const own = await launch(options);
+    launched.push(own);
+    return own;
   };
   // A page at `path`, or not yet loaded where that is `null`, in a browser of the scenario's own
   // where it needs one.
@@ -96,7 +105,17 @@ for (const scenario of asked.length > 0 ? asked : known) {
   };
   const start = Date.now();
   try {
-    await run({ browser, origin, name, operator, open, signed_in });
+    await run({
+      browser,
+      origin,
+      name,
+      other,
+      operator,
+      open,
+      signed_in,
+      launch_own,
+      directory: at,
+    });
     console.log(`PASS ${scenario} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failed += 1;
@@ -107,6 +126,9 @@ for (const scenario of asked.length > 0 ? asked : known) {
   }
   for (const app of opened) {
     await app.close();
+  }
+  for (const own of launched) {
+    await own.close();
   }
 }
 await browser.close();

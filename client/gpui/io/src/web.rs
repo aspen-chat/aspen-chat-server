@@ -24,7 +24,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, RequestMode, WebSocket,
+    BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, RequestMode,
+    RequestRedirect, WebSocket,
 };
 
 /// The browser's I/O. Holds nothing: each request and socket is the browser's own. Not `Copy`,
@@ -343,12 +344,12 @@ impl aspen_client_core::net::TabStorage for LocalStorage {
     }
 }
 
-fn window() -> Result<web_sys::Window, String> {
+pub(crate) fn window() -> Result<web_sys::Window, String> {
     web_sys::window().ok_or_else(|| "this page has no window".into())
 }
 
 /// What a JavaScript failure says, for logs.
-fn said(value: JsValue) -> String {
+pub(crate) fn said(value: JsValue) -> String {
     value
         .dyn_ref::<js_sys::Error>()
         .map(|error| String::from(error.message()))
@@ -358,7 +359,12 @@ fn said(value: JsValue) -> String {
 
 impl Transport for Io {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
-        async move { fetch(request).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
+        async move {
+            fetch(request, RequestRedirect::Follow)
+                .await
+                .map_err(|cause| Unanswered { cause })
+        }
+        .boxed_local()
     }
 
     fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
@@ -436,8 +442,11 @@ async fn put_file(put: FilePut) -> Result<u16, String> {
     uploading.request.status().map_err(said)
 }
 
-async fn fetch(request: Request) -> Result<Response, String> {
+/// Sends `request` as the browser's `fetch`, doing as `redirect` says where the answer points
+/// elsewhere.
+pub(crate) async fn fetch(request: Request, redirect: RequestRedirect) -> Result<Response, String> {
     let init = RequestInit::new();
+    init.set_redirect(redirect);
     init.set_method(request.method.as_str());
     // A deployment is reached by its bearer token alone; the page's cookies are not the client's.
     init.set_credentials(RequestCredentials::Omit);
@@ -560,6 +569,23 @@ impl Io {
 }
 
 async fn pick_files() -> Result<Vec<LocalFile>, String> {
+    let mut read = Vec::new();
+    for file in choose_files(true).await? {
+        let buffer = JsFuture::from(file.array_buffer()).await.map_err(said)?;
+        let bytes = Uint8Array::new(&buffer).to_vec();
+        read.push(LocalFile {
+            name: file.name(),
+            mime_type: file.type_(),
+            byte_size: bytes.len() as u64,
+            body: FileBody::Bytes(bytes.into()),
+        });
+    }
+    Ok(read)
+}
+
+/// Asks the reader for files, or one, through the browser's own picker; none when it is closed
+/// without a choice. Asked within a press, which the picker needs.
+pub(crate) async fn choose_files(several: bool) -> Result<Vec<web_sys::File>, String> {
     let document = window()?
         .document()
         .ok_or_else(|| "this page has no document".to_owned())?;
@@ -568,7 +594,7 @@ async fn pick_files() -> Result<Vec<LocalFile>, String> {
         .map_err(said)?
         .unchecked_into();
     input.set_type("file");
-    input.set_multiple(true);
+    input.set_multiple(several);
     let (chosen, choosing) = oneshot::channel::<bool>();
     let chosen = Rc::new(RefCell::new(Some(chosen)));
     let answer = move |picked: bool| {
@@ -593,21 +619,7 @@ async fn pick_files() -> Result<Vec<LocalFile>, String> {
     let Some(files) = input.files().filter(|_| picked) else {
         return Ok(Vec::new());
     };
-    let mut read = Vec::new();
-    for at in 0..files.length() {
-        let Some(file) = files.get(at) else {
-            continue;
-        };
-        let buffer = JsFuture::from(file.array_buffer()).await.map_err(said)?;
-        let bytes = Uint8Array::new(&buffer).to_vec();
-        read.push(LocalFile {
-            name: file.name(),
-            mime_type: file.type_(),
-            byte_size: bytes.len() as u64,
-            body: FileBody::Bytes(bytes.into()),
-        });
-    }
-    Ok(read)
+    Ok((0..files.length()).filter_map(|at| files.get(at)).collect())
 }
 
 async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
@@ -642,7 +654,7 @@ async fn read_blob(url: &str) -> Result<web_sys::Blob, crate::SaveFailure> {
 }
 
 /// Hands `blob` to the browser as a download named `name`.
-fn download(blob: &web_sys::Blob, name: &str) -> Result<(), crate::SaveFailure> {
+pub(crate) fn download(blob: &web_sys::Blob, name: &str) -> Result<(), crate::SaveFailure> {
     use crate::SaveFailure;
     let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
     let document = window()
@@ -897,7 +909,7 @@ fn end(socket: &WebSocket) {
     let _ = socket.close();
 }
 
-async fn open(url: String) -> Result<Connected, String> {
+pub(crate) async fn open(url: String) -> Result<Connected, String> {
     let socket = WebSocket::new(&url).map_err(said)?;
     OPEN.with_borrow_mut(|open| open.push(socket.clone()));
     socket.set_binary_type(BinaryType::Arraybuffer);
@@ -920,8 +932,8 @@ async fn open(url: String) -> Result<Connected, String> {
                 Some(text) => {
                     let _ = arrived.unbounded_send(Incoming::Text(text));
                 }
-                // The event stream's frames are text; anything else is no frame of it.
-                None => log::warn!("the event stream sent a frame that is not text"),
+                // Every socket's frames are text, the event stream's and a voice server's alike.
+                None => log::warn!("a socket was sent a frame that is not text"),
             }
         })
     };

@@ -1,6 +1,6 @@
 //! Registers an account on a running deployment, with a community it shares with a second
-//! account holding their conversation, and prints its name, for drivers outside Rust (the web
-//! build's, in a browser) to sign in with as `support::PASSWORD`:
+//! account holding their conversation, and prints both names, a line each, its own first, for
+//! drivers outside Rust (the web build's, in a browser) to sign in with as `support::PASSWORD`:
 //! `cargo run -p aspen_gpui --example register -- http://127.0.0.1:18640`.
 
 #[path = "support/mod.rs"]
@@ -18,5 +18,5 @@ fn main() {
     let name = support::register(&io, &origin);
     let other = support::register(&io, &origin);
     support::seed_community(&io, &origin, &name, &other);
-    println!("{name}");
+    println!("{name}\n{other}");
 }

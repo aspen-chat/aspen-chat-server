@@ -4,22 +4,83 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The desktop's WebRTC for the call engine: voice_client's peer connections over Google's WebRTC, built by scripts/webrtc_build.py and reached through a C shim of our own."
+description = "The GPUI client's WebRTC for the call engine: voice_client's peer connections over Google's WebRTC on the desktops, built by scripts/webrtc_build.py and reached through a C shim of our own, and over the browser's on the web."
 
-# The browser is the web build's WebRTC, so on wasm32 the crate is empty (`lib.rs`).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# What a media player plays through: the speaker its sound is mixed into, and the library's own
-# VP8, VP9, and AV1 decoders for its picture (`media`).
-aspen_client_media = { path = "../media" }
+[dependencies]
 async-trait = "0.1"
-# The shim's completions (`linked.rs`), and the tests' `block_on`.
-futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 log = "0.4"
-# `SenderParameters::rest`, which the shim never fills: it keeps what it read itself.
+# `SenderParameters::rest`, which the shim never fills: it keeps what it read itself. In a browser,
+# every W3C dictionary the engine's records cross as (`web::connection`).
 serde_json = "1"
 voice_client.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# What a media player plays through: the speaker its sound is mixed into, and the library's own
+# VP8, VP9, and AV1 decoders for its picture (`media`).
+aspen_client_media = { path = "../media" }
+# The shim's completions (`linked.rs`), and the tests' `block_on`.
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+futures = { version = "0.3", default-features = false, features = ["std"] }
+js-sys = "0.3"
+# The engine's traits ask for `Send` of what a page's one thread holds (MIT OR Apache-2.0).
+send_wrapper = { version = "0.6", features = ["futures"] }
+serde = { version = "1", features = ["derive"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BaseAudioContext",
+    "ConstrainDomStringParameters",
+    "Document",
+    "DomException",
+    "Element",
+    "Event",
+    "EventTarget",
+    "GainNode",
+    "HtmlAudioElement",
+    "HtmlElement",
+    "HtmlMediaElement",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamAudioDestinationNode",
+    "MediaStreamAudioSourceNode",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MediaTrackConstraints",
+    "MessageEvent",
+    "Navigator",
+    "Node",
+    "RtcConfiguration",
+    "RtcDataChannel",
+    "RtcDataChannelEvent",
+    "RtcDataChannelState",
+    "RtcDataChannelType",
+    "RtcIceCandidate",
+    "RtcIceCandidateInit",
+    "RtcOfferOptions",
+    "RtcPeerConnection",
+    "RtcPeerConnectionIceEvent",
+    "RtcPeerConnectionState",
+    "RtcRtpParameters",
+    "RtcRtpReceiver",
+    "RtcRtpSender",
+    "RtcRtpTransceiver",
+    "RtcRtpTransceiverDirection",
+    "RtcRtpTransceiverInit",
+    "RtcSdpType",
+    "RtcSessionDescription",
+    "RtcSessionDescriptionInit",
+    "RtcSignalingState",
+    "Window",
+] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # The fixtures a player's picture is checked against its sound with.
 aspen_client_media = { path = "../media", features = ["testing"] }
 

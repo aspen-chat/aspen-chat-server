@@ -30,7 +30,7 @@ fn main() {
         println!("cargo::rerun-if-changed=shim/{file}");
     }
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    // The browser is the web build's WebRTC; this crate is empty there (`lib.rs`).
+    // The browser is the web build's WebRTC (`web`).
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         return;
     }

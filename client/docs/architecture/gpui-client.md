@@ -26,7 +26,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `media` (`aspen_client_media`)                   | The desktops' player of the sounds and videos messages carry: files read from storage a range at a time, demuxed and decoded, and each picture shown when the sound beside it is heard (see Media).          |
 | `spelling` (`aspen_client_spelling`)             | The desktops' spell checkers, the system's own, on a thread of their own: Enchant or Hunspell loaded at run time on Linux, `NSSpellChecker` on macOS. Empty elsewhere.                                       |
-| `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
+| `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC: `voice_client`'s peer-connection traits over Google's library on the desktop, through a C shim, and over the browser's `RTCPeerConnection` on the web (see Calls).                 |
 | `pictures` (`aspen_client_pictures`)             | Decodes pictures into the frames GPUI draws, fitted to how they are drawn, for a background thread or the web build's worker.                                                                                |
 | `worker` (`aspen-worker`)                        | The module the web build's workers run, which does the page's long work off its one thread (see The web build).                                                                                              |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
@@ -2383,8 +2383,8 @@ the waits, budgets, and sounds to the TypeScript client's.
   context is sent to the speaker where a context can be (Chromium), an element plays its stream
   there where only an element can (Firefox), and Safari, which can do neither, plays to the default
   and says so in Settings. The browser names speakers only once the page may use the microphone,
-  which Settings asks for when the user presses its button (`sounds::web_speakers`). The phones'
-  builds play none yet.
+  which Settings and the call bar's menus ask for when the user presses their button
+  (`web_devices`). The phones' builds play none yet.
 
 `--example notify` drives this against a deployment, the notifications recorded by the test platform
 and the sounds measured from a tone (`CallAudio`), with the app reaching the deployment through a
@@ -2398,8 +2398,9 @@ against a recording service on a D-Bus daemon of the test's own (`client/gpui/fo
 ## Calls
 
 Calls run the same engine the phones do, `voice_client`, which owns the call's signalling,
-negotiation, sources, and state; the desktop gives it what its platform interface asks for, as the
-phones' Swift and Kotlin layers do, and draws its `CallState`.
+negotiation, sources, and state; the desktop and the web build give it what its platform interface
+asks for, as the phones' Swift and Kotlin layers do, and draw its `CallState`. What follows is the
+desktop's; In a browser, below, says where the web build differs.
 
 - **WebRTC.** `aspen_client_webrtc` implements `voice_client::peer_connection` over Google's
   library, built from source at the pinned milestone by
@@ -2565,11 +2566,14 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   in order for this, so a refusal of an earlier ask is told from one of the latest.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
-- **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
-  and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
-  draw, without the buttons that join. What calls differ in is read from `calls::CAPABILITIES`
-  (whether the build makes calls, captures a screen, chooses the microphone and speakers, and sets
-  how loud the microphone is sent, the TypeScript client's `Call.hasScreenCapture`,
+- **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets and the web, those
+  the engine and WebRTC are dependencies of, and `cfg(native_media)` on the desktops alone, for what
+  only Google's library, the media players, and the capture helper give; what the two kinds of
+  platform do apart in a call is `calls/live/native.rs` and `calls/live/web.rs`. On the phones'
+  builds the call screen and the lists of who is in a call still draw, without the buttons that
+  join. What calls differ in is read from `calls::CAPABILITIES` (whether the build makes calls,
+  sends and shows cameras and screens, captures a screen, chooses the microphone and speakers, and
+  sets how loud the microphone is sent, the TypeScript client's `Call.hasScreenCapture`,
   `Call.hasAudioDeviceChoice`, and `Call.hasInputVolume`): a profile card's Call, the share control
   (which offers nothing where it would share the screen alone and the call captures none), Settings'
   Audio and video and its search, and the call bar's device menus. The call engine answers it
@@ -2637,11 +2641,13 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     A transfer under way draws a marching dashed line between its two people's tiles
     (`calls::links`), still while the reader asks for reduced motion. The engine moves the files
     (`voice_client::transfers`), reading an offered file a chunk at a time and writing a received
-    one where the user chose. Drivers choose the files through the `CallFilePicker` global, so no
-    system picker opens. `--example call_files` drives this against a deployment that relays: a
-    direct receive of a file with a disguised name, a relayed one cancelled midway, an offer of the
-    app's received by the other, an offer withdrawn while its dialog is open, an offer from a
-    blocked person hidden until unblocked, and a receive that fails and is dismissed.
+    one where the user chose. Someone who takes an offer again has one transfer of it, the latest,
+    as their client and the offerer's tell transfers apart by the offer and the other side. Drivers
+    choose the files through the `CallFilePicker` global, so no system picker opens.
+    `--example call_files` drives this against a deployment that relays: a direct receive of a file
+    with a disguised name, a relayed one cancelled midway, an offer of the app's received by the
+    other, an offer withdrawn while its dialog is open, an offer from a blocked person hidden until
+    unblocked, and a receive that fails and is dismissed.
 
   A DM's header offers Start a call, or Join the call while one is under way, to someone with Join
   voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
@@ -2743,6 +2749,43 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
   keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it
   is released.
+
+### In a browser
+
+The web build runs the same engine on the page's one thread, so it needs no cross-origin isolation:
+`voice_client::runtime` gives it the page's timers and tasks where tokio's are elsewhere,
+`aspen_client_io::call` its HTTP, WebSockets, and files, and `aspen_client_webrtc::web` its peer
+connections over the browser's. Voice, files, and a DM's rings work as the desktop's do. Cameras and
+screens are neither sent nor drawn (`CAPABILITIES.video`), and a call with them is heard without
+them.
+
+- **The microphone** opens only once the call says the user may speak
+  (`CallObserver::microphone_wanted`), since opening it is what asks them, so someone joining to
+  listen is never asked; a join waits for the answer. It closes as soon as the user may not speak or
+  the call ends, since the browser shows it in use until then, and opens again when they may. One
+  that does not open fails the join, and the call bar says what to do of it. Another is opened
+  before the one it replaces closes. The browser's own processing cleans it, and Web Audio scales it
+  by the input volume before it is sent, as `browserMedia.ts` does.
+- **What is heard** goes through Web Audio, which alone plays louder than the browser's full volume:
+  each person's track has an element that plays it, muted, since Chromium gives Web Audio nothing of
+  a remote track no element pulls, a gain, and an element that plays the result, which is what can
+  be sent to a chosen speaker. Being muted, the pulling element makes Chromium report a level of
+  zero in the connection's statistics, so a check measures what the second element plays
+  (`data-voice-track`).
+- **Devices** are listed by the browser and followed as it tells of changes (`web_devices`); it
+  names them only once the page may use the microphone, so until then Settings and the call bar's
+  menus say why none are listed, with Allow microphone where the user has not been asked
+  (`AccessNotice`). Safari lets a page choose no speaker, and both say so.
+- **The call's cues, the ringtone, and the dial tone** play through Web Audio like the app's other
+  sounds (`sounds::web_speaker`), since the browser cancels the echo of everything the page plays. A
+  page nobody has pressed yet may play nothing, so a ring that comes then is seen and not heard.
+- **Files** are named to the engine by references to the browser's own objects, read a slice at a
+  time. A received one is written where the user chose in Chromium's save dialog as it arrives;
+  Firefox and Safari have none, so there it is held in the browser's memory until it has arrived and
+  Save on its row downloads it, until it is dismissed or the call is left.
+
+`web/drive`'s `calling`, `ringing`, and `transferring` scenarios check all of this between two
+browser pages on a deployment.
 
 ## Accessibility
 
@@ -3097,6 +3140,7 @@ out what a deployment serves in place of the TypeScript client (see
   `gpui_platform_web` fork's `clipboard`). A picture is written as a promise of a PNG the browser
   itself reads, decodes, and encodes (`Io::copy_picture`), within the press that asked, which Safari
   requires; Copy picture is offered only where the Clipboard API can take one.
+- **Calls** differ from the desktop's as Calls' In a browser says.
 - **Saving a file** is a download, which the browser files, or asks where to, as its reader set it
   to.
 - **What else is beside the module.** The attributions, fetched when their page opens. Like the

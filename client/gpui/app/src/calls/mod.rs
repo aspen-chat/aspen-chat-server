@@ -1,13 +1,14 @@
 //! Calls: joining a voice channel's call, and what is drawn of it. The call itself is
-//! `voice_client`'s engine, the one the phones run, given the desktop's network
+//! `voice_client`'s engine, the one the phones run, given this platform's network
 //! (`aspen_client_io::call`) and WebRTC (`aspen_client_webrtc`); the views draw each snapshot of
 //! its state. Who is in each channel's call is the store's, from the event stream, and drawn on
 //! every build (`participants`, `screen`); joining, the call bar, and a person's volume are the
-//! builds with calls (`cfg(calls)`, the desktops, which `build.rs` sets).
+//! builds with calls (`cfg(calls)`, the desktops and the web, which `build.rs` sets). What only
+//! the desktops' media can do, a game's capture among it, is `cfg(native_media)`'s.
 
 #[cfg(calls)]
 pub mod bar;
-#[cfg(calls)]
+#[cfg(native_media)]
 pub mod capture;
 #[cfg(calls)]
 pub mod devices;
@@ -19,7 +20,7 @@ pub mod engine;
 pub mod files;
 #[cfg(calls)]
 pub mod full_screen;
-#[cfg(calls)]
+#[cfg(native_media)]
 mod game;
 #[cfg(calls)]
 mod links;
@@ -41,10 +42,10 @@ pub mod video;
 /// What the calls this build makes differ in (the TypeScript client's `Call.hasScreenCapture`,
 /// `hasAudioDeviceChoice`, and `hasInputVolume`), which whatever offers one of them reads rather
 /// than asking which platform runs. They are the call engine's (`engine::CallEngine::CAPABILITIES`,
-/// from what its WebRTC can do); a build without the engine (`cfg(calls)`, the desktops') makes no
-/// calls and offers none of them. `Call.playsOwnSounds` has no counterpart: the engine gives every
-/// call cue to `live`'s observer, which plays it through the call's WebRTC (`sounds`), and the app
-/// has no sound path of its own for a call, so there is nothing to branch on.
+/// from what its WebRTC can do); a build without the engine (`cfg(calls)`) makes no calls and
+/// offers none of them. `Call.playsOwnSounds` has no counterpart: the engine gives every call cue
+/// to `live`'s observer, which plays it (`sounds`), and the app has no sound path of its own for a
+/// call, so there is nothing to branch on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     /// The user can start, ring, and join calls.
@@ -55,6 +56,8 @@ pub struct Capabilities {
     pub audio_device_choice: bool,
     /// How loud the microphone is sent can be set.
     pub input_volume: bool,
+    /// Cameras and shared screens are drawn, and so watched, and a camera can be sent.
+    pub video: bool,
 }
 
 impl Capabilities {
@@ -64,6 +67,7 @@ impl Capabilities {
         screen_capture: false,
         audio_device_choice: false,
         input_volume: false,
+        video: false,
     };
 }
 

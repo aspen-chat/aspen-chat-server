@@ -1,4 +1,4 @@
-//! Sounds through Web Audio (`speakers.ts`): a context for each speaker played to, woken for its
+//! Sounds through Web Audio (`speakers.ts`, `soundActivity.ts`): a context for each speaker played to, woken for its
 //! first sound and closed once nothing has played there for `KEEP_AWAKE`. Where the context can be
 //! sent to a chosen device itself (Chromium), it is; where only an element can (Firefox), an
 //! element plays the context's stream there; Safari can do neither, and plays every sound through
@@ -6,13 +6,16 @@
 //! `WAKE` after the context wakes, so a speaker that slept does not drop its start; one whose
 //! context does not start within `START_LIMIT` is not heard; and one that has not ended
 //! `END_GRACE` past its length counts as ended. At most `MAX_PLAYING_PER_SOUND` of one sound
-//! play at once.
+//! play at once. A looped sound plays until it is stopped. Whoever must wait until none play is
+//! told ([`ended`]).
 
-use super::web_speakers;
 use super::{Sound, samples};
+use crate::web_devices::speaker_of;
 use aspen_client_core::preferences::DeviceChoice;
 use aspen_client_core::sounds::{END_GRACE, KEEP_AWAKE, MAX_PLAYING_PER_SOUND, START_LIMIT, WAKE};
 use futures::FutureExt as _;
+use futures::channel::oneshot;
+use futures::future::LocalBoxFuture;
 use gpui_kit::App;
 use js_sys::Reflect;
 use std::cell::{Cell, RefCell};
@@ -28,6 +31,9 @@ use web_sys::{
 };
 
 const RATE: f32 = super::RATE as f32;
+
+/// The longest [`ended`] waits: past every sound the app plays once.
+const ENDED_LIMIT: Duration = Duration::from_secs(5);
 
 /// One device's output, while it is open.
 struct Speaker {
@@ -57,25 +63,87 @@ struct Element {
 thread_local! {
     /// The speakers open, by device.
     static SPEAKERS: RefCell<HashMap<String, Rc<Speaker>>> = RefCell::new(HashMap::new());
+    /// How many of each sound play now, or are about to.
     static PLACES: RefCell<HashMap<Sound, usize>> = RefCell::new(HashMap::new());
+    /// Told once none play.
+    static WAITING: RefCell<Vec<oneshot::Sender<()>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Plays `sound` through `output`, or the system's default where that cannot be chosen or is
-/// gone.
-pub fn play(sound: Sound, output: &DeviceChoice, _: &mut App) {
-    let Some(place) = Place::take(sound) else {
-        return;
-    };
-    let output = output.clone();
+pub(crate) fn play(sound: Sound, output: &DeviceChoice, _: &mut App) {
+    start(sound, output);
+}
+
+/// Plays `sound` once through `output`, or the system's default where that cannot be chosen or
+/// is gone.
+pub(crate) fn start(sound: Sound, output: &DeviceChoice) {
+    // Once it ends by itself nothing stops it.
+    let _ = begin(sound, output, false);
+}
+
+/// Plays `sound` through `output` over and over until what this answers is stopped; `None` when
+/// as many of it play as may.
+pub(crate) fn start_loop(sound: Sound, output: &DeviceChoice) -> Option<Looping> {
+    begin(sound, output, true).map(Looping)
+}
+
+/// A sound playing until it is stopped.
+pub(crate) struct Looping(Rc<Cell<Progress>>);
+
+impl Looping {
+    pub(crate) fn stop(self) {
+        if let Progress::Playing(stop) = self.0.replace(Progress::Stopped) {
+            stop();
+        }
+    }
+}
+
+/// How far a sound has come, as whoever may stop it sees it.
+#[derive(Default)]
+enum Progress {
+    /// Its speaker is still waking.
+    #[default]
+    Starting,
+    Playing(Box<dyn FnOnce()>),
+    Stopped,
+}
+
+fn begin(sound: Sound, output: &DeviceChoice, looped: bool) -> Option<Rc<Cell<Progress>>> {
+    let place = Place::take(sound)?;
+    let progress = Rc::new(Cell::new(Progress::Starting));
+    let (output, told) = (output.clone(), progress.clone());
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = start(sound, &output, place).await {
+        if let Err(error) = sounded(sound, &output, looped, place, &told).await {
             log::warn!("the {sound:?} sound was not heard: {error:?}");
         }
     });
+    Some(progress)
 }
 
-/// Whether sounds can be sent to a chosen speaker: not in Safari.
-pub(super) fn can_choose_device() -> bool {
+/// Settles once no sound plays or is about to, or after [`ENDED_LIMIT`].
+pub(crate) fn ended() -> LocalBoxFuture<'static, ()> {
+    if PLACES.with_borrow(|places| places.values().all(|playing| *playing == 0)) {
+        return Box::pin(async {});
+    }
+    let (tell, told) = oneshot::channel();
+    WAITING.with_borrow_mut(|waiting| waiting.push(tell));
+    Box::pin(async move {
+        let (late, limit) = oneshot::channel::<()>();
+        let timer = after(
+            ENDED_LIMIT,
+            Box::new(move || {
+                let _ = late.send(());
+            }),
+        );
+        futures::select! {
+            _ = told.fuse() => {}
+            _ = limit.fuse() => {}
+        }
+        forget(timer);
+    })
+}
+
+/// Whether sounds, and calls, can be sent to a chosen speaker: not in Safari.
+pub(crate) fn can_choose_speaker() -> bool {
     context_chooses_device() || element_chooses_device()
 }
 
@@ -97,17 +165,6 @@ fn sets_sink(interface: &str) -> bool {
     sets().unwrap_or(false)
 }
 
-/// The id of the device `output` means now, empty for the system's default.
-async fn device_of(output: &DeviceChoice) -> Result<String, JsValue> {
-    match output {
-        DeviceChoice::Default => Ok(String::new()),
-        DeviceChoice::Named { .. } if !can_choose_device() => Ok(String::new()),
-        DeviceChoice::Named { .. } => {
-            Ok(web_speakers::resolve(output, &web_speakers::listed().await?).unwrap_or_default())
-        }
-    }
-}
-
 /// One of a sound's [`MAX_PLAYING_PER_SOUND`] places, given back when dropped.
 struct Place(Sound);
 
@@ -125,22 +182,41 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        PLACES.with_borrow_mut(|places| {
+        let silent = PLACES.with_borrow_mut(|places| {
             if let Some(playing) = places.get_mut(&self.0) {
                 *playing = playing.saturating_sub(1);
             }
+            places.values().all(|playing| *playing == 0)
         });
+        if silent {
+            for waiting in WAITING.take() {
+                let _ = waiting.send(());
+            }
+        }
     }
 }
 
 /// Starts `sound` on the speaker `output` means once it is awake, holding `place` and a count on
-/// the speaker until it ends.
-async fn start(sound: Sound, output: &DeviceChoice, place: Place) -> Result<(), JsValue> {
-    let speaker = wake(device_of(output).await?).await?;
+/// the speaker until it ends, as `progress` then says how to make it. One stopped before its
+/// speaker woke is never started.
+async fn sounded(
+    sound: Sound,
+    output: &DeviceChoice,
+    looped: bool,
+    place: Place,
+    progress: &Cell<Progress>,
+) -> Result<(), JsValue> {
+    let speaker = wake(speaker_of(output).await.unwrap_or_default()).await?;
+    if let Progress::Stopped = progress.take() {
+        progress.set(Progress::Stopped);
+        speaker.ended();
+        return Ok(());
+    }
     let started = (|| {
         let buffer = speaker.buffer(sound)?;
         let source = speaker.context.create_buffer_source()?;
         source.set_buffer(Some(&buffer));
+        source.set_loop(looped);
         source.connect_with_audio_node(&speaker.input)?;
         let start_at = speaker.context.current_time().max(speaker.awake_at.get());
         Ok::<_, JsValue>((source, buffer.duration(), start_at))
@@ -165,15 +241,22 @@ async fn start(sound: Sound, output: &DeviceChoice, place: Place) -> Result<(), 
     let scheduled: &AudioScheduledSourceNode = source.as_ref();
     let on_ended = Closure::once_into_js(end.clone());
     scheduled.set_onended(Some(on_ended.unchecked_ref()));
-    let overdue = (start_at - speaker.context.current_time()).max(0.) + length;
-    after(
-        Duration::from_secs_f64(overdue) + END_GRACE,
-        Box::new(end.clone()),
-    );
+    if !looped {
+        let overdue = (start_at - speaker.context.current_time()).max(0.) + length;
+        after(
+            Duration::from_secs_f64(overdue) + END_GRACE,
+            Box::new(end.clone()),
+        );
+    }
     if let Err(error) = scheduled.start_with_when(start_at) {
         end();
         return Err(error);
     }
+    progress.set(Progress::Playing(Box::new(move || {
+        let scheduled: &AudioScheduledSourceNode = source.as_ref();
+        let _ = scheduled.stop();
+        end();
+    })));
     Ok(())
 }
 
@@ -301,11 +384,7 @@ async fn wake(device: String) -> Result<Rc<Speaker>, JsValue> {
             speaker
         }
     };
-    if let Some(timer) = speaker.sleep.take()
-        && let Some(window) = web_sys::window()
-    {
-        window.clear_timeout_with_handle(timer);
-    }
+    forget(speaker.sleep.take());
     speaker.playing.set(speaker.playing.get() + 1);
     if let Err(error) = speaker.run().await {
         speaker.ended();
@@ -316,7 +395,7 @@ async fn wake(device: String) -> Result<Rc<Speaker>, JsValue> {
 
 /// `promise`, or a failure once [`START_LIMIT`] passes without it settling.
 async fn within_start_limit(promise: js_sys::Promise) -> Result<(), JsValue> {
-    let (told, limit) = futures::channel::oneshot::channel::<()>();
+    let (told, limit) = oneshot::channel::<()>();
     let timer = after(
         START_LIMIT,
         Box::new(move || {
@@ -327,10 +406,15 @@ async fn within_start_limit(promise: js_sys::Promise) -> Result<(), JsValue> {
         settled = JsFuture::from(promise).fuse() => settled.map(drop),
         _ = limit.fuse() => Err(JsValue::from_str("the speaker did not start")),
     };
+    forget(timer);
+    answer
+}
+
+/// Never calls what `timer`, one of [`after`]'s, was set to, if it has not yet.
+fn forget(timer: Option<i32>) {
     if let (Some(timer), Some(window)) = (timer, web_sys::window()) {
         window.clear_timeout_with_handle(timer);
     }
-    answer
 }
 
 /// Calls `then` once `delay` passes; the timer's handle, or `None` where there is no window.

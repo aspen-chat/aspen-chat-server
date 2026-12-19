@@ -10,9 +10,10 @@
 //! to draw (`video::Videos`).
 
 use super::engine::CallEngine;
+use super::files::HeldFile;
 use super::source_picker::{self, Offered, Picker};
 use super::video::{Bound, Videos, Wanted};
-use crate::sounds::{CallSpeaker, Looping, Sound, loop_on, notification_output, start_loop};
+use crate::sounds::{Looping, Sound};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
     AUDIO_INPUT, AUDIO_OUTPUT, DeviceChoice, INPUT_VOLUME, OUTPUT_VOLUME, VIDEO_INPUT,
@@ -27,35 +28,38 @@ use aspen_client_webrtc::{
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
 use futures::StreamExt;
-use futures::channel::{mpsc, oneshot};
+use futures::channel::mpsc;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
-use voice_client::outside::Outside;
 use voice_client::peer_connection::TrackId;
-use voice_client::sounds::SoundCue;
 use voice_client::state::{
     CallObserver, CallState, CallStatus, EndedReason, FilesState, SessionEndReason,
 };
 use voice_protocol::signal::{MediaKind, MediaSource, TransferMode, WatchedVideo};
 
-/// Carries each snapshot from the engine's thread to the window's, and plays the call's sounds
-/// on the engine's thread as it gives them.
-struct Forward {
-    snapshots: mpsc::UnboundedSender<CallState>,
-    webrtc: Arc<WebRtc>,
-}
+#[cfg(native_media)]
+mod native;
+#[cfg(native_media)]
+use native as platform;
+#[cfg(target_family = "wasm")]
+mod web;
+#[cfg(target_family = "wasm")]
+use web as platform;
 
-impl CallObserver for Forward {
-    fn state_changed(&self, state: &CallState) {
-        let _ = self.snapshots.unbounded_send(state.clone());
-    }
+pub use platform::DeviceWatch;
+#[cfg(native_media)]
+pub use platform::GameSound;
 
-    fn play_sound(&self, cue: SoundCue) {
-        super::sounds::play(&self.webrtc, cue);
-    }
+/// What the engine tells, in the order it does.
+enum Told {
+    State(Box<CallState>),
+    /// Someone who may speak is in the call, or joining it, with no microphone open
+    /// (`CallObserver::microphone_wanted`).
+    #[cfg(target_family = "wasm")]
+    MicrophoneWanted,
 }
 
 /// A picture of the call made full screen (`ScreenTile`'s `expandable`): someone's camera, or a
@@ -105,43 +109,16 @@ pub struct CallDevices(pub Arc<std::sync::Mutex<Devices>>);
 
 impl Global for CallDevices {}
 
-/// The devices the system lists, as last asked (`Calls::list_devices`).
+/// The devices the system lists, as last read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Devices {
     pub microphones: Vec<Device>,
     pub speakers: Vec<Device>,
     pub cameras: Vec<Device>,
-}
-
-impl Devices {
-    /// What the system lists now, or `listed` where a driver set it (`CallDevices`). PulseAudio is
-    /// asked for its microphones and speakers, so this can take some milliseconds.
-    fn read(webrtc: &WebRtc, listed: Option<&CallDevices>) -> Devices {
-        if let Some(listed) = listed {
-            return listed
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-        }
-        Devices {
-            microphones: webrtc.devices(true),
-            speakers: webrtc.devices(false),
-            cameras: webrtc.cameras(),
-        }
-    }
-}
-
-/// How often a [`DeviceWatch`] reads the devices again: nothing tells of a device coming or
-/// going (WebRTC's audio device module on Linux has no such callback), so a change shows within
-/// this.
-pub(super) const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Keeps [`Calls::devices`] current for as long as it is held, as a list of them shows
-/// (`Calls::watch_devices`).
-#[must_use = "the devices are kept current only while the watch is held"]
-pub struct DeviceWatch {
-    _polling: Task<()>,
+    /// Whether the browser names the microphones and speakers, which are listed only then;
+    /// `None` until it has answered.
+    #[cfg(target_family = "wasm")]
+    pub access: Option<crate::web_devices::Access>,
 }
 
 /// The device preferences as last given to WebRTC.
@@ -202,6 +179,7 @@ pub enum ShareOffer {
     /// meanwhile would leave out what the menu adds.
     Listing,
     /// A menu of the screen or a game (`game::open`).
+    #[cfg(native_media)]
     Menu,
 }
 
@@ -212,7 +190,9 @@ pub enum ShareOffer {
 fn offered(offer: ShareOffer, capabilities: super::Capabilities) -> Option<ShareOffer> {
     match offer {
         ShareOffer::Screen => capabilities.screen_capture.then_some(offer),
-        ShareOffer::Listing | ShareOffer::Menu => Some(offer),
+        ShareOffer::Listing => Some(offer),
+        #[cfg(native_media)]
+        ShareOffer::Menu => Some(offer),
     }
 }
 
@@ -222,25 +202,6 @@ enum Games {
     /// Not asked in this call yet.
     Unasked,
     Asked(ShareOffer),
-}
-
-/// An application's sound for a game's share, as the capture helper listed it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GameSound {
-    /// The helper's sound kind that captures one application.
-    pub kind: String,
-    /// The application's settings as the listing gave them.
-    pub settings: serde_json::Value,
-}
-
-/// A game's share asked for (`Calls::start_game_share`), until it starts or comes to nothing.
-struct GameShare {
-    serial: u64,
-    sound: Option<GameSound>,
-    /// Told once the share started, or why the capture helper could not start its sound;
-    /// dropped when the share comes to nothing else (the picker declined, or a failure the call
-    /// bar shows).
-    told: oneshot::Sender<Result<(), String>>,
 }
 
 /// Why the user's own sources are not sent, as the call bar says under its buttons, each until
@@ -387,6 +348,9 @@ pub struct Calls {
     /// tells the engine only of those it has not heard of and a change of volume only of what
     /// changed.
     told: HashMap<(Uuid, MediaSource), f64>,
+    /// The files received in the call, or being so, that wait for the user to save them, by the
+    /// offer each came of: in a browser that cannot be told a place before a file arrives.
+    held_files: HashMap<Uuid, HeldFile>,
     /// The channel whose call shows, a voice channel's screen or a DM's pane, while one does.
     stage: Option<ChannelId>,
     /// The videos the engine was last asked to watch.
@@ -399,12 +363,8 @@ pub struct Calls {
     shares: Option<mpsc::UnboundedSender<(u64, ShareState)>>,
     /// The serial of the latest share asked for.
     share_serial: u64,
-    /// The game's share asked for, until it starts or comes to nothing.
-    game: Option<GameShare>,
     games: Games,
-    /// Tells the window, by the share's serial, that the capture helper's capture of its sound
-    /// ended without being asked to, from the helper's thread.
-    capture_ends: Option<mpsc::UnboundedSender<u64>>,
+    own: platform::Own,
     focused_screen: Option<Option<UserId>>,
     /// The picture asked to be full screen ([`Calls::expanded`] says whether it still shows).
     expanded: Option<Expanded>,
@@ -419,7 +379,6 @@ pub struct Calls {
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
     _shares: Option<Task<()>>,
-    _capture_ends: Option<Task<()>>,
     /// Redraws the offers' countdowns while any stands (`follow_offers`).
     ticking: Option<Task<()>>,
     _call_events: Task<()>,
@@ -471,6 +430,7 @@ impl Calls {
             state: CallState::default(),
             unavailable: None,
             told: HashMap::new(),
+            held_files: HashMap::new(),
             stage: None,
             watched: Vec::new(),
             videos: None,
@@ -478,9 +438,8 @@ impl Calls {
             share_failure: None,
             shares: None,
             share_serial: 0,
-            game: None,
             games: Games::Unasked,
-            capture_ends: None,
+            own: platform::Own::default(),
             focused_screen: None,
             expanded: None,
             end_shown: false,
@@ -489,7 +448,6 @@ impl Calls {
             _answering: None,
             _frames: None,
             _shares: None,
-            _capture_ends: None,
             ticking: None,
             _call_events: call_events,
         }
@@ -526,6 +484,10 @@ impl Calls {
 
     pub fn state(&self) -> &CallState {
         &self.state
+    }
+
+    pub(super) fn io(&self) -> &Io {
+        &self.io
     }
 
     /// The deployment's sync these calls are of.
@@ -611,6 +573,7 @@ impl Calls {
         if let Some(engine) = &self.engine {
             engine.leave();
         }
+        self.forget_microphone();
         cx.notify();
     }
 
@@ -657,7 +620,8 @@ impl Calls {
         &self.state.files
     }
 
-    /// Offers the file at `path` to the call as `name`, standing `valid_for_seconds`, letting
+    /// Offers the file at `path`, or in a browser the one of that reference, to the call as
+    /// `name`, standing `valid_for_seconds`, letting
     /// receivers connect directly when `allow_direct`. The engine opens it for its size first,
     /// and says so in `files().failure` when it cannot.
     pub fn offer_file(
@@ -680,10 +644,23 @@ impl Calls {
         }
     }
 
-    /// Accepts `offer` in `mode`, writing the file to `path`, which the user chose.
-    pub fn accept_offer(&self, offer: Uuid, mode: TransferMode, path: String) {
+    /// Accepts `offer` in `mode`, writing the file to `path`, or in a browser the place of that
+    /// reference, which the user chose.
+    /// Receives `offer` into the place the engine knows as `place`; `held` is the file itself
+    /// where the user saves it once it has arrived.
+    pub fn accept_offer(
+        &mut self,
+        offer: Uuid,
+        mode: TransferMode,
+        place: String,
+        held: Option<HeldFile>,
+    ) {
+        match held {
+            Some(held) => self.held_files.insert(offer, held),
+            None => self.held_files.remove(&offer),
+        };
         if let Some(engine) = &self.engine {
-            engine.engine().accept_offer(offer, mode, path);
+            engine.engine().accept_offer(offer, mode, place);
         }
     }
 
@@ -693,7 +670,20 @@ impl Calls {
         }
     }
 
-    pub fn dismiss_transfer(&self, offer: Uuid, peer: Uuid) {
+    /// Whether the file received from `offer` waits to be saved ([`Calls::save_file`]).
+    pub fn holds_file(&self, offer: Uuid) -> bool {
+        self.held_files.contains_key(&offer)
+    }
+
+    /// Saves the file received from `offer`, which stays held until its transfer is dismissed.
+    pub fn save_file(&self, offer: Uuid) {
+        if let Some(Err(failure)) = self.held_files.get(&offer).map(HeldFile::save) {
+            log::warn!("the file received could not be saved: {failure:?}");
+        }
+    }
+
+    pub fn dismiss_transfer(&mut self, offer: Uuid, peer: Uuid) {
+        self.held_files.remove(&offer);
         if let Some(engine) = &self.engine {
             engine.engine().dismiss_transfer(offer, peer);
         }
@@ -732,7 +722,7 @@ impl Calls {
     pub fn preferences_changed(&mut self, cx: &mut Context<Self>) {
         self.apply_volumes();
         self.follow_video(cx);
-        let camera_changed = self.apply_devices();
+        let camera_changed = self.apply_devices(cx);
         self.follow_speaker(cx);
         if camera_changed {
             let camera = self
@@ -745,55 +735,9 @@ impl Calls {
         }
     }
 
-    /// The devices the system lists, as `list_devices` last read them.
+    /// The devices the system lists, kept current while a [`DeviceWatch`] is held.
     pub fn devices(&self) -> &Devices {
         &self.devices
-    }
-
-    /// Reads the system's devices again, as a list of them opens; nothing where WebRTC cannot
-    /// start.
-    pub fn list_devices(&mut self, cx: &mut Context<Self>) {
-        let webrtc = match self.webrtc(cx) {
-            Ok(webrtc) => webrtc,
-            Err(reason) => {
-                log::warn!("no devices are listed, as WebRTC could not start: {reason}");
-                return;
-            }
-        };
-        self.devices = Devices::read(&webrtc, cx.try_global::<CallDevices>());
-        cx.notify();
-    }
-
-    /// Reads the system's devices now and then every [`DEVICE_POLL`] for as long as the watch
-    /// is held, off the main thread, telling observers only of a change; nothing more where
-    /// WebRTC cannot start.
-    pub fn watch_devices(&mut self, cx: &mut Context<Self>) -> DeviceWatch {
-        self.list_devices(cx);
-        let webrtc = self.webrtc.clone();
-        let listed = cx.try_global::<CallDevices>().cloned();
-        DeviceWatch {
-            _polling: cx.spawn(async move |calls, cx| {
-                let Some(webrtc) = webrtc else {
-                    return;
-                };
-                loop {
-                    cx.background_executor().timer(DEVICE_POLL).await;
-                    let (reading, listed) = (webrtc.clone(), listed.clone());
-                    let read = cx
-                        .background_spawn(async move { Devices::read(&reading, listed.as_ref()) })
-                        .await;
-                    let updated = calls.update(cx, |calls, cx| {
-                        if calls.devices != read {
-                            calls.devices = read;
-                            cx.notify();
-                        }
-                    });
-                    if updated.is_err() {
-                        return;
-                    }
-                }
-            }),
-        }
     }
 
     /// Plays the ringtone while `ringtone` and the dial tone while `dial_tone` (`calls::rings`),
@@ -806,17 +750,7 @@ impl Calls {
         ] {
             match (wanted, self.looping.contains_key(&sound)) {
                 (true, false) => {
-                    let looping = if under_call {
-                        match self.webrtc(cx) {
-                            Ok(webrtc) => loop_on(&webrtc, sound),
-                            Err(reason) => {
-                                log::warn!("the {sound:?} cannot be played: {reason}");
-                                None
-                            }
-                        }
-                    } else {
-                        start_loop(sound, &notification_output(&self.sync), cx)
-                    };
+                    let looping = self.ring(sound, under_call, cx);
                     self.looping.insert(sound, looping);
                 }
                 (false, true) => {
@@ -829,55 +763,10 @@ impl Calls {
         }
     }
 
-    /// Tells the app's sounds of this account's call while the user is in it, and the speaker
-    /// it plays to, so a sound for that speaker plays through the call and its echo canceller
-    /// hears it (`crate::sounds`).
-    fn follow_speaker(&self, cx: &mut App) {
-        let in_call = self.engine.is_some()
-            && match self.state.status {
-                CallStatus::Joining | CallStatus::Connected | CallStatus::Rejoining => true,
-                CallStatus::Idle | CallStatus::Failed => false,
-            };
-        let Some(webrtc) = &self.webrtc else {
-            return;
-        };
-        let held = &mut cx.default_global::<CallSpeaker>().0;
-        if in_call {
-            let output = self
-                .applied
-                .as_ref()
-                .map_or(DeviceChoice::Default, |applied| applied.output.clone());
-            *held = Some((Arc::downgrade(webrtc), output));
-        } else if held
-            .as_ref()
-            .is_some_and(|(held, _)| std::ptr::eq(held.as_ptr(), Arc::as_ptr(webrtc)))
-        {
-            *held = None;
-        }
-    }
-
-    /// The account's WebRTC, made now if it is not yet, with the devices chosen.
-    fn webrtc(&mut self, cx: &mut Context<Self>) -> Result<Arc<WebRtc>, String> {
-        if let Some(webrtc) = &self.webrtc {
-            return Ok(webrtc.clone());
-        }
-        let audio = cx
-            .try_global::<CallAudio>()
-            .map_or(Audio::System, |audio| audio.0.clone());
-        let webrtc = WebRtc::new(
-            audio,
-            super::engine::speaker(),
-            super::engine::video_codecs(cx),
-        )?;
-        self.webrtc = Some(webrtc.clone());
-        self.apply_devices();
-        Ok(webrtc)
-    }
-
     /// Gives WebRTC the microphone, the speaker, and the input volume chosen, those that
     /// changed since it was last given them; whether the camera chosen changed.
-    fn apply_devices(&mut self) -> bool {
-        let Some(webrtc) = &self.webrtc else {
+    fn apply_devices(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(webrtc) = self.webrtc.clone() else {
             return false;
         };
         let wanted = {
@@ -893,29 +782,7 @@ impl Calls {
         if before.as_ref() == Some(&wanted) {
             return false;
         }
-        for (recording, choice, was) in [
-            (
-                true,
-                &wanted.input,
-                before.as_ref().map(|before| &before.input),
-            ),
-            (
-                false,
-                &wanted.output,
-                before.as_ref().map(|before| &before.output),
-            ),
-        ] {
-            if was != Some(choice) {
-                let devices = webrtc.devices(recording);
-                let index = chosen(choice, &devices).map(|device| device.index);
-                if !webrtc.use_device(recording, index) {
-                    log::warn!("the audio device module refused device {index:?}");
-                }
-            }
-        }
-        if before.as_ref().map(|before| before.input_volume) != Some(wanted.input_volume) {
-            webrtc.set_input_volume(wanted.input_volume);
-        }
+        self.give_devices(&webrtc, before.as_ref(), &wanted, cx);
         before.is_some_and(|before| before.camera != wanted.camera)
     }
 
@@ -930,9 +797,12 @@ impl Calls {
     }
 
     /// Whether the call's videos show, and so are watched: the user is connected to the call
-    /// whose screen shows.
+    /// whose screen shows, in a build that draws them.
     pub fn video_shown(&self) -> bool {
-        connected(self.state.status) && self.stage.is_some() && self.stage == self.channel()
+        super::CAPABILITIES.video
+            && connected(self.state.status)
+            && self.stage.is_some()
+            && self.stage == self.channel()
     }
 
     /// Whether the user's camera is sent, or asked to be.
@@ -946,7 +816,11 @@ impl Calls {
 
     /// Why each of the user's sources is not sent.
     pub fn unsent(&self) -> Unsent {
-        Unsent::of(&self.state, self.camera_failure, self.share_failure)
+        let unsent = Unsent::of(&self.state, self.camera_failure, self.share_failure);
+        Unsent {
+            microphone: unsent.microphone || self.microphone_failed(),
+            ..unsent
+        }
     }
 
     /// Turns the camera on: the one `CallCamera` names, else the one the user chose, else the
@@ -1001,6 +875,9 @@ impl Calls {
             &mut self.share_failure,
             &self.state,
         );
+        if source == UnsentSource::Microphone {
+            self.dismiss_microphone();
+        }
         if refused && let Some(engine) = &self.engine {
             engine.engine().clear_source_refusal();
         }
@@ -1037,31 +914,6 @@ impl Calls {
         self.share(ScreenContent::Detail, window, cx);
     }
 
-    /// Shares a game as the Linux desktop does (`GameCaptureDialog`'s button): the picture is
-    /// picked as `start_share`'s is, marked as motion so that it keeps its frame rate, and
-    /// `sound`, the application's the capture helper sends, goes beside it. The answer is told
-    /// once the share started, or with the helper's reason when it could not start the sound (the
-    /// share then stopped whole); it is dropped unanswered when the share comes to nothing
-    /// otherwise, the picker declined or a failure the call bar shows.
-    pub fn start_game_share(
-        &mut self,
-        sound: Option<GameSound>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> oneshot::Receiver<Result<(), String>> {
-        let (told, answer) = oneshot::channel();
-        if !self.sharing()
-            && let Some(serial) = self.share(ScreenContent::Motion, window, cx)
-        {
-            self.game = Some(GameShare {
-                serial,
-                sound,
-                told,
-            });
-        }
-        answer
-    }
-
     /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
     /// call to share into.
     fn share(
@@ -1074,7 +926,7 @@ impl Calls {
             return None;
         }
         self.share_failure = None;
-        self.game = None;
+        self.forget_game();
         self.share_serial += 1;
         let serial = self.share_serial;
         if let Some(CallScreen(choice)) = cx.try_global::<CallScreen>().cloned() {
@@ -1092,7 +944,7 @@ impl Calls {
                     own: true,
                 },
                 None => Offered {
-                    system: picker_shares_screens().await,
+                    system: platform::picker_shares_screens().await,
                     own: aspen_client_webrtc::own_picker_available(),
                 },
             };
@@ -1121,12 +973,12 @@ impl Calls {
                     }
                     (Picker::Own, None) => {
                         calls.share_failure = Some(ShareFailure::Failed);
-                        calls.game = None;
+                        calls.forget_game();
                         cx.notify();
                     }
                     (Picker::Unsupported, _) => {
                         calls.share_failure = Some(ShareFailure::Unsupported);
-                        calls.game = None;
+                        calls.forget_game();
                         cx.notify();
                     }
                 }
@@ -1178,7 +1030,7 @@ impl Calls {
             Some(_) if forced => self.open_share(serial, ScreenChoice::Pattern, content, cx),
             Some(source) => self.open_share(serial, ScreenChoice::Source(source), content, cx),
             None => {
-                self.game = None;
+                self.forget_game();
                 cx.notify();
             }
         }
@@ -1206,7 +1058,7 @@ impl Calls {
         );
         if !opened {
             self.share_failure = Some(ShareFailure::Failed);
-            self.game = None;
+            self.forget_game();
         }
         cx.notify();
     }
@@ -1221,70 +1073,6 @@ impl Calls {
             },
             super::CAPABILITIES,
         )
-    }
-
-    /// Asks the capture helper what it can capture, once a call is joined, for the share
-    /// control to offer a game when it can (`ShareControl`'s listing); without a helper the
-    /// screen alone is offered at once.
-    fn list_games(&mut self, cx: &mut Context<Self>) {
-        let helper = super::capture::helper(cx);
-        if !helper.available() {
-            self.games = Games::Asked(ShareOffer::Screen);
-            return;
-        }
-        self.games = Games::Asked(ShareOffer::Listing);
-        cx.spawn(async move |calls, cx| {
-            let offer = match helper.kinds().await {
-                Ok(catalogue) if catalogue.offers_games(cfg!(debug_assertions)) => ShareOffer::Menu,
-                Ok(_) => ShareOffer::Screen,
-                Err(error) => {
-                    log::error!("the capture helper could not say what it can capture: {error}");
-                    ShareOffer::Screen
-                }
-            };
-            let _ = calls.update(cx, |calls, cx| {
-                // A call left meanwhile asks again in the next.
-                if calls.games == Games::Asked(ShareOffer::Listing) {
-                    calls.games = Games::Asked(offer);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Sends the sound of the game's share `serial` beside its picture, `track`, just picked,
-    /// or tells the dialog it started when it has none.
-    fn send_game_sound(&mut self, serial: u64, track: &TrackId, cx: &mut Context<Self>) {
-        let Some(game) = self.game.take_if(|game| game.serial == serial) else {
-            return;
-        };
-        let Some(sound) = game.sound else {
-            let _ = game.told.send(Ok(()));
-            return;
-        };
-        let (Some(engine), Some(ends)) = (&self.engine, &self.capture_ends) else {
-            return;
-        };
-        let ends = ends.clone();
-        let sender = super::capture::Sound::new(
-            super::capture::helper(cx),
-            sound.kind,
-            &sound.settings,
-            game.told,
-            Arc::new(move || {
-                let _ = ends.unbounded_send(serial);
-            }),
-        );
-        engine.share_sound(track, Outside(Arc::new(sender)));
-    }
-
-    /// The capture helper's capture of the share `serial`'s sound ended without being asked
-    /// to (the helper exited): the share stops whole, as the user's stop does.
-    fn capture_ended(&mut self, serial: u64, cx: &mut Context<Self>) {
-        if serial == self.share_serial {
-            self.stop_share(cx);
-        }
     }
 
     pub fn stop_share(&mut self, cx: &mut Context<Self>) {
@@ -1497,32 +1285,28 @@ impl Calls {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let (snapshots, mut received) = mpsc::unbounded::<CallState>();
+        let (told, mut received) = mpsc::unbounded::<Told>();
         let webrtc = self.webrtc(cx)?;
         let (engine, answering) = CallEngine::start_with(
             &self.io,
             self.sync.client(),
             webrtc.clone(),
-            Arc::new(Forward { snapshots, webrtc }),
+            platform::observer(told, webrtc, &self.sync),
         )?;
         self.engine = Some(engine);
         let (videos, mut woken) = Videos::new();
         self.videos = Some(videos);
         let (shares, mut told) = mpsc::unbounded();
         self.shares = Some(shares);
-        let (capture_ends, mut ended) = mpsc::unbounded();
-        self.capture_ends = Some(capture_ends);
+        self.follow_captures(cx);
         self._answering = Some(cx.foreground_executor().spawn(answering));
         self._snapshots = Some(cx.spawn(async move |calls, cx| {
-            while let Some(state) = received.next().await {
-                let mut states = vec![state];
+            while let Some(first) = received.next().await {
+                let mut told = vec![first];
                 while let Ok(newer) = received.try_recv() {
-                    states.push(newer);
+                    told.push(newer);
                 }
-                if calls
-                    .update(cx, |calls, cx| calls.observe(states, cx))
-                    .is_err()
-                {
+                if calls.update(cx, |calls, cx| calls.hear(told, cx)).is_err() {
                     break;
                 }
             }
@@ -1553,16 +1337,6 @@ impl Calls {
                 }
             }
         }));
-        self._capture_ends = Some(cx.spawn(async move |calls, cx| {
-            while let Some(serial) = ended.next().await {
-                if calls
-                    .update(cx, |calls, cx| calls.capture_ended(serial, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
         Ok(())
     }
 
@@ -1579,14 +1353,14 @@ impl Calls {
             ShareState::Started => engine.picked(&track),
             ShareState::Declined => {
                 engine.stop_share(Some(&track));
-                self.game = None;
+                self.forget_game();
             }
             ShareState::Ended => {
                 if !engine.given(&track) {
                     self.share_failure = Some(ShareFailure::Failed);
                 }
                 engine.stop_share(Some(&track));
-                self.game = None;
+                self.forget_game();
             }
         }
         if state == ShareState::Started {
@@ -1594,6 +1368,22 @@ impl Calls {
         }
         self.follow_video(cx);
         cx.notify();
+    }
+
+    /// Takes in what the engine told since the last, in order.
+    fn hear(&mut self, told: Vec<Told>, cx: &mut Context<Self>) {
+        let mut states = Vec::new();
+        for told in told {
+            match told {
+                Told::State(state) => states.push(*state),
+                #[cfg(target_family = "wasm")]
+                Told::MicrophoneWanted => {
+                    self.observe(std::mem::take(&mut states), cx);
+                    self.open_microphone(web::Opening::Wanted, cx);
+                }
+            }
+        }
+        self.observe(states, cx);
     }
 
     /// Follows the snapshots that arrived since the last, in order; the latest is shown.
@@ -1620,15 +1410,17 @@ impl Calls {
         self.state = state;
         if left {
             self.told.clear();
+            self.held_files.clear();
             self.camera_failure = None;
             self.share_failure = None;
             self.focused_screen = None;
-            self.game = None;
+            self.forget_game();
             self.games = Games::Unasked;
         }
         if connected(self.state.status) && self.games == Games::Unasked {
             self.list_games(cx);
         }
+        self.follow_microphone();
         self.apply_volumes();
         self.follow_video(cx);
         self.follow_speaker(cx);
@@ -1670,31 +1462,6 @@ impl Calls {
             }
         }
     }
-}
-
-/// Whether the system's picker shares screens or windows (`ScreenChoice::System`). On Linux that
-/// is xdg-desktop-portal's ScreenCast: a desktop where no portal answers, or whose portal has no
-/// ScreenCast or offers it nothing to share, has no way to share a screen. On macOS it is
-/// ScreenCaptureKit's picker, which macOS has from 14.
-#[cfg(target_os = "linux")]
-async fn picker_shares_screens() -> bool {
-    use ashpd::desktop::screencast::{Screencast, SourceType};
-    let types = match Screencast::new().await {
-        Ok(portal) => portal.available_source_types().await,
-        Err(error) => Err(error),
-    };
-    match types {
-        Ok(types) => types.intersects(SourceType::Monitor | SourceType::Window),
-        Err(error) => {
-            log::info!("the desktop portal shares no screens: {error}");
-            false
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn picker_shares_screens() -> bool {
-    aspen_client_webrtc::screen_picker_available()
 }
 
 #[cfg(test)]
@@ -1851,6 +1618,7 @@ mod tests {
             screen_capture: true,
             audio_device_choice: true,
             input_volume: true,
+            video: true,
         };
         let not = Capabilities {
             screen_capture: false,

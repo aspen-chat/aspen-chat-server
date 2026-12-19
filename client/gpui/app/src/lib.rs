@@ -75,7 +75,7 @@ mod person_menu;
 mod personal;
 mod pins;
 mod plane_columns;
-#[cfg(calls)]
+#[cfg(native_media)]
 mod players;
 pub mod plugin_channel;
 mod plugins;
@@ -115,6 +115,8 @@ pub mod title_bar;
 mod unread;
 mod unsaved;
 mod waiting;
+#[cfg(target_family = "wasm")]
+mod web_devices;
 #[cfg(target_family = "wasm")]
 mod web_page;
 mod welcome;

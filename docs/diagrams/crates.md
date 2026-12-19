@@ -213,7 +213,7 @@ flowchart TB
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_accesskit_dom["accesskit_dom<br/>client/gpui/accesskit_dom: the accessibility<br/>tree as a page's elements"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
-    gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
+    gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim, or<br/>the browser's on the web"]
     gpui_media["aspen_client_media<br/>client/gpui/media: sounds and videos<br/>read by range, played in step"]
     gpui_spelling["aspen_client_spelling<br/>client/gpui/spelling: the system's spell<br/>checker, on a thread of its own"]
     libwebrtc[/"libwebrtc<br/>Google's, built from source by<br/>scripts/webrtc_build.py"/]

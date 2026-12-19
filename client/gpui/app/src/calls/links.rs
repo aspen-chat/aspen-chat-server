@@ -14,9 +14,9 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use voice_protocol::signal::TransferLink;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// How fast the dashes march, in pixels a second: a dash and its gap each 0.8 seconds, as the
 /// TypeScript client's `animate-march` moves them.

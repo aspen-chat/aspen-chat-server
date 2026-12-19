@@ -8,8 +8,9 @@
 //! is for, so its echo canceller hears the sound and takes it out of what the microphone sends,
 //! and otherwise through a factory kept for these sounds alone, whose playout runs only while
 //! they play (`aspen_client_core::sounds::KEEP_AWAKE`). On the web a sound plays through Web
-//! Audio, to the speaker chosen where the browser can be told one. The phones' builds play none
-//! yet.
+//! Audio, a call's own cues and rings among them, to the speaker chosen where the browser can be
+//! told one: the browser cancels the echo of everything the page plays, so a sound need not go
+//! through the call. The phones' builds play none yet.
 //!
 //! The media players' sound (`crate::players`) takes the same path, as a stream mixed into the
 //! cues (`WebRtc::media_speaker`), to the voice chat's speaker ([`media_output`]): through the
@@ -25,10 +26,9 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-/// Whether this build lets the user choose the speaker notification sounds play through: in a
-/// browser, and wherever the call engine, which plays them natively, lets one be chosen.
-pub const CHOOSES_SPEAKER: bool =
-    cfg!(target_family = "wasm") || crate::calls::CAPABILITIES.audio_device_choice;
+/// Whether this build lets the user choose the speaker notification sounds play through: wherever
+/// the calls it makes let one be chosen.
+pub const CHOOSES_SPEAKER: bool = crate::calls::CAPABILITIES.audio_device_choice;
 
 /// The rate every recording is made at, which `WebRtc::play` takes.
 const RATE: u32 = 48_000;
@@ -127,8 +127,7 @@ pub fn notification_output(sync: &Sync) -> DeviceChoice {
         .resolve(&preferences.device(&AUDIO_OUTPUT))
 }
 
-/// The speaker media players play through: the voice chat's, where calls and the app's sounds
-/// are heard.
+/// The speaker calls play through, and media players with them.
 #[cfg(calls)]
 pub fn media_output(sync: &Sync) -> DeviceChoice {
     sync.preferences().device(&AUDIO_OUTPUT)
@@ -143,10 +142,16 @@ pub fn play(sound: Sound, output: &DeviceChoice, cx: &mut App) {
 }
 
 #[cfg(calls)]
-pub(crate) use speaker::{CallSpeaker, Looping, loop_on, media_speaker, start_loop};
+pub(crate) use speaker::{Looping, start_loop};
+
+#[cfg(native_media)]
+pub(crate) use speaker::{CallSpeaker, loop_on, media_speaker};
+
+#[cfg(target_family = "wasm")]
+pub(crate) use web_speaker::{can_choose_speaker, ended, start};
 
 /// The desktops' speaker: a WebRTC factory's cues.
-#[cfg(calls)]
+#[cfg(native_media)]
 mod speaker {
     use super::{Sound, samples};
     use crate::calls::live::{CallAudio, chosen};
@@ -316,11 +321,11 @@ mod speaker {
 /// The web's speaker: Web Audio.
 #[cfg(target_family = "wasm")]
 mod speaker {
-    pub use super::web_speaker::play;
+    pub(crate) use super::web_speaker::{Looping, play, start_loop};
 }
 
 /// The phones' builds, which play no sound yet.
-#[cfg(not(any(calls, target_family = "wasm")))]
+#[cfg(not(calls))]
 mod speaker {
     use super::Sound;
     use aspen_client_core::preferences::DeviceChoice;
@@ -333,12 +338,10 @@ mod speaker {
 
 #[cfg(target_family = "wasm")]
 mod web_speaker;
-#[cfg(target_family = "wasm")]
-pub(crate) mod web_speakers;
 
 /// The number a speaker knows `sound` by, which no other sound shares: its place in
 /// `Sound::ALL`.
-#[cfg(calls)]
+#[cfg(native_media)]
 pub(crate) fn number(sound: Sound) -> u32 {
     let place = Sound::ALL
         .iter()
