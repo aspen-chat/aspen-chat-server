@@ -422,6 +422,12 @@ pub fn describe<'a>(node: &Node<'a>, conduit: Option<Conduit>) -> Described<'a> 
         }
     };
 
+    // ARIA has no checked state on a menu's plain item, so one that is an option is the item that
+    // has one.
+    let role = match role {
+        Some("menuitem") if data.toggled().is_some() => Some("menuitemcheckbox"),
+        role => role,
+    };
     if let Some(role) = role {
         said.set("role", role);
     }
@@ -1018,6 +1024,14 @@ mod tests {
         described(toggled(Role::Switch), false, None, |said| {
             assert_eq!(said.attribute("aria-checked"), Some("true"));
             assert_eq!(said.attribute("aria-pressed"), None);
+        });
+        described(toggled(Role::MenuItem), false, None, |said| {
+            assert_eq!(said.attribute("role"), Some("menuitemcheckbox"));
+            assert_eq!(said.attribute("aria-checked"), Some("true"));
+            assert_eq!(said.attribute("aria-pressed"), None);
+        });
+        described(named(Role::MenuItem), false, None, |said| {
+            assert_eq!(said.attribute("role"), Some("menuitem"));
         });
         let selected = |role| {
             let mut node = named(role);
