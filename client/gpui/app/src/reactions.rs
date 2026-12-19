@@ -48,10 +48,10 @@ const CHIP_EMOJI: f32 = 1.5;
 /// How tall a chip is in rems, until the message's size draws an emoji with no room left around it.
 const CHIP_HEIGHT: f32 = 2.;
 /// How tall the emoji face's pictures are, of the size they are set at, at most.
-const EMOJI_EXTENT: f32 = 1.45;
+const EMOJI_EXTENT: f32 = 1.2;
 /// The least room above and below a chip's emoji together, in rems: a chip cuts off what reaches
 /// past it.
-const CHIP_ROOM: f32 = 0.3;
+const CHIP_ROOM: f32 = 0.35;
 
 /// How many emoji show as chips under a message; the rest are counted in a "+N" chip.
 const VISIBLE_REACTIONS: usize = 20;
@@ -166,13 +166,14 @@ impl Chips<'_> {
             Some(glyph) => glyph.spoken(),
         };
         // An emoji is drawn half again as large as the count beside it (`EmojiKey`), whose size
-        // is `text_sm` as the message's size scales it: a glyph as text that tall, set solid, and
-        // a custom emoji's picture in a box that tall.
-        let tall = self.text.sized(rems(CHIP_TEXT * CHIP_EMOJI));
+        // is `text_sm` as the message's size scales it: a glyph as text, which is scaled as the
+        // count is, set solid, and a custom emoji's picture in a box as tall as that comes to.
+        let size = rems(CHIP_TEXT * CHIP_EMOJI);
+        let tall = self.text.sized(size);
         let shown = match &glyph {
             None => div()
                 .font(fonts::emoji_unscaled(cx))
-                .text_size(tall)
+                .text_size(size)
                 .line_height(relative(1.))
                 .child(named.clone())
                 .into_any_element(),
