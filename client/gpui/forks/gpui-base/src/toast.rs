@@ -208,6 +208,12 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
         true
     }
 
+    /// Aspen fork: drops a toast at once, in whatever phase it is, with no exit transition.
+    pub fn remove(&mut self, id: &I) -> Option<T> {
+        let index = self.entries.iter().position(|entry| &entry.id == id)?;
+        self.entries.remove(index).map(|entry| entry.value)
+    }
+
     /// Begin the exit transition for every active toast.
     pub fn dismiss_all(&mut self, now: Instant) -> Vec<I> {
         let mut changed = Vec::new();

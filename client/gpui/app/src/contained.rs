@@ -4,11 +4,16 @@
 //!
 //! [`contained`] takes in the building of an element, [`drawn`] its drawing: the `render` of every
 //! view in it, and their layout and paint, through the `gpui` fork's `contained`. [`screen`] takes
-//! in both for a whole screen, and remembers that it failed.
+//! in both for a whole screen, and remembers that it failed. What gpui-kit draws over the screens
+//! (dialogs, sheets, notifications, tooltips) it takes in itself, closing what failed;
+//! [`tell_of_layers`] has the reader told.
 //! Neither holds on the web, whose stable Rust ends the program at a panic: the page is replaced
 //! by its panic hook there.
 
-use gpui_kit::{AnyElement, App, Context, Empty, IntoElement, Window};
+use aspen_client_core::i18n::tr;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// `draw`'s element, or `fallback`'s when building it panics. `what` names it in the log.
@@ -93,7 +98,11 @@ pub fn screen<V: 'static, P: PartialEq + Clone + 'static>(
     if (kept.of)(view).failed_at(place.clone()) {
         return error(cx);
     }
-    let Ok(drawn) = catch_unwind(AssertUnwindSafe(|| draw(view, window, cx))) else {
+    let Ok(drawn) = catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(debug_assertions)]
+        breaking::built(kept.what);
+        draw(view, window, cx)
+    })) else {
         log::error!("{} could not be built, and its error shows", kept.what);
         (kept.of)(view).fail(&place);
         return error(cx);
@@ -157,15 +166,37 @@ pub fn drawn(
     .into_any_element()
 }
 
-/// Has a screen fail on purpose, for the drivers.
+/// Has a toast say that a dialog or a sheet closed because it failed to draw. Each takes the place
+/// of the last, and one that fails to draw itself goes without another.
+pub fn tell_of_layers(cx: &mut App) {
+    struct LayerFailed;
+    gpui_kit::component::on_layer_failed(
+        |window, cx| {
+            let told = Notification::new().id::<LayerFailed>().content(|_, _, _| {
+                div()
+                    .id("closed-by-failure")
+                    .test_support()
+                    .text_sm()
+                    .child(tr::closed_by_failure())
+                    .into_any_element()
+            });
+            window.push_notification(told, cx);
+        },
+        cx,
+    );
+}
+
+/// Has a screen or a dialog fail on purpose, for the drivers.
 #[cfg(debug_assertions)]
 pub mod breaking {
-    use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _, Styled as _, canvas, div};
+    use gpui_kit::component::dialog::Dialog;
+    use gpui_kit::{AnyElement, IntoElement, ParentElement as _, Styled as _, canvas, div};
     use std::cell::Cell;
 
-    /// The step of drawing a broken screen panics at.
+    /// The step of drawing what is broken panics at.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Step {
+        Build,
         Prepaint,
         Paint,
     }
@@ -174,13 +205,26 @@ pub mod breaking {
         static BROKEN: Cell<Option<(&'static str, Step)>> = const { Cell::new(None) };
     }
 
-    /// Breaks the screen its [`Kept`](super::Kept) calls `what`, or none.
+    /// Breaks the screen its [`Kept`](super::Kept) calls `what`, or the dialogs the source file
+    /// `what` opens, or none.
     pub fn set(broken: Option<(&'static str, Step)>) {
         BROKEN.set(broken);
     }
 
+    fn step_of(what: &str) -> Option<Step> {
+        BROKEN
+            .get()
+            .filter(|(broken, _)| *broken == what)
+            .map(|(_, step)| step)
+    }
+
+    /// Panics where `what` is broken as it is built.
+    pub fn built(what: &str) {
+        assert!(step_of(what) != Some(Step::Build), "{what} is broken");
+    }
+
     pub(super) fn broken(what: &str, element: AnyElement) -> AnyElement {
-        let Some((_, step)) = BROKEN.get().filter(|(broken, _)| *broken == what) else {
+        let Some(step) = step_of(what) else {
             return element;
         };
         div()
@@ -188,11 +232,24 @@ pub mod breaking {
             .h_full()
             .flex()
             .child(element)
-            .child(canvas(
-                move |_, _, _| assert!(step != Step::Prepaint, "this screen is broken"),
-                move |_, _, _, _| assert!(step != Step::Paint, "this screen is broken"),
-            ))
+            .child(failing(step))
             .into_any_element()
+    }
+
+    /// `dialog`, which the source file `opener` opened, broken where that is.
+    pub fn broken_dialog(opener: &str, dialog: Dialog) -> Dialog {
+        built(opener);
+        match step_of(opener) {
+            Some(step) => dialog.child(failing(step)),
+            None => dialog,
+        }
+    }
+
+    fn failing(step: Step) -> impl IntoElement {
+        canvas(
+            move |_, _, _| assert!(step != Step::Prepaint, "this is broken"),
+            move |_, _, _, _| assert!(step != Step::Paint, "this is broken"),
+        )
     }
 }
 

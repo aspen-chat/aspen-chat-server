@@ -9,10 +9,10 @@ use std::{
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, ClickEvent,
     Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Render, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, SystemNotification,
-    SystemNotificationResponse, WeakEntity, Window, WindowId, div, prelude::FluentBuilder, px,
-    relative, rems,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Rems, Render,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
+    SystemNotification, SystemNotificationResponse, WeakEntity, Window, WindowId, div,
+    prelude::FluentBuilder, px, relative, rems,
 };
 use gpui_base::{
     LogicalStyledExt as _, Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack,
@@ -564,7 +564,8 @@ impl Render for Notification {
 /// their anchors within what holds it, which must be positioned, rather than
 /// within the window. While no region is drawn they show in the window's own
 /// layer. Draw one at most per window, outside any cached view: the region
-/// counts only in the frames it renders.
+/// counts only in the frames it renders. While a dialog or a sheet is open over
+/// the application the window's own layer shows them, above it.
 #[derive(IntoElement, Default)]
 pub struct ToastRegion;
 
@@ -584,10 +585,12 @@ impl ToastRegion {
 
 impl gpui::RenderOnce for ToastRegion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let list = crate::root::WindowState::try_read(window, cx).map(|state| {
-            state.toast_region.set(true);
-            state.notification.clone()
-        });
+        let list = crate::root::WindowState::try_read(window, cx)
+            .filter(|state| !state.has_open_modal())
+            .map(|state| {
+                state.toast_region.set(true);
+                state.notification.clone()
+            });
         div().absolute().inset_0().children(list)
     }
 }
@@ -1067,6 +1070,21 @@ impl NotificationList {
         cx.notify();
     }
 
+    /// Aspen fork: drops a notification that failed to draw at once, and says so in the log
+    /// alone: a notification that told of it could fail the same way, and so on without end.
+    fn discard(&mut self, id: &NotificationId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.notifications.remove(id) else {
+            return;
+        };
+        log::error!("a notification could not be drawn, and is gone");
+        self._subscriptions.remove(id);
+        self.autohide_ids.remove(id);
+        window.defer(cx, move |window, cx| {
+            note.update(cx, |note, cx| note.complete_close(window, cx));
+        });
+        cx.notify();
+    }
+
     pub fn notifications(&self) -> Vec<Entity<Notification>> {
         self.notifications
             .iter()
@@ -1097,6 +1115,7 @@ impl Render for NotificationList {
             .retain(|(anchor, _)| groups.iter().any(|(a, _, _)| a == anchor));
 
         let default_focus_handle = self.focus_handle.clone();
+        let (list, handle) = (cx.weak_entity(), window.window_handle());
         let stacks = groups.into_iter().map(|(anchor, stack_id, items)| {
             let stack_ix = self
                 .stacks
@@ -1122,10 +1141,27 @@ impl Render for NotificationList {
                 .into_iter()
                 .fold(
                     ToastStack::new(stack_id, stack.state.clone()),
-                    |stack, (id, item)| stack.item(format!("{id:?}"), item),
+                    |stack, (id, item)| {
+                        let key = format!("{id:?}");
+                        let list = list.clone();
+                        // Aspen fork: one that fails to draw goes alone.
+                        let item = gpui::contained(
+                            item,
+                            |_, _| gpui::Empty.into_any_element(),
+                            move |cx| {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    list.update(cx, |list, cx| list.discard(&id, window, cx))
+                                });
+                            },
+                        );
+                        stack.item(key, item)
+                    },
                 )
                 .placement(anchor)
                 .focus_handle(stack.focus_handle.clone())
+                // Aspen fork: a press on them, or between two, leaves the focus where it is, so
+                // what a dialog beneath them holds still hears Escape. Tab reaches them.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .debug_selector(move || format!("notifications-{anchor:?}"))
                 .v_flex()
                 .w(width)

@@ -63,7 +63,7 @@ pub mod sounds;
 pub mod spelling;
 pub mod store;
 pub mod sync;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod threads;
 pub mod voice_list;

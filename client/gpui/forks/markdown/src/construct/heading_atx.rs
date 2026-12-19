@@ -63,7 +63,7 @@
 //! [atx]: http://www.aaronsw.com/2002/atx/
 
 use crate::construct::partial_space_or_tab::{space_or_tab, space_or_tab_min_max};
-use crate::event::{Content, Event, Kind, Link, Name};
+use crate::event::{Content, Event, Kind, Link, Name, Point};
 use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
@@ -215,60 +215,52 @@ pub fn data(tokenizer: &mut Tokenizer) -> State {
 }
 
 /// Resolve heading (atx).
+///
+/// Aspen fork: the text is all between the opening sequence and the closing one, so a `#` written as
+/// a word of its own is part of it unless it is the last, as in micromark.
 pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
     let mut index = 0;
-    let mut heading_inside = false;
-    let mut data_start: Option<usize> = None;
-    let mut data_end: Option<usize> = None;
+    let mut opening_end: Option<usize> = None;
 
     while index < tokenizer.events.len() {
         let event = &tokenizer.events[index];
 
-        if event.name == Name::HeadingAtx {
-            if event.kind == Kind::Enter {
-                heading_inside = true;
-            } else {
-                if let Some(start) = data_start {
-                    // If `start` is some, `end` is too.
-                    let end = data_end.unwrap();
+        if event.kind == Kind::Exit {
+            if event.name == Name::HeadingAtxSequence && opening_end.is_none() {
+                opening_end = Some(index);
+            } else if event.name == Name::HeadingAtx {
+                let opening_end = opening_end.take().expect("expected opening sequence");
+
+                if let Some((start, end)) = text_between(&tokenizer.events, opening_end, index) {
+                    let start_point = tokenizer.events[start].point.clone();
+                    let end_point = tokenizer.events[end].point.clone();
+                    let event = |kind, name, point: &Point, link| Event {
+                        kind,
+                        name,
+                        point: point.clone(),
+                        link,
+                    };
 
                     tokenizer.map.add(
                         start,
-                        0,
-                        vec![Event {
-                            kind: Kind::Enter,
-                            name: Name::HeadingAtxText,
-                            point: tokenizer.events[start].point.clone(),
-                            link: None,
-                        }],
-                    );
-
-                    // Remove everything between the start and the end.
-                    tokenizer.map.add(start + 1, end - start - 1, vec![]);
-
-                    tokenizer.map.add(
-                        end + 1,
-                        0,
-                        vec![Event {
-                            kind: Kind::Exit,
-                            name: Name::HeadingAtxText,
-                            point: tokenizer.events[end].point.clone(),
-                            link: None,
-                        }],
+                        end - start + 1,
+                        vec![
+                            event(Kind::Enter, Name::HeadingAtxText, &start_point, None),
+                            event(
+                                Kind::Enter,
+                                Name::Data,
+                                &start_point,
+                                Some(Link {
+                                    previous: None,
+                                    next: None,
+                                    content: Content::Text,
+                                }),
+                            ),
+                            event(Kind::Exit, Name::Data, &end_point, None),
+                            event(Kind::Exit, Name::HeadingAtxText, &end_point, None),
+                        ],
                     );
                 }
-
-                heading_inside = false;
-                data_start = None;
-                data_end = None;
-            }
-        } else if heading_inside && event.name == Name::Data {
-            if event.kind == Kind::Enter {
-                if data_start.is_none() {
-                    data_start = Some(index);
-                }
-            } else {
-                data_end = Some(index);
             }
         }
 
@@ -277,4 +269,36 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
 
     tokenizer.map.consume(&mut tokenizer.events);
     None
+}
+
+/// Aspen fork: the first and last events of a heading’s text, from where its opening sequence and
+/// the heading itself end; `None` for a heading with none.
+///
+/// Between the two are white space, words, and sequences of `#`, each an enter and an exit.
+fn text_between(
+    events: &[Event],
+    opening_end: usize,
+    heading_end: usize,
+) -> Option<(usize, usize)> {
+    let mut start = opening_end + 1;
+    let mut end = heading_end - 1;
+
+    if events[start].name == Name::SpaceOrTab {
+        start += 2;
+    }
+
+    if end > start && events[end].name == Name::SpaceOrTab {
+        end -= 2;
+    }
+
+    // A last sequence closes the heading where it is all there is, or has white space before it.
+    if end > start && events[end].name == Name::HeadingAtxSequence {
+        if start + 1 == end {
+            end -= 2;
+        } else if events[end - 2].name == Name::SpaceOrTab {
+            end -= 4;
+        }
+    }
+
+    (end > start).then_some((start, end))
 }

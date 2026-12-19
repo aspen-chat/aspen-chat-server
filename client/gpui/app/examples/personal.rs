@@ -918,14 +918,16 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     })
     .unwrap();
     // The scroll glides there on the executor's clock, which stands still here unless moved, so
-    // it is moved with real time.
+    // it is moved with real time, though never by so much at once that a slow frame would carry
+    // the outline past its second unseen.
+    const LONGEST_STEP: Duration = Duration::from_millis(50);
     let picked = Instant::now();
     let mut moved = picked;
     // When the outline was first drawn, which is when its second begins, on the executor's clock.
     let mut outlined = None;
     loop {
         let now = Instant::now();
-        cx.advance_clock(now - moved);
+        cx.advance_clock((now - moved).min(LONGEST_STEP));
         moved = now;
         cx.run_until_parked();
         let (drawn, there) = cx
@@ -969,7 +971,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     moved = Instant::now();
     loop {
         let now = Instant::now();
-        cx.advance_clock(now - moved);
+        cx.advance_clock((now - moved).min(LONGEST_STEP));
         moved = now;
         cx.run_until_parked();
         let gone = cx

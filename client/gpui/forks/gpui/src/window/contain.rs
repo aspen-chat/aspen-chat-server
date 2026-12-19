@@ -83,8 +83,7 @@ impl Element for Contained {
         } else {
             self.fall_back(window, cx)
         };
-        let layout =
-            layout.unwrap_or_else(|| window.request_layout(Default::default(), None, cx));
+        let layout = layout.unwrap_or_else(|| window.request_layout(Default::default(), None, cx));
         (layout, ())
     }
 
@@ -215,21 +214,33 @@ impl Window {
         cx: &mut App,
         draw: impl FnOnce(&mut Self, &mut App) -> R,
     ) -> Option<R> {
-        let standing = self.standing(cx);
         self.draw_boundaries.push(boundary.clone());
-        // Unwinding leaves the window's stacks raised, which `stand_again` lowers, and the app's
-        // own state whole (`App::update`).
-        let drawn = catch_unwind(AssertUnwindSafe(|| draw(self, cx)));
-        if let Ok(drawn) = drawn {
-            self.draw_boundaries.pop();
-            return Some(drawn);
-        }
-        self.stand_again(standing, cx);
-        if !boundary.0.failed.replace(true) {
+        let drawn = self.attempt(cx, draw);
+        self.draw_boundaries.pop();
+        if drawn.is_none() && !boundary.0.failed.replace(true) {
             let failed = boundary.0.on_failed.clone();
             cx.defer(move |cx| failed(cx));
         }
-        None
+        drawn
+    }
+
+    /// Aspen fork: `build`'s result, or `None` when it panicked: the window is then as it was,
+    /// ready to draw what comes next. It is for what runs while the window draws and makes an
+    /// element, rather than being one that [`contained`] could hold, and does not outlast a
+    /// program that cannot unwind, as [`contained`] says.
+    pub fn attempt<R>(
+        &mut self,
+        cx: &mut App,
+        build: impl FnOnce(&mut Self, &mut App) -> R,
+    ) -> Option<R> {
+        let standing = self.standing(cx);
+        // Unwinding leaves the window's stacks raised, which `stand_again` lowers, and the app's
+        // own state whole (`App::update`).
+        let built = catch_unwind(AssertUnwindSafe(|| build(self, cx))).ok();
+        if built.is_none() {
+            self.stand_again(standing, cx);
+        }
+        built
     }
 
     fn standing(&self, cx: &App) -> Standing {
@@ -312,15 +323,15 @@ impl Window {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::contained;
     use crate::{
-        App, AppContext as _, BorrowAppContext as _, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
-        InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, Modifiers,
-        ParentElement as _, Pixels, Render, Role, StatefulInteractiveElement as _, Style,
-        Styled as _, TestAppContext, VisualTestContext, Window, anchored, deferred, div, px, size,
+        App, AppContext as _, BorrowAppContext as _, Bounds, Context, Element, ElementId, Entity,
+        GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+        Modifiers, MouseButton, ParentElement as _, Pixels, Render, Role,
+        StatefulInteractiveElement as _, Style, Styled as _, TestAppContext, VisualTestContext,
+        Window, anchored, deferred, div, point, px, size,
     };
     use std::{
         cell::Cell,
@@ -563,6 +574,95 @@ mod tests {
             assert_eq!(cx.debug_bounds("error"), Some(place), "{at:?}");
             assert_eq!(cx.debug_bounds("route"), None, "{at:?}");
         }
+    }
+
+    /// What is dragged and what its handle tells by the pointer, which fail to draw at `at`.
+    struct Handle(At);
+
+    impl Render for Handle {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let at = self.0;
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("handle")
+                        .debug_selector(|| "handle".into())
+                        .size(px(40.))
+                        .on_drag((), move |_, _, _, cx| cx.new(|_| Route { at }))
+                        .tooltip(move |_, cx| cx.new(|_| Route { at }).into()),
+                )
+                .child(div().debug_selector(|| "beside".into()).size(px(40.)))
+        }
+    }
+
+    /// Aspen fork: what is dragged and a tooltip, which the window draws by themselves, fail to
+    /// draw alone: the drag is let go of, and the window goes on.
+    #[gpui::test]
+    fn test_aspen_a_drag_and_a_tooltip_that_fail_to_draw_take_nothing_with_them(
+        cx: &mut TestAppContext,
+    ) {
+        for at in [
+            At::Nowhere,
+            At::Render,
+            At::Layout,
+            At::Measure,
+            At::Prepaint,
+            At::Paint,
+        ] {
+            let (_, cx) = cx.add_window_view(|_, _| Handle(at));
+            let fails = at != At::Nowhere;
+            let handle = cx.debug_bounds("handle").unwrap().center();
+
+            cx.simulate_mouse_move(handle, None, Modifiers::none());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("route").is_some(),
+                !fails || at == At::Paint,
+                "{at:?}: the tooltip"
+            );
+            assert!(cx.debug_bounds("beside").is_some(), "{at:?}");
+
+            cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(
+                handle + point(px(15.), px(15.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            cx.run_until_parked();
+            assert_eq!(cx.update(|_, cx| cx.has_active_drag()), !fails, "{at:?}");
+            assert!(cx.debug_bounds("beside").is_some(), "{at:?}");
+            cx.simulate_mouse_up(handle, MouseButton::Left, Modifiers::none());
+        }
+    }
+
+    /// Aspen fork: what is built on the way, rather than drawn as an element, fails alone too.
+    #[gpui::test]
+    fn test_aspen_an_attempt_that_panics_leaves_the_window_as_it_was(cx: &mut TestAppContext) {
+        struct Building(Rc<Cell<Option<usize>>>);
+
+        impl Render for Building {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let failed: Option<()> = window.attempt(cx, |window, _| {
+                    window.text_style_stack.push(Default::default());
+                    panic!("this build fails")
+                });
+                assert!(failed.is_none());
+                self.0.set(window.attempt(cx, |_, _| 3));
+                div().debug_selector(|| "built".into()).size_full()
+            }
+        }
+
+        let built = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let built = built.clone();
+            |_, _| Building(built)
+        });
+        assert_eq!(built.get(), Some(3));
+        assert!(cx.debug_bounds("built").is_some());
+        cx.update(|window, _| assert!(window.text_style_stack.is_empty()));
     }
 
     struct Counter(usize);

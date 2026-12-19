@@ -351,6 +351,10 @@ fn sending(cx: &App) -> bool {
     })
 }
 
+/// What [`ask_before_leaving`]'s dialog is called where it is broken on purpose.
+#[cfg(debug_assertions)]
+const QUESTION: &str = "the question before leaving";
+
 /// Asks whether to leave while messages are still sending, as the Electron app's sending guard
 /// does: leaving goes on, and staying ends the quit, so the next close hides again.
 fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
@@ -358,6 +362,8 @@ fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
         cx.global_mut::<Background>().asking = true;
     }
     window.open_alert_dialog(cx, move |dialog, _, _| {
+        #[cfg(debug_assertions)]
+        crate::contained::breaking::built(QUESTION);
         dialog
             .confirm()
             .title(tr::pending::leave_question())
@@ -383,17 +389,31 @@ fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
                 true
             })
             .on_cancel(|_, _, cx| {
-                if cx.has_global::<Background>() {
-                    let background = cx.global_mut::<Background>();
-                    background.quitting = false;
-                    background.asking = false;
-                    background.held_quit = false;
-                }
-                // A quit the system asked for, held for this answer, ends.
-                cx.cancel_quit();
+                stay(cx);
                 true
             })
+            // Closed with no answer, by failing to draw, it would leave every later quit held.
+            .on_close(|_, _, cx| {
+                if cx
+                    .try_global::<Background>()
+                    .is_some_and(|background| background.asking)
+                {
+                    stay(cx);
+                }
+            })
     });
+}
+
+/// Goes on running, the question [`ask_before_leaving`] asked being over.
+fn stay(cx: &mut App) {
+    if cx.has_global::<Background>() {
+        let background = cx.global_mut::<Background>();
+        background.quitting = false;
+        background.asking = false;
+        background.held_quit = false;
+    }
+    // A quit the system asked for, held for this answer, ends.
+    cx.cancel_quit();
 }
 
 /// Says where the app went, the first time the window hides in its place.
@@ -722,5 +742,49 @@ mod tests {
         assert!(!cx.simulate_quit_request(), "the question open holds it");
         assert!(cx.quit_is_held());
         cx.update(|cx| assert!(cx.global::<Background>().held_quit));
+    }
+
+    /// The question closed by failing to draw, with no answer, holds no quit after it.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_question_that_fails_to_draw_lets_the_app_quit_later(cx: &mut TestAppContext) {
+        use super::{Leaving, QUESTION, ask_before_leaving};
+        use crate::contained::breaking::{self, Step};
+        use gpui_kit::AppContext as _;
+        use gpui_kit::component::{Root, WindowExt as _};
+
+        let shell = Rc::new(Fixed {
+            keeper: Some(Keeper::Dock),
+            kept: Cell::new(UNTOLD),
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(shell, cx);
+        });
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|_| Empty);
+            Root::new(view, window, cx)
+        });
+        let has_question = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| window.has_active_dialog(cx))
+                .unwrap()
+        };
+        window
+            .update(cx, |_, window, cx| {
+                ask_before_leaving(Leaving::Quit, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(has_question(cx));
+        assert!(!cx.simulate_quit_request(), "the question open holds it");
+
+        breaking::set(Some((QUESTION, Step::Build)));
+        window.update(cx, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+        breaking::set(None);
+        assert!(!has_question(cx));
+        assert!(!cx.quit_is_held());
+        assert!(cx.simulate_quit_request(), "nothing holds a later one");
     }
 }

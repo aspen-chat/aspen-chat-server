@@ -580,6 +580,44 @@ fn a_window_read_from_a_deployment_that_does_not_say_its_ends_goes_by_its_length
     );
 }
 
+/// A page read before the stream's first connection is answered as the last minute is replayed,
+/// which reaches further back than the window does: the window stays what was read, oldest first,
+/// and what is before it is still there to read.
+#[test]
+fn a_replay_reaching_before_the_window_leaves_the_page_being_read_in_order() {
+    let replayed = Rc::new(RefCell::new(None::<Sync>));
+    let replaying = Rc::clone(&replayed);
+    let mut h = live(
+        paged(
+            move |read| match read {
+                Some(("before", _)) => {
+                    if let Some(sync) = replaying.take() {
+                        for n in 41..=200 {
+                            sync.on_event(message_created(&message_at(n), "2027-01-15T07:00:00Z"));
+                        }
+                    }
+                    (101..=150).collect()
+                }
+                _ => (151..=200).collect(),
+            },
+            Some((true, false)),
+        ),
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    *replayed.borrow_mut() = Some(h.sync.clone());
+    assert!(
+        h.pool
+            .run_until(h.sync.load_older(channel_id(), None))
+            .is_ok()
+    );
+    assert!(replayed.borrow().is_none(), "the replay came meanwhile");
+    let ids = h.sync.store().messages(channel_id()).unwrap().ids.clone();
+    let expected: Vec<MessageId> = (101..=200).map(nth_message).collect();
+    assert_eq!(ids, expected);
+    assert_eq!(window_ends(&h), (true, true));
+}
+
 #[test]
 fn a_window_asked_for_twice_together_is_read_once() {
     let messages = format!("/api/v1/channels/{CHANNEL}/messages");
@@ -3321,7 +3359,43 @@ fn a_channel_read_on_demand_is_shown_under_way_until_it_ends_even_when_it_fails(
             .contains(&Topic::Channel(channel_id())),
         "what showed the read under way is told it ended"
     );
-    let store = h.sync.store();
-    assert!(store.channel(channel_id()).is_none());
-    assert!(!store.missing(Missing::Channel(channel_id())));
+    {
+        let store = h.sync.store();
+        assert!(store.channel(channel_id()).is_none());
+        assert!(!store.missing(Missing::Channel(channel_id())));
+    }
+    // What is told draws whatever shows it again, which asks again.
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(
+        h.asked(&channel),
+        1,
+        "a read that failed is asked for on and on"
+    );
+}
+
+#[test]
+fn a_channel_whose_read_failed_is_asked_for_again_on_the_next_connection() {
+    let channel = format!("/api/v1/channels/{CHANNEL}");
+    let answered = channel.clone();
+    let mut h = harness(
+        move |request| (path(request) == answered).then(|| problem(500, "internal")),
+        vec![
+            Connection::ending(vec![ready(true, None), caught_up()]),
+            Connection::open(vec![ready(true, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(h.asked(&channel), 1);
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    h.sync.ensure_channel(channel_id());
+    h.run();
+    assert_eq!(h.asked(&channel), 2);
 }

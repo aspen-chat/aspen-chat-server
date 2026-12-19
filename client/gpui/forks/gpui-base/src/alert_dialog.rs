@@ -317,6 +317,12 @@ impl AlertDialog {
         self.0 = self.0.layer(index, topmost);
         self
     }
+    /// Aspen fork: see [`crate::Dialog::stacked_at`].
+    #[doc(hidden)]
+    pub fn stacked_at(mut self, place: usize) -> Self {
+        self.0 = self.0.stacked_at(place);
+        self
+    }
     #[doc(hidden)]
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.0 = self.0.accessibility_label(label);

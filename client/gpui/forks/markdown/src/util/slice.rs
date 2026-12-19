@@ -73,7 +73,9 @@ impl<'a> Slice<'a> {
         // If we have virtual spaces before, it means we are past the actual
         // character at that index, and those virtual spaces.
         if before > 0 {
-            before = TAB_SIZE - before;
+            // Aspen fork: up to the next tab stop, as a tab after text fills less than `TAB_SIZE`
+            // columns.
+            before = TAB_SIZE - (position.start.column - 1) % TAB_SIZE;
             start += 1;
         }
 

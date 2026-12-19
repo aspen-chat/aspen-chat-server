@@ -265,6 +265,9 @@ impl BaseDialogRoot {
     fn layer(self, index: usize, topmost: bool) -> Self {
         map_base_root!(self, layer(index, topmost))
     }
+    fn stacked_at(self, place: usize) -> Self {
+        map_base_root!(self, stacked_at(place))
+    }
     fn focus_handle(self, focus: FocusHandle) -> Self {
         map_base_root!(self, focus_handle(focus))
     }
@@ -360,7 +363,7 @@ pub struct Dialog {
     pub(crate) content_builder: Option<ContentBuilderFn>,
     pub(crate) props: DialogProps,
 
-    pub(super) button_props: DialogButtonProps,
+    pub(crate) button_props: DialogButtonProps,
 
     /// This will be change when open the dialog, the focus handle is create when open the dialog.
     pub(crate) focus_handle: FocusHandle,
@@ -821,6 +824,8 @@ impl RenderOnce for Dialog {
                             .take()
                             .expect("Dialog base host is always present")
                             .layer(self.id, is_topmost)
+                            // Aspen fork: its identity says nothing of what it is drawn over.
+                            .stacked_at(layer_ix)
                             // Base anchors the host to the whole viewport, which includes the
                             // client-decoration shadow inset; keep it and its backdrop inside
                             // the visible window frame.

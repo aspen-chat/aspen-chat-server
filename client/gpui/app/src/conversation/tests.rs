@@ -1,0 +1,407 @@
+//! What a conversation shows as the store it draws from is filled again.
+
+use super::Conversation;
+use crate::theme::{self, Choices};
+use crate::threads::ThreadPanel;
+use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::{Deployments, DeploymentsOptions};
+use aspen_client_core::net::stream::{Connector, Incoming};
+use aspen_client_core::net::{
+    Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage, Request,
+    Response, Runtime, Session, SessionStore as _, Spawn, UnrecordedSession,
+};
+use aspen_client_core::store::Topic;
+use aspen_client_core::sync::{Status, Sync, SyncListener};
+use aspen_client_core::testing::{
+    Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
+    record_json,
+};
+use aspen_client_io::Io;
+use aspen_wire::limits::LIMITS;
+use aspen_wire::message_enum::Message;
+use aspen_wire::{ChannelId, MessageId};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, TestAppContext, Window, WindowAppearance, div,
+};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const ORIGIN: &str = "https://chat.example.org";
+/// 2027-01-15T08:00:00Z, the server's time too.
+const NOW: i64 = 1_800_000_000_000;
+const SERVER_TIME: &str = "2027-01-15T08:00:00Z";
+const ME: &str = "11111111-1111-7111-8111-000000000001";
+const COMMUNITY: &str = "cccccccc-cccc-7ccc-8ccc-000000000009";
+const CHANNEL: &str = "aaaaaaaa-aaaa-7aaa-8aaa-000000000001";
+const THREAD: &str = "aaaaaaaa-aaaa-7aaa-8aaa-000000000002";
+const STARTER: &str = "eeeeeeee-eeee-7eee-8eee-000000000001";
+const REPLY: &str = "eeeeeeee-eeee-7eee-8eee-000000000002";
+
+fn id<T: serde::de::DeserializeOwned>(id: &str) -> T {
+    serde_json::from_value(json!(id)).unwrap()
+}
+
+fn message(id: &str, channel: &str, content: &str, thread: Option<&str>) -> Value {
+    record_json(
+        "message",
+        json!({
+            "id": id, "channelId": channel, "author": ME, "timestamp": SERVER_TIME,
+            "content": content, "thread": thread,
+        }),
+    )
+}
+
+fn channel() -> Value {
+    record_json(
+        "channel",
+        json!({ "id": CHANNEL, "community": COMMUNITY, "name": "general", "ty": "text" }),
+    )
+}
+
+fn thread() -> Value {
+    record_json(
+        "channel",
+        json!({
+            "id": THREAD, "community": COMMUNITY, "name": "thread", "ty": "thread",
+            "parentChannel": CHANNEL, "starterMessage": STARTER,
+        }),
+    )
+}
+
+/// A deployment whose one community has one channel, whose one message starts a thread of one
+/// reply.
+fn deployment(request: &Request) -> Response {
+    let listed = |data: Value| json!({ "data": data, "included": {}, "nextCursor": null });
+    let window = |message: Value| json!({ "data": [message], "included": {}, "moreBefore": false, "moreAfter": false });
+    let starter = || message(STARTER, CHANNEL, "what starts it", Some(THREAD));
+    let body = match path(request).as_str() {
+        "/api/v1/deployment" => json!({
+            "displayName": "Gardeners", "icon": null, "webClientUrl": ORIGIN, "limits": LIMITS,
+        }),
+        "/api/v1/users/@me" => record_json("user", json!({ "id": ME, "name": "me" })),
+        "/api/v1/users/@me/communities" => json!({
+            "data": [record_json("community", json!({ "id": COMMUNITY, "name": "Garden" }))],
+            "included": { "channels": [channel()] },
+        }),
+        "/api/v1/users/@me/blocks"
+        | "/api/v1/users/@me/dms"
+        | "/api/v1/users/@me/thread-follows" => listed(json!([])),
+        "/api/v1/users/@me/preferences" => json!({ "values": {}, "updatedAt": null }),
+        "/api/v1/auth/methods" => json!({
+            "federationDomain": null, "identityProviders": [], "passkeys": null,
+            "protocol": { "version": 1, "minimum": 1 }, "push": null,
+            "registrationInviteRequired": false,
+            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
+        }),
+        sent if sent == format!("/api/v1/channels/{CHANNEL}/messages") => window(starter()),
+        sent if sent == format!("/api/v1/channels/{THREAD}/messages") => {
+            window(message(REPLY, THREAD, "what answers it", None))
+        }
+        sent if sent == format!("/api/v1/channels/{THREAD}") => thread(),
+        sent if sent == format!("/api/v1/messages/{STARTER}") => {
+            json!({ "data": starter(), "included": {} })
+        }
+        _ => return problem(404, "notFound"),
+    };
+    json(200, body)
+}
+
+/// A `ready` that vouches for everything missed, or does not, and the end of its replay.
+fn connected(complete: bool) -> Vec<Incoming> {
+    [
+        json!({
+            "type": "ready", "userId": ME, "resumed": false, "replayComplete": complete,
+            "replayedSince": null, "catchUpFollows": true, "webClientBuild": null,
+            "serverTime": SERVER_TIME,
+        }),
+        json!({ "type": "caughtUp" }),
+    ]
+    .map(|frame| Incoming::Text(frame.to_string()))
+    .into()
+}
+
+/// What the store changed and the sync became, as the app's window hears of both: noted as they
+/// happen and followed later.
+#[derive(Default)]
+struct Notes(RefCell<Vec<Vec<Topic>>>);
+
+impl SyncListener for Notes {
+    fn changed(&self, topics: &[Topic]) {
+        self.0.borrow_mut().push(topics.to_vec());
+    }
+
+    fn status(&self, _: Status) {
+        self.0.borrow_mut().push(Vec::new());
+    }
+
+    fn arrived(&self, _: &Message, _: bool) {}
+}
+
+struct Shown {
+    channel: Entity<Conversation>,
+    thread: Option<Entity<ThreadPanel>>,
+}
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .child(div().size_full().child(self.channel.clone()))
+            .children(
+                self.thread
+                    .clone()
+                    .map(|thread| div().size_full().child(thread)),
+            )
+    }
+}
+
+struct Open {
+    sync: Sync,
+    runtime: Rc<TestRuntime>,
+    script: Rc<Script>,
+    notes: Rc<Notes>,
+    window: AnyWindowHandle,
+}
+
+impl Open {
+    /// Lets everything under way finish, the views following what the store changed. Time
+    /// passes, since the store takes a read begun as a record was let go for one that predates
+    /// its going.
+    fn settle(&self, cx: &mut TestAppContext) {
+        for round in 0.. {
+            cx.run_until_parked();
+            self.runtime.now.set(self.runtime.now.get() + 1);
+            let notes = std::mem::take(&mut *self.notes.0.borrow_mut());
+            if notes.is_empty() {
+                return;
+            }
+            assert!(round < 50, "the store never settles: {notes:?}");
+            self.with(cx, |shown, window, cx| {
+                for topics in notes {
+                    shown
+                        .channel
+                        .update(cx, |channel, cx| channel.changed(&topics, cx));
+                    if let Some(thread) = &shown.thread {
+                        thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
+                    }
+                }
+            });
+            self.draw(cx);
+        }
+    }
+
+    fn with<R>(
+        &self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut Shown, &mut Window, &mut Context<Shown>) -> R,
+    ) -> R {
+        self.window
+            .downcast::<Shown>()
+            .unwrap()
+            .update(cx, act)
+            .unwrap()
+    }
+
+    fn draw(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    /// Whether the window draws the row of `message`.
+    fn draws(&self, message: &str, cx: &mut TestAppContext) -> bool {
+        self.draw(cx);
+        let row = super::row_id(id::<MessageId>(message));
+        cx.update_window(self.window, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .any(|element| element.path().last() == Some(&row))
+        })
+        .unwrap()
+    }
+
+    /// How many requests went to `to`.
+    fn asked(&self, to: &str) -> usize {
+        self.script
+            .paths()
+            .iter()
+            .filter(|sent| *sent == to)
+            .count()
+    }
+
+    /// Loses the connection's replay: the next connection cannot vouch for everything missed,
+    /// so the sync reads everything again.
+    fn reconnect(&self, cx: &mut TestAppContext) {
+        assert_eq!(self.sync.status(), Status::Reconnecting);
+        let bootstraps = self.sync.store().bootstraps();
+        for wait in self.runtime.waiting() {
+            self.runtime.end_waits(wait);
+        }
+        self.settle(cx);
+        assert_eq!(self.sync.status(), Status::Live);
+        assert_eq!(
+            self.sync.store().bootstraps(),
+            bootstraps + 1,
+            "the new connection read nothing again"
+        );
+    }
+}
+
+/// The channel open in a window, at its latest or around `linked`, with its thread beside it
+/// when `beside`, over a connection that ends once it has caught up; the next cannot vouch for
+/// what was missed.
+fn open(linked: Option<&str>, beside: bool, cx: &mut TestAppContext) -> Open {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        theme::apply(Choices::default(), WindowAppearance::Light, cx);
+    });
+    let script = Script::new(deployment);
+    let runtime = TestRuntime::new(NOW, 1.0);
+    runtime.waits_end.set(false);
+    let client = {
+        let (script, runtime) = (script.clone(), runtime.clone());
+        move || {
+            let sessions = MemorySessionStore::default();
+            sessions.save(&Session {
+                user_id: id(ME),
+                refresh_token: "refresh".into(),
+                session_token: "token".into(),
+                session_token_expires: "2030-01-01T00:00:00Z".into(),
+                two_factor_enrollment_required: false,
+                email_verification_required: false,
+                server: None,
+            });
+            Client::new(ClientOptions {
+                base_url: ORIGIN.into(),
+                loopback_plain_text: false,
+                transport: Rc::new(ScriptedTransport(script.clone())),
+                runtime: runtime.clone(),
+                sessions: Box::new(sessions),
+                unrecorded_session: UnrecordedSession::Adopt,
+                devices: Box::new(MemoryDeviceCredentialStore::default()),
+                clock: None,
+                solver: Rc::new(Solved(None)),
+            })
+            .unwrap()
+        }
+    };
+    let executor = cx.foreground_executor().clone();
+    let spawn: Spawn = Rc::new(move |work| executor.spawn(work).detach());
+    let connector = Scripted::new([
+        Connection::ending(connected(true)),
+        Connection::open(connected(false)),
+    ]);
+    let sync = Sync::new(
+        client(),
+        runtime.clone() as Rc<dyn Runtime>,
+        connector as Rc<dyn Connector>,
+        spawn.clone(),
+        Rc::new(MemoryStorage::default()),
+    )
+    .unwrap();
+    let notes = Rc::new(Notes::default());
+    sync.listen(notes.clone());
+    sync.start();
+    cx.run_until_parked();
+    let io = Io::new().unwrap();
+    let drafts = Drafts::new(Rc::new(MemoryStorage::default()));
+    let deployments = {
+        let home = sync.clone();
+        Deployments::new(DeploymentsOptions {
+            home: sync.client().clone(),
+            client: Box::new(move |_| client()),
+            sync: Box::new(move |_| home.clone()),
+            sync_stopped: Box::new(|_| {}),
+            runtime: runtime.clone(),
+            spawn,
+        })
+    };
+    let shown = sync.clone();
+    let window = cx.add_window(|window, cx| {
+        let navigate: crate::navigate::Navigate = Rc::new(|_, _, _| {});
+        let channel = cx.new(|cx| {
+            Conversation::new(
+                shown.clone(),
+                io.clone(),
+                drafts.clone(),
+                deployments.clone(),
+                navigate.clone(),
+                id::<ChannelId>(CHANNEL),
+                linked.map(id),
+                window,
+                cx,
+            )
+        });
+        let thread = beside.then(|| {
+            cx.new(|cx| {
+                ThreadPanel::new(
+                    shown,
+                    io,
+                    drafts,
+                    deployments,
+                    navigate,
+                    &channel,
+                    id(CHANNEL),
+                    id(STARTER),
+                    window,
+                    cx,
+                )
+            })
+        });
+        Shown { channel, thread }
+    });
+    let open = Open {
+        sync,
+        runtime,
+        script,
+        notes,
+        window: window.into(),
+    };
+    open.settle(cx);
+    open
+}
+
+#[gpui_kit::test]
+fn a_channels_messages_are_read_again_once_a_bootstrap_lets_them_go(cx: &mut TestAppContext) {
+    let open = open(None, false, cx);
+    assert!(open.draws(STARTER, cx), "the channel never loaded");
+    open.reconnect(cx);
+    assert!(open.draws(STARTER, cx), "the messages never came back");
+    assert_eq!(
+        open.asked(&format!("/api/v1/channels/{CHANNEL}/messages")),
+        2
+    );
+}
+
+#[gpui_kit::test]
+fn a_linked_message_is_read_around_again(cx: &mut TestAppContext) {
+    let open = open(Some(STARTER), false, cx);
+    assert!(open.draws(STARTER, cx), "the message never loaded");
+    open.reconnect(cx);
+    assert!(open.draws(STARTER, cx), "the message never came back");
+    let around = format!("around={STARTER}");
+    let sent = open.script.sent.borrow();
+    assert_eq!(
+        sent.iter()
+            .filter(|request| request.url.contains(&around))
+            .count(),
+        2
+    );
+}
+
+#[gpui_kit::test]
+fn a_threads_replies_and_record_are_read_again(cx: &mut TestAppContext) {
+    let open = open(None, true, cx);
+    assert!(open.draws(REPLY, cx), "the thread never loaded");
+    open.reconnect(cx);
+    assert!(open.draws(REPLY, cx), "the replies never came back");
+    assert!(
+        open.sync.store().channel(id(THREAD)).is_some(),
+        "the thread's record never came back"
+    );
+}

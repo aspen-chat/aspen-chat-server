@@ -378,6 +378,8 @@ struct State {
     user_loads: HashMap<UserId, Load>,
     /// The channels being read on their own (`ensure_channel`).
     channel_loads: HashSet<ChannelId>,
+    /// The channels `ensure_channel` asked for on this connection without an answer.
+    channels_unanswered: HashSet<ChannelId>,
     /// The cursors of the pages of DMs being read (`load_more_dms`).
     dm_page_loading: HashSet<String>,
     icon_loads: HashSet<IconId>,
@@ -465,6 +467,7 @@ impl Default for State {
             load_ids: 0,
             user_loads: HashMap::new(),
             channel_loads: HashSet::new(),
+            channels_unanswered: HashSet::new(),
             dm_page_loading: HashSet::new(),
             icon_loads: HashSet::new(),
             unreported: HashMap::new(),
@@ -901,6 +904,7 @@ impl Sync {
                     let mut state = self.0.state.borrow_mut();
                     state.bootstrapped_at = started_at;
                     state.reload_attempt = 0;
+                    state.channels_unanswered.clear();
                     (
                         state.held.take().unwrap_or_default(),
                         std::mem::take(&mut state.reread_wanted),
@@ -1267,6 +1271,7 @@ impl Sync {
         let build_changed = {
             let mut state = self.0.state.borrow_mut();
             state.catching_up = ready.catch_up_follows;
+            state.channels_unanswered.clear();
             let changed = state.web_client_build != ready.web_client_build;
             state.web_client_build = ready.web_client_build.clone();
             // A new connection is attended and active only once it says so again.

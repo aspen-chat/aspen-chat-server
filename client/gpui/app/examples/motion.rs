@@ -155,7 +155,9 @@ fn history_arrives_still(cx: &mut HeadlessAppContext, window: AnyWindowHandle, n
 }
 
 /// A message posted while the channel is shown rises into place: it starts a few pixels below
-/// its place, unseen, and settles over `--motion-base`.
+/// its place, unseen, and settles over `--motion-base`. One whose first frame comes more than a
+/// second after it arrived is drawn still, as history is (`ARRIVING_MS`), which a busy machine
+/// can do to one message, so another is posted then, a few times at most.
 fn arriving_rises(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -163,27 +165,37 @@ fn arriving_rises(
     channel: ChannelId,
     directory: &Path,
 ) {
-    let message = post(guest, channel, "Arriving while shown");
-    settle_on(cx, window, "the arrival", |window| {
-        row_bounds(window, message).is_some()
-    });
-    let start = top_of(cx, window, message);
-    save(cx, window, directory, "arriving-start");
-    advance(cx, window, 20);
-    let midway = top_of(cx, window, message);
-    save(cx, window, directory, "arriving-midway");
-    advance(cx, window, 300);
-    let end = top_of(cx, window, message);
-    save(cx, window, directory, "arriving-settled");
-    assert_eq!(
-        start - end,
-        px(DISTANCE),
-        "the arrival started {DISTANCE} pixels below its place"
-    );
-    assert!(
-        midway < start && midway > end,
-        "the arrival was on its way at 20ms: {start:?}, {midway:?}, {end:?}"
-    );
+    const TRIES: usize = 4;
+    let mut travelled = Vec::new();
+    while travelled.len() < TRIES {
+        let message = post(guest, channel, "Arriving while shown");
+        settle_on(cx, window, "the arrival", |window| {
+            row_bounds(window, message).is_some()
+        });
+        let start = top_of(cx, window, message);
+        save(cx, window, directory, "arriving-start");
+        advance(cx, window, 20);
+        let midway = top_of(cx, window, message);
+        save(cx, window, directory, "arriving-midway");
+        advance(cx, window, 300);
+        let end = top_of(cx, window, message);
+        save(cx, window, directory, "arriving-settled");
+        travelled.push(start - end);
+        if start == end {
+            continue;
+        }
+        assert_eq!(
+            start - end,
+            px(DISTANCE),
+            "the arrival started {DISTANCE} pixels below its place"
+        );
+        assert!(
+            midway < start && midway > end,
+            "the arrival was on its way at 20ms: {start:?}, {midway:?}, {end:?}"
+        );
+        return;
+    }
+    panic!("no arrival rose into place: {travelled:?}");
 }
 
 /// Scrolled back, the pill offering the latest rises into place over the list.

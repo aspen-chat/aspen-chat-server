@@ -7,6 +7,8 @@
 mod hearing;
 mod linked;
 mod plugins;
+#[cfg(test)]
+mod tests;
 mod unsent;
 
 use crate::announce::Arrivals;
@@ -20,6 +22,7 @@ use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
+use crate::listed::Asked;
 use crate::markdown::{self, Clicked, Drawing, GroupTime, OnClick, Pointed, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{
@@ -45,12 +48,13 @@ use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
+use aspen_client_core::net::Error;
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
 use aspen_client_core::paging::{self, Ends, Heading, Place};
 use aspen_client_core::route;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
-use aspen_client_core::sync::{Reply, ShownSet, Sync, Watched};
+use aspen_client_core::sync::{Reply, ShownSet, Status, Sync, Watched};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
@@ -144,6 +148,10 @@ pub struct Conversation {
     failure: Option<String>,
     /// A read that places the window afresh: the latest, or around a message jumped to.
     loading: Option<Task<()>>,
+    /// Whether the store may have let the window go since it was last read, or the read failed
+    /// for want of a connection: to be read again, if the store lacks it, once the sync is live
+    /// (`read_again_if_let_go`).
+    let_go: bool,
     /// The page being read at each end of the window (`paging`).
     older: Option<Task<()>>,
     newer: Option<Task<()>>,
@@ -250,7 +258,7 @@ pub struct Conversation {
     trails: RefCell<HashMap<MessageId, Rc<Trail>>>,
     editing: Option<Editing>,
     /// The messages replies answer that were read on their own, so each is asked for once.
-    asked: RefCell<HashSet<MessageId>>,
+    asked: RefCell<Asked>,
     on_chosen: OnChosen,
     on_jump: OnJump,
     /// The files rows are waiting on, each row laid out again as one arrives.
@@ -489,6 +497,7 @@ impl Conversation {
             composer,
             failure: None,
             loading: None,
+            let_go: false,
             older: None,
             newer: None,
             heading: None,
@@ -583,6 +592,7 @@ impl Conversation {
                 self.window_held = true;
             }
         }
+        self.read_again_if_let_go(topics, cx);
         self.hearing.changed(topics);
         let mut regroup = false;
         let mut foot = false;
@@ -1069,29 +1079,7 @@ impl Conversation {
             return;
         }
         let load = self.sync.load_around(self.channel, message);
-        self.loading = Some(cx.spawn(async move |conversation, cx| {
-            let result = load.await;
-            let _ = conversation.update(cx, |conversation, cx| {
-                conversation.loading = None;
-                match result {
-                    Ok(()) => {
-                        conversation.failure = None;
-                        conversation.refresh(cx);
-                        // Placed afresh, the window is read on at both ends until the reader
-                        // shows which way they are going.
-                        conversation.heading = None;
-                        if let Some(at) = conversation.ids.iter().position(|id| *id == message) {
-                            conversation.list.scroll_to_center_item(at);
-                        }
-                    }
-                    Err(error) => {
-                        conversation.failure =
-                            Some(failure_text(&error, conversation.sync.client().base_url()));
-                    }
-                }
-                cx.notify();
-            });
-        }));
+        self.await_load(load, Some(message), cx);
     }
 
     /// The rows that draw something of `message` besides its own: the replies quoting it, its
@@ -1253,7 +1241,7 @@ impl Conversation {
 
     /// Reads the message a reply answers when the store lacks it, once.
     fn ask_for(&self, message: MessageId, cx: &App) {
-        if !self.asked.borrow_mut().insert(message) {
+        if !self.asked.borrow_mut().first(message, &self.sync.store()) {
             return;
         }
         let sync = self.sync.clone();
@@ -1825,6 +1813,7 @@ impl Conversation {
                     conversation
                         .scroll_watch
                         .moving_at_layout("latest", || list.scroll_to_end());
+                    conversation.read_again_if_let_go(&[], cx);
                     cx.notify();
                 });
             }));
@@ -1864,7 +1853,44 @@ impl Conversation {
 
     fn load_latest(&mut self, cx: &mut Context<Self>) {
         let load = self.sync.load_latest(self.channel);
-        self.await_load(load, cx);
+        self.await_load(load, None, cx);
+    }
+
+    /// Reads the window again where the store let it go, as each bootstrap does: after the
+    /// first, whenever the event stream cannot vouch for everything missed. It waits for the
+    /// sync to be live, and asks once each time the window goes or the connection comes back, so
+    /// a read the deployment refuses is not asked for over and over. A linked message the reader
+    /// has not scrolled away from is read around, and otherwise the latest (`ChannelScreen.tsx`,
+    /// `ThreadPanel.tsx`).
+    fn read_again_if_let_go(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
+        let live = self.sync.status() == Status::Live;
+        let held = self.sync.store().messages(self.channel).is_some();
+        if !live || (!held && topics.contains(&Topic::Messages(self.channel))) {
+            self.let_go = true;
+        }
+        if !live || !self.let_go || self.loading.is_some() {
+            return;
+        }
+        self.let_go = false;
+        if held {
+            return;
+        }
+        self.refresh(cx);
+        let (sync, channel, linked) = (self.sync.clone(), self.channel, self.linked);
+        let load = async move {
+            // A bootstrap lets a thread's record go with the messages.
+            if sync.store().channel(channel).is_none() {
+                sync.read_channel(channel).await?;
+                if sync.store().channel(channel).is_none() {
+                    return Ok(());
+                }
+            }
+            match linked {
+                Some(message) => sync.load_around(channel, message).await,
+                None => sync.load_latest(channel).await,
+            }
+        };
+        self.await_load(load, linked, cx);
     }
 
     /// Reads the next page at each end of the window the view has come near, ahead of the
@@ -2046,14 +2072,31 @@ impl Conversation {
         self.shown.settle(topics);
     }
 
-    fn await_load(&mut self, load: aspen_client_core::sync::WindowLoad, cx: &mut Context<Self>) {
+    /// Waits for `load`, a read that places the window afresh, and brings `message`, the one it
+    /// was read around, to the middle of the view.
+    fn await_load(
+        &mut self,
+        load: impl Future<Output = Result<(), Error>> + 'static,
+        message: Option<MessageId>,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = Some(cx.spawn(async move |conversation, cx| {
             let result = load.await;
             let _ = conversation.update(cx, |conversation, cx| {
                 conversation.loading = None;
+                if let (Ok(()), Some(message)) = (&result, message) {
+                    conversation.refresh(cx);
+                    // Placed afresh, the window is read on at both ends until the reader shows
+                    // which way they are going.
+                    conversation.heading = None;
+                    if let Some(at) = conversation.ids.iter().position(|id| *id == message) {
+                        conversation.list.scroll_to_center_item(at);
+                    }
+                }
                 conversation.failure = result
                     .err()
                     .map(|error| failure_text(&error, conversation.sync.client().base_url()));
+                conversation.read_again_if_let_go(&[], cx);
                 cx.notify();
             });
         }));

@@ -8307,6 +8307,1227 @@
       ]
     },
     {
+      "name": "a tab after a list's mark, then a line at two spaces",
+      "content": "-\ta\n\n  b",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a tab after a list's mark, then a line at a tab",
+      "content": "-\ta\n\n\tb\n- c",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": true,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "c"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a tab after a number, then a line at three spaces",
+      "content": "1.\ta\n\n   b",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": true,
+          "start": 1,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two tabs after a list's mark",
+      "content": "-\t\ta\n\n\t\tb",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "afterTextRow",
+                  "children": [
+                    {"type": "code", "lang": null, "meta": null, "value": "  a\n\n  b"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code in a quote that starts within a tab",
+      "content": ">\t\ta\n>\t\t\tb",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "afterTextRow",
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": "  a\n  \tb"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fenced code in a list indented by a tab",
+      "content": "- ```\n\ta\n\t\tb\n  ```",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "afterTextRow",
+                  "children": [
+                    {"type": "code", "lang": null, "meta": null, "value": "  a\n  \tb"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code in a list item of two lines",
+      "content": "-     a\n      b\n\n      c",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "afterTextRow",
+                  "children": [
+                    {"type": "code", "lang": null, "meta": null, "value": "a\nb\n\nc"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code in a quote of two lines",
+      "content": ">     a\n>     b",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "afterTextRow",
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": "a\nb"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code in a list item after a line of text",
+      "content": "a\n1.     b\n       c",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": true,
+          "start": 1,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "afterTextRow",
+                  "children": [
+                    {"type": "code", "lang": null, "meta": null, "value": "b\nc"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code in a quote after a line of text",
+      "content": "a\n>     b",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "afterTextRow",
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": "b"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a list item with nothing in it after a line of text in a list",
+      "content": "- a\n- -\n  b",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "list",
+                  "ordered": false,
+                  "start": null,
+                  "spread": false,
+                  "children": [
+                    {
+                      "type": "listItem",
+                      "checked": null,
+                      "spread": false,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an empty list item after code, which does not interrupt it",
+      "content": "    a\n-\nb",
+      "tree": [
+        {"type": "code", "lang": null, "meta": null, "value": "a"},
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "-\nb"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a second number after text that ended a list",
+      "content": "- a\n\nb\n2. c",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b\n2. c"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a hash as a word of a heading",
+      "content": "# #a b\n## c # d #\n# # #\n# a#",
+      "tree": [
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "#a b"}
+          ]
+        },
+        {
+          "type": "heading",
+          "depth": 2,
+          "children": [
+            {"type": "text", "value": "c # d"}
+          ]
+        },
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "#"}
+          ]
+        },
+        {
+          "type": "heading",
+          "depth": 1,
+          "children": [
+            {"type": "text", "value": "a#"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a table whose head starts with bold, a word in i, and code",
+      "content": "**a** | b\n--- | ---\nitem | 1\n\nitem | b\n--- | ---\n`c` | 2\n_d_ | 3\n\n`a` | b\n-|-\nemail | 4",
+      "tree": [
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {
+                      "type": "strong",
+                      "children": [
+                        {"type": "text", "value": "a"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "item"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "1"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "align": [null, null],
+          "children": [
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "item"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "inlineCode", "value": "c"}
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "2"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "children": [
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {
+                      "type": "emphasis",
+                      "children": [
+                        {"type": "text", "value": "d"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "children": [
+                    {"type": "text", "value": "3"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null, null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "inlineCode", "value": "a"}
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "b"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "email"}
+                      ]
+                    },
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "4"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a table of one row of backticks",
+      "content": "``\n|-",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "table",
+              "align": [null],
+              "children": [
+                {
+                  "type": "tableRow",
+                  "children": [
+                    {
+                      "type": "tableCell",
+                      "children": [
+                        {"type": "text", "value": "``"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "text after a quoted heading's underline",
+      "content": "> a\n> ---\nb\n\n- c\n  ===\nd",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "heading",
+              "depth": 2,
+              "children": [
+                {"type": "text", "value": "a"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"}
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "heading",
+                  "depth": 1,
+                  "children": [
+                    {"type": "text", "value": "c"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "d"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lines of hyphens after a heading's underline",
+      "content": "a\n---\n---\n---\nb",
+      "tree": [
+        {
+          "type": "heading",
+          "depth": 2,
+          "children": [
+            {"type": "text", "value": "a"}
+          ]
+        },
+        {"type": "thematicBreak"},
+        {"type": "thematicBreak"},
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a line of hyphens after definitions",
+      "content": "[a]: b\n[c]: d\n---\ne",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[a]: b"}
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "[c]: d"}
+          ]
+        },
+        {"type": "thematicBreak"},
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "e"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an underline of equals signs after a definition",
+      "content": "> [a]: b\n> ===\nc",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "[a]: b"}
+              ]
+            },
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "===\nc"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "what may begin HTML in a lazy line at the end",
+      "content": "- a\n<",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a\n<"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a comment's first characters in a lazy line at the end",
+      "content": "> a\n<!-",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "a\n<!-"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a closing tag in a lazy line",
+      "content": "- a\n</b>\nc\n\n> d\n</b>\n> > e",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                },
+                {"type": "html", "value": "</b>"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "c"}
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "d"}
+              ]
+            },
+            {
+              "type": "afterTextRow",
+              "children": [
+                {"type": "html", "value": "</b>\n> e"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a script's tag in a lazy line after one with a pipe",
+      "content": "- a|\n<script x>\n\nb",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a|"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "afterTextRow",
+          "children": [
+            {"type": "html", "value": "<script x>\n\nb"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "code that starts and ends with a line ending",
+      "content": "`` a\nb\n`` `\na` `b\n`",
+      "tree": [
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "inlineCode", "value": "a\nb"},
+            {"type": "text", "value": " "},
+            {"type": "inlineCode", "value": "\na"},
+            {"type": "text", "value": " "},
+            {"type": "inlineCode", "value": "b\n"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty lines of code in a footnote",
+      "content": "[^a]: ```\n    b\n      \n    c\n    ```",
+      "tree": [
+        {
+          "type": "afterTextRow",
+          "children": [
+            {
+              "type": "footnoteDefinition",
+              "identifier": "a",
+              "label": "a",
+              "children": [
+                {"type": "code", "lang": null, "meta": null, "value": "b\n      \nc"}
+              ]
+            },
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a mark of emphasis alone on a line right after the mark of a quote",
+      "content": "> **a b\n>**\n\n> ~c\n>~ d",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "**a b\n**"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "~c\n~ d"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two empty lines within a list item",
+      "content": "- a\n\n\nb",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "b"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two empty lines between the last items of a list",
+      "content": "- a\n- b\n\n\n- c",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": true,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "c"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty lines after a list",
+      "content": "- a\n- b\n\n\nc",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"}
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {"type": "text", "value": "c"},
+            {"type": "afterText"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty lines of a quote after a list within it",
+      "content": "> - a\n>\n>\n> b",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "spread": true,
+              "children": [
+                {
+                  "type": "listItem",
+                  "checked": null,
+                  "spread": false,
+                  "children": [
+                    {
+                      "type": "paragraph",
+                      "children": [
+                        {"type": "text", "value": "a"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "b"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an empty list item, then another",
+      "content": "- -\n- a",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "list",
+                  "ordered": false,
+                  "start": null,
+                  "spread": false,
+                  "children": [
+                    {
+                      "type": "listItem",
+                      "checked": null,
+                      "spread": false,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "a"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an empty quote in a list item, then text",
+      "content": "- >\n  b",
+      "tree": [
+        {
+          "type": "list",
+          "ordered": false,
+          "start": null,
+          "spread": false,
+          "children": [
+            {
+              "type": "listItem",
+              "checked": null,
+              "spread": false,
+              "children": [
+                {
+                  "type": "blockquote",
+                  "children": []
+                },
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {"type": "text", "value": "b"},
+                    {"type": "afterText"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HTML with no end in a quote that ends the message",
+      "content": "> a\n>\n> <!A\n",
+      "tree": [
+        {
+          "type": "blockquote",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {"type": "text", "value": "a"}
+              ]
+            },
+            {
+              "type": "afterTextRow",
+              "children": [
+                {"type": "html", "value": "<!A"},
+                {"type": "afterText"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "footnotes nested past the limit after a line of text",
       "content": "a\n[^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: [^a]: b",
       "tree": [

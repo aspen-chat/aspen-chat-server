@@ -109,8 +109,9 @@ impl Sync {
 
     /// Reads one channel the store lacks in the background, once: a DM from before the last
     /// listing, or a thread a message names, whose summary it shows. One the caller may not
-    /// see, or that is gone, is marked missing; a read that fails otherwise is left for the next
-    /// view that needs it to ask again.
+    /// see, or that is gone, is marked missing. One whose read fails otherwise is asked for
+    /// again once the connection comes back or the store is read again, and not before: a view
+    /// asks whenever it is drawn, and is drawn again as the read ends.
     pub fn ensure_channel(&self, channel: ChannelId) {
         {
             let store = self.store();
@@ -118,13 +119,23 @@ impl Sync {
                 return;
             }
         }
-        if !self.0.state.borrow_mut().channel_loads.insert(channel) {
-            return;
+        {
+            let mut state = self.0.state.borrow_mut();
+            if state.channels_unanswered.contains(&channel) || !state.channel_loads.insert(channel)
+            {
+                return;
+            }
         }
         let sync = self.clone();
         self.spawn(async move {
-            let _ = sync.read_channel(channel).await;
-            sync.0.state.borrow_mut().channel_loads.remove(&channel);
+            let read = sync.read_channel(channel).await;
+            {
+                let mut state = sync.0.state.borrow_mut();
+                state.channel_loads.remove(&channel);
+                if read.is_err() {
+                    state.channels_unanswered.insert(channel);
+                }
+            }
             // What shows the read under way ([`Sync::channel_loading`]) is drawn again, as a
             // read that failed writes nothing that would.
             sync.tell(&[Topic::Channel(channel)]);

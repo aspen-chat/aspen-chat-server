@@ -398,12 +398,10 @@ pub fn cont_start(tokenizer: &mut Tokenizer) -> State {
 /// > | ␠␠␊
 ///     ^
 /// ```
-pub fn cont_blank(tokenizer: &mut Tokenizer) -> State {
-    if matches!(tokenizer.current, Some(b'\t' | b' ')) {
-        State::Retry(space_or_tab_min_max(tokenizer, 0, TAB_SIZE))
-    } else {
-        State::Ok
-    }
+///
+/// Aspen fork: the line’s white space is left to what the definition holds, as code keeps it.
+pub fn cont_blank(_tokenizer: &mut Tokenizer) -> State {
+    State::Ok
 }
 
 /// Start of footnote definition continuation, at a filled line.

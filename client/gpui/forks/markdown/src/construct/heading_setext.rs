@@ -70,7 +70,10 @@
 //! [wiki_setext]: https://en.wikipedia.org/wiki/Setext
 //! [atx]: http://www.aaronsw.com/2002/atx/
 
-use crate::construct::partial_space_or_tab::{space_or_tab, space_or_tab_min_max};
+use crate::construct::{
+    content,
+    partial_space_or_tab::{space_or_tab, space_or_tab_min_max},
+};
 use crate::event::{Content, Event, Kind, Link, Name};
 use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
@@ -91,13 +94,15 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
         && !tokenizer.lazy()
         && !tokenizer.pierce()
         // Require a paragraph before.
+        // Aspen fork: not an underline, which ends the heading, so that a line of `-` after one is a
+        // thematic break.
         && (!tokenizer.events.is_empty()
-            && matches!(tokenizer.events[skip::opt_back(
+            && tokenizer.events[skip::opt_back(
                 &tokenizer.events,
                 tokenizer.events.len() - 1,
                 &[Name::LineEnding, Name::SpaceOrTab],
             )]
-            .name, Name::Content | Name::HeadingSetextUnderline))
+            .name == Name::Content)
     {
         tokenizer.enter(Name::HeadingSetextUnderline);
 
@@ -171,6 +176,8 @@ pub fn inside(tokenizer: &mut Tokenizer) -> State {
 /// ```
 pub fn after(tokenizer: &mut Tokenizer) -> State {
     match tokenizer.current {
+        // Aspen fork: nothing to underline, where the paragraph before is only definitions so far.
+        None | Some(b'\n') if content::is_definitions(tokenizer) => State::Nok,
         None | Some(b'\n') => {
             // Feel free to interrupt.
             tokenizer.interrupt = false;
@@ -243,9 +250,6 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
                 tokenizer.map.add(enter + 1, exit - enter, vec![]);
                 // Remove old Paragraph:Enter.
                 tokenizer.map.add(exit + 3, 1, vec![]);
-                // Aspen fork: and leave its name to the new one, for an underline of the paragraph
-                // to find where the paragraph starts now.
-                tokenizer.events[exit + 3].name = Name::Data;
             } else {
                 // Swap type.
                 tokenizer.events[enter].name = Name::Paragraph;

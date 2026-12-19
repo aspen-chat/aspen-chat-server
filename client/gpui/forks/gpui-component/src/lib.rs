@@ -182,6 +182,27 @@ pub(crate) fn close_label(cx: &App) -> SharedString {
         .map_or_else(|| "Close".into(), |label| label.0.clone())
 }
 
+/// Aspen fork: what [`on_layer_failed`] set.
+struct LayerFailed(std::rc::Rc<dyn Fn(&mut gpui::Window, &mut App)>);
+
+impl gpui::Global for LayerFailed {}
+
+/// Aspen fork: calls `tell` after a dialog or sheet that failed to draw (a panic as it was built,
+/// laid out, or painted) has closed, for the app to say so. What else the kit draws over the
+/// application and fails to, a notification among them, goes without a word, so telling of a
+/// failure with one never tells of itself.
+pub fn on_layer_failed(tell: impl Fn(&mut gpui::Window, &mut App) + 'static, cx: &mut App) {
+    cx.set_global(LayerFailed(std::rc::Rc::new(tell)));
+}
+
+/// Aspen fork: calls what [`on_layer_failed`] set.
+pub(crate) fn tell_layer_failed(window: &mut gpui::Window, cx: &mut App) {
+    if let Some(LayerFailed(tell)) = cx.try_global::<LayerFailed>() {
+        let tell = tell.clone();
+        tell(window, cx);
+    }
+}
+
 /// Whether measurement logging is enabled, read once per process.
 ///
 /// Measurement is a startup debug flag, and the table queries it for every

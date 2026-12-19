@@ -332,6 +332,13 @@ impl TooltipOverlay {
 }
 
 impl TooltipOverlay {
+    /// Aspen fork: drops the tooltip at once, shown or leaving, without drawing it again: one that
+    /// failed to draw.
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
+        self.hide(cx);
+        self.leaving = None;
+    }
+
     /// Aspen fork: hides the tooltip shown, which leaves before it goes.
     fn leave(&mut self, cx: &App) {
         if let Some(content) = self.content.take() {

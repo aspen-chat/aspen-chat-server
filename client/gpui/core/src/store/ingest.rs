@@ -41,6 +41,7 @@ impl RecordStore {
     }
 
     fn install_bootstrap(&mut self, me: User, communities: Vec<Community>, included: Included) {
+        self.bootstraps += 1;
         self.my_user_id = Some(me.id);
         self.put_user(me);
         self.touch(Topic::Me);

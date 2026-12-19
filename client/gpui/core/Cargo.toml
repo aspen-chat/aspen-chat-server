@@ -6,6 +6,11 @@ license.workspace = true
 publish.workspace = true
 description = "The GPUI client's core, free of any UI: its view of the server (requests, the event stream, the record store and what keeps it in step), its strings, and the rules it shares with the TypeScript client through spec/."
 
+[features]
+# The fakes the core's tests answer it with (`testing`), for the app's tests. Builds of the app leave
+# it off.
+testing = []
+
 [dependencies]
 aspen_client_api = { path = "../api" }
 aspen_client_markup = { path = "../markup" }

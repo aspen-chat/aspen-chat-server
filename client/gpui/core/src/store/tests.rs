@@ -193,6 +193,33 @@ fn a_page_read_above_never_drops_the_newest_message_in_view() {
     assert_eq!(window.ids.last(), Some(&mid(1199)));
 }
 
+/// A message older than a window that has older ones to read is left to the page that reaches it:
+/// what lies between the two is not known. A window that begins at the channel's first takes it.
+#[test]
+fn a_message_told_of_late_joins_no_window_that_begins_after_it() {
+    let (mut store, _) = store();
+    let page = |from: usize| {
+        (from..from + 10)
+            .map(|n| message(n, 1, json!({})))
+            .collect()
+    };
+    store.replace_window(cid(1), page(100), true, true, None);
+    for n in [50, 95, 105, 110] {
+        store.apply_event(created(message(n, 1, json!({}))));
+    }
+    let window = store.messages(cid(1)).expect("a window");
+    assert_eq!(window.ids, (100..=110).map(mid).collect::<Vec<_>>());
+    assert!(window.has_older);
+    store.prepend_window(cid(1), page(90), true, None, None);
+    let window = store.messages(cid(1)).expect("a window");
+    assert_eq!(window.ids, (90..=110).map(mid).collect::<Vec<_>>());
+
+    store.replace_window(cid(1), page(100), false, true, None);
+    store.apply_event(created(message(99, 1, json!({}))));
+    let window = store.messages(cid(1)).expect("a window");
+    assert_eq!(window.ids, (99..=110).map(mid).collect::<Vec<_>>());
+}
+
 #[test]
 fn a_window_followed_live_lets_its_oldest_go_only_well_past_its_cap() {
     let (mut store, _) = store();

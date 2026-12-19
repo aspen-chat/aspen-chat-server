@@ -285,7 +285,14 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                 let exit = &tokenizer.events[end];
 
                 let marker = tokenizer.parse_state.bytes[enter.point.index];
-                let before_char = char_before_index(tokenizer.parse_state.bytes, enter.point.index);
+                // Aspen fork: what is before a line’s first character is the line ending, not the
+                // mark of a container that the line continues (`>` in `>**`).
+                let starts_line = index > 0 && tokenizer.events[index - 1].name == Name::LineEnding;
+                let before_char = if starts_line {
+                    Some('\n')
+                } else {
+                    char_before_index(tokenizer.parse_state.bytes, enter.point.index)
+                };
                 let before = classify_opt(before_char);
                 let after_char = char_after_index(tokenizer.parse_state.bytes, exit.point.index);
                 let after = classify_opt(after_char);

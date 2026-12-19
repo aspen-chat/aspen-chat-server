@@ -441,7 +441,10 @@ pub fn head_delimiter_start(tokenizer: &mut Tokenizer) -> State {
     // Reset `interrupt`.
     tokenizer.interrupt = false;
 
-    if tokenizer.lazy() || tokenizer.pierce() {
+    // Aspen fork: a line that opens a container is not asked about, as the flow has ended before it.
+    if tokenizer.lazy() {
+        // Aspen fork: what the row before left, which the line’s next construct would go by.
+        tokenizer.tokenize_state.seen = false;
         tokenizer.tokenize_state.size = 0;
         State::Nok
     } else {

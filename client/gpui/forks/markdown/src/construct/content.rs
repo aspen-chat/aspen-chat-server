@@ -29,6 +29,7 @@ use crate::resolve::Name as ResolveName;
 use crate::state::{Name as StateName, State};
 use crate::subtokenize::{subtokenize, Subresult};
 use crate::tokenizer::Tokenizer;
+use crate::util::skip;
 use alloc::vec;
 
 /// Before a content chunk.
@@ -107,6 +108,52 @@ pub fn definition_after(tokenizer: &mut Tokenizer) -> State {
         tokenizer.exit(Name::LineEnding);
         State::Next(StateName::ContentDefinitionBefore)
     }
+}
+
+/// Aspen fork: whether the last content, which the tokenizer is on the line after, holds definitions
+/// and nothing else, so that an underline has no text to be of.
+///
+/// This reads the content as it will be read once the flow is whole. It is asked about a line that
+/// looks like an underline, and what it refuses adds text to the content, so it reads a line twice
+/// at most.
+pub fn is_definitions(tokenizer: &Tokenizer) -> bool {
+    let events = &tokenizer.events;
+    // Each line is a chunk of its own, a line ending from the next; a container that opens on a line
+    // starts other content.
+    let last = skip::to_back(events, events.len() - 1, &[Name::Content]) - 1;
+    let mut first = last;
+    while first >= 4
+        && events[first - 1].name == Name::LineEnding
+        && events[first - 3].name == Name::Content
+        && !tokenizer.pierced_at(events[first].point.line)
+    {
+        first -= 4;
+    }
+
+    let bytes = tokenizer.parse_state.bytes;
+    let text = &bytes[events[first].point.index..events[last + 1].point.index];
+    if text.iter().find(|byte| !matches!(byte, b'\t' | b' ')) != Some(&b'[') {
+        return false;
+    }
+
+    let mut child = Tokenizer::new(events[first].point.clone(), tokenizer.parse_state);
+    let mut state = State::Next(StateName::ContentDefinitionBefore);
+    for enter in (first..=last).step_by(4) {
+        let from = &events[enter].point;
+        // Up to where the next line starts, or the last one ends.
+        let to = &events[enter + if enter == last { 1 } else { 3 }].point;
+        if enter != first {
+            child.define_skip(from.clone());
+        }
+        state = child.push((from.index, from.vs), (to.index, to.vs), state);
+    }
+
+    // Only MDX, which the content a flow holds has none of, fails.
+    child.flush(state, false).is_ok()
+        && !child
+            .events
+            .iter()
+            .any(|event| event.name == Name::Paragraph)
 }
 
 /// Merge `Content` chunks, which currently span a single line, into actual

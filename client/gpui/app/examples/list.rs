@@ -674,8 +674,8 @@ fn reading_back_short_lines(
     let window = sign_in_at(cx, &io, origin, reader, size(px(1100.), px(1400.)));
     settle(cx, window, |window| shows_box(window, "general"));
     // Made once the reader is in, so only the event stream can show it to them, and its row says
-    // that their stream is connected. A channel opened before then would be given its lines of the
-    // last minute by the stream's replay, leaving no older page to read.
+    // that their stream is connected. A channel opened before then is given its lines of the last
+    // minute by the stream's replay, and so reads fewer older pages, at a time of the replay's.
     let poster = support::signed_in(&Io::new().unwrap(), origin, owner);
     let channel = block_on(
         poster.call(operations::create_channel(&support::request(json!({

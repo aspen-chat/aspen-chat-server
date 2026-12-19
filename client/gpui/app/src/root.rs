@@ -186,6 +186,7 @@ impl Root {
         crate::fonts::library::install_in_browser(profile.storage.clone(), cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);
+        crate::contained::tell_of_layers(cx);
         crate::system_text_size::install(cx);
         crate::named_menu::bind_menu_key(cx);
         let this = cx.weak_entity();
