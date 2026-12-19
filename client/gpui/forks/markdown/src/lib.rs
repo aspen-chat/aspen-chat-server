@@ -36,6 +36,7 @@
 extern crate alloc;
 mod configuration;
 mod construct;
+mod container_ends;
 mod event;
 mod parser;
 mod resolve;
@@ -163,7 +164,8 @@ pub fn to_html_with_options(value: &str, options: &Options) -> Result<String, me
 /// # }
 /// ```
 pub fn to_mdast(value: &str, options: &ParseOptions) -> Result<mdast::Node, message::Message> {
-    let (events, parse_state) = parser::parse(value, options, usize::MAX)?;
+    let (mut events, parse_state) = parser::parse(value, options, usize::MAX)?;
+    container_ends::end_before_empty_lines(&mut events);
     let node = to_mdast::compile(&events, parse_state.bytes)?;
     Ok(node)
 }
@@ -186,7 +188,8 @@ pub fn to_mdast_with_parts(
     options: &ParseOptions,
     max_containers: usize,
 ) -> Result<(mdast::Node, alloc::vec::Vec<WrittenPart>), message::Message> {
-    let (events, parse_state) = parser::parse(value, options, max_containers)?;
+    let (mut events, parse_state) = parser::parse(value, options, max_containers)?;
+    container_ends::end_before_empty_lines(&mut events);
     let node = to_mdast::compile(&events, parse_state.bytes)?;
     Ok((node, written_parts::written_parts(&events)))
 }

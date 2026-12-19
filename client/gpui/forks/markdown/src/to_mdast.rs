@@ -1,6 +1,7 @@
 //! Turn events into a syntax tree.
 
-use crate::event::{Event, Kind, Name};
+use crate::container_ends::{list_shape, ItemShape};
+use crate::event::{self, Event, Kind, Name};
 use crate::mdast::{
     AttributeContent, AttributeValue, AttributeValueExpression, Blockquote, Break, Code,
     Definition, Delete, Emphasis, FootnoteDefinition, FootnoteReference, Heading, Html, Image,
@@ -15,7 +16,7 @@ use crate::util::{
     character_reference::{
         decode as decode_character_reference, parse as parse_character_reference,
     },
-    infer::{gfm_table_align, list_item_loose, list_loose},
+    infer::gfm_table_align,
     mdx_collect::{collect, Result as CollectResult},
     normalize_identifier::normalize_identifier,
     slice::{Position as SlicePosition, Slice},
@@ -27,7 +28,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use core::str;
+use core::{iter, str};
 
 /// A reference to something.
 #[derive(Debug)]
@@ -132,6 +133,10 @@ struct CompileContext<'a> {
     jsx_tag: Option<JsxTag>,
     media_reference_stack: Vec<Reference>,
     raw_flow_fence_seen: bool,
+    /// Aspen fork: the items to come of the lists that are open, the next one last.
+    list_items: Vec<ItemShape>,
+    /// Aspen fork: where each open list item ends.
+    list_item_ends: Vec<event::Point>,
     // Intermediate results.
     /// Primary tree and buffers.
     trees: Vec<OpenTree>,
@@ -169,6 +174,8 @@ impl<'a> CompileContext<'a> {
             jsx_tag: None,
             media_reference_stack: vec![],
             raw_flow_fence_seen: false,
+            list_items: vec![],
+            list_item_ends: vec![],
             trees: vec![OpenTree::new(tree)],
             index: 0,
         }
@@ -783,11 +790,12 @@ fn on_enter_link(context: &mut CompileContext) {
 /// Handle [`Enter`][Kind::Enter]:{[`ListOrdered`][Name::ListOrdered],[`ListUnordered`][Name::ListUnordered]}.
 fn on_enter_list(context: &mut CompileContext) {
     let ordered = context.events[context.index].name == Name::ListOrdered;
-    let spread = list_loose(context.events, context.index, false);
+    let shape = list_shape(context.events, context.index);
+    context.list_items.extend(shape.items.into_iter().rev());
 
     context.tail_push(Node::List(List {
         ordered,
-        spread,
+        spread: shape.spread,
         start: None,
         children: vec![],
         position: None,
@@ -796,10 +804,14 @@ fn on_enter_list(context: &mut CompileContext) {
 
 /// Handle [`Enter`][Kind::Enter]:[`ListItem`][Name::ListItem].
 fn on_enter_list_item(context: &mut CompileContext) {
-    let spread = list_item_loose(context.events, context.index);
+    let shape = context
+        .list_items
+        .pop()
+        .expect("expected a shape for each item");
+    context.list_item_ends.push(shape.end);
 
     context.tail_push(Node::ListItem(ListItem {
-        spread,
+        spread: shape.spread,
         checked: None,
         children: vec![],
         position: None,
@@ -1123,14 +1135,24 @@ fn on_exit_raw_text(context: &mut CompileContext) -> Result<(), message::Message
         }
     }
 
-    let value_bytes = value.as_bytes();
-    if value.len() > 2
-        && value_bytes[0] == b' '
-        && value_bytes[value.len() - 1] == b' '
-        && !value_bytes.iter().all(|b| *b == b' ')
+    // Aspen fork: a line ending at either end is taken off as a space is.
+    let is_padding = |c: char| matches!(c, ' ' | '\n' | '\r');
+    if value.starts_with(is_padding)
+        && value.ends_with(is_padding)
+        && !value.chars().all(is_padding)
     {
-        value.remove(0);
-        value.pop();
+        for end in ["\r\n", "\n", "\r", " "] {
+            if let Some(rest) = value.strip_suffix(end) {
+                value.truncate(rest.len());
+                break;
+            }
+        }
+        for start in ["\r\n", "\n", "\r", " "] {
+            if value.starts_with(start) {
+                value.drain(..start.len());
+                break;
+            }
+        }
     }
 
     match context.tail_mut() {
@@ -1150,6 +1172,9 @@ fn on_exit_data(context: &mut CompileContext) -> Result<(), message::Message> {
         &SlicePosition::from_exit_event(context.events, context.index),
     );
     if let Node::Text(text) = context.tail_mut() {
+        // Aspen fork: code that starts within a tab, some of whose columns are its block's, holds the
+        // rest of them as spaces.
+        text.value.extend(iter::repeat(' ').take(value.before));
         text.value.push_str(value.as_str());
     } else {
         unreachable!("expected text on stack");
@@ -1486,6 +1511,17 @@ fn on_exit_list_item(context: &mut CompileContext) -> Result<(), message::Messag
     }
 
     on_exit(context)?;
+
+    // Aspen fork: an item ends before the empty lines after it.
+    let end = context
+        .list_item_ends
+        .pop()
+        .expect("expected an end for each item")
+        .to_unist();
+    if let Some(Node::ListItem(item)) = context.tail_mut().children_mut().and_then(|c| c.last_mut())
+    {
+        item.position.as_mut().unwrap().end = end;
+    }
 
     Ok(())
 }

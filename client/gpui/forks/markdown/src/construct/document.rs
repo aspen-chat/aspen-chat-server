@@ -9,6 +9,7 @@
 //! * [List item][crate::construct::list_item]
 //! * [GFM: Footnote definition][crate::construct::gfm_footnote_definition]
 
+use crate::construct::html_flow;
 use crate::event::{Content, Event, Kind, Link, Name};
 use crate::message;
 use crate::state::{Name as StateName, State};
@@ -141,12 +142,16 @@ pub fn container_existing_after(tokenizer: &mut Tokenizer) -> State {
 pub fn container_new_before(tokenizer: &mut Tokenizer) -> State {
     // If we have completely continued, restore the flow’s past `interrupt`
     // status.
-    if tokenizer.tokenize_state.document_continued
-        == tokenizer.tokenize_state.document_container_stack.len()
+    // Aspen fork: once, before the line’s first new container: whether that one interrupts something
+    // holds for those it opens right after itself too. Indented code is interrupted until the line
+    // after it was read.
+    if !tokenizer.tokenize_state.document_pierce
+        && tokenizer.tokenize_state.document_continued
+            == tokenizer.tokenize_state.document_container_stack.len()
     {
         let child = tokenizer.tokenize_state.document_child.as_ref().unwrap();
 
-        tokenizer.interrupt = child.interrupt;
+        tokenizer.interrupt = child.interrupt || child.stack.contains(&Name::CodeIndented);
 
         // …and if we’re in a concrete construct, new containers can’t “pierce”
         // into them.
@@ -276,6 +281,13 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
             return State::Error(message);
         }
     }
+    // Aspen fork: the flow ends too where every container continued, so that what starts in the new
+    // one interrupts nothing.
+    else if tokenizer.tokenize_state.document_child_state.is_some() {
+        if let Err(message) = exit_containers(tokenizer, &Phase::Prefix) {
+            return State::Error(message);
+        }
+    }
 
     // We are “piercing” into the flow with a new container.
     tokenizer.tokenize_state.document_pierce = true;
@@ -285,7 +297,6 @@ pub fn container_new_after(tokenizer: &mut Tokenizer) -> State {
         .document_container_stack
         .push(container);
     tokenizer.tokenize_state.document_continued += 1;
-    tokenizer.interrupt = false;
     State::Retry(StateName::DocumentContainerNewBefore)
 }
 
@@ -380,7 +391,15 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
         state,
     );
 
-    tokenizer.tokenize_state.document_child_state = Some(state);
+    // Aspen fork: what a last line with no line ending may begin is told at the end, before asking if
+    // it is lazy.
+    if tokenizer.current.is_none() && tokenizer.previous != Some(b'\n') {
+        if let Err(message) = child.flush(state, false) {
+            return State::Error(message);
+        }
+    } else {
+        tokenizer.tokenize_state.document_child_state = Some(state);
+    }
 
     // If we’re in a lazy line, and the previous (lazy or not) line is something
     // that can be lazy, and this line is that too, allow it.
@@ -430,6 +449,10 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
         document_lazy_continuation_current = ends_in_text(&child.events);
     }
 
+    // Aspen fork: such HTML is in the text’s container, as micromark reads the line as the text’s until
+    // it knows where the HTML ends. Nothing lazy goes on from it.
+    let interrupted_by_html = html_flow::interrupts_lazily(child);
+
     // Reset “piercing”.
     tokenizer.tokenize_state.document_pierce = false;
 
@@ -437,7 +460,7 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
     if tokenizer.tokenize_state.document_continued
         != tokenizer.tokenize_state.document_container_stack.len()
         && tokenizer.tokenize_state.document_lazy_accepting_before
-        && document_lazy_continuation_current
+        && (document_lazy_continuation_current || interrupted_by_html)
     {
         tokenizer.tokenize_state.document_continued =
             tokenizer.tokenize_state.document_container_stack.len();
@@ -455,6 +478,24 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
 
     if tokenizer.current.is_none() {
         tokenizer.tokenize_state.document_continued = 0;
+        // Aspen fork: the end is not a line of a quote, so what the quote holds ends before the last
+        // line ending. The line was told of already where it has a container’s mark.
+        if tokenizer.previous == Some(b'\n')
+            && tokenizer
+                .tokenize_state
+                .document_container_stack
+                .iter()
+                .any(|container| container.kind == Container::BlockQuote)
+        {
+            let child = tokenizer.tokenize_state.document_child.as_mut().unwrap();
+            child.define_line_containers(
+                tokenizer.point.line,
+                LineContainers {
+                    lazy: true,
+                    pierce: false,
+                },
+            );
+        }
         if let Err(message) = exit_containers(tokenizer, &Phase::Eof) {
             return State::Error(message);
         }
@@ -470,20 +511,14 @@ pub fn flow_end(tokenizer: &mut Tokenizer) -> State {
     }
 }
 
-/// Aspen fork: whether the last events, but for a line ending, are of a paragraph or of a setext
-/// heading underline.
+/// Aspen fork: whether the last events, but for a line ending, are of a paragraph. A heading’s
+/// underline ends its text, so what comes after a quoted one is not in the quote.
 ///
-/// One line ending at most comes after either, since an empty line after them is a blank line
-/// ending. More than one are in fenced code or HTML, which may hold an empty line for each
+/// One line ending at most comes after it, since an empty line after it is a blank line ending. More than one are in fenced code or HTML, which may hold an empty line for each
 /// character of a message, so they are not skipped: that would read them all again at each line.
 fn ends_in_text(events: &[Event]) -> bool {
     let last = |back: usize| events.iter().rev().nth(back).map(|event| &event.name);
-    let is_text = |back: usize| {
-        matches!(
-            last(back),
-            Some(Name::Content | Name::HeadingSetextUnderline)
-        )
-    };
+    let is_text = |back: usize| last(back) == Some(&Name::Content);
 
     if last(0) == Some(&Name::LineEnding) {
         // This is asked at each line, so two are told of before there are more.
@@ -515,6 +550,9 @@ fn exit_containers(tokenizer: &mut Tokenizer, phase: &Phase) -> Result<(), messa
             .unwrap_or(State::Next(StateName::FlowStart));
 
         child.flush(state, false)?;
+        // Aspen fork: only here. Text that closed the containers before it is still open, and what
+        // comes next interrupts it.
+        child.interrupt = false;
     }
 
     if !stack_close.is_empty() {
@@ -558,8 +596,6 @@ fn exit_containers(tokenizer: &mut Tokenizer, phase: &Phase) -> Result<(), messa
         );
         tokenizer.tokenize_state.document_exits[index] = Some(exits);
     }
-
-    child.interrupt = false;
 
     Ok(())
 }

@@ -146,7 +146,9 @@ pub fn after(tokenizer: &mut Tokenizer) -> State {
 ///   |     bbb
 /// ```
 pub fn further_start(tokenizer: &mut Tokenizer) -> State {
-    if tokenizer.lazy() || tokenizer.pierce() {
+    // Aspen fork: a line that opens a container is not asked about, as the flow has ended before it.
+    // The code’s own first line may open one.
+    if tokenizer.lazy() {
         return State::Nok;
     }
 
