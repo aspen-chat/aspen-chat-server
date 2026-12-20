@@ -141,12 +141,7 @@ export function PresenceMenu({ me, groundClassName }: { me: User; groundClassNam
               }}
             >
               <MenuItem id="online" textValue={m.status.online} className={itemClass}>
-                <Choice
-                  status="online"
-                  title={m.status.online}
-                  detail={m.presence.descriptions.online}
-                  chosen={chosen === null}
-                />
+                <Choice status="online" title={m.status.online} chosen={chosen === null} />
               </MenuItem>
               {CHOICES.map((choice) => {
                 const isChosen = chosen?.presenceOverride === choice;
@@ -210,7 +205,8 @@ function Choice({
 }: {
   status: UserOnlineStatus;
   title: string;
-  detail: string;
+  /** What choosing it does, beneath its name; Online, which needs no explaining, has none. */
+  detail?: string;
   chosen: boolean;
   children?: ReactNode;
 }) {
@@ -219,7 +215,7 @@ function Choice({
       <PresenceMark status={status} className="h-3 w-3" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={chosen ? "font-medium" : ""}>{title}</span>
-        <span className="text-xs text-ink-muted">{detail}</span>
+        {detail !== undefined && <span className="text-xs text-ink-muted">{detail}</span>}
       </span>
       {chosen && <CheckIcon size={14} aria-hidden="true" className="shrink-0 text-accent" />}
       {children}

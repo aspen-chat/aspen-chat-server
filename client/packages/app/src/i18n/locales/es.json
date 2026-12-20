@@ -1647,7 +1647,6 @@
     "menu": "Tu estado",
     "change": "Cambiar tu estado: {status}",
     "descriptions": {
-      "online": "En línea o ausente, según si estás usando Aspen",
       "away": "Ausente, incluso mientras usas Aspen",
       "doNotDisturb": "Sin notificaciones, llamadas ni marcas de no leído",
       "invisible": "Desconectado para todos los demás"

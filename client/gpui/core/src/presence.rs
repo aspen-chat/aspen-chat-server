@@ -52,16 +52,17 @@ pub fn status_name(status: UserOnlineStatus) -> String {
     }
 }
 
-/// What choosing a status does, as the menu says beneath its name.
-pub fn status_description(status: UserOnlineStatus) -> String {
+/// What choosing a status does, as the menu says beneath its name, where it says anything.
+pub fn status_description(status: UserOnlineStatus) -> Option<String> {
     match status {
-        UserOnlineStatus::Online => tr::presence::descriptions::online(),
-        UserOnlineStatus::Away => tr::presence::descriptions::away(),
-        UserOnlineStatus::DoNotDisturb => tr::presence::descriptions::do_not_disturb(),
-        UserOnlineStatus::Invisible => tr::presence::descriptions::invisible(),
+        // Online is what the caller is without choosing anything; its name says enough.
+        UserOnlineStatus::Online => None,
+        UserOnlineStatus::Away => Some(tr::presence::descriptions::away()),
+        UserOnlineStatus::DoNotDisturb => Some(tr::presence::descriptions::do_not_disturb()),
+        UserOnlineStatus::Invisible => Some(tr::presence::descriptions::invisible()),
         // Not offered: offline is what the caller is to others when no connection of theirs
         // is open, and a status this build does not know is never one to choose.
-        UserOnlineStatus::Offline | UserOnlineStatus::Unrecognized => String::new(),
+        UserOnlineStatus::Offline | UserOnlineStatus::Unrecognized => None,
     }
 }
 
@@ -92,6 +93,14 @@ mod tests {
     }
 
     #[test]
+    fn online_alone_says_nothing_beneath_its_name() {
+        assert_eq!(status_description(UserOnlineStatus::Online), None);
+        for status in CHOICES.map(UserOnlineStatus::from) {
+            assert!(status_description(status).is_some(), "{status:?}");
+        }
+    }
+
+    #[test]
     fn invisible_shows_as_offline_does() {
         assert!(shows_connected(UserOnlineStatus::DoNotDisturb));
         assert!(!shows_connected(UserOnlineStatus::Invisible));
@@ -104,6 +113,6 @@ mod tests {
             serde_json::from_value(serde_json::json!("lurking")).unwrap();
         assert_eq!(status_name(unknown), tr::status::offline());
         assert!(!shows_connected(unknown));
-        assert_eq!(status_description(unknown), "");
+        assert_eq!(status_description(unknown), None);
     }
 }
