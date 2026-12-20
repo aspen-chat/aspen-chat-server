@@ -169,22 +169,40 @@ struct Pending {
     pending: i64,
 }
 
-/// Queues the making of the preview of attachment `id`, of `mime_type`, uploaded by `uploader`,
-/// in the transaction that confirms it, unless the account charged for it already has
-/// [`MAX_PENDING_PER_ACCOUNT`] waiting. Answers whether it queued one; call [`jobs::wake`] once
-/// it commits if so.
+/// A preview an upload is to have, and the account charged for making it, whose row the
+/// transaction holds until it ends, so two confirmations at once cannot both take its last place.
+pub struct Charged {
+    kind: JobKind,
+    account: crate::UserId,
+}
+
+/// The preview an upload of `uploader`'s of `mime_type` is to have, its account held; `None` for
+/// a file that has none.
+///
+/// Called before the transaction that confirms the upload touches the attachment: a message sent
+/// with the file holds its author's row and then the attachment's
+/// (`message::held::ensure_room_awaiting`), and the two taken the other way round here would
+/// deadlock with it.
+pub async fn charge(
+    conn: &mut AsyncPgConnection,
+    uploader: crate::UserId,
+    mime_type: &str,
+) -> crate::Result<Option<Charged>> {
+    let Some(kind) = kind_of(mime_type) else {
+        return Ok(None);
+    };
+    let account = crate::upload_quota::charged_account(conn, uploader).await?;
+    Ok(Some(Charged { kind, account }))
+}
+
+/// Queues the making of the preview of attachment `id`, in the transaction that confirms it,
+/// unless the account charged for it already has [`MAX_PENDING_PER_ACCOUNT`] waiting. Answers
+/// whether it queued one; call [`jobs::wake`] once it commits if so.
 pub async fn queue(
     conn: &mut AsyncPgConnection,
     id: AttachmentId,
-    uploader: crate::UserId,
-    mime_type: &str,
+    Charged { kind, account }: Charged,
 ) -> crate::Result<bool> {
-    let Some(kind) = kind_of(mime_type) else {
-        return Ok(false);
-    };
-    // Locked until the transaction ends, so two confirmations at once cannot both take the last
-    // place.
-    let account = crate::upload_quota::charged_account(conn, uploader).await?;
     let Pending { pending } = diesel::sql_query(
         "SELECT count(*) AS pending FROM (SELECT 1 FROM job \
          WHERE kind IN ('makePicturePreview', 'makeVideoPoster', 'makeSvgPreview') \
@@ -612,16 +630,20 @@ mod tests {
         ))
         .await
         .unwrap();
-        let queue_one = async |conn: &mut AsyncPgConnection, uploader: Uuid, mime: &str| {
-            queue(
+        let queue_one =
+            async |conn: &mut AsyncPgConnection, uploader: Uuid, mime: &str| match charge(
                 conn,
-                AttachmentId(Uuid::now_v7()),
                 crate::UserId(uploader),
                 mime,
             )
             .await
             .unwrap()
-        };
+            {
+                Some(charged) => queue(conn, AttachmentId(Uuid::now_v7()), charged)
+                    .await
+                    .unwrap(),
+                None => false,
+            };
         for i in 0..MAX_PENDING_PER_ACCOUNT {
             let uploader = if i % 2 == 0 { owner } else { bot };
             assert!(queue_one(&mut conn, uploader, "image/png").await);
