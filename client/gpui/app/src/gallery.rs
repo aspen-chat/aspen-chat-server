@@ -23,6 +23,7 @@ use crate::waiting;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon as Glyph, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -307,6 +308,7 @@ impl Gallery {
             })
             .collect();
         let row = h_flex()
+            .flex_row_dir(cx)
             .id("gallery-thumbnails")
             .justify_center()
             .gap_2()
@@ -398,6 +400,12 @@ impl Render for Gallery {
         let at_start = self.index == 0;
         let at_end = self.index + 1 >= count;
         let description = picture.description.clone().filter(|_| !covered);
+        // The pictures pass beneath the system bars and a display cutout; what is pressed, and a
+        // fitted picture, keep clear of them.
+        let clear = window
+            .insets()
+            .effective()
+            .map(|inset| (*inset).max(px(16.)));
         div()
             .id("gallery")
             .role(Role::Dialog)
@@ -443,10 +451,14 @@ impl Render for Gallery {
                 v_flex()
                     .absolute()
                     .inset_0()
-                    .p_4()
+                    .pt(clear.top)
+                    .pr(clear.right)
+                    .pb(clear.bottom)
+                    .pl(clear.left)
                     .gap_3()
                     .child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .justify_between()
                             .items_center()
                             .child(
@@ -460,6 +472,7 @@ impl Render for Gallery {
                             )
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .gap_2()
                                     .occlude()
                                     // A picture on this device, not yet sent, has no address
@@ -490,6 +503,7 @@ impl Render for Gallery {
                     )
                     .child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .flex_1()
                             .min_h_0()
                             .items_center()

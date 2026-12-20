@@ -191,7 +191,14 @@ impl Gesture {
             }
         };
         let rest = self.scene.frame.rested(self.asked, self.about);
-        let mut acts = Vec::new();
+        // Before a landing, which may make another picture the current one.
+        let mut acts = vec![if !rest.looks_like(self.shown) {
+            Act::Ease(rest)
+        } else if self.carried.is_none() && !self.scene.still && thrown.length() >= COASTING_STOPS {
+            Act::Coast(rest, thrown)
+        } else {
+            Act::Rest(rest)
+        }];
         if let Some(travel) = self.carried {
             acts.push(if broken {
                 Act::SpringBack
@@ -203,13 +210,6 @@ impl Gesture {
                 }
             });
         }
-        acts.push(if !rest.looks_like(self.shown) {
-            Act::Ease(rest)
-        } else if self.carried.is_none() && !self.scene.still && thrown.length() >= COASTING_STOPS {
-            Act::Coast(rest, thrown)
-        } else {
-            Act::Rest(rest)
-        });
         acts
     }
 }
@@ -531,12 +531,12 @@ mod tests {
         assert_eq!(
             ended.acts,
             vec![
+                Act::Rest(side),
                 Act::Land {
                     travel: -40.,
                     velocity: -2.,
                     carried: true
                 },
-                Act::Rest(side),
             ]
         );
     }

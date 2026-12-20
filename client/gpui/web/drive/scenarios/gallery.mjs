@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { api_of } from "../calls.mjs";
-import { Hand, PHONE } from "../fingers.mjs";
+import { Finger, PHONE } from "../touch.mjs";
 import { png } from "../history.mjs";
 
 const { width, height } = PHONE.viewport;
@@ -32,8 +32,13 @@ async function post(app) {
     mimeType: "image/png",
     buffer: png(...NATURAL, colour),
   }));
+  // The message is sent once the deployment has confirmed every upload.
+  let confirmed = 0;
+  app.page.on("response", (response) => {
+    confirmed += Number(/\/attachments\/[^/]+\/confirm$/.test(response.url()) && response.ok());
+  });
   await (await choosing).setFiles(files);
-  await app.find(`Remove ${files.at(-1).name}`, "Button");
+  await app.until(() => confirmed === files.length, "the pictures to be uploaded");
   await app.click("Message", "MultilineTextInput");
   await app.page.keyboard.insertText("Four pictures");
   await app.page.keyboard.press("Enter");
@@ -41,7 +46,7 @@ async function post(app) {
 
 /** Every way fingers move the pictures, `mirrored` across where the page is. */
 async function under_fingers(app, mirrored) {
-  const hand = await Hand.over(app);
+  const finger = await Finger.on(app);
   const at = (x, y) => ({ x: mirrored ? width - x : x, y });
   const gallery = async () => (await app.tree()).nodes.find(({ role }) => role === "Dialog");
   /** What a screen reader finds of `role` in the gallery: the message under it has buttons of the
@@ -79,7 +84,7 @@ async function under_fingers(app, mirrored) {
 
   await app.until(async () => (await app.tree()).nodes.some(shown_in_message), "the pictures");
   const first = (await app.tree()).nodes.find(shown_in_message);
-  await hand.tap(first.middle);
+  await finger.tap(first.middle);
   await shows(1);
   await settled("opened");
   const middle = (await picture()).y + (await picture()).height / 2;
@@ -88,9 +93,23 @@ async function under_fingers(app, mirrored) {
     assert.deepEqual(arrows, [], "there are arrows where the only pointer is a finger");
   }
 
+  // The controls above are at the inline end, and the first thumbnail at the inline start.
+  const buttons = (await inside("Button")).map(({ name, middle }) => ({ name, ...middle }));
+  const ended = (x) => (mirrored ? width - x : x) > width / 2;
+  const [controls, thumbnails] = [false, true].map((low) =>
+    buttons.filter(({ y }) => y > height / 2 === low),
+  );
+  assert.deepEqual(
+    controls.map(({ x }) => ended(x)),
+    [true, true],
+    "where the controls are",
+  );
+  assert.match(thumbnails.find(({ x }) => !ended(x)).name, /picture-1/);
+  assert.match(thumbnails.findLast(({ x }) => ended(x)).name, /picture-4/);
+
   // Held, the pictures are where the finger has them, the next one beside this one.
-  await hand.down(at(300, middle));
-  await hand.travel(at(300, middle), at(150, middle));
+  await finger.down(at(300, middle));
+  await finger.move(at(150, middle));
   await drawn("held", FITTED, mirrored ? X + 150 : X - 150);
   const [beside] = await app.colours({ x: 0, y: middle - 5, width, height: 10 }, [
     [mirrored ? 0.1 : 0.9, 0.5],
@@ -98,34 +117,30 @@ async function under_fingers(app, mirrored) {
   assert.deepEqual(beside, COLOURS[1], "what is drawn beside the picture held");
   await app.shot("between-two");
   // Let go of at rest short of half way, it goes back.
-  await hand.wait(150);
-  await hand.move(at(150, middle));
-  await hand.up();
+  await finger.let_go();
   await settled("let go of short of half way");
   await shows(1);
 
   // Past half way at rest, and thrown, it goes on.
-  await hand.drag(at(350, middle), at(100, middle), { rests: true });
+  await finger.drag(at(350, middle), at(100, middle));
   await shows(2);
   await settled("brought past half way");
-  await hand.drag(at(300, middle), at(230, middle), { steps: 4 });
+  await finger.throw(at(300, middle), at(230, middle), 64);
   await shows(3);
   await settled("thrown");
-  await hand.drag(at(100, middle), at(170, middle), { steps: 4 });
+  await finger.throw(at(100, middle), at(170, middle), 64);
   await shows(2);
   await settled("thrown back");
-  await hand.drag(at(100, middle), at(170, middle), { steps: 4 });
+  await finger.throw(at(100, middle), at(170, middle), 64);
   await shows(1);
 
   // Past the first there is nothing, and it gives less than the finger asks.
-  await hand.down(at(100, middle));
-  await hand.travel(at(100, middle), at(300, middle));
+  await finger.down(at(100, middle));
+  await finger.move(at(300, middle));
   await app.until(async () => Math.abs((await picture()).x - 16) > 40, "the first to give");
   const { x } = await picture();
   assert.ok(Math.abs(x - 16) < 110, `pulled 200 past the first it went ${x - 16}`);
-  await hand.wait(150);
-  await hand.move(at(300, middle));
-  await hand.up();
+  await finger.let_go();
   await settled("sprung back");
   await shows(1);
 
@@ -136,10 +151,10 @@ async function under_fingers(app, mirrored) {
     { x: about.x + span / 2, y: about.y },
   ];
   const [one, two] = apart(100);
-  await hand.down(one, 0);
-  await hand.down(two, 1);
+  await finger.down(one, 0);
+  await finger.down(two, 1);
   for (const span of [120, 140, 160, 180, 200]) {
-    await hand.move(...apart(span));
+    await finger.place(...apart(span));
   }
   // What was under their middle still is, 60 right of the picture's own; up and down, where it
   // is not yet as tall as the stage, it only gives a little.
@@ -149,39 +164,37 @@ async function under_fingers(app, mirrored) {
     "the thumbnails to be put away beside a zoomed picture",
   );
   await app.shot("pinched");
-  await hand.up(0);
+  const zoom = await app.page.evaluate(() => window.visualViewport.scale);
+  assert.equal(zoom, 1, "the page was zoomed with the picture");
+  await finger.up(0);
   // The finger left goes on from where it is.
-  await hand.move({ x: 0, y: 0 }, { x: about.x + 100, y: about.y });
+  await finger.place(undefined, { x: about.x + 100, y: about.y });
   await drawn("one lifted", FITTED * 2, X - 60);
-  await hand.wait(150);
-  await hand.up();
+  await finger.let_go();
   await drawn("let go of", FITTED * 2, X - 60, middle);
   // A tap on it leaves it there.
-  await hand.tap({ x: X, y: middle });
-  await hand.wait(400);
+  await finger.tap({ x: X, y: middle });
+  await finger.wait(400);
   assert.ok(await gallery(), "a tap on the picture left the gallery");
 
   // One finger pans it, from where its slop ended, and no further than its side.
-  await hand.down({ x: 100, y: middle });
-  await hand.move({ x: 110, y: middle });
-  await hand.move({ x: 150, y: middle });
+  await finger.down({ x: 100, y: middle });
+  await finger.place({ x: 110, y: middle });
+  await finger.place({ x: 150, y: middle });
   await drawn("panned", FITTED * 2, X - 20, middle);
-  await hand.wait(150);
-  await hand.up();
+  await finger.let_go();
   // Past its side it draws the next picture in, and thrown, goes on to it, which is fitted.
-  await hand.drag(at(350, middle), at(60, middle), { steps: 8 });
-  await hand.wait(300);
-  await hand.drag(at(350, middle), at(60, middle), { steps: 8 });
+  await finger.throw(at(350, middle), at(60, middle), 128);
   await shows(2);
   await settled("carried on into the next");
 
   // A double-tap zooms in on the point tapped, as far as keeps the stage covered, and back.
-  await hand.tap({ x: X + 50, y: middle });
-  await hand.tap({ x: X + 50, y: middle });
+  await finger.tap({ x: X + 50, y: middle });
+  await finger.tap({ x: X + 50, y: middle });
   await drawn("tapped twice", FITTED * 2.5, X - 75);
-  await hand.wait(400);
-  await hand.tap({ x: X, y: middle });
-  await hand.tap({ x: X, y: middle });
+  await finger.wait(400);
+  await finger.tap({ x: X, y: middle });
+  await finger.tap({ x: X, y: middle });
   await settled("tapped twice more");
   await app.until(
     async () => (await inside("Button")).some(({ name }) => /picture-1/.test(name)),
@@ -189,16 +202,36 @@ async function under_fingers(app, mirrored) {
   );
 
   // Pinched smaller than it fits, it springs back.
-  await hand.down({ x: 100, y: middle }, 0);
-  await hand.down({ x: 300, y: middle }, 1);
-  await hand.move({ x: 160, y: middle }, { x: 240, y: middle });
+  await finger.down({ x: 100, y: middle }, 0);
+  await finger.down({ x: 300, y: middle }, 1);
+  await finger.place({ x: 160, y: middle }, { x: 240, y: middle });
   await app.until(async () => (await picture()).width < FITTED - 60, "it to shrink");
-  await hand.up(0);
-  await hand.up();
+  await finger.up(0);
+  await finger.up();
   await settled("let go of smaller than it fits");
 
-  await hand.tap({ x: X, y: 150 });
+  await finger.tap({ x: X, y: 150 });
   await app.until(async () => (await gallery()) === undefined, "the gallery to close");
+}
+
+/** What is pressed keeps clear of a notch and a home indicator, over which the window is dark. */
+async function keeps_clear(app) {
+  const finger = await Finger.on(app);
+  const insets = { top: 47, bottom: 34, left: 0, right: 0 };
+  await finger.session.send("Emulation.setSafeAreaInsetsOverride", { insets });
+  await finger.press(/picture-2\.png/, "Button");
+  const close = await finger.resting("Close gallery", "Button");
+  const { bounds } = (await app.tree()).nodes.find(({ role }) => role === "Dialog");
+  assert.deepEqual([bounds.y, bounds.height], [0, height], "the dark over the whole window");
+  assert.ok(close.y - 16 >= insets.top, `Close is at ${close.y}, under the notch`);
+  const buttons = (await app.tree()).all(/picture-4\.png/, "Button");
+  const lowest = Math.max(...buttons.map(({ bounds }) => bounds.y + bounds.height));
+  assert.ok(lowest <= height - insets.bottom, `a thumbnail reaches ${lowest}`);
+  assert.ok(lowest > height - insets.bottom - 16, `the thumbnails end at ${lowest}`);
+  await app.shot("clear-of-the-notch");
+  await finger.press("Close gallery", "Button");
+  await app.gone("Close gallery", "Button");
+  await finger.session.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
 }
 
 const shown_in_message = ({ role, name, bounds }) =>
@@ -218,6 +251,7 @@ export default async function the_gallery_under_fingers({ signed_in }) {
   const app = await signed_in(new URL(wide.page.url()).pathname, PHONE);
   const api = api_of(app);
   await under_fingers(app, false);
+  await keeps_clear(app);
 
   const moving = await signed_in(new URL(app.page.url()).pathname, {
     ...PHONE,

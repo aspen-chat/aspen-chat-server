@@ -751,11 +751,21 @@ has nothing but fingers is `layout::touch_only`, the TypeScript client's media q
   room that way (`app::sideways`), and a second finger breaks the swipe off. The gpui-component
   fork's `Window::hold_sheet` and `release_sheet` place it. With motion reduced it follows the
   finger alike, and settles by fading.
+- **The gallery's pictures** (`gallery::moving`, `ImageGallery.tsx`) go with a finger that swipes
+  across, the next or the previous beside the current one, and let go of, land on the one it was
+  thrown toward or brought more than halfway in; past the first or the last they give a little and
+  go back. Two fingers pinch the current one about their middle, and one pans it once it is zoomed,
+  coasts on as it is thrown, and past the picture's side draws the next one in. A double-tap zooms
+  in on the point tapped, and back out. A zoomed picture spreads over the whole window, beneath the
+  controls, with the description and the thumbnails put away. `aspen_client_core`'s
+  `gallery_fingers` says what each touch does, as steps `gallery::moving` carries out, so every way
+  a hand can change its grip is tested there. The arrows are left out where there is nothing but a
+  finger, and what is pressed keeps clear of the system bars and a display cutout.
 
-`web/drive`'s `dragging` and `drawer` check these with fingers sent through Chromium's own input
-(`web/drive/fingers.mjs`): back through 600 messages, each step moving the view by the finger's own
-and the top of what is loaded never coming into view; stopping a throw; and the drawer each way, in
-right to left too.
+`web/drive`'s `dragging`, `drawer`, and `gallery` check these with fingers sent through Chromium's
+own input (`web/drive/touch.mjs`): back through 600 messages, each step moving the view by the
+finger's own and the top of what is loaded never coming into view; stopping a throw; the drawer each
+way; and the pictures swiped, thrown, pinched, panned, and tapped; right to left too.
 
 ## What a message shows besides its text
 
