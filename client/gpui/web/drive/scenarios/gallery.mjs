@@ -32,13 +32,8 @@ async function post(app) {
     mimeType: "image/png",
     buffer: png(...NATURAL, colour),
   }));
-  // The message is sent once the deployment has confirmed every upload.
-  let confirmed = 0;
-  app.page.on("response", (response) => {
-    confirmed += Number(/\/attachments\/[^/]+\/confirm$/.test(response.url()) && response.ok());
-  });
   await (await choosing).setFiles(files);
-  await app.until(() => confirmed === files.length, "the pictures to be uploaded");
+  await app.find(`Remove ${files.at(-1).name}`, "Button");
   await app.click("Message", "MultilineTextInput");
   await app.page.keyboard.insertText("Four pictures");
   await app.page.keyboard.press("Enter");
