@@ -13,7 +13,7 @@
 
 use super::marks::{mention_badge, mute_bell};
 use super::rows::{RowKey, Rows, drag_handle, row_key};
-use super::{DragGhost, Home, with_menu};
+use super::{CarriedRow as _, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
@@ -73,7 +73,6 @@ struct ChannelDrop {
 #[derive(Clone)]
 pub(super) struct ChannelDrag {
     channel: ChannelId,
-    label: SharedString,
 }
 
 /// What a row shows of its channel.
@@ -1000,14 +999,10 @@ impl Home {
             .child(label)
             .children(line)
             .when(arrange, |row| {
-                let drag = ChannelDrag {
-                    channel: id,
-                    label: tr::drag_channel(&listed.name).into(),
-                };
-                row.on_drag(drag, |drag, _, _, cx| {
-                    let label = drag.label.clone();
-                    cx.new(|_| DragGhost::new(label))
-                })
+                row.carried_as(
+                    ChannelDrag { channel: id },
+                    tr::drag_channel(&listed.name).into(),
+                )
                 .on_drag_move(cx.listener(
                     move |home, event: &DragMoveEvent<ChannelDrag>, _, cx| {
                         if !event.bounds.contains(&event.event.position) {

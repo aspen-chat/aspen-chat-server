@@ -104,6 +104,7 @@ mod settings_search;
 mod sideways;
 mod sign_in;
 mod signed_out;
+mod soft_keyboard;
 mod sounds;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod spelling;

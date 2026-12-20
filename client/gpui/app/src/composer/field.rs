@@ -139,7 +139,7 @@ impl Field {
                         }
                     }
                     InputEvent::Blur => host.field_mut().emoticons.forget(),
-                    InputEvent::Focus => {}
+                    InputEvent::Focus => host.field_mut().focused(window, cx),
                 },
             );
         // The caret moves with no change of text too; completions follow it.
@@ -181,6 +181,12 @@ impl Field {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Whether it is the message box, whose emoji keyboard is at the window's foot, rather than the
+    /// editor's, partway up the list.
+    pub(super) fn at_the_foot(&self) -> bool {
+        self.commands.is_some()
     }
 
     pub fn written(&self) -> &PickedText {

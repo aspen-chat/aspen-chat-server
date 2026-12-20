@@ -3,15 +3,11 @@
 // and a message box whose Enter writes a new line.
 
 import assert from "node:assert/strict";
+import { said } from "../driver.mjs";
 import { Finger, PHONE } from "../touch.mjs";
 
 const { width, height } = PHONE.viewport;
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
-
-/** A name of those words, in the language shown: the right-to-left one sets marks around each. */
-function said(words) {
-  return new RegExp(`^\\P{L}*${words.split(" ").join("\\P{L}+")}\\P{L}*$`, "u");
-}
 
 /** What is named `words`, the one drawn last where several are: what lies beneath a sheet is still
  *  in the tree. */

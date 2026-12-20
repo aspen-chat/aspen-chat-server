@@ -3761,17 +3761,24 @@ impl Render for Conversation {
                         }
                     })
                     // Seen before the list takes it: which way the reader's wheel moved them.
-                    .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, cx| {
-                        conversation.steered(cx);
-                        let moved = event.delta.pixel_delta(px(20.)).y;
-                        if moved != px(0.) {
-                            conversation.heading = Some(if moved > px(0.) {
-                                Heading::Older
-                            } else {
-                                Heading::Newer
-                            });
-                        }
-                    }))
+                    .on_scroll(
+                        cx.listener(|conversation, event: &ScrollEvent, window, cx| {
+                            conversation.steered(cx);
+                            let dragged = event.source == ScrollSource::Touch
+                                && event.touch_phase == TouchPhase::Started;
+                            if dragged && cx.platform_info().os == OperatingSystem::Ios {
+                                crate::soft_keyboard::dismiss(window, cx);
+                            }
+                            let moved = event.delta.pixel_delta(px(20.)).y;
+                            if moved != px(0.) {
+                                conversation.heading = Some(if moved > px(0.) {
+                                    Heading::Older
+                                } else {
+                                    Heading::Newer
+                                });
+                            }
+                        }),
+                    )
                     // Until the history is first read a skeleton stands in for all of it, the
                     // head too (`MessageList`); with no reply to draw it above, the head stands
                     // alone over the note.
