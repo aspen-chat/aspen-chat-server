@@ -83,7 +83,7 @@ html, body { margin: 0; background: ${plan.paper}; }
   /* As the TypeScript client sets a message's body and its paragraphs (\`.message-body\`). */
   overflow-wrap: anywhere; white-space: pre-wrap;
 }
-#line::selection { background: ${plan.selection}; color: ${plan.ink}; }
+#line::selection { background: ${plan.selection}; color: ${plan.selectionInk}; }
 </style><div id="line" dir="${entry.rightToLeft ? "rtl" : "ltr"}">${escape(entry.text)}</div>`;
 }
 

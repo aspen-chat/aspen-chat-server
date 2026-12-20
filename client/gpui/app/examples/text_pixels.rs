@@ -117,7 +117,9 @@ struct Plan {
     line_height: f32,
     ink: String,
     paper: String,
+    /// What selected text is drawn on, and in.
     selection: String,
+    selection_ink: String,
     typescript: TypeScriptPage,
     cases: Vec<PlannedCase>,
 }
@@ -426,7 +428,8 @@ fn plan(directory: &Path) {
         line_height: LINE_HEIGHT,
         ink: hex(tokens.ink),
         paper: hex(tokens.surface),
-        selection: hex(theme::selection(tokens)),
+        selection: hex(theme::selection(tokens).ground),
+        selection_ink: hex(theme::selection(tokens).ink),
         typescript: typescript_page(),
         cases,
     };
@@ -529,8 +532,8 @@ mod css {
 }
 
 /// One case drawn as a message's text is: in the text face with the chain behind it, aligned to
-/// the right where it reads right to left, and its selection drawn beneath it as
-/// [`TextLayout::selection_bounds`] places it, as a selectable line does.
+/// the right where it reads right to left, and its selection drawn by its layout
+/// ([`TextLayout::set_selected`]), as a selectable line has it drawn.
 struct Picture {
     text: SharedString,
     chosen: bool,
@@ -544,7 +547,7 @@ impl Render for Picture {
         let styled = StyledText::new(self.text.clone());
         let layout = styled.layout().clone();
         let selected = self.selected.clone();
-        let ground = theme::selection(tokens);
+        let theme::Selection { ground, ink } = theme::selection(tokens);
         div()
             .size_full()
             .bg(tokens.surface)
@@ -559,15 +562,15 @@ impl Render for Picture {
                     .w_full()
                     .when(self.right_to_left, |line| line.text_right())
                     .child(
+                        // Painted before the text, once the text is laid out.
                         canvas(
                             |_, _, _| (),
-                            move |_, (), window, _| {
-                                let boxes = selected
-                                    .map(|range| layout.selection_bounds(range, window))
-                                    .unwrap_or_default();
-                                for bounds in boxes {
-                                    window.paint_quad(fill(bounds, ground));
-                                }
+                            move |_, (), _, _| {
+                                layout.set_selected(selected.map(|range| SelectedText {
+                                    ranges: vec![range],
+                                    ground: ground.into(),
+                                    ink: ink.into(),
+                                }))
                             },
                         )
                         .absolute()

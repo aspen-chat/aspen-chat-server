@@ -1,6 +1,6 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextAlign,
     TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
     WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
@@ -592,6 +592,17 @@ enum TextPaintPass {
     Foreground,
 }
 
+/// Aspen fork: what of a text is selected, and how it is drawn ([`TextLayout::set_selected`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectedText {
+    /// The byte ranges selected, in the text's indices.
+    pub ranges: Vec<Range<usize>>,
+    /// What the selection is drawn on, over the runs' own backgrounds and beneath the glyphs.
+    pub ground: Hsla,
+    /// What the selected glyphs, underlines, and strikethroughs are drawn in.
+    pub ink: Hsla,
+}
+
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
@@ -603,6 +614,8 @@ struct TextLayoutInner {
     /// Aspen fork: the alignment its rows are painted with, each by its own width in `bounds`,
     /// which places a caret and a hit.
     align: TextAlign,
+    /// Aspen fork: what is drawn selected, set for each paint.
+    selected: Option<SelectedText>,
 }
 
 /// What a text element's size depends on, and where its measurement is stored for
@@ -788,6 +801,7 @@ impl TextMeasure {
                 size: Some(size),
                 bounds: None,
                 align: TextAlign::default(),
+                selected: None,
             });
         }
         size
@@ -813,6 +827,7 @@ impl TextLayoutInner {
             size: self.size,
             bounds: None,
             align: TextAlign::default(),
+            selected: None,
         }
     }
 }
@@ -892,6 +907,15 @@ impl TextLayout {
         self.paint_lines(TextPaintPass::Foreground, window, cx)
     }
 
+    /// Aspen fork: draws `selected` as part of the text from its next paint on, or nothing
+    /// selected. Set it for each paint: a layout measured again forgets it.
+    pub fn set_selected(&self, selected: Option<SelectedText>) {
+        if let Some(element_state) = self.0.borrow_mut().as_mut() {
+            element_state.selected =
+                selected.filter(|selected| selected.ranges.iter().any(|range| !range.is_empty()));
+        }
+    }
+
     fn paint_lines(
         &self,
         pass: TextPaintPass,
@@ -907,10 +931,14 @@ impl TextLayout {
             .context("prepaint has not been performed")?;
 
         let line_height = element_state.line_height;
-        let mut line_origin = bounds.origin;
         let text_style = window.text_style();
-        for line in &element_state.lines {
-            if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
+        let selected = element_state.selected.as_ref();
+        // Aspen fork: every row's backgrounds, then the selection over them, then the glyphs,
+        // so the selection's ground covers no glyph and a run's background covers no selection,
+        // as a browser draws `::selection`.
+        if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
+            let mut line_origin = bounds.origin;
+            for line in &element_state.lines {
                 line.paint_background(
                     line_origin,
                     line_height,
@@ -920,19 +948,55 @@ impl TextLayout {
                     cx,
                 )
                 .log_err();
+                line_origin.y += line.size(line_height).height;
             }
-            if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
-                line.paint(
-                    line_origin,
-                    line_height,
-                    text_style.text_align,
-                    Some(bounds),
-                    window,
-                    cx,
-                )
+            if let Some(selected) = selected {
+                for range in &selected.ranges {
+                    for ground in self.selection_bounds(range.clone(), window) {
+                        window.paint_quad(crate::fill(ground, selected.ground));
+                    }
+                }
+            }
+        }
+        if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
+            let mut line_origin = bounds.origin;
+            let mut line_start = 0;
+            for line in &element_state.lines {
+                let line_end = line_start + line.len();
+                let within: Vec<Range<usize>> = selected
+                    .into_iter()
+                    .flat_map(|selected| &selected.ranges)
+                    .map(|range| {
+                        range.start.clamp(line_start, line_end) - line_start
+                            ..range.end.clamp(line_start, line_end) - line_start
+                    })
+                    .filter(|range| !range.is_empty())
+                    .collect();
+                match selected {
+                    Some(selected) if !within.is_empty() => line.paint_selected(
+                        line_origin,
+                        line_height,
+                        text_style.text_align,
+                        Some(bounds),
+                        &within,
+                        selected.ink,
+                        window,
+                        cx,
+                    ),
+                    _ => line.paint(
+                        line_origin,
+                        line_height,
+                        text_style.text_align,
+                        Some(bounds),
+                        window,
+                        cx,
+                    ),
+                }
                 .log_err();
+                line_origin.y += line.size(line_height).height;
+                // The newline between two lines.
+                line_start = line_end + 1;
             }
-            line_origin.y += line.size(line_height).height;
         }
         Ok(())
     }

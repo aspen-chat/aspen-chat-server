@@ -572,6 +572,46 @@ impl WrappedLine {
         align: TextAlign,
         bounds: Option<Bounds<Pixels>>,
         window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.paint_runs(
+            origin,
+            line_height,
+            align,
+            bounds,
+            &self.decoration_runs,
+            window,
+            cx,
+        )
+    }
+
+    /// Aspen fork: [`Self::paint`], with the bytes of `selected` (in the line's own indices)
+    /// drawn in `ink`, as a browser draws selected text in `::selection`'s colour: their glyphs,
+    /// underlines, and strikethroughs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_selected(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        selected: &[Range<usize>],
+        ink: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        let runs = selected_runs(&self.decoration_runs, selected, ink);
+        self.paint_runs(origin, line_height, align, bounds, &runs, window, cx)
+    }
+
+    fn paint_runs(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        decoration_runs: &[DecorationRun],
+        window: &mut Window,
         _cx: &mut App,
     ) -> Result<()> {
         let align_width = match bounds {
@@ -585,7 +625,7 @@ impl WrappedLine {
             line_height,
             align,
             align_width,
-            &self.decoration_runs,
+            decoration_runs,
             &self.wrap_boundaries,
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
@@ -625,6 +665,53 @@ impl WrappedLine {
 
         Ok(())
     }
+}
+
+/// Aspen fork: `runs` split where `selected` begins and ends, the bytes it holds drawn in `ink`,
+/// their underlines and strikethroughs too. `selected` is in the runs' indices, in any order, and
+/// may overlap.
+pub fn selected_runs(
+    runs: &[DecorationRun],
+    selected: &[Range<usize>],
+    ink: Hsla,
+) -> Vec<DecorationRun> {
+    let mut cuts: Vec<usize> = selected
+        .iter()
+        .filter(|range| !range.is_empty())
+        .flat_map(|range| [range.start, range.end])
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let is_selected = |at: usize| selected.iter().any(|range| range.contains(&at));
+    let mut split = Vec::with_capacity(runs.len() + cuts.len());
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len as usize;
+        let mut from = start;
+        for &cut in cuts
+            .iter()
+            .filter(|&&cut| start < cut && cut < end)
+            .chain([&end])
+        {
+            let mut piece = DecorationRun {
+                len: (cut - from) as u32,
+                ..run.clone()
+            };
+            if is_selected(from) {
+                piece.color = ink;
+                if let Some(underline) = piece.underline.as_mut() {
+                    underline.color = Some(ink);
+                }
+                if let Some(strikethrough) = piece.strikethrough.as_mut() {
+                    strikethrough.color = Some(ink);
+                }
+            }
+            split.push(piece);
+            from = cut;
+        }
+        start = end;
+    }
+    split
 }
 
 fn paint_line(

@@ -1884,13 +1884,27 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<Path> {
+        self.drawn_selections(&last_layout.visible_range_offset, window, cx)
+            .into_iter()
+            .flat_map(|range| Self::layout_match_range(range, last_layout, bounds))
+            .collect()
+    }
+
+    /// The ranges of the display text drawn selected within `visible`: each selection's, less
+    /// an IME composition's and the tokens', which show their own selected state.
+    fn drawn_selections(
+        &self,
+        visible: &Range<usize>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<Range<usize>> {
         let state = self.state.read(cx);
         if !state.has_selection_focus(window, cx) {
             return vec![];
         }
 
         let active_id = state.active_selection().id;
-        let mut paths = Vec::new();
+        let mut ranges = Vec::new();
 
         for selection in state.selections.iter() {
             let is_active = selection.id == active_id;
@@ -1920,8 +1934,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 (selected_range.end, selected_range.start)
             };
 
-            let range = start_ix.max(last_layout.visible_range_offset.start)
-                ..end_ix.min(last_layout.visible_range_offset.end);
+            let range = start_ix.max(visible.start)..end_ix.min(visible.end);
 
             if range.is_empty() {
                 continue;
@@ -1938,25 +1951,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .take_while(|s| s.range().start < range.end)
                 {
                     if start < span.range().start {
-                        paths.extend(Self::layout_match_range(
-                            start..span.range().start,
-                            last_layout,
-                            bounds,
-                        ));
+                        ranges.push(start..span.range().start);
                     }
                     start = span.range().end.max(start);
                 }
             }
             if start < range.end {
-                paths.extend(Self::layout_match_range(
-                    start..range.end,
-                    last_layout,
-                    bounds,
-                ));
+                ranges.push(start..range.end);
             }
         }
 
-        paths
+        ranges
     }
 
     /// Calculate the visible range of lines in the viewport.
@@ -4403,6 +4408,25 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.ime_marked_range.as_ref().map(|m| m.start..m.end),
             state.masked,
         );
+
+        // Aspen fork: selected text is drawn in the selection's ink where the theme gives one,
+        // as `::selection`'s `color` draws it, and only while the selection is painted.
+        let selection_ink = state.editor_style.selection_foreground;
+        let highlight_styles = if selection_ink.a > 0. && window.is_window_active() {
+            let visible = last_layout.visible_range_offset.clone();
+            let selected = self.drawn_selections(&visible, window, cx);
+            let ink = HighlightStyle {
+                color: Some(selection_ink),
+                ..HighlightStyle::default()
+            };
+            compose_decorations(
+                highlight_styles.unwrap_or_default(),
+                selected.into_iter().map(|range| (range, ink)),
+                visible,
+            )
+        } else {
+            highlight_styles
+        };
 
         let runs = if let (false, Some(highlight_styles)) = (is_empty, highlight_styles) {
             let mut runs = Vec::with_capacity(highlight_styles.len() + 2);
