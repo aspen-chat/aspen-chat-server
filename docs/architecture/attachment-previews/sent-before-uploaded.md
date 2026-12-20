@@ -47,6 +47,11 @@ way it is checked. Holding it, it locks each attachment row against being confir
 either finished first, and is seen, or waits and then finds the held row. A message whose last file
 was confirmed in between is saved waiting for its previews, with its job due at once.
 
+The author's row is locked before the attachments' on both sides: here to count what waits, and by a
+confirmation to count its account's previews (`preview::charge`, before `attachment::mark_ready`
+touches the attachment). Taken the other way round by either, the two would wait on each other and
+PostgreSQL would end one with an error.
+
 ## When the last file is confirmed
 
 `POST /attachments/{attachment}/confirm` sets the message going in its own transaction
