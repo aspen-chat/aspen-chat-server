@@ -154,8 +154,8 @@ mod tests {
     use crate::media::Seen;
     use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-        RenderImage, Styled as _, TestAppContext, Window, WindowAppearance, div, px,
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderImage,
+        Styled as _, TestAppContext, Window, WindowAppearance, div, px,
     };
     use std::sync::Arc;
 
