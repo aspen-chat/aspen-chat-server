@@ -55,7 +55,10 @@ async function on_a_phone(signed_in) {
   await app.page.evaluate(() => (window.kept = true));
   const back = async (path) => {
     await app.page.goBack();
-    return at(app, path);
+    await at(app, path);
+    // What the app shows in its place would be in the address a frame or more later.
+    await app.page.waitForTimeout(300);
+    assert.equal((await place(app)).path, path, "the app did not stay where Back led");
   };
   const open_general = async () => {
     await finger.press(/^general/, "Link");
@@ -102,6 +105,7 @@ async function on_a_phone(signed_in) {
   assert.equal(thread.entries, open.entries + 1, "a thread opened added no one entry");
   await app.shot("a-thread");
   await back(channel.path);
+  await app.gone("Close thread", "Button");
   await finger.resting(LATEST);
   await back(list.path);
 

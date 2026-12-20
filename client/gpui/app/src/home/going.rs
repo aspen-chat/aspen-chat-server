@@ -283,8 +283,10 @@ impl Home {
                     self.community = held.community;
                 }
                 self.open_at(Some(held.id), message, window, cx);
-                if let Some(starter) = starter {
-                    self.open_thread(starter, window, cx);
+                // The channel may be the one open already, with a thread the route does not name.
+                match starter {
+                    Some(starter) => self.open_thread(starter, window, cx),
+                    None => self.close_thread(cx),
                 }
             }
             Destination::Home
