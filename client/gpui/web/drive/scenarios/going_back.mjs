@@ -2,6 +2,7 @@
 // what the app settles on by itself is none, and what was open over a place on a phone goes with it.
 
 import assert from "node:assert/strict";
+import { png } from "../history.mjs";
 import { Finger, PHONE } from "../touch.mjs";
 
 const COMMUNITY = /^\/communities\/[^/]+$/;
@@ -25,6 +26,23 @@ async function at(app, path) {
     () => `the address to be ${path}, not ${now.path}`,
   );
   return now;
+}
+
+/** Posts a picture to `random`, from a wide window. */
+async function post_a_picture(signed_in) {
+  const app = await signed_in("/");
+  await app.click(/^random/, "Link");
+  await app.find("random", "Heading");
+  const choosing = app.page.waitForEvent("filechooser");
+  await app.click("Attach a file", "Button");
+  const buffer = png(600, 400, [200, 40, 40]);
+  await (await choosing).setFiles([{ name: "red.png", mimeType: "image/png", buffer }]);
+  await app.find("Remove red.png", "Button");
+  await app.click("Message", "MultilineTextInput");
+  await app.page.keyboard.press("Enter");
+  await app.gone("Remove red.png", "Button");
+  await app.find(/red\.png/, "Button");
+  await app.close();
 }
 
 /** On a phone, where a place takes the whole screen. */
@@ -66,6 +84,14 @@ async function on_a_phone(signed_in) {
   await back(list.path);
   await app.gone("Members", "Dialog");
   await app.shot("back-from-the-members");
+  await finger.press(/^random/, "Link");
+  const random = await at(app, CHANNEL);
+  await finger.press(/red\.png/, "Button");
+  await app.find(/./, "Dialog");
+  await app.shot("a-picture");
+  await at(app, random.path);
+  await back(list.path);
+  await app.gone(/./, "Dialog");
 
   // A thread not begun is a place of its own.
   const open = await open_general();
@@ -133,6 +159,7 @@ async function beside_the_sidebar(signed_in) {
 }
 
 export default async function going_back({ signed_in }) {
+  await post_a_picture(signed_in);
   await on_a_phone(signed_in);
   await beside_the_sidebar(signed_in);
 }
