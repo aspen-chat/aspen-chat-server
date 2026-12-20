@@ -514,7 +514,8 @@ impl Client {
             }
             PasskeyCeremonyOutcome::PasskeyAdded(added) => PasskeyOutcome::PasskeyAdded {
                 passkey: added.passkey,
-                recovery_codes: added.recovery_codes,
+                // Absent, from a deployment that left out a null, or null: none were issued.
+                recovery_codes: added.recovery_codes.flatten(),
             },
             PasskeyCeremonyOutcome::Reauthenticated(_) => PasskeyOutcome::Reauthenticated,
             // Only a page that completed a handed-off ceremony is answered this, never the app.

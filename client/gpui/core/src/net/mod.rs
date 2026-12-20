@@ -26,7 +26,7 @@ pub use auth::{
 };
 pub use client::{
     Client, ClientOptions, LoginOutcome, PluginAnswer, PluginRouteCall, RATE_LIMIT_RETRY_MAX,
-    SessionListener, Subscription,
+    SessionListener, Subscription, limits_of,
 };
 pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, ServerClock};
 #[cfg(not(target_family = "wasm"))]

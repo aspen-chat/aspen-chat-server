@@ -840,6 +840,44 @@ fn links_warned_messages_and_icons_past_their_cap_go_but_none_shown() {
     assert!(store.attachment(parse(json!(attachment_id(3)))).is_some());
 }
 
+/// A deployment that predates `removedAttachments` leaves it out when nothing was removed; the
+/// warned message reads, with no removed files, and letting it go lets go of its own.
+#[test]
+fn a_warned_message_without_removed_files_named_has_none() {
+    let (mut store, _) = store();
+    let warned: ReviewedMessage = parse(json!({
+        "deletedAt": null,
+        "message": record_json("message", json!({
+            "id": message_id(0), "attachments": [attachment_id(0)],
+        })),
+    }));
+    assert!(warned.removed().is_empty());
+    store.ingest(
+        Included {
+            warned_messages: Some(vec![warned]),
+            attachments: Some(vec![record("attachment", json!({"id": attachment_id(0)}))]),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(store.warned_message(mid(0)).is_some());
+    for n in 1..=ONE_AT_A_TIME_KEPT_MAX {
+        store.ingest(
+            Included {
+                warned_messages: Some(vec![parse(json!({
+                    "deletedAt": null,
+                    "message": record_json("message", json!({"id": message_id(n)})),
+                    "removedAttachments": [],
+                }))]),
+                ..Included::default()
+            },
+            None,
+        );
+    }
+    assert!(store.warned_message(mid(0)).is_none());
+    assert!(store.attachment(parse(json!(attachment_id(0)))).is_none());
+}
+
 #[test]
 fn an_icon_put_again_is_the_newest() {
     let (mut store, _) = store();

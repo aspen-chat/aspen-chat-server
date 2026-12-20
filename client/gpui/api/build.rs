@@ -67,10 +67,10 @@ fn main() {
             .unwrap_or_else(|e| panic!("{}: {e}", baseline_path.display())),
     )
     .expect("baseline.json maps each schema to the properties it requires");
-    let late = late_fields(schemas, &replaced, &baseline);
 
     let mut typed = schemas.clone();
     let unions = open_unions(&mut typed, &mut replaced);
+    let late = late_fields(&typed, schemas, &replaced, &baseline);
     let types = generate_types(
         &typed,
         &replaced,
@@ -421,7 +421,7 @@ fn open_unions(
                         format_ident!("{}", type_name(of))
                     }
                     None => {
-                        let of = format!("{ident}{variant}");
+                        let of = option_schema_name(&name, value);
                         let held = schemas.insert(of.clone(), part.clone());
                         assert!(
                             held.is_none(),
@@ -456,6 +456,12 @@ fn open_unions(
         replaced.insert(name, format!("crate::{ident}"));
     }
     written
+}
+
+/// The name [`open_unions`] writes the option `value` of the union `union` under, where the option
+/// holds fields of its own.
+fn option_schema_name(union: &str, value: &str) -> String {
+    format!("{}{}", type_name(union), value.to_upper_camel_case())
 }
 
 /// Whether a schema is a string enum: `enum` of strings, or a `oneOf` of such and of `const`
@@ -686,22 +692,38 @@ impl syn::visit_mut::VisitMut for AbsentLists {
 
 /// The properties each schema this crate generates requires beyond those the baseline says the
 /// oldest deployment the client reads sends, by typify's name for the schema and the property's
-/// name on the wire. A schema the baseline does not name is newer than it, and comes only from
-/// deployments that send it whole.
+/// name on the wire. `typed` holds the schemas [`open_unions`] wrote for a union's options, which
+/// the baseline names as it does (`baseline.py`), so an option's late field is let be absent too.
+/// A schema the baseline does not name is newer than it, and comes only from deployments that
+/// send it whole.
 fn late_fields(
+    typed: &serde_json::Map<String, Value>,
     schemas: &serde_json::Map<String, Value>,
     replaced: &BTreeMap<String, String>,
     baseline: &BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeMap<String, BTreeSet<String>> {
+    // `baseline.py` names every union's options, those of the unions `aspen_wire` defines too,
+    // which this crate writes no schema for.
+    let options: BTreeSet<String> = schemas
+        .iter()
+        .filter_map(|(name, schema)| Some((name, tagged_union(schema)?)))
+        .flat_map(|(name, union)| {
+            union
+                .names
+                .iter()
+                .map(|value| option_schema_name(name, value))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     for name in baseline.keys() {
         assert!(
-            schemas.contains_key(name),
+            typed.contains_key(name) || options.contains(name),
             "baseline.json names {name}, which openapi.yaml does not have; if it was renamed, \
              rename it in baseline.json"
         );
     }
     let mut late = BTreeMap::new();
-    for (name, schema) in schemas {
+    for (name, schema) in typed {
         if replaced.contains_key(name) {
             continue;
         }

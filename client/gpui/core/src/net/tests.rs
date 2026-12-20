@@ -539,6 +539,22 @@ fn callers_at_once_share_one_read_of_the_profile_and_later_ones_read_again() {
     assert_eq!(h.script.paths().len(), 2);
 }
 
+/// A deployment whose profile predates `limits` is held to this build's own, and read as one
+/// that states them.
+#[test]
+fn a_profile_without_limits_is_held_to_the_builds_own() {
+    let h = harness(None, Rc::new(Solved(None)), |_| {
+        json(
+            200,
+            serde_json::json!({"displayName": "Alpha", "icon": null, "webClientUrl": ORIGIN}),
+        )
+    });
+    let profile = futures::executor::block_on(h.client.deployment_profile()).unwrap();
+    assert_eq!(profile.display_name.as_deref(), Some("Alpha"));
+    assert_eq!(super::limits_of(&profile), aspen_wire::limits::LIMITS);
+    assert_eq!(h.client.known_limits(), Some(aspen_wire::limits::LIMITS));
+}
+
 #[test]
 fn a_host_is_named_with_its_port() {
     assert_eq!(

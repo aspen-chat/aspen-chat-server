@@ -95,8 +95,13 @@ the other's files or both run the same vectors.
   build fails on a property the baseline names that the document no longer requires, and on a schema
   it names that the document lacks. `api/baseline.py <openapi.yaml>` writes the baseline, moved
   forward only once no deployment older than that document is read, with `--late` for a property the
-  document requires that one still read leaves out. `aspen_wire`'s records are the server's to mark
-  (`#[message_gen(default)]`).
+  document requires that one still read leaves out. An option of a union that holds fields of its
+  own is named in the baseline as the build script names the schema it writes for it
+  (`PasskeyCeremonyOutcomePasskeyAdded`), so its properties are held the same way. Where an absent
+  property has a meaning, one function says it for every reader: `net::limits_of` holds a
+  deployment whose profile predates `limits` to this build's own (`aspen_wire`'s `LIMITS`), and
+  `ReviewedMessage::removed` reads an absent `removedAttachments` as none. `aspen_wire`'s records
+  are the server's to mark (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted

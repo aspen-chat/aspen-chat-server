@@ -420,7 +420,7 @@ impl Sync {
     /// gone or refused has none to read: the events that took it say so. Fails as the first
     /// read that fails does, after keeping what the others read.
     async fn reread_blocked_counts(&self, generation: u64) -> Result<(), Error> {
-        let profile = self.0.client.deployment_profile().await?;
+        let limits = self.limits().await?;
         let me = "@me".to_owned();
         let communities = self
             .0
@@ -461,7 +461,7 @@ impl Sync {
             }
         });
         // A read `around` a message returns at most half a read's on each side of it.
-        let run = (profile.limits.messages_per_read as usize / 2) * 2 + 1;
+        let run = (limits.messages_per_read as usize / 2) * 2 + 1;
         let windows: Vec<(ChannelId, Vec<MessageId>)> = {
             let store = self.store();
             store

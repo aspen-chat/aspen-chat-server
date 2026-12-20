@@ -6,6 +6,14 @@
 
 include!(concat!(env!("OUT_DIR"), "/api.rs"));
 
+impl ReviewedMessage {
+    /// The attachments a moderator took off the message, which a deployment that predates
+    /// `removedAttachments` left out when there were none.
+    pub fn removed(&self) -> &[aspen_wire::AttachmentId] {
+        self.removed_attachments.as_deref().unwrap_or_default()
+    }
+}
+
 /// An HTTP method an operation uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -180,6 +188,30 @@ mod tests {
         away["natsMemory"] = serde_json::Value::Null;
         let away: crate::Fleet = serde_json::from_value(away).unwrap();
         assert!(matches!(away.nats_memory, Some(None)));
+    }
+
+    /// Recovery codes a deployment leaves out, rather than writing `null`, read as none issued,
+    /// also within a union's option, whose schema the baseline names as `build.rs` writes it.
+    #[test]
+    fn recovery_codes_an_older_deployment_leaves_out_read_as_absent() {
+        let added: crate::FactorAdded = serde_json::from_str("{}").unwrap();
+        assert_eq!(added.recovery_codes, None);
+        let added: crate::FactorAdded =
+            serde_json::from_str(r#"{"recoveryCodes":["a1"]}"#).unwrap();
+        assert_eq!(added.recovery_codes, Some(Some(vec!["a1".to_owned()])));
+
+        let passkey = serde_json::json!({
+            "id": "0193c0de-0000-7000-8000-000000000001", "credentialId": "c",
+            "name": "Phone", "createdAt": "2026-12-06T00:00:00Z", "lastUsedAt": null
+        });
+        let outcome: crate::PasskeyCeremonyOutcome = serde_json::from_value(
+            serde_json::json!({"outcome": "passkeyAdded", "passkey": passkey}),
+        )
+        .unwrap();
+        let crate::PasskeyCeremonyOutcome::PasskeyAdded(added) = outcome else {
+            panic!("read as {outcome:?}");
+        };
+        assert_eq!(added.recovery_codes, None);
     }
 
     /// A union's options are told apart by the field that names them, also where one is a union of

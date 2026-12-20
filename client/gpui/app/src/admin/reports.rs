@@ -628,12 +628,12 @@ impl Reports {
     }
 
     fn removed_attachments(&self, kept: &ReviewedMessage, cx: &App) -> Option<AnyElement> {
-        if kept.removed_attachments.is_empty() {
+        if kept.removed().is_empty() {
             return None;
         }
         let store = self.sync.store();
         let names: Vec<String> = kept
-            .removed_attachments
+            .removed()
             .iter()
             .map(|id| {
                 store

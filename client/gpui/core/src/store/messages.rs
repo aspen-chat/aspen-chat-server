@@ -554,12 +554,11 @@ impl RecordStore {
                     .values()
                     .flat_map(|scheduled| &scheduled.attachments),
             )
-            .chain(self.warned.values().flat_map(|kept| {
-                kept.message
-                    .attachments
-                    .iter()
-                    .chain(&kept.removed_attachments)
-            }))
+            .chain(
+                self.warned
+                    .values()
+                    .flat_map(|kept| kept.message.attachments.iter().chain(kept.removed())),
+            )
             .copied()
             .collect();
         for id in std::mem::take(&mut self.let_go) {
