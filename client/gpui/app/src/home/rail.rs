@@ -20,7 +20,7 @@
 use super::dms::{RoundEntry, round_entry};
 use super::marks::{framed_badge, unread_dot};
 use super::rows::{RowKey, Rows, drag_handle, row_key};
-use super::{DragGhost, Home, with_menu};
+use super::{CarriedRow as _, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
 use crate::dialogs::Enter;
@@ -95,7 +95,6 @@ pub(super) struct RailState {
 #[derive(Clone)]
 pub(super) struct RailDrag {
     key: String,
-    label: SharedString,
 }
 
 struct Place {
@@ -909,10 +908,7 @@ impl Home {
                     }
                 },
             ));
-        let drag = RailDrag {
-            key: key.clone(),
-            label: drag_label.into(),
-        };
+        let drag = RailDrag { key: key.clone() };
         let row_element = div()
             .id(ElementId::Name(format!("rail-{key}").into()))
             .relative()
@@ -966,10 +962,7 @@ impl Home {
                     }
                 }
             }))
-            .on_drag(drag, |drag, _, _, cx| {
-                let label = drag.label.clone();
-                cx.new(|_| DragGhost::new(label))
-            })
+            .carried_as(drag, drag_label.into())
             .on_drag_move(
                 cx.listener(move |home, event: &DragMoveEvent<RailDrag>, _, cx| {
                     if !event.bounds.contains(&event.event.position) {
