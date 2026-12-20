@@ -273,11 +273,13 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
     by when it hears, so a throw behind a slow frame has the wrong speed. Both go by the executor's
     clock, which a test advances, and `VisualTestContext::simulate_input_delay` has what a test
-    sends be heard late.
+    sends be heard late. `VisualTestContext::simulate_insets` has the system cover a window's edges.
   - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
     sideways over a box that scrolls only sideways, as it turns a wheel.
   - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the
     press, and a tap presses and lets go at once, so every other tap on a link does nothing.
+  - `Window::is_text_input_focused` says whether what has the focus takes text, and so a touch
+    screen's keyboard, which what puts that keyboard away asks first.
   - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
     for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
     throw otherwise scrolls whatever is then where the pan began.
@@ -1345,6 +1347,9 @@ it was.
     (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into one
     are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
     alone, as though it had just happened, and a finger in full flight seems to have stopped.
+  - `WindowInsets::ime` is what a touch screen's keyboard hides of the canvas, at its foot and,
+    where WebKit scrolls the page to show the field typed in, at its top. 0.3.0 tells it only
+    through `Window::visual_viewport_bounds`, and leaves `ime` empty in a browser.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

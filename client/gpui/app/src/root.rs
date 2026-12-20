@@ -191,6 +191,7 @@ impl Root {
         crate::fonts::library::install_in_browser(profile.storage.clone(), cx);
         crate::zoom::install(profile.storage.clone(), window, cx);
         crate::motion::install(cx);
+        crate::soft_keyboard::install(profile.storage.clone(), cx);
         crate::contained::tell_of_layers(cx);
         crate::system_text_size::install(cx);
         crate::named_menu::bind_menu_key(cx);
@@ -873,8 +874,10 @@ impl Render for Root {
             });
         // A phone's status and navigation bars, a display cutout, and the soft keyboard cover
         // these edges (none on a desktop). The background is drawn beneath them and everything
-        // else is kept clear of them, so the message box stays above the keyboard.
+        // else is kept clear of them, so the message box stays above the keyboard, or above
+        // the emoji keyboard in its place.
         let insets = window.insets().effective();
+        let foot = crate::soft_keyboard::foot(window, cx);
         let zoom = window.zoom();
         let strip = title_bar::strip(&self.title, zoom, window, cx);
         let strip_height = match strip {
@@ -926,7 +929,7 @@ impl Render for Root {
                     .w_full()
                     .pt(insets.top)
                     .pr(insets.right)
-                    .pb(insets.bottom)
+                    .pb(foot)
                     .pl(insets.left)
                     .child(
                         div()

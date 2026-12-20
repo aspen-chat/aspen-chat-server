@@ -3965,6 +3965,11 @@ impl Window {
         visible
     }
 
+    /// Aspen fork: whether what has the focus takes text, and so a touch screen's keyboard.
+    pub fn is_text_input_focused(&self) -> bool {
+        self.focused_text_input.is_some()
+    }
+
     /// Requests the virtual keyboard for the currently focused text input.
     ///
     /// Call from a user gesture on platforms that require one. The platform may

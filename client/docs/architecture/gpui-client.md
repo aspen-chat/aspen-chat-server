@@ -1648,6 +1648,20 @@ client does there ([Layout and touch](layout.md#touch)).
   since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
   on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a
   pointer has its Enter send again at once.
+- **The message box stands on the phone's keyboard, and the emoji keyboard in its place**
+  (`app/src/soft_keyboard.rs`, `core/src/soft_keyboard.rs`;
+  [The emoji keyboard](composer-and-drafts.md#the-emoji-keyboard) says what the two do). The window
+  keeps its size whatever a keyboard covers of it, and `Root` keeps its contents clear of that by
+  the window's insets, which the web platform fork reports however the browser shows a keyboard: by
+  a shorter page, which the fork holds the canvas against, or by showing less of it. An open emoji
+  keyboard has `Root` keep nothing clear, and reaches the window's foot itself, as tall as the
+  phone's own last was. Put away by its field taking the focus, its room stays until the phone's has
+  come and gone, or for a second where none comes (`Stand`), so nothing above the two moves as one
+  takes the other's place. A drag on the messages on iOS puts both away. `soft_keyboard`'s tests
+  hold the steps and their times. `web/drive`'s `keyboards` holds where the box and the messages are
+  throughout, right to left and in motion too, with the page made shorter, or less of it shown, in
+  place of a keyboard: no browser there has one, so that it rises as the box is touched is only seen
+  on a phone.
 
 ## Activity and saved messages
 

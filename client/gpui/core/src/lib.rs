@@ -61,6 +61,7 @@ pub mod safe_url;
 pub mod search;
 pub mod settings_search;
 pub mod signed_out;
+pub mod soft_keyboard;
 pub mod sounds;
 pub mod spelling;
 pub mod store;
