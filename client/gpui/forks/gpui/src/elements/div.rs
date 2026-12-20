@@ -3641,20 +3641,20 @@ impl Interactivity {
                             .filter(&mut delta, event.touch_phase);
                     }
 
+                    // Aspen fork: a finger scrolls only along the axis it moves on, as in a
+                    // browser; a wheel's notches scroll whichever axis there is.
+                    let crosses_axes =
+                        !restrict_scroll_to_axis && event.source != crate::ScrollSource::Touch;
                     let mut delta_x = match overflow.x {
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
-                        Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.y != Overflow::Scroll =>
-                        {
+                        Overflow::Scroll if crosses_axes && overflow.y != Overflow::Scroll => {
                             delta.y
                         }
                         _ => Pixels::ZERO,
                     };
                     let mut delta_y = match overflow.y {
                         Overflow::Scroll if !delta.y.is_zero() => delta.y,
-                        Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.x != Overflow::Scroll =>
-                        {
+                        Overflow::Scroll if crosses_axes && overflow.x != Overflow::Scroll => {
                             delta.x
                         }
                         _ => Pixels::ZERO,
@@ -6125,6 +6125,107 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*mouse_down_out_count.borrow(), 0);
+    }
+
+    /// Aspen fork: a tall list whose contents hear each touch over them, and which, while
+    /// `takes_pans`, takes each touch as its pan begins.
+    struct TouchedList {
+        scroll: ScrollHandle,
+        takes_pans: Rc<Cell<bool>>,
+        heard: Rc<Cell<usize>>,
+    }
+
+    impl Render for TouchedList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (takes_pans, heard) = (self.takes_pans.clone(), self.heard.clone());
+            div()
+                .id("list")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll(move |event, window, _| {
+                    if takes_pans.get() && event.touch_phase == crate::TouchPhase::Started {
+                        window.prevent_default();
+                    }
+                })
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            window.on_mouse_event(move |_: &TouchEvent, phase, _, _| {
+                                if phase.bubble() {
+                                    heard.set(heard.get() + 1);
+                                }
+                            });
+                        },
+                    )
+                    .h(px(5000.)),
+                )
+        }
+    }
+
+    /// Aspen fork: a finger's moves over the window, each of them dispatched.
+    fn touch_moves(id: u64, points: &[(f32, f32)], window: &mut Window, cx: &mut App) {
+        let last = points.len() - 1;
+        for (at, (x, y)) in points.iter().enumerate() {
+            let phase = match at {
+                0 => TouchPhase::Started,
+                _ if at == last => TouchPhase::Ended,
+                _ => TouchPhase::Moved,
+            };
+            window.dispatch_event(
+                TouchEvent {
+                    id: TouchId(id),
+                    phase,
+                    position: point(px(*x), px(*y)),
+                    predicted_position: None,
+                    force: None,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+    }
+
+    #[crate::test]
+    fn a_finger_scrolls_the_axis_it_moves_on_and_an_element_may_take_it(cx: &mut TestAppContext) {
+        let scroll = ScrollHandle::new();
+        let (takes_pans, heard) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let window = cx.add_window({
+            let list = TouchedList {
+                scroll: scroll.clone(),
+                takes_pans: takes_pans.clone(),
+                heard: heard.clone(),
+            };
+            move |_, _| list
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            touch_moves(1, &[(200., 200.), (150., 200.), (150., 200.)], window, cx);
+            assert_eq!(scroll.offset().y, px(0.), "a sideways finger");
+            assert_eq!(
+                heard.get(),
+                3,
+                "each raw touch is offered to what is under it"
+            );
+
+            touch_moves(2, &[(75., 200.), (75., 152.), (75., 132.)], window, cx);
+            assert_eq!(scroll.offset().y, px(-60.), "what it went past the slop");
+
+            takes_pans.set(true);
+            let before = scroll.offset().y;
+            touch_moves(
+                3,
+                &[(75., 200.), (75., 152.), (75., 60.), (75., 10.)],
+                window,
+                cx,
+            );
+            assert!(
+                (scroll.offset().y - before).abs() <= px(40.),
+                "nothing past the pan's first step reaches what the finger was over"
+            );
+        })
+        .unwrap();
     }
 
     #[test]

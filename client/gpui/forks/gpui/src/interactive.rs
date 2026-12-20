@@ -142,6 +142,13 @@ impl InputEvent for TouchEvent {
         PlatformInput::Touch(self)
     }
 }
+/// Aspen fork: an element hears raw touches through [`Window::on_mouse_event`], each before
+/// anything is recognized from it. One that calls [`Window::prevent_default`] takes the touch for
+/// a gesture of its own, as a page does from a browser by refusing a touch event's default: what
+/// was being recognized of it is cancelled, and no tap, long press, or scroll comes of it. It
+/// refuses each event of the touches it has taken, so that none of them begins anything else. An
+/// event is heard by what is under the touch at the time, not where it began.
+impl MouseEvent for TouchEvent {}
 
 /// A mouse down event from the platform
 #[derive(Clone, Debug, Default)]

@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 /// How wide the drawer is: 20rem, or the window less 3rem when that is narrower
 /// (`w-[min(20rem,100%_-_3rem)]`).
-fn drawer_width(window: &Window) -> Pixels {
+pub(super) fn drawer_width(window: &Window) -> Pixels {
     let rem = window.rem_size();
     (rem * 20.).min(window.viewport_size().width - rem * 3.)
 }
@@ -29,7 +29,7 @@ fn drawer_width(window: &Window) -> Pixels {
 pub(crate) fn large_window(window: &Window) -> bool {
     let viewport = window.viewport_size();
     let rem = f32::from(window.rem_size());
-    let fine_pointer = !cfg!(any(target_os = "ios", target_os = "android"));
+    let fine_pointer = !crate::layout::touch_only();
     large_screen(
         f32::from(viewport.width) / rem,
         f32::from(viewport.height) / rem,
@@ -40,7 +40,7 @@ pub(crate) fn large_window(window: &Window) -> bool {
 impl Home {
     /// The community whose members are listed beside or over what is shown: the one open, held,
     /// while its channels are shown (not the DMs, a personal page, or the dashboard).
-    fn member_community(&self) -> Option<CommunityId> {
+    pub(super) fn member_community(&self) -> Option<CommunityId> {
         if self.dms || self.personal.is_some() || self.admin.is_some() {
             return None;
         }
@@ -189,7 +189,7 @@ impl Home {
         cx.notify();
     }
 
-    fn open_members_drawer(
+    pub(super) fn open_members_drawer(
         &mut self,
         community: CommunityId,
         window: &mut Window,
@@ -201,8 +201,11 @@ impl Home {
         let home = cx.entity().downgrade();
         let width = drawer_width(window);
         window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
-            let home = home.clone();
+            let (home, swiped) = (home.clone(), home.clone());
             sheet
+                .on_scroll(move |event, window, cx| {
+                    let _ = swiped.update(cx, |home, cx| home.swiped_drawer(event, window, cx));
+                })
                 .title(tr::members_label())
                 .size(width)
                 .on_close(move |_, _, cx| {

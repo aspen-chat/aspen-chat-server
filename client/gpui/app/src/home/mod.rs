@@ -14,6 +14,7 @@ mod abroad;
 mod accounts;
 mod channels;
 mod dms;
+mod drawer_swipe;
 mod foreign;
 mod going;
 mod header;
@@ -221,6 +222,7 @@ pub struct Home {
     members_pane: Pane,
     /// The member list in the drawer over the channel on a smaller window, while it is open.
     members_drawer: Option<Entity<crate::members::MemberList>>,
+    drawer_swipe: drawer_swipe::DrawerSwipe,
     /// The activity feed or the saved messages, shown in place of the channels and the
     /// conversation while open.
     personal: Option<Entity<Personal>>,
@@ -483,6 +485,7 @@ impl Home {
             members_open: true,
             members_pane: Pane::new(MEMBER_LIST, Edge::Start, cx),
             members_drawer: None,
+            drawer_swipe: drawer_swipe::DrawerSwipe::default(),
             opened,
             _notes: notes,
             _arrivals: arrivals,
@@ -1576,6 +1579,7 @@ impl Render for Home {
                     .aria_label(tr::threads::heading())
                     .relative()
                     .h_full()
+                    .on_scroll(cx.listener(Self::swiped_channel))
                     .child(thread);
                 let pane = if thread_alone {
                     pane.role(Role::Main).flex_1().min_w_0()
@@ -1692,6 +1696,7 @@ impl Render for Home {
                 .role(Role::Main)
                 .flex_1()
                 .min_w_0()
+                .on_scroll(cx.listener(Self::swiped_channel))
                 .map(|main| match above {
                     true => main.w_full().min_h_0(),
                     false => main.h_full(),
@@ -1720,6 +1725,7 @@ impl Render for Home {
                 cx.notify();
             }))
             .child(crate::activity::listener(&self.everywhere))
+            .child(Self::finger_listener(cx.entity()))
             .when(show_rail, |row| row.child(rail))
             .map(|row| match above {
                 true => row.child(

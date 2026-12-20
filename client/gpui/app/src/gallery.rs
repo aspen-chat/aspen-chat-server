@@ -5,19 +5,30 @@
 //! leaves. A spoiler the reader has not revealed stays covered here, its thumbnail blurred and
 //! its description left out, until they reveal it, which reveals it in the message too.
 //!
-//! Swiping, pinching, and zooming are a touch screen's, which this client does not run on yet.
+//! Fingers swipe between the pictures and zoom the current one (`moving`). A zoomed picture
+//! spreads over the whole gallery, under the counter and the controls beside it; its description
+//! and the thumbnails are put away until it is fitted again, as it is on moving to another
+//! picture. Where the device has only fingers the arrows are left out, since the picture needs the
+//! width they take on a phone.
 
+mod moving;
+
+use crate::gallery::moving::{Moving, Placed};
 use crate::icons::Icon;
+use crate::layout::touch_only;
 use crate::media::{Arrived, Fit, Media, Seen};
+use crate::motion::{self, Token};
 use crate::spoiler::SpoilerCover;
 use crate::waiting;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon as Glyph, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -32,6 +43,7 @@ pub struct Gallery {
     index: usize,
     /// The spoilers revealed, here or in the message.
     revealed: HashSet<AttachmentId>,
+    moving: Moving,
     focus: FocusHandle,
     on_close: OnClose,
     on_reveal: OnReveal,
@@ -53,6 +65,7 @@ impl Gallery {
             index: at.min(pictures.len().saturating_sub(1)),
             pictures,
             revealed,
+            moving: Moving::default(),
             focus: cx.focus_handle(),
             on_close,
             on_reveal,
@@ -75,6 +88,7 @@ impl Gallery {
         let index = index.min(self.pictures.len().saturating_sub(1));
         if index != self.index {
             self.index = index;
+            self.moving.settle();
             cx.notify();
         }
     }
@@ -105,13 +119,21 @@ impl Gallery {
         cx.stop_propagation();
     }
 
-    /// The current picture, fitted: its original, the smaller copy while the original is on its
-    /// way or where it cannot be drawn, and a blur of it where it is a spoiler not revealed.
-    fn stage(&self, picture: &Picture, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The picture at `index`, fitted to `stage`: its original, the smaller copy while the
+    /// original is on its way or where it cannot be drawn, and a blur of it where it is a spoiler
+    /// not revealed. Only the `current` one is there for assistive technology.
+    fn picture(
+        &self,
+        index: usize,
+        current: bool,
+        stage: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Placed)> {
+        let picture = self.pictures.get(index)?;
         let media = Media::global(cx);
-        // The stage is the window less its controls, so a picture fitted to the window fills it.
-        let viewport = window.viewport_size();
-        let fit = Fit::contain(viewport.width, viewport.height);
+        // Zoomed, it is drawn from as many of its own pixels as show.
+        let zoom = self.moving.magnified(index);
+        let fit = Fit::contain(stage.width * zoom, stage.height * zoom);
         let original = media.picture(picture.shown(), fit, cx);
         // The copy is asked for only while the original is not here, so the stage does not make
         // it larger for nothing.
@@ -132,54 +154,78 @@ impl Gallery {
                 (picture.shown(), Seen::Reading)
             }
         };
-        // The room it will take, where its message says its size.
-        let waiting_room = match known_size(picture) {
-            Some(natural) => fitted(natural, window),
+        // The size its message says, so it takes the same room whichever of its copies is drawn.
+        let natural = known_size(picture).or_else(|| media.source_size(src));
+        let room = match natural {
+            Some(natural) => fitted(natural, stage),
             None => size(UNKNOWN_SIDE, UNKNOWN_SIDE),
         };
         let covering = picture.attachment.filter(|_| self.covered(picture));
-        let drawn = match (seen, covering) {
-            (Seen::Ready(image), Some(attachment)) => {
-                let natural = media
-                    .source_size(src)
-                    .unwrap_or((image.size(0).width.0 as u32, image.size(0).height.0 as u32));
-                let cover = self.cover(attachment, fitted(natural, window), cx);
-                match media.blurred(src, fit, cx) {
-                    Seen::Ready(blurred) => cover.blurred(
-                        // A few pixels, stretched to the picture's proportions, not its own.
-                        img(blurred).size_full().object_fit(ObjectFit::Fill),
-                    ),
-                    Seen::Reading | Seen::Failed => cover,
-                }
-                .into_any_element()
+        let (drawn, zooms) = match (seen, covering) {
+            (Seen::Ready(_), Some(attachment)) => {
+                let blurred = match media.blurred(src, fit, cx) {
+                    // A few pixels, stretched to the picture's proportions, not its own.
+                    Seen::Ready(blurred) => {
+                        Some(img(blurred).size_full().object_fit(ObjectFit::Fill))
+                    }
+                    Seen::Reading | Seen::Failed => None,
+                };
+                let drawn = if current {
+                    let cover = self.cover(attachment, room, cx);
+                    match blurred {
+                        Some(blurred) => cover.blurred(blurred),
+                        None => cover,
+                    }
+                    .into_any_element()
+                } else {
+                    div().size_full().children(blurred).into_any_element()
+                };
+                (drawn, None)
             }
-            (Seen::Reading, Some(attachment)) => {
-                self.cover(attachment, waiting_room, cx).into_any_element()
+            (Seen::Reading, Some(attachment)) if current => {
+                (self.cover(attachment, room, cx).into_any_element(), None)
             }
-            (Seen::Ready(image), None) => img(image)
-                .id("gallery-picture")
-                .role(Role::Image)
-                .aria_label(picture.alt(|name| tr::image_alt(name)))
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .occlude()
-                .into_any_element(),
-            (Seen::Reading, None) => reading(waiting_room),
-            (Seen::Failed, _) => div()
-                .text_color(gpui_kit::white())
-                .child(tr::attachment_unavailable())
-                .into_any_element(),
+            (Seen::Ready(image), None) => {
+                let image = img(image).size_full().object_fit(ObjectFit::Fill);
+                let drawn = if current {
+                    div()
+                        .id("gallery-picture")
+                        .role(Role::Image)
+                        .aria_label(picture.alt(|name| tr::image_alt(name)))
+                        .size_full()
+                        .child(image)
+                        .into_any_element()
+                } else {
+                    image.into_any_element()
+                };
+                (drawn, natural)
+            }
+            (Seen::Reading, _) if current => (reading(room), None),
+            (Seen::Reading, _) => (
+                waiting::skeleton()
+                    .size_full()
+                    .rounded_md()
+                    .into_any_element(),
+                None,
+            ),
+            (Seen::Failed, _) => (
+                h_flex()
+                    .size_full()
+                    .justify_center()
+                    .text_center()
+                    .text_color(gpui_kit::white())
+                    .child(tr::attachment_unavailable())
+                    .into_any_element(),
+                None,
+            ),
         };
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(drawn)
-            .into_any_element()
+        Some((
+            drawn,
+            Placed {
+                room,
+                natural: zooms,
+            },
+        ))
     }
 
     /// The cover of the picture that is `attachment`, a spoiler, where `room` is drawn for it.
@@ -262,6 +308,7 @@ impl Gallery {
             })
             .collect();
         let row = h_flex()
+            .flex_row_dir(cx)
             .id("gallery-thumbnails")
             .justify_center()
             .gap_2()
@@ -270,7 +317,9 @@ impl Gallery {
             clippy::disallowed_methods,
             reason = "a row of buttons, each a stop of its own"
         )]
-        let row = row.overflow_x_scroll();
+        let row = row
+            .overflow_x_scroll()
+            .track_scroll(&self.moving.thumbnails);
         row.occlude().children(thumbnails)
     }
 }
@@ -298,15 +347,13 @@ fn known_size(picture: &Picture) -> Option<(u32, u32)> {
     })
 }
 
-/// The room a picture `natural` pixels in size takes on the stage: within it, no larger than it
+/// The room a picture `natural` pixels in size takes on the `stage`: within it, no larger than it
 /// is.
-fn fitted(natural: (u32, u32), window: &Window) -> Size<Pixels> {
-    let viewport = window.viewport_size();
+fn fitted(natural: (u32, u32), stage: Size<Pixels>) -> Size<Pixels> {
     let (width, height) = (natural.0.max(1) as f32, natural.1.max(1) as f32);
-    // Within the stage: the window less the controls around it, about 12rem each way.
-    let room_width = (f32::from(viewport.width) - 160.).max(1.);
-    let room_height = (f32::from(viewport.height) - 200.).max(1.);
-    let scale = (room_width / width).min(room_height / height).min(1.);
+    let scale = (f32::from(stage.width) / width)
+        .min(f32::from(stage.height) / height)
+        .clamp(0., 1.);
     size(px(width * scale), px(height * scale))
 }
 
@@ -328,11 +375,37 @@ impl Render for Gallery {
         let count = self.pictures.len();
         let covered = self.covered(&picture);
         let original = picture.src.clone();
-        let stage = self.stage(&picture, window, cx);
+        self.moving.advance(self.index, window, cx);
+        // Drawn before the controls, which stay over a picture zoomed past them, though it is
+        // laid out, and read, between them.
+        let drawn = Rc::new(RefCell::new(None));
+        let stage = canvas(
+            {
+                let (gallery, drawn) = (cx.entity(), drawn.clone());
+                move |bounds, window, cx| {
+                    let mut pictures = gallery
+                        .update(cx, |gallery, cx| gallery.pictures(bounds, window, cx))
+                        .into_any_element();
+                    pictures.prepaint_as_root(Point::default(), viewport.into(), window, cx);
+                    drawn.replace(Some(pictures));
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .flex_1()
+        .min_w_0()
+        .h_full();
+        let zoomed = self.moving.zoomed(self.index);
         let (previous, next) = (self.index.saturating_sub(1), self.index + 1);
         let at_start = self.index == 0;
         let at_end = self.index + 1 >= count;
         let description = picture.description.clone().filter(|_| !covered);
+        // The pictures pass beneath the system bars and a display cutout; what is pressed, and a
+        // fitted picture, keep clear of them.
+        let clear = window
+            .insets()
+            .effective()
+            .map(|inset| (*inset).max(px(16.)));
         div()
             .id("gallery")
             .role(Role::Dialog)
@@ -346,22 +419,46 @@ impl Render for Gallery {
             .bg(gpui_kit::black().opacity(0.8))
             .text_color(gpui_kit::white())
             .occlude()
+            .on_scroll(cx.listener(|gallery, event, window, cx| {
+                gallery.panned(event, window, cx);
+            }))
             // A click on nothing in particular leaves; what is drawn over this takes its own.
             .child(
                 div()
                     .id("gallery-backdrop")
                     .absolute()
                     .inset_0()
-                    .on_click(cx.listener(|gallery, _, window, cx| gallery.close(window, cx))),
+                    .on_click(cx.listener(|gallery, event: &ClickEvent, window, cx| {
+                        if !gallery.on_picture(event, cx) {
+                            gallery.close(window, cx);
+                        }
+                    })),
+            )
+            .child(Self::finger_listener(cx.entity()))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, (), window, cx| {
+                        if let Some(mut pictures) = drawn.take() {
+                            AnyElement::paint(&mut pictures, window, cx);
+                        }
+                    },
+                )
+                .absolute()
+                .size_0(),
             )
             .child(
                 v_flex()
                     .absolute()
                     .inset_0()
-                    .p_4()
+                    .pt(clear.top)
+                    .pr(clear.right)
+                    .pb(clear.bottom)
+                    .pl(clear.left)
                     .gap_3()
                     .child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .justify_between()
                             .items_center()
                             .child(
@@ -375,6 +472,7 @@ impl Render for Gallery {
                             )
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .gap_2()
                                     .occlude()
                                     // A picture on this device, not yet sent, has no address
@@ -405,51 +503,86 @@ impl Render for Gallery {
                     )
                     .child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .flex_1()
                             .min_h_0()
                             .items_center()
                             .gap_3()
-                            .child(
-                                div().occlude().child(
-                                    control(
-                                        "gallery-previous",
-                                        Icon::CaretLeft.along_text(),
-                                        tr::gallery::previous(),
-                                    )
-                                    .disabled(at_start)
-                                    .on_click(cx.listener(
-                                        move |gallery, _, _, cx| gallery.go(previous, cx),
-                                    )),
-                                ),
-                            )
-                            .child(stage)
-                            .child(
-                                div().occlude().child(
-                                    control(
-                                        "gallery-next",
-                                        Icon::CaretRight.along_text(),
-                                        tr::gallery::next(),
-                                    )
-                                    .disabled(at_end)
-                                    .on_click(
-                                        cx.listener(move |gallery, _, _, cx| gallery.go(next, cx)),
+                            .when(!touch_only(), |row| {
+                                row.child(
+                                    div().occlude().child(
+                                        control(
+                                            "gallery-previous",
+                                            Icon::CaretLeft.along_text(),
+                                            tr::gallery::previous(),
+                                        )
+                                        .disabled(at_start)
+                                        .on_click(
+                                            cx.listener(move |gallery, _, _, cx| {
+                                                gallery.go(previous, cx)
+                                            }),
+                                        ),
                                     ),
-                                ),
-                            ),
+                                )
+                            })
+                            .child(stage)
+                            .when(!touch_only(), |row| {
+                                row.child(
+                                    div().occlude().child(
+                                        control(
+                                            "gallery-next",
+                                            Icon::CaretRight.along_text(),
+                                            tr::gallery::next(),
+                                        )
+                                        .disabled(at_end)
+                                        .on_click(
+                                            cx.listener(move |gallery, _, _, cx| {
+                                                gallery.go(next, cx)
+                                            }),
+                                        ),
+                                    ),
+                                )
+                            }),
                     )
                     .children(description.map(|description| {
                         // Its uploader's description, for every reader; the picture's text
                         // alternative already carries it to assistive technology.
-                        div()
-                            .mx_auto()
-                            .max_w(rems(42.))
-                            .max_h(rems(6.))
-                            .text_center()
-                            .text_sm()
-                            .child(description)
+                        beside_zoom(
+                            "gallery-description",
+                            zoomed,
+                            div()
+                                .mx_auto()
+                                .max_w(rems(42.))
+                                .max_h(rems(6.))
+                                .text_center()
+                                .text_sm()
+                                .child(description),
+                        )
                     }))
-                    .child(self.thumbnails(cx)),
+                    .child(beside_zoom(
+                        "gallery-thumbnails-shown",
+                        zoomed,
+                        self.thumbnails(cx),
+                    )),
             )
             .into_any_element()
     }
+}
+
+/// `element`, put away while a picture is zoomed and back when it is fitted again, its room kept.
+fn beside_zoom(id: &'static str, zoomed: bool, element: impl IntoElement) -> impl IntoElement {
+    let element = element.into_any_element();
+    motion::transitioned(
+        id,
+        if zoomed { 0. } else { 1. },
+        Token::Fast,
+        move |shown| {
+            div()
+                .opacity(shown)
+                .id("beside-zoom")
+                .when(shown == 0., |away| away.aria_hidden(true).invisible())
+                .child(element)
+                .into_any_element()
+        },
+    )
 }

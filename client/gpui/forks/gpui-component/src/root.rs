@@ -21,6 +21,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+use web_time::Instant;
 
 pub(crate) fn init(cx: &mut App) {
     gpui_base::Root::register_plugin::<WindowStateHost>(cx, WindowStateHost::new);
@@ -140,6 +141,16 @@ pub(crate) struct ActiveSheet {
     selection_scope: TextSelectionScopeId,
     builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
     on_close: OnClose,
+    /// Aspen fork: what a finger makes of its slide, where one has held it.
+    finger: Option<SheetFinger>,
+}
+
+/// Aspen fork: a sheet under a finger, or going on from where one let go of it. How much of it is
+/// out runs from 0, away, to 1, in place.
+#[derive(Clone, Copy, Debug)]
+enum SheetFinger {
+    Held(f32),
+    Released { from: f32, at: Instant },
 }
 
 #[derive(Clone)]
@@ -168,6 +179,65 @@ pub(crate) struct ActiveDialog {
 impl ActiveSheet {
     pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
+    }
+}
+
+impl ActiveSheet {
+    /// Aspen fork: where it is drawn: as far as its own slide has gone (`progress`), or where a
+    /// finger holds it, or on its way from where one let go of it, over the same time and curve.
+    fn motion(
+        &self,
+        progress: f32,
+        closing: bool,
+        window: &Window,
+        cx: &App,
+    ) -> crate::sheet::SheetMotion {
+        let reduced = cx
+            .try_global::<gpui_base::SystemReducedMotion>()
+            .is_some_and(|reduced| reduced.0);
+        let (from, gone) = match self.finger {
+            None => {
+                return crate::sheet::SheetMotion {
+                    out: if reduced { 1. } else { progress },
+                    opacity: if reduced { progress } else { 1. },
+                    dim: progress,
+                    closing,
+                };
+            }
+            Some(SheetFinger::Held(shown)) => (shown, 0.),
+            Some(SheetFinger::Released { from, at }) => {
+                let motion = cx.theme().motion_tokens();
+                let elapsed = cx.background_executor().now().saturating_duration_since(at);
+                let gone = if cx.reduce_motion() || motion.duration_slow.is_zero() {
+                    1.
+                } else {
+                    (elapsed.as_secs_f32() / motion.duration_slow.as_secs_f32()).min(1.)
+                };
+                if gone < 1. {
+                    window.request_animation_frame();
+                }
+                (from, motion.easing_move.sample(gone).clamp(0., 1.))
+            }
+        };
+        let released = matches!(self.finger, Some(SheetFinger::Released { .. }));
+        let to = if closing { 0. } else { 1. };
+        let between = from + (to - from) * gone;
+        crate::sheet::SheetMotion {
+            // Where motion is reduced nothing slides once it is let go of: opening, it is in
+            // place at once, and closing, it fades where it was left.
+            out: match (reduced && released, closing) {
+                (true, true) => from,
+                (true, false) => 1.,
+                (false, _) => between,
+            },
+            opacity: if reduced && released && closing {
+                1. - gone
+            } else {
+                1.
+            },
+            dim: between,
+            closing,
+        }
     }
 }
 
@@ -521,8 +591,8 @@ impl WindowState {
                 .transition(Sheet::motion_transition(cx))
                 .sample(window, cx);
             if sample.should_render() {
-                let sheet =
-                    Self::built_sheet(&root, &closing_sheet, sample.progress, true, window, cx);
+                let motion = closing_sheet.motion(sample.progress, true, window, cx);
+                let sheet = Self::built_sheet(&root, &closing_sheet, motion, window, cx);
                 layer = layer.children(sheet.map(|sheet| {
                     Self::sheet_contained(
                         div().id(sheet_presence_id(closing_sheet.id)).child(sheet),
@@ -539,9 +609,8 @@ impl WindowState {
             let sample = Presence::new(sheet_presence_id(active_sheet.id), true)
                 .transition(Sheet::motion_transition(cx))
                 .sample(window, cx);
-            if let Some(sheet) =
-                Self::built_sheet(&root, &active_sheet, sample.progress, false, window, cx)
-            {
+            let motion = active_sheet.motion(sample.progress, false, window, cx);
+            if let Some(sheet) = Self::built_sheet(&root, &active_sheet, motion, window, cx) {
                 let size = sheet.size;
                 let state = root.clone();
                 let sheet = div()
@@ -571,8 +640,7 @@ impl WindowState {
     fn built_sheet(
         root: &Entity<WindowState>,
         active_sheet: &ActiveSheet,
-        visibility: f32,
-        closing: bool,
+        motion: crate::sheet::SheetMotion,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Sheet> {
@@ -592,10 +660,7 @@ impl WindowState {
             gpui_base::LayoutDirection::global(cx),
         );
         sheet.selection_scope = active_sheet.selection_scope;
-        sheet.motion = Some(crate::sheet::SheetMotion {
-            visibility,
-            closing,
-        });
+        sheet.motion = Some(motion);
         Some(sheet)
     }
 
@@ -1064,6 +1129,7 @@ impl WindowState {
             selection_scope,
             builder: Rc::new(build),
             on_close: OnClose::default(),
+            finger: None,
         });
         // Opening a modal confines selection to it; drop any background
         // selection so it cannot linger (or be copied) under the modal.
@@ -1083,7 +1149,8 @@ impl WindowState {
             .and_then(|s| s.previous_focused_handle.as_ref())
             .and_then(|h| h.upgrade())
             .filter(|h| h.is_rendered(window));
-        // Aspen fork: it slides out, drawn until it has.
+        // Aspen fork: it slides out, drawn until it has, from where a finger holds it.
+        self.settle_held_sheet(cx);
         self.closing_sheet = self.active_sheet.take();
         if let Some(previous_handle) = previous_handle {
             window.focus(&previous_handle, cx);
@@ -1094,6 +1161,31 @@ impl WindowState {
         }
         gpui_base::TextSelection::clear(window, cx);
         cx.notify();
+    }
+
+    /// Aspen fork: draws the open sheet with `shown` of it out (0 to 1), where a finger holds it,
+    /// until [`Self::release_sheet`] or [`Self::close_sheet`].
+    pub fn hold_sheet(&mut self, shown: f32, cx: &mut Context<'_, WindowState>) {
+        if let Some(sheet) = &mut self.active_sheet {
+            sheet.finger = Some(SheetFinger::Held(shown.clamp(0., 1.)));
+            cx.notify();
+        }
+    }
+
+    /// Aspen fork: lets go of the sheet a finger holds, which slides the rest of the way out.
+    pub fn release_sheet(&mut self, cx: &mut Context<'_, WindowState>) {
+        self.settle_held_sheet(cx);
+        cx.notify();
+    }
+
+    /// Aspen fork: a sheet under a finger goes on from where it is.
+    fn settle_held_sheet(&mut self, cx: &App) {
+        if let Some(sheet) = &mut self.active_sheet
+            && let Some(SheetFinger::Held(from)) = sheet.finger
+        {
+            let at = cx.background_executor().now();
+            sheet.finger = Some(SheetFinger::Released { from, at });
+        }
     }
 
     pub fn push_notification(

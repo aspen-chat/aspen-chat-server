@@ -126,6 +126,8 @@ mod tests {
     use std::time::Duration;
 
     const ROW: Pixels = px(50.);
+    /// How far a finger goes before it moves anything, which what it then moves does not go.
+    const SLOP: Pixels = px(8.);
     const WINDOW: Size<Pixels> = size(px(400.), px(800.));
 
     /// What the sheet opens over, focused.
@@ -302,7 +304,7 @@ mod tests {
         let mut sheet = sheeted(cx, 4);
         let rest = sheet.bounds().top();
         sheet.pull(650., 60.);
-        assert_eq!(sheet.bounds().top(), rest + px(60.));
+        assert_eq!(sheet.bounds().top(), rest + px(60.) - SLOP);
         // Up past where it rests it does not go.
         sheet.touch(TouchPhase::Moved, 600., 100);
         assert_eq!(sheet.bounds().top(), rest);
@@ -342,6 +344,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn it_is_thrown_by_moves_that_waited_behind_a_slow_frame(cx: &mut TestAppContext) {
+        let mut sheet = sheeted(cx, 4);
+        let late = |sheet: &mut Sheeted, phase, y, after, delay| {
+            let delay = Duration::from_millis(delay);
+            sheet.cx.simulate_input_delay(delay);
+            sheet.touch(phase, y, after);
+        };
+        // All but the press heard at once, 60 ms on.
+        sheet.touch(TouchPhase::Started, 650., 0);
+        late(&mut sheet, TouchPhase::Moved, 665., 60, 44);
+        late(&mut sheet, TouchPhase::Moved, 680., 0, 28);
+        late(&mut sheet, TouchPhase::Moved, 695., 0, 12);
+        late(&mut sheet, TouchPhase::Ended, 695., 0, 8);
+        sheet.settle();
+        assert!(!sheet.is_open(), "it was thrown down");
+
+        // Moved as far, and at rest when it lifted, though both were heard at once.
+        sheet.open(4);
+        late(&mut sheet, TouchPhase::Started, 650., 1000, 0);
+        late(&mut sheet, TouchPhase::Moved, 665., 260, 244);
+        late(&mut sheet, TouchPhase::Moved, 695., 0, 212);
+        late(&mut sheet, TouchPhase::Ended, 695., 0, 0);
+        sheet.settle();
+        assert!(sheet.is_open(), "it was let go of at rest");
+    }
+
+    #[gpui_kit::test]
     fn a_pull_scrolls_what_is_scrolled_down_first(cx: &mut TestAppContext) {
         let mut sheet = sheeted(cx, 40);
         let rest = sheet.bounds().top();
@@ -358,7 +387,7 @@ mod tests {
         sheet.touch(TouchPhase::Ended, 700., 200);
         // The next pull is the sheet's.
         sheet.pull(400., 80.);
-        assert_eq!(sheet.bounds().top(), rest + px(80.));
+        assert_eq!(sheet.bounds().top(), rest + px(80.) - SLOP);
     }
 
     #[gpui_kit::test]
@@ -383,11 +412,11 @@ mod tests {
         assert_eq!(sheet.bounds().top(), rest);
         // Above what scrolls, and once that is at its top, the pull is the sheet's.
         sheet.pull(600., 60.);
-        assert_eq!(sheet.bounds().top(), rest + px(60.));
+        assert_eq!(sheet.bounds().top(), rest + px(60.) - SLOP);
         sheet.touch(TouchPhase::Ended, 660., 200);
         scrolled.set(false);
         sheet.pull(700., 60.);
-        assert_eq!(sheet.bounds().top(), rest + px(60.));
+        assert_eq!(sheet.bounds().top(), rest + px(60.) - SLOP);
     }
 
     #[gpui_kit::test]

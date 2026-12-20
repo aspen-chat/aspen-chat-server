@@ -261,6 +261,7 @@ the other's files or both run the same vectors.
   | `spec/dm_merge_vectors.json`                    | `core/src/dms.rs`                                                                         | `packages/app/src/features/dms/mergeDms.test.ts`                                                                                  |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                                                       | `packages/app/src/i18n/messages.test.ts`                                                                                          |
   | `spec/font_file_vectors.json`                   | `core/src/font_file.rs`                                                                   | `packages/app/src/theme/fontFile.test.ts`                                                                                         |
+  | `spec/touch_vectors.json`                       | `core/src/touch.rs`, `core/src/gallery_zoom.rs`                                           | `packages/app/src/features/messages/touchVectors.test.ts`                                                                         |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                                                       | `packages/app/src/features/admin/chartScale.test.ts`                                                                              |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/pattern.test.ts`                                                                              |
   | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                                                           | `packages/app/src/features/commands/commandLine.test.ts`                                                                          |
@@ -721,6 +722,51 @@ channel opens, while a page is on its way and as it lands, and at both ends of a
 moves through them by focus and by scrolling to one, and checks the message reached is shown and
 does not move as a page lands.
 
+## Touch
+
+Nothing here asks whether the device is a phone: what a finger does, it does wherever one touches
+the window, and a mouse's press, wheel, and hover are never taken for a finger's. Where the device
+has nothing but fingers is `layout::touch_only`, the TypeScript client's media query.
+
+- **What a touch becomes** is decided once, by GPUI's recognizer in the gpui fork: a tap, a long
+  press, or, past 8 pixels, a scroll along the axis it moved most on, which keeps that axis until
+  the finger lifts and then coasts. The scroll begins where those 8 pixels ended, so what is dragged
+  never jumps to the finger, and then goes exactly as far as the finger does: the app turns off
+  GPUI's leading of the finger (`Window::set_touch_prediction_enabled`), which at a list's end drew
+  the list back off it. A finger that stops something coasting does only that, however long it is
+  held or where it lifts.
+- **An element may take a touch for itself.** It hears each raw `TouchEvent` and takes the touch by
+  `window.prevent_default()`, at any moment or as the scroll it would be begins
+  (`TouchPhase::Started`), once the axis is known; no tap, long press, scroll, or coasting comes of
+  it after. Its speed is told by `Window::touch_time`, when each move happened, since a move may
+  wait behind a slow frame.
+- **The arithmetic** of a finger (how hard an end pulls back, how a throw slows, how fast a finger
+  was going, where a swipe lands, a pinch's zoom) is `aspen_client_core`'s `touch` and
+  `gallery_zoom`, held to the TypeScript client's by `spec/touch_vectors.json`.
+- **The member drawer** (`home::drawer_swipe`, `Drawer.tsx`'s `useSwipe`) comes out under a finger
+  that moves toward the inline start across the channel or a thread, and goes back under one that
+  moves toward the inline end across it, the channel, or what it darkens. It stays under the finger,
+  and let go of it goes the way it was thrown, or whichever way it is more than half. A move mostly
+  up or down is the list's, one over a region that scrolls sideways is that region's while it has
+  room that way (`app::sideways`), and a second finger breaks the swipe off. The gpui-component
+  fork's `Window::hold_sheet` and `release_sheet` place it. With motion reduced it follows the
+  finger alike, and settles by fading.
+- **The gallery's pictures** (`gallery::moving`, `ImageGallery.tsx`) go with a finger that swipes
+  across, the next or the previous beside the current one, and let go of, land on the one it was
+  thrown toward or brought more than halfway in; past the first or the last they give a little and
+  go back. Two fingers pinch the current one about their middle, and one pans it once it is zoomed,
+  coasts on as it is thrown, and past the picture's side draws the next one in. A double-tap zooms
+  in on the point tapped, and back out. A zoomed picture spreads over the whole window, beneath the
+  controls, with the description and the thumbnails put away. `aspen_client_core`'s
+  `gallery_fingers` says what each touch does, as steps `gallery::moving` carries out, so every way
+  a hand can change its grip is tested there. The arrows are left out where there is nothing but a
+  finger, and what is pressed keeps clear of the system bars and a display cutout.
+
+`web/drive`'s `dragging`, `drawer`, and `gallery` check these with fingers sent through Chromium's
+own input (`web/drive/touch.mjs`): back through 600 messages, each step moving the view by the
+finger's own and the top of what is loaded never coming into view; stopping a throw; the drawer each
+way; and the pictures swiped, thrown, pinched, panned, and tapped; right to left too.
+
 ## What a message shows besides its text
 
 `core::media` sorts a message's attachments and link previews as `Attachments.tsx` and
@@ -1095,9 +1141,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   to, and a mark when the reader blocked them, here or on another deployment the account uses
   (`RecordStore::silenced`); it opens their card and their menu. On a large window
   (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
-  below that, the button opens it as a drawer at the inline end. A change to a role shown apart, or
-  a role shown apart given or taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the
-  TypeScript client does.
+  below that, the button opens it as a drawer at the inline end, and a finger draws it out and puts
+  it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
+  sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`).
 - **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the

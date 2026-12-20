@@ -1,0 +1,810 @@
+{
+  "description": "How a finger moves things, which the TypeScript client (src/features/messages/scrollPhysics.ts, gallerySwipe.ts, and galleryZoom.ts) and the GPUI client (aspen_client_core::touch and ::gallery_zoom) both pass, to the last few digits their languages round apart. Distances are in CSS pixels and times in milliseconds. `rubberBand` cases pull a thing `beyond` past an end of `room`; `shown` cases drag it to `at` where it may rest in `range`; `coast` cases let it slow from `velocity`; `velocity` cases are a finger's `samples`, each a position and its time, and its speed when it lifts `at`; `swipe` cases lift a finger after `travel` between pictures `width` apart, and land on the next (1), the previous (-1), or where it was (0). `zoom` cases are fingers that take the view `from` at `was` and move to `now`: they ask for `asked`, are shown `held` with `beyond` left over for the next picture where they `carry`, and let go at `rested`; `doubleTapped` is where a double-tap at their middle takes `from` instead, and `coasted` and `speed` are `rested` thrown at `thrown`, `elapsedMs` later.",
+  "rubberBand": [
+    {
+      "beyond": 0,
+      "room": 800,
+      "shown": 0
+    },
+    {
+      "beyond": 50,
+      "room": 800,
+      "shown": 25.882352941176478
+    },
+    {
+      "beyond": -50,
+      "room": 800,
+      "shown": -25.882352941176478
+    },
+    {
+      "beyond": 2000,
+      "room": 800,
+      "shown": 314.2857142857143
+    },
+    {
+      "beyond": 12,
+      "room": 0,
+      "shown": 0
+    }
+  ],
+  "shown": [
+    {
+      "at": -40,
+      "range": {
+        "min": 0,
+        "max": 600
+      },
+      "room": 400,
+      "shown": -20.00000000000001
+    },
+    {
+      "at": 300,
+      "range": {
+        "min": 0,
+        "max": 600
+      },
+      "room": 400,
+      "shown": 300
+    },
+    {
+      "at": 700,
+      "range": {
+        "min": 0,
+        "max": 600
+      },
+      "room": 400,
+      "shown": 644
+    },
+    {
+      "at": 10,
+      "range": {
+        "min": 0,
+        "max": 0
+      },
+      "room": 390,
+      "shown": 5.362499999999982
+    },
+    {
+      "at": -200,
+      "range": {
+        "min": -100,
+        "max": -100
+      },
+      "room": 400,
+      "shown": -144
+    }
+  ],
+  "coast": [
+    {
+      "velocity": 2,
+      "elapsedMs": 16,
+      "kept": 1.9369510979614701,
+      "travelled": 31.492916049573818
+    },
+    {
+      "velocity": -8,
+      "elapsedMs": 100,
+      "kept": -6.5485344375074215,
+      "travelled": -725.0068063118974
+    },
+    {
+      "velocity": 0.05,
+      "elapsedMs": 1000,
+      "kept": 0.006753226122334169,
+      "travelled": 21.60175633688148
+    },
+    {
+      "velocity": 1,
+      "elapsedMs": 0,
+      "kept": 1,
+      "travelled": 0
+    }
+  ],
+  "velocity": [
+    {
+      "samples": [],
+      "at": 10,
+      "velocity": 0
+    },
+    {
+      "samples": [[5, 0]],
+      "at": 5,
+      "velocity": 0
+    },
+    {
+      "samples": [
+        [0, 0],
+        [10, 10],
+        [30, 20]
+      ],
+      "at": 22,
+      "velocity": 1.5
+    },
+    {
+      "samples": [
+        [0, 0],
+        [100, 50],
+        [90, 120],
+        [60, 140]
+      ],
+      "at": 140,
+      "velocity": -0.4444444444444444
+    },
+    {
+      "samples": [
+        [0, 0],
+        [50, 10]
+      ],
+      "at": 61,
+      "velocity": 0
+    },
+    {
+      "samples": [
+        [0, 0],
+        [50, 10]
+      ],
+      "at": 60,
+      "velocity": 5
+    },
+    {
+      "samples": [
+        [0, 5],
+        [50, 5]
+      ],
+      "at": 6,
+      "velocity": 0
+    }
+  ],
+  "swipe": [
+    {
+      "travel": -30,
+      "velocity": -0.5,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": 1
+    },
+    {
+      "travel": 30,
+      "velocity": 0.5,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": -1
+    },
+    {
+      "travel": -30,
+      "velocity": -0.3,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": 0
+    },
+    {
+      "travel": 196,
+      "velocity": 0,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": -1
+    },
+    {
+      "travel": -196,
+      "velocity": 0,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": 1
+    },
+    {
+      "travel": 195,
+      "velocity": 0,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": 0
+    },
+    {
+      "travel": -30,
+      "velocity": -0.5,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": false,
+      "outcome": 0
+    },
+    {
+      "travel": 300,
+      "velocity": 0.5,
+      "width": 390,
+      "hasPrevious": false,
+      "hasNext": true,
+      "outcome": 0
+    },
+    {
+      "travel": 300,
+      "velocity": -0.5,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": true,
+      "outcome": 1
+    },
+    {
+      "travel": -300,
+      "velocity": 0.2,
+      "width": 390,
+      "hasPrevious": true,
+      "hasNext": false,
+      "outcome": 0
+    }
+  ],
+  "zoom": [
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 0,
+          "y": 0
+        },
+        "span": 100
+      },
+      "now": {
+        "centre": {
+          "x": 0,
+          "y": 0
+        },
+        "span": 200
+      },
+      "carry": false,
+      "asked": {
+        "scale": 2,
+        "x": 0,
+        "y": 0
+      },
+      "held": {
+        "scale": 2,
+        "x": 0,
+        "y": 0
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 2,
+        "x": 0,
+        "y": 0
+      },
+      "doubleTapped": {
+        "scale": 2.5,
+        "x": 0,
+        "y": 0
+      },
+      "thrown": {
+        "x": 0,
+        "y": 0
+      },
+      "elapsedMs": 16,
+      "coasted": {
+        "scale": 2,
+        "x": 0,
+        "y": 0
+      },
+      "speed": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 50,
+          "y": -20
+        },
+        "span": 80
+      },
+      "now": {
+        "centre": {
+          "x": 60,
+          "y": 10
+        },
+        "span": 480
+      },
+      "carry": false,
+      "asked": {
+        "scale": 6,
+        "x": -240,
+        "y": 130
+      },
+      "held": {
+        "scale": 4.733333333333333,
+        "x": -176.66666666666666,
+        "y": 104.66666666666666
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 4,
+        "x": -140,
+        "y": 90
+      },
+      "doubleTapped": {
+        "scale": 2.5,
+        "x": -90,
+        "y": -15
+      },
+      "thrown": {
+        "x": 1,
+        "y": 0.5
+      },
+      "elapsedMs": 16,
+      "coasted": {
+        "scale": 4,
+        "x": -124.2535419752131,
+        "y": 97.87322901239345
+      },
+      "speed": {
+        "x": 0.9684755489807351,
+        "y": 0.48423777449036753
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 4000,
+          "height": 3000
+        }
+      },
+      "from": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 50,
+          "y": -20
+        },
+        "span": 80
+      },
+      "now": {
+        "centre": {
+          "x": 60,
+          "y": 10
+        },
+        "span": 480
+      },
+      "carry": false,
+      "asked": {
+        "scale": 6,
+        "x": -240,
+        "y": 130
+      },
+      "held": {
+        "scale": 6,
+        "x": -240,
+        "y": 130
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 6,
+        "x": -240,
+        "y": 130
+      },
+      "doubleTapped": {
+        "scale": 2.5,
+        "x": -90,
+        "y": -15
+      },
+      "thrown": {
+        "x": -1,
+        "y": 0.5
+      },
+      "elapsedMs": 40,
+      "coasted": {
+        "scale": 6,
+        "x": -278.4403076480878,
+        "y": 149.2201538240439
+      },
+      "speed": {
+        "x": -0.9230424014270334,
+        "y": 0.4615212007135167
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 10,
+          "y": 10
+        },
+        "span": 100
+      },
+      "now": {
+        "centre": {
+          "x": 10,
+          "y": 10
+        },
+        "span": 30
+      },
+      "carry": false,
+      "asked": {
+        "scale": 0.3,
+        "x": 7,
+        "y": 7
+      },
+      "held": {
+        "scale": 0.7220216606498195,
+        "x": 1.5183292999910705,
+        "y": 1.5218302689105656
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "doubleTapped": {
+        "scale": 2.5,
+        "x": -15,
+        "y": -15
+      },
+      "thrown": {
+        "x": 0,
+        "y": 0
+      },
+      "elapsedMs": 16,
+      "coasted": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "speed": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 2,
+        "x": 10,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 0,
+          "y": 0
+        },
+        "span": 0
+      },
+      "now": {
+        "centre": {
+          "x": 25,
+          "y": -15
+        },
+        "span": 0
+      },
+      "carry": false,
+      "asked": {
+        "scale": 2,
+        "x": 35,
+        "y": -15
+      },
+      "held": {
+        "scale": 2,
+        "x": 35,
+        "y": -8.048780487804848
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 2,
+        "x": 35,
+        "y": 0
+      },
+      "doubleTapped": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "thrown": {
+        "x": 2,
+        "y": 1
+      },
+      "elapsedMs": 16,
+      "coasted": {
+        "scale": 2,
+        "x": 66.49291604957382,
+        "y": 0
+      },
+      "speed": {
+        "x": 1.9369510979614701,
+        "y": 0
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 3,
+        "x": -380,
+        "y": 20
+      },
+      "was": {
+        "centre": {
+          "x": 100,
+          "y": 0
+        },
+        "span": 0
+      },
+      "now": {
+        "centre": {
+          "x": 40,
+          "y": -300
+        },
+        "span": 0
+      },
+      "carry": true,
+      "asked": {
+        "scale": 3,
+        "x": -440,
+        "y": -280
+      },
+      "held": {
+        "scale": 3,
+        "x": -400,
+        "y": -208.76712328767124
+      },
+      "beyond": -40,
+      "rested": {
+        "scale": 3,
+        "x": -400,
+        "y": -150
+      },
+      "doubleTapped": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "thrown": {
+        "x": -3,
+        "y": -1
+      },
+      "elapsedMs": 100,
+      "coasted": {
+        "scale": 3,
+        "x": -400,
+        "y": -150
+      },
+      "speed": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 3,
+        "x": -380,
+        "y": 20
+      },
+      "was": {
+        "centre": {
+          "x": 100,
+          "y": 0
+        },
+        "span": 0
+      },
+      "now": {
+        "centre": {
+          "x": 40,
+          "y": -300
+        },
+        "span": 0
+      },
+      "carry": false,
+      "asked": {
+        "scale": 3,
+        "x": -440,
+        "y": -280
+      },
+      "held": {
+        "scale": 3,
+        "x": -420,
+        "y": -208.76712328767124
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 3,
+        "x": -400,
+        "y": -150
+      },
+      "doubleTapped": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "thrown": {
+        "x": 3,
+        "y": 0.2
+      },
+      "elapsedMs": 100,
+      "coasted": {
+        "scale": 3,
+        "x": -128.12244763303846,
+        "y": -131.87482984220256
+      },
+      "speed": {
+        "x": 2.455700414065283,
+        "y": 0.16371336093768554
+      }
+    },
+    {
+      "frame": {
+        "stage": {
+          "width": 400,
+          "height": 600
+        },
+        "fitted": {
+          "width": 400,
+          "height": 300
+        },
+        "natural": {
+          "width": 800,
+          "height": 600
+        }
+      },
+      "from": {
+        "scale": 2,
+        "x": 0,
+        "y": 0
+      },
+      "was": {
+        "centre": {
+          "x": 0,
+          "y": 0
+        },
+        "span": 50
+      },
+      "now": {
+        "centre": {
+          "x": 0,
+          "y": 0
+        },
+        "span": 0
+      },
+      "carry": false,
+      "asked": {
+        "scale": 0.05,
+        "x": 0,
+        "y": 0
+      },
+      "held": {
+        "scale": 0.6568144499178982,
+        "x": 0,
+        "y": 0
+      },
+      "beyond": 0,
+      "rested": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "doubleTapped": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "thrown": {
+        "x": 0,
+        "y": 0
+      },
+      "elapsedMs": 16,
+      "coasted": {
+        "scale": 1,
+        "x": 0,
+        "y": 0
+      },
+      "speed": {
+        "x": 0,
+        "y": 0
+      }
+    }
+  ]
+}

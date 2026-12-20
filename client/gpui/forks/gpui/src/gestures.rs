@@ -630,7 +630,7 @@ impl TouchGestureRecognizer {
         self.handle_event_at(event, Instant::now())
     }
 
-    fn handle_event_at(
+    pub(crate) fn handle_event_at(
         &mut self,
         event: &TouchEvent,
         now: Instant,
@@ -660,13 +660,15 @@ impl TouchGestureRecognizer {
                         velocity_tracker,
                     };
                     if caught_fling {
-                        // A touch that catches a fling is a drag from the
-                        // first pixel: waiting out the slop would freeze the
-                        // content mid-scroll and then jump. It can also never
-                        // be a tap; releasing it just leaves the content
-                        // stopped, as on Android and iOS. Which way it pans
-                        // is its own to decide: a finger that stops a
-                        // sideways fling and moves up scrolls up.
+                        // A touch that catches a fling can never be a tap;
+                        // releasing it just leaves the content stopped, as on
+                        // Android and iOS. Which way it pans is its own to
+                        // decide: a finger that stops a sideways fling and
+                        // moves up scrolls up. Aspen fork: it pans once past
+                        // the slop, as any other, so a finger resting on what
+                        // it stopped does not move it; what it stopped stands
+                        // still under it meanwhile, and nothing jumps as the
+                        // pan begins, the slop being left out of it.
                         recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
                             touch.start_position,
                             Point::default(),
@@ -692,28 +694,8 @@ impl TouchGestureRecognizer {
                 } if touch.id == event.id => {
                     touch.velocity_tracker.push(now, event.position);
                     touch.last_position = event.position;
-                    let accumulated = event.position - touch.start_position;
-                    if accumulated.magnitude() > f64::from(self.tuning.touch_slop) {
-                        // Carry the full movement so far into the first scroll
-                        // step: the content catches up to the finger instead
-                        // of losing the slop distance.
-                        let mut target = event.predicted_position.unwrap_or(event.position);
-                        let axis = dominant_axis(accumulated);
-                        let mut delta = target - touch.start_position;
-                        lock_delta_to_axis(&mut delta, axis);
-                        touch.last_movement = accumulated;
-                        lock_delta_to_axis(&mut touch.last_movement, axis);
-                        if movements_oppose(delta, touch.last_movement) {
-                            target = event.position;
-                            delta = accumulated;
-                            lock_delta_to_axis(&mut delta, axis);
-                        }
-                        touch.emitted_position = target;
-                        recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
-                            touch.start_position,
-                            delta,
-                            TouchPhase::Started,
-                        )));
+                    if let Some((scroll, axis)) = self.begin_pan(&mut touch, event) {
+                        recognized.push(scroll);
                         self.state = TouchGestureState::Panning { touch, axis };
                     } else {
                         self.state = TouchGestureState::Pending {
@@ -724,17 +706,16 @@ impl TouchGestureRecognizer {
                         };
                     }
                 }
-                TouchGestureState::Caught(touch) if touch.id == event.id => {
-                    let accumulated = event.position - touch.start_position;
-                    if accumulated == Point::default() {
-                        self.state = TouchGestureState::Caught(touch);
-                    } else {
-                        // The first movement picks the axis; from here on this
-                        // is an ordinary pan, so let the pan arm emit it.
-                        let axis = dominant_axis(accumulated);
-                        self.state = TouchGestureState::Panning { touch, axis };
-                        return self.handle_event_at(event, now);
-                    }
+                TouchGestureState::Caught(mut touch) if touch.id == event.id => {
+                    touch.velocity_tracker.push(now, event.position);
+                    touch.last_position = event.position;
+                    self.state = match self.begin_pan(&mut touch, event) {
+                        Some((scroll, axis)) => {
+                            recognized.push(scroll);
+                            TouchGestureState::Panning { touch, axis }
+                        }
+                        None => TouchGestureState::Caught(touch),
+                    };
                 }
                 TouchGestureState::Panning { mut touch, axis } if touch.id == event.id => {
                     let mut raw_delta = event.position - touch.last_position;
@@ -940,7 +921,74 @@ impl TouchGestureRecognizer {
         recognized
     }
 
-    pub(crate) fn pending_long_press(&self) -> Option<(TouchId, Duration)> {
+    /// Aspen fork: the first step of a pan, once `touch` is past the slop, and
+    /// the axis it keeps to; `None` while it is within it. The content moves by
+    /// what the touch went past the slop, so it does not jump the slop's length
+    /// as the pan begins, as `UIScrollView` and the browsers scroll it. Upstream
+    /// carries the whole movement into the first step.
+    fn begin_pan(
+        &self,
+        touch: &mut ActiveTouch,
+        event: &TouchEvent,
+    ) -> Option<(RecognizedTouchGesture, Axis)> {
+        let accumulated = event.position - touch.start_position;
+        let (moved, slop) = (
+            accumulated.magnitude() as f32,
+            f32::from(self.tuning.touch_slop),
+        );
+        if moved <= slop {
+            return None;
+        }
+        let left_slop_at = touch.start_position + accumulated * (slop / moved);
+        let axis = dominant_axis(accumulated);
+        touch.last_movement = accumulated;
+        lock_delta_to_axis(&mut touch.last_movement, axis);
+        let mut target = event.predicted_position.unwrap_or(event.position);
+        let mut delta = target - left_slop_at;
+        lock_delta_to_axis(&mut delta, axis);
+        if movements_oppose(delta, touch.last_movement) {
+            target = event.position;
+            delta = target - left_slop_at;
+            lock_delta_to_axis(&mut delta, axis);
+        }
+        touch.emitted_position = target;
+        let scroll = scroll_event(touch.start_position, delta, TouchPhase::Started);
+        Some((RecognizedTouchGesture::Scroll(scroll), axis))
+    }
+
+    /// Aspen fork: gives up the touch being recognized, which an element has
+    /// taken for a gesture of its own, and any momentum: no tap, long press,
+    /// or scroll comes of it any more. Returns the end of whatever had already
+    /// begun with it.
+    pub(crate) fn give_up_touch(&mut self) -> Option<RecognizedTouchGesture> {
+        self.last_tap = None;
+        let momentum = self.momentum.take().map(|momentum| {
+            RecognizedTouchGesture::Scroll(scroll_event(
+                momentum.position,
+                Point::default(),
+                TouchPhase::Ended,
+            ))
+        });
+        let (id, position) = match &self.state {
+            TouchGestureState::Idle => return momentum,
+            TouchGestureState::Pending { touch, .. }
+            | TouchGestureState::Panning { touch, .. }
+            | TouchGestureState::Caught(touch)
+            | TouchGestureState::LongPressing(touch)
+            | TouchGestureState::TouchDragging(touch) => (touch.id, touch.last_position),
+        };
+        self.handle_event(&TouchEvent {
+            id,
+            phase: TouchPhase::Cancelled,
+            position,
+            predicted_position: None,
+            force: None,
+        })
+        .pop()
+        .or(momentum)
+    }
+
+    pub(crate) fn pending_long_press(&self, now: Instant) -> Option<(TouchId, Duration)> {
         let TouchGestureState::Pending {
             touch,
             deadline,
@@ -950,7 +998,7 @@ impl TouchGestureRecognizer {
         else {
             return None;
         };
-        Some((touch.id, deadline.saturating_duration_since(Instant::now())))
+        Some((touch.id, deadline.saturating_duration_since(now)))
     }
 
     pub(crate) fn offer_long_press(&mut self, id: TouchId) -> Option<RecognizedTouchGesture> {
@@ -1035,11 +1083,7 @@ impl TouchGestureRecognizer {
     /// Advances post-fling momentum by one frame, returning the scroll step
     /// to dispatch, or `None` when no momentum is in progress. The final step
     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
-    pub(crate) fn tick_momentum(&mut self) -> Option<RecognizedTouchGesture> {
-        self.tick_momentum_at(Instant::now())
-    }
-
-    fn tick_momentum_at(&mut self, now: Instant) -> Option<RecognizedTouchGesture> {
+    pub(crate) fn tick_momentum_at(&mut self, now: Instant) -> Option<RecognizedTouchGesture> {
         let momentum = self.momentum.as_mut()?;
         let elapsed = now.duration_since(momentum.started_at);
         let distance = self
@@ -1388,7 +1432,8 @@ mod tests {
         };
         assert_eq!(scroll.touch_phase, TouchPhase::Started);
         assert_eq!(scroll.position, point(px(100.), px(100.)));
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(20.)));
+        // Aspen fork: less the slop.
+        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(12.)));
 
         let recognized = recognizer.handle_event_at(
             &touch_event(touch, TouchPhase::Moved, 100., 135.),
@@ -1412,6 +1457,54 @@ mod tests {
     }
 
     #[test]
+    fn a_pan_begins_where_the_touch_left_the_slop() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let touch = TouchId(1);
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
+        let mut total = px(0.);
+        for (step, y) in [104., 108., 109., 111., 130.].into_iter().enumerate() {
+            for gesture in recognizer.handle_event_at(
+                &touch_event(touch, TouchPhase::Moved, 100., y),
+                now + Duration::from_millis(step as u64 * 8),
+            ) {
+                let RecognizedTouchGesture::Scroll(scroll) = gesture else {
+                    panic!("expected scroll, got {gesture:?}");
+                };
+                total += scroll.delta.pixel_delta(px(16.)).y;
+            }
+            let past = px((y - 108.).max(0.));
+            assert!(
+                (total - past).abs() < px(0.01),
+                "{total:?} at {y}, not {past:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_touch_taken_by_an_element_ends_what_it_had_begun() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let touch = TouchId(1);
+        recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
+        recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Moved, 130., 100.),
+            now + Duration::from_millis(16),
+        );
+        let ended = recognizer.give_up_touch();
+        let Some(RecognizedTouchGesture::Scroll(scroll)) = ended else {
+            panic!("expected the pan's end, got {ended:?}");
+        };
+        assert_eq!(scroll.touch_phase, TouchPhase::Cancelled);
+        let rest = recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Ended, 200., 100.),
+            now + Duration::from_millis(32),
+        );
+        assert!(rest.is_empty(), "{rest:?}");
+        assert!(!recognizer.has_momentum());
+    }
+
+    #[test]
     fn touch_pan_stays_locked_to_its_initial_dominant_axis() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let now = Instant::now();
@@ -1426,7 +1519,11 @@ mod tests {
         let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
             panic!("expected scroll, got {recognized:?}");
         };
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(20.)));
+        // Aspen fork: less the slop, which the touch left 7.8 pixels down.
+        assert_eq!(
+            scroll.delta.pixel_delta(px(16.)).map(|along| along.round()),
+            point(px(0.), px(12.))
+        );
 
         let recognized = recognizer.handle_event_at(
             &touch_event(touch, TouchPhase::Moved, 134., 125.),
@@ -1453,7 +1550,11 @@ mod tests {
         let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
             panic!("expected scroll, got {recognized:?}");
         };
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(20.), px(0.)));
+        // Aspen fork: less the slop, which the touch left 7.8 pixels along.
+        assert_eq!(
+            scroll.delta.pixel_delta(px(16.)).map(|along| along.round()),
+            point(px(12.), px(0.))
+        );
     }
 
     #[test]
@@ -1464,14 +1565,15 @@ mod tests {
 
         recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 100.), now);
 
-        // The first pan step scrolls to the predicted position, not the raw one.
+        // The first pan step scrolls to the predicted position, not the raw one
+        // (Aspen fork: less the slop).
         let mut moved = touch_event(touch, TouchPhase::Moved, 100., 120.);
         moved.predicted_position = Some(point(px(106.), px(128.)));
         let recognized = recognizer.handle_event_at(&moved, now + Duration::from_millis(16));
         let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
             panic!("expected scroll, got {recognized:?}");
         };
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(28.)));
+        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(20.)));
 
         // The next step is measured from where the previous prediction left
         // the content, so an overshoot is paid back here.
@@ -1485,7 +1587,8 @@ mod tests {
 
         // A release without a fling (the finger stopped long before lifting)
         // targets the raw position: the total scrolled distance equals the
-        // finger's actual travel despite the predictions.
+        // finger's actual travel (Aspen fork: past the slop) despite the
+        // predictions.
         let recognized = recognizer.handle_event_at(
             &touch_event(touch, TouchPhase::Ended, 100., 130.),
             now + Duration::from_millis(120),
@@ -1512,7 +1615,8 @@ mod tests {
         let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
             panic!("expected scroll, got {recognized:?}");
         };
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(30.)));
+        // Aspen fork: less the slop.
+        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(22.)));
 
         let mut moved = touch_event(touch, TouchPhase::Moved, 100., 125.);
         moved.predicted_position = Some(point(px(100.), px(127.)));
@@ -1781,7 +1885,7 @@ mod tests {
     }
 
     #[test]
-    fn catching_a_fling_pans_immediately_and_never_taps() {
+    fn catching_a_fling_stops_it_and_never_taps() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let now = Instant::now();
 
@@ -1811,16 +1915,12 @@ mod tests {
             now + Duration::from_millis(200),
         );
 
-        // A movement well within the slop scrolls immediately.
+        // Aspen fork: a finger resting on what it stopped moves nothing.
         let recognized = recognizer.handle_event_at(
             &touch_event(TouchId(2), TouchPhase::Moved, 100., 197.),
             now + Duration::from_millis(216),
         );
-        let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
-            panic!("expected scroll, got {recognized:?}");
-        };
-        assert_eq!(scroll.touch_phase, TouchPhase::Moved);
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(-3.)));
+        assert!(recognized.is_empty(), "{recognized:?}");
 
         // Releasing the catch is not a tap.
         let recognized = recognizer.handle_event_at(
@@ -1873,8 +1973,12 @@ mod tests {
         let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
             panic!("expected scroll, got {recognized:?}");
         };
-        assert_eq!(scroll.touch_phase, TouchPhase::Moved);
-        assert_eq!(scroll.delta.pixel_delta(px(16.)), point(px(0.), px(-20.)));
+        // Aspen fork: less the slop, past which a pan begins.
+        assert_eq!(scroll.touch_phase, TouchPhase::Started);
+        assert_eq!(
+            scroll.delta.pixel_delta(px(16.)).map(|along| along.round()),
+            point(px(0.), px(-12.))
+        );
 
         // And stays on that axis for the rest of the pan.
         let recognized = recognizer.handle_event_at(

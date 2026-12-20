@@ -37,6 +37,14 @@ pub trait WindowExt: Sized {
     /// Closes the active Sheet.
     fn close_sheet(&mut self, cx: &mut App);
 
+    /// Aspen fork: draws the active Sheet with `shown` of it out (0 to 1), where a finger holds
+    /// it, until [`Self::release_sheet`] or [`Self::close_sheet`], each of which goes on from
+    /// there.
+    fn hold_sheet(&mut self, shown: f32, cx: &mut App);
+
+    /// Aspen fork: lets go of the Sheet a finger holds, which slides the rest of the way out.
+    fn release_sheet(&mut self, cx: &mut App);
+
     /// Opens a Dialog.
     ///
     /// The builder is a render closure, not a one-shot constructor. It may
@@ -175,6 +183,16 @@ impl WindowExt for Window {
         WindowState::update(self, cx, |root, window, cx| {
             root.close_sheet(window, cx);
         })
+    }
+
+    #[inline]
+    fn hold_sheet(&mut self, shown: f32, cx: &mut App) {
+        WindowState::update(self, cx, |root, _, cx| root.hold_sheet(shown, cx))
+    }
+
+    #[inline]
+    fn release_sheet(&mut self, cx: &mut App) {
+        WindowState::update(self, cx, |root, _, cx| root.release_sheet(cx))
     }
 
     #[inline]

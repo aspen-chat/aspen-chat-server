@@ -1,6 +1,7 @@
 //! Where the window stands against the TypeScript client's one layout breakpoint
 //! (`core::layout::medium_screen`).
 
+use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::layout::medium_screen;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
@@ -44,6 +45,15 @@ pub trait BarButton: Sizable {
 }
 
 impl BarButton for Button {}
+
+/// 1 where the inline end is the right, -1 where it is the left, by which a distance across the
+/// window becomes one along the way text runs.
+pub fn toward_end() -> f64 {
+    match i18n::shown().direction {
+        Direction::LeftToRight => 1.,
+        Direction::RightToLeft => -1.,
+    }
+}
 
 /// The level of the heading that titles a pane of the conversation (a channel's, a DM's, a
 /// thread's): 1 on one pane, where the pane is the page alone and its title the page's, and 2

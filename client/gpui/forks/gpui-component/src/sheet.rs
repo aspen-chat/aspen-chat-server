@@ -3,9 +3,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, ClickEvent, DefiniteLength, DismissEvent, Edges, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, px, rems,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce, Role, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    WindowControlArea, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::{
     ElementExt as _, LayoutDirection, LogicalStyledExt as _, Sheet as BaseSheet,
@@ -70,15 +70,21 @@ pub struct Sheet {
     children: Vec<AnyElement>,
     overlay: bool,
     overlay_closable: bool,
-    /// Aspen fork: how far in it has slid, as the window state's presence of it says.
+    /// Aspen fork: how far in it has slid, as the window state's presence of it says, or a
+    /// finger's hold of it.
     pub(crate) motion: Option<SheetMotion>,
+    on_scroll: Option<Rc<dyn Fn(&ScrollEvent, &mut Window, &mut App) + 'static>>,
 }
 
-/// Aspen fork: a sheet's place in its slide in or out.
+/// Aspen fork: a sheet's place in its slide in or out, each from 0 to 1.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SheetMotion {
-    /// From 0, off its edge (or unseen where motion is reduced), to 1, in place.
-    pub(crate) visibility: f32,
+    /// How much of it is out: 0, off its edge, to 1, in place.
+    pub(crate) out: f32,
+    /// How opaque it is, which says where it is in its fade where motion is reduced.
+    pub(crate) opacity: f32,
+    /// How far the window behind it has darkened.
+    pub(crate) dim: f32,
     /// Closed and on its way out: it no longer takes the pointer.
     pub(crate) closing: bool,
 }
@@ -101,7 +107,20 @@ impl Sheet {
             overlay_closable: true,
             on_close: Rc::new(|_, _, _| {}),
             motion: None,
+            on_scroll: None,
         }
+    }
+
+    /// Aspen fork: hears what scrolls over the sheet and the window it darkens, after what is
+    /// within the sheet. An application that lets a finger slide the sheet takes the touch here
+    /// as its pan begins (`impl MouseEvent for TouchEvent`), and then holds the sheet where it is
+    /// ([`WindowExt::hold_sheet`]).
+    pub fn on_scroll(
+        mut self,
+        on_scroll: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_scroll = Some(Rc::new(on_scroll));
+        self
     }
 
     /// Aspen fork: how a sheet slides in and out: its whole size over the theme's slow
@@ -202,27 +221,19 @@ impl RenderOnce for Sheet {
         // Aspen fork: slid by its whole size off its edge as it comes and goes, or, where the
         // device reduces motion, faded in place.
         let closing = self.motion.is_some_and(|motion| motion.closing);
-        let visibility = self
-            .motion
-            .map_or(1., |motion| motion.visibility.clamp(0., 1.));
-        let reduced = cx
-            .try_global::<gpui_base::SystemReducedMotion>()
-            .is_some_and(|reduced| reduced.0);
+        let (out, opacity, dim) = self.motion.map_or((1., 1., 1.), |motion| {
+            (motion.out, motion.opacity, motion.dim)
+        });
         let extent = if placement.is_horizontal() {
             size.width
         } else {
             size.height
         };
-        let slide = if reduced {
-            px(0.)
-        } else {
-            -self
-                .size
-                .to_pixels(extent.into(), window.rem_size())
-                .min(extent)
-                * (1. - visibility)
-        };
-        let opacity = if reduced { visibility } else { 1. };
+        let slide = -self
+            .size
+            .to_pixels(extent.into(), window.rem_size())
+            .min(extent)
+            * (1. - out);
         let top = cx.theme().sheet.margin_top;
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
@@ -244,10 +255,17 @@ impl RenderOnce for Sheet {
         // beneath the sheet must reach it. Aspen fork: nor is a closed sheet's
         // as it slides out, whose dim fades with it.
         let modal = self.overlay && !closing;
+        let on_scroll = self.on_scroll.clone();
+        let scrolled = move |event: &ScrollEvent, window: &mut Window, cx: &mut App| {
+            if let Some(on_scroll) = &on_scroll {
+                on_scroll(event, window, cx);
+            }
+        };
         let overlay = div()
+            .on_scroll(scrolled.clone())
             .w(size.width)
             .h(size.height)
-            .bg(overlay_color(self.overlay, cx).opacity(visibility))
+            .bg(overlay_color(self.overlay, cx).opacity(dim))
             // The overlay covers the window title bar. Keep that strip a
             // window drag area, as the dialog backdrop is, instead of a dead
             // strip that swallows the press.
@@ -261,6 +279,7 @@ impl RenderOnce for Sheet {
             .test_support()
             .absolute()
             .when(!closing, |this| this.occlude())
+            .on_scroll(scrolled)
             .role(Role::Dialog)
             .when_some(self.accessible_title.clone(), |this, title| {
                 this.aria_label(title)
@@ -707,6 +726,84 @@ mod tests {
             probe_left(cx),
             None,
             "the sheet stayed once it had slid out"
+        );
+    }
+
+    /// Aspen fork: a sheet a finger holds is drawn where the finger has it, and goes on from
+    /// there once let go of, open or away.
+    #[gpui::test]
+    fn a_sheet_follows_the_finger_holding_it(cx: &mut TestAppContext) {
+        let (cx, _) = window(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let slow = cx.update(|_, cx| cx.theme().motion_tokens().duration_slow);
+        open_probed(cx);
+        cx.executor().advance_clock(slow * 2);
+        let rest = probe_left(cx).unwrap();
+
+        cx.update(|window, cx| window.hold_sheet(0.25, cx));
+        assert_eq!(probe_left(cx), Some(rest + px(225.)));
+        cx.executor().advance_clock(slow * 2);
+        assert_eq!(
+            probe_left(cx),
+            Some(rest + px(225.)),
+            "it stays under the finger"
+        );
+
+        cx.update(|window, cx| window.release_sheet(cx));
+        assert_eq!(
+            probe_left(cx),
+            Some(rest + px(225.)),
+            "it starts from there"
+        );
+        cx.executor().advance_clock(slow / 2);
+        let midway = probe_left(cx).unwrap();
+        assert!(rest < midway && midway < rest + px(225.));
+        cx.executor().advance_clock(slow);
+        assert_eq!(probe_left(cx), Some(rest));
+
+        cx.update(|window, cx| window.hold_sheet(0.5, cx));
+        cx.update(|window, cx| window.close_sheet(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            probe_left(cx),
+            Some(rest + px(150.)),
+            "it leaves from there"
+        );
+        cx.executor().advance_clock(slow / 2);
+        assert!(probe_left(cx).unwrap() > rest + px(150.));
+        cx.executor().advance_clock(slow);
+        probe_left(cx);
+        cx.run_until_parked();
+        assert_eq!(probe_left(cx), None);
+    }
+
+    /// Aspen fork: where motion is reduced only the finger moves a sheet: let go of, it is in
+    /// place at once, or fades where it was left.
+    #[gpui::test]
+    fn a_held_sheet_slides_no_further_where_motion_is_reduced(cx: &mut TestAppContext) {
+        let (cx, _) = window(cx);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(gpui_base::SystemReducedMotion(true));
+        });
+        let slow = cx.update(|_, cx| cx.theme().motion_tokens().duration_slow);
+        open_probed(cx);
+        cx.executor().advance_clock(slow * 2);
+        let rest = probe_left(cx).unwrap();
+
+        cx.update(|window, cx| window.hold_sheet(0.5, cx));
+        assert_eq!(probe_left(cx), Some(rest + px(150.)));
+        cx.update(|window, cx| window.release_sheet(cx));
+        assert_eq!(probe_left(cx), Some(rest));
+
+        cx.update(|window, cx| window.hold_sheet(0.5, cx));
+        cx.update(|window, cx| window.close_sheet(cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(slow / 2);
+        assert_eq!(
+            probe_left(cx),
+            Some(rest + px(150.)),
+            "it fades where it was left"
         );
     }
 
