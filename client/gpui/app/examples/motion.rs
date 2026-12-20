@@ -451,6 +451,10 @@ fn a_popover_leaves_before_it_goes(
         .unwrap()
     };
     click_label(cx, window, &tr::pins::show());
+    // It opens on what stands in for the pins until the deployment answers.
+    settle_on(cx, window, "the channel's pins", |window| {
+        window.try_find_by_label(&tr::pins::none()).is_some()
+    });
     settled(cx, window);
     let rest = popover(cx).expect("the pins popover opens");
     press(cx, window, "escape");

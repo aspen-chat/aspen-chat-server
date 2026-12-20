@@ -61,7 +61,7 @@ use diesel::{
     SelectableHelper,
 };
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use tracing::warn;
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
@@ -525,12 +525,7 @@ pub async fn confirm_upload(
     let (updated, wake): (usize, bool) = conn
         .transaction::<_, crate::Error, _>(|conn| {
             async move {
-                let updated = diesel::update(attachment::table)
-                    .filter(attachment::id.eq(id).and(attachment::ready_at.is_null()))
-                    .set(attachment::ready_at.eq(confirmed))
-                    .execute(conn)
-                    .await?;
-                let queued = updated > 0 && preview::queue(conn, id, caller, mime_type).await?;
+                let (updated, queued) = mark_ready(conn, id, caller, mime_type, confirmed).await?;
                 // After the preview's job is saved, so a message this sets going finds the
                 // hold that job puts on it.
                 let released =
@@ -552,6 +547,29 @@ pub async fn confirm_upload(
         ready_at: Some(confirmed),
         ..row
     })
+}
+
+/// Marks the upload `id` of `uploader`'s, of `mime_type`, confirmed at `confirmed`, and queues its
+/// preview, answering how many rows it marked, none for one confirmed already, and whether it
+/// queued one.
+pub(crate) async fn mark_ready(
+    conn: &mut AsyncPgConnection,
+    id: AttachmentId,
+    uploader: UserId,
+    mime_type: &str,
+    confirmed: DateTime<Utc>,
+) -> crate::Result<(usize, bool)> {
+    let charged = preview::charge(conn, uploader, mime_type).await?;
+    let updated = diesel::update(attachment::table)
+        .filter(attachment::id.eq(id).and(attachment::ready_at.is_null()))
+        .set(attachment::ready_at.eq(confirmed))
+        .execute(conn)
+        .await?;
+    let queued = match charged {
+        Some(charged) if updated > 0 => preview::queue(conn, id, charged).await?,
+        _ => false,
+    };
+    Ok((updated, queued))
 }
 
 /// Gives an upload of the caller's that has not been confirmed another URL to send its bytes

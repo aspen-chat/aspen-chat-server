@@ -1899,6 +1899,97 @@ mod database_tests {
         assert_eq!(cursor, None);
     }
 
+    #[derive(QueryableByName)]
+    struct Waiting {
+        #[diesel(sql_type = diesel::sql_types::Integer)]
+        pid: i32,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        waits: bool,
+    }
+
+    /// Confirming a picture while a message sent with it is being held takes the author's row
+    /// before the attachment's, as holding the message does, so the confirmation waits for the
+    /// message rather than each for the other.
+    #[tokio::test]
+    async fn confirming_a_file_waits_for_the_message_sent_with_it() {
+        use crate::test_transaction;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        // Committed, since two connections read them, so of ids of this run's own.
+        let (author, file) = (UserId::new(), AttachmentId::new());
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.batch_execute(&format!(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                 VALUES ('{0}', '{0}', '', now(), now());
+               INSERT INTO attachment (id, mime_type, file_name, "timestamp", storage_key, uploader)
+                 VALUES ('{1}', 'image/png', 'a.png', now(), '{1}', '{0}');"#,
+            author.0, file.0,
+        ))
+        .await
+        .unwrap();
+
+        let mut holding = crate::database::connect(&url).await.unwrap();
+        test_transaction::begin(&mut holding).await;
+        ensure_room_awaiting(&mut holding, author).await.unwrap();
+
+        let mut confirming = crate::database::connect(&url).await.unwrap();
+        let Waiting { pid, .. } =
+            diesel::sql_query("SELECT pg_backend_pid() AS pid, false AS waits")
+                .get_result(&mut confirming)
+                .await
+                .unwrap();
+        let confirmation = tokio::spawn(async move {
+            test_transaction::begin(&mut confirming).await;
+            let marked = crate::attachment::mark_ready(
+                &mut confirming,
+                file,
+                author,
+                "image/png",
+                Utc::now(),
+            )
+            .await;
+            test_transaction::rollback(&mut confirming).await;
+            marked
+        });
+        let mut waits = false;
+        for _ in 0..500 {
+            let seen: Waiting = diesel::sql_query(
+                "SELECT $1 AS pid, cardinality(pg_blocking_pids($1)) > 0 AS waits",
+            )
+            .bind::<diesel::sql_types::Integer, _>(pid)
+            .get_result(&mut conn)
+            .await
+            .unwrap();
+            if seen.waits || confirmation.is_finished() {
+                waits = seen.waits;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let pending = super::super::ensure_attachments_ready(
+            &mut holding,
+            author,
+            None,
+            &[file],
+            super::super::Uploads::MayBePending,
+        )
+        .await;
+        test_transaction::rollback(&mut holding).await;
+        let marked = confirmation.await.unwrap();
+        conn.batch_execute(&format!(
+            r#"DELETE FROM attachment WHERE id = '{}'; DELETE FROM "user" WHERE id = '{}';"#,
+            file.0, author.0,
+        ))
+        .await
+        .unwrap();
+
+        assert!(waits, "the confirmation did not wait for the message");
+        assert!(matches!(pending, Ok(true)), "{pending:?}");
+        assert!(matches!(marked, Ok((1, true))), "{marked:?}");
+    }
+
     #[test]
     fn a_cursor_of_no_held_list_is_refused() {
         let refused =
