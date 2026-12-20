@@ -1063,6 +1063,12 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Aspen fork: has every input heard from now on have happened `delay` before it is, as
+    /// what waits behind a slow frame did.
+    pub fn simulate_input_delay(&self, delay: Duration) {
+        self.test_window(self.window).simulate_input_delay(delay);
+    }
+
     /// Simulates a change in whether the platform is presenting this window.
     pub fn simulate_visibility_change(&self, visibility: WindowVisibility) {
         self.simulate_window_visibility_change(self.window, visibility);

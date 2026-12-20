@@ -245,6 +245,24 @@ impl WebWindowInner {
         self.with_callback(|callbacks| &mut callbacks.input, |callback| callback(input))
     }
 
+    /// Aspen fork: dispatches what a finger did in `event`, saying how long ago that was: events
+    /// wait behind a frame being drawn, and a finger's speed is told from when it moved.
+    fn dispatch_touch(
+        &self,
+        event: &web_sys::PointerEvent,
+        touch: TouchEvent,
+    ) -> Option<DispatchEventResult> {
+        // Both are milliseconds since the page began.
+        let now = self
+            .browser_window
+            .performance()
+            .map_or(event.time_stamp(), |performance| performance.now());
+        let waited = (now - event.time_stamp()).max(0.);
+        self.touch_delay
+            .set(std::time::Duration::from_secs_f64(waited / 1000.));
+        self.dispatch_input(PlatformInput::Touch(touch))
+    }
+
     /// Records the latest modifier state and reports whether it changed, so
     /// that `ModifiersChanged` is only dispatched on actual transitions
     /// rather than for every key event.
@@ -293,13 +311,16 @@ impl WebWindowInner {
                     this.touch_tap_candidate
                         .set(Some((event.pointer_id(), position)));
                 }
-                this.dispatch_input(PlatformInput::Touch(TouchEvent {
-                    id: touch_id,
-                    phase: TouchPhase::Started,
-                    position,
-                    predicted_position: None,
-                    force: None,
-                }));
+                this.dispatch_touch(
+                    &event,
+                    TouchEvent {
+                        id: touch_id,
+                        phase: TouchPhase::Started,
+                        position,
+                        predicted_position: None,
+                        force: None,
+                    },
+                );
                 // Keyboard and IME focus intentionally do not change here:
                 // whether this touch is a tap or a pan is only known at
                 // release, and only a tap may affect them (see
@@ -367,13 +388,16 @@ impl WebWindowInner {
                 // A recognized tap is dispatched synchronously inside this
                 // call, so the text-input check below sees the state the tap
                 // produced.
-                let dispatch_result = this.dispatch_input(PlatformInput::Touch(TouchEvent {
-                    id: touch_id,
-                    phase: TouchPhase::Ended,
-                    position,
-                    predicted_position: None,
-                    force: None,
-                }));
+                let dispatch_result = this.dispatch_touch(
+                    &event,
+                    TouchEvent {
+                        id: touch_id,
+                        phase: TouchPhase::Ended,
+                        position,
+                        predicted_position: None,
+                        force: None,
+                    },
+                );
 
                 // A keyboard opening or closing mid-gesture reflows the
                 // layout, so the release position no longer refers to the
@@ -483,13 +507,16 @@ impl WebWindowInner {
                 {
                     this.touch_tap_candidate.set(None);
                 }
-                this.dispatch_input(PlatformInput::Touch(TouchEvent {
-                    id: touch_id,
-                    phase: TouchPhase::Cancelled,
-                    position: pointer_position_in_element(&event),
-                    predicted_position: None,
-                    force: None,
-                }));
+                this.dispatch_touch(
+                    &event,
+                    TouchEvent {
+                        id: touch_id,
+                        phase: TouchPhase::Cancelled,
+                        position: pointer_position_in_element(&event),
+                        predicted_position: None,
+                        force: None,
+                    },
+                );
             } else {
                 this.pressed_button.set(None);
             }
@@ -617,13 +644,28 @@ impl WebWindowInner {
                 {
                     this.touch_tap_candidate.set(None);
                 }
-                this.dispatch_input(PlatformInput::Touch(TouchEvent {
-                    id: touch_id,
-                    phase: TouchPhase::Moved,
-                    position,
-                    predicted_position: predicted_pointer_position(&event, position),
-                    force: None,
-                }));
+                for (earlier, position) in earlier_moves(&event, position) {
+                    this.dispatch_touch(
+                        &earlier,
+                        TouchEvent {
+                            id: touch_id,
+                            phase: TouchPhase::Moved,
+                            position,
+                            predicted_position: None,
+                            force: None,
+                        },
+                    );
+                }
+                this.dispatch_touch(
+                    &event,
+                    TouchEvent {
+                        id: touch_id,
+                        phase: TouchPhase::Moved,
+                        position,
+                        predicted_position: predicted_pointer_position(&event, position),
+                        force: None,
+                    },
+                );
                 return;
             }
 
@@ -1475,6 +1517,37 @@ fn compute_key_char(
 fn pointer_position_in_element(event: &web_sys::PointerEvent) -> Point<Pixels> {
     let mouse_event: &web_sys::MouseEvent = event.as_ref();
     mouse_position_in_element(mouse_event)
+}
+
+/// Aspen fork: the moves the browser folded into `event`, oldest first, and where each was: it
+/// hands a page one move a frame, so behind a slow frame a finger in full flight would otherwise
+/// seem to have paused. Found as [`predicted_pointer_position`] finds its own, and none in a
+/// browser that does not say.
+fn earlier_moves(
+    event: &web_sys::PointerEvent,
+    position: Point<Pixels>,
+) -> Vec<(web_sys::PointerEvent, Point<Pixels>)> {
+    let moves = js_sys::Reflect::get(event, &JsValue::from_str("getCoalescedEvents"))
+        .ok()
+        .and_then(|method| method.dyn_into::<js_sys::Function>().ok())
+        .and_then(|method| method.call0(event).ok())
+        .and_then(|moves| moves.dyn_into::<js_sys::Array>().ok())
+        .unwrap_or_default();
+    moves
+        .iter()
+        .filter_map(|earlier| earlier.dyn_into::<web_sys::PointerEvent>().ok())
+        // The last of them is the event itself.
+        .filter(|earlier| earlier.time_stamp() < event.time_stamp())
+        .map(|earlier| {
+            let (then, now): (&web_sys::MouseEvent, &web_sys::MouseEvent) =
+                (earlier.as_ref(), event.as_ref());
+            let position = point(
+                position.x + px((then.client_x() - now.client_x()) as f32),
+                position.y + px((then.client_y() - now.client_y()) as f32),
+            );
+            (earlier, position)
+        })
+        .collect()
 }
 
 /// How far ahead of the raw pointer position predictions may reach.

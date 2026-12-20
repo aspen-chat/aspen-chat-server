@@ -188,6 +188,7 @@ features = [
     "Node",
     "OffscreenCanvas",
     "OffscreenCanvasRenderingContext2d",
+    "Performance",
     "PointerEvent",
     "ReadableStream",
     "ReadableStreamDefaultReader",

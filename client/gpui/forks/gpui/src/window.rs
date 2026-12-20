@@ -1745,6 +1745,8 @@ pub struct Window {
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
+    /// Aspen fork: when the last touch event happened.
+    touch_time: Instant,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
@@ -3023,6 +3025,7 @@ impl Window {
                     .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
             ),
             touch_prediction_enabled: true,
+            touch_time: Instant::now(),
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
@@ -7563,14 +7566,22 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
-        let recognized_gestures = self.touch_gestures.handle_event(&event);
+        // Aspen fork: heard late, it still happened when it did.
+        let now = cx.background_executor().now();
+        self.touch_time = now
+            .checked_sub(self.platform_window.input_delay())
+            .unwrap_or(now);
+        if self.touch_taken_by_element(&event, cx) {
+            return;
+        }
+        let recognized_gestures = self.touch_gestures.handle_event_at(&event, self.touch_time);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
         {
             self.dispatch_recognized_touch_gesture(touch_drag, cx);
         }
         if event.phase == crate::TouchPhase::Started
-            && self.touch_gestures.pending_long_press().is_some()
+            && self.touch_gestures.pending_long_press(now).is_some()
         {
             self.long_press_capture = None;
         }
@@ -7581,7 +7592,7 @@ impl Window {
         }
         if event.phase == crate::TouchPhase::Started {
             self.schedule_long_press_timer(cx);
-        } else if self.touch_gestures.pending_long_press().is_none() {
+        } else if self.touch_gestures.pending_long_press(now).is_none() {
             self.long_press_timer.take();
         }
         // The platform's touch-release handler may inspect the input handler
@@ -7597,12 +7608,50 @@ impl Window {
         }
     }
 
+    /// Aspen fork: when the touch event being dispatched happened, which an element that tells a
+    /// finger's speed by its raw touches goes by.
+    pub fn touch_time(&self) -> Instant {
+        self.touch_time
+    }
+
+    /// Aspen fork: offers a raw touch event to the elements, and answers whether one took it
+    /// (see `impl MouseEvent for TouchEvent`), which ends what was being recognized of it.
+    fn touch_taken_by_element(&mut self, event: &TouchEvent, cx: &mut App) -> bool {
+        // Where the pointer is taken to be follows what is recognized, not every touch.
+        let pointer = mem::replace(&mut self.mouse_position, event.position);
+        cx.propagate_event = true;
+        self.default_prevented = false;
+        self.dispatch_mouse_event(event, cx);
+        self.mouse_position = pointer;
+        if !self.default_prevented {
+            return false;
+        }
+        self.give_up_recognized_touch(cx);
+        self.default_prevented = true;
+        true
+    }
+
+    /// Aspen fork: ends what was being recognized of a touch an element took.
+    fn give_up_recognized_touch(&mut self, cx: &mut App) {
+        self.long_press_timer.take();
+        if let Some(ended) = self.touch_gestures.give_up_touch() {
+            self.dispatch_recognized_touch_gesture(ended, cx);
+        }
+    }
+
     fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
         match gesture {
             RecognizedTouchGesture::Scroll(scroll_wheel) => {
                 self.mouse_position = scroll_wheel.position;
                 cx.propagate_event = true;
+                self.default_prevented = false;
                 self.dispatch_mouse_event(&scroll_wheel, cx);
+                // Aspen fork: an element may take the touch as its pan begins, once the axis it
+                // moves along is known, and follow it through its raw events.
+                if scroll_wheel.touch_phase == crate::TouchPhase::Started && self.default_prevented
+                {
+                    self.give_up_recognized_touch(cx);
+                }
             }
             RecognizedTouchGesture::Tap { down, up } => {
                 self.mouse_position = up.position;
@@ -7652,7 +7701,8 @@ impl Window {
 
     fn schedule_long_press_timer(&mut self, cx: &mut App) {
         self.long_press_timer.take();
-        let Some((touch_id, duration)) = self.touch_gestures.pending_long_press() else {
+        let now = cx.background_executor().now();
+        let Some((touch_id, duration)) = self.touch_gestures.pending_long_press(now) else {
             return;
         };
         self.long_press_timer = Some(self.spawn(cx, async move |cx| {
@@ -7675,7 +7725,8 @@ impl Window {
 
     fn schedule_touch_momentum_tick(&mut self) {
         self.on_next_frame(|window, cx| {
-            if let Some(gesture) = window.touch_gestures.tick_momentum() {
+            let now = cx.background_executor().now();
+            if let Some(gesture) = window.touch_gestures.tick_momentum_at(now) {
                 window.dispatch_recognized_touch_gesture(gesture, cx);
             }
             if window.touch_gestures.has_momentum() {

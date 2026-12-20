@@ -179,6 +179,10 @@ impl Shown {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // What a finger drags is exactly where the finger is. Led ahead of it, a list that came to
+        // its end would be drawn back off it once the lead was taken back, and would no longer
+        // follow what arrives.
+        window.set_touch_prediction_enabled(false);
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]

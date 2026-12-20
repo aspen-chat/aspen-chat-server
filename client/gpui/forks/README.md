@@ -264,6 +264,20 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - A finger's pan begins where its slop ended, so what it drags does not jump by the slop, and one
+    that stops something coasting waits out the slop too, so a stop moves nothing. 0.3.0 scrolls by
+    the slop at once.
+  - An element may take a touch: raw `TouchEvent`s go to `Window::on_mouse_event`'s listeners, and
+    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it. 0.3.0
+    keeps raw touches to its recognizer. `Window::touch_time` is when the touch being heard
+    happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
+    by when it hears, so a throw behind a slow frame has the wrong speed. Both go by the executor's
+    clock, which a test advances, and `VisualTestContext::simulate_input_delay` has what a test
+    sends be heard late.
+  - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
+    sideways over a box that scrolls only sideways, as it turns a wheel.
+  - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the
+    press, and a tap presses and lets go at once, so every other tap on a link does nothing.
   - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
     for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
     throw otherwise scrolls whatever is then where the pan began.
@@ -1176,6 +1190,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     its presence has gone, as it keeps a closing dialog. Where the device reduces motion
     (gpui-base's `SystemReducedMotion`, above) it fades in place instead. 1.0.0 slides a sheet 100
     pixels over 150 ms as it opens and removes it at once when it closes.
+  - A finger may hold a sheet partly out (`WindowExt::hold_sheet`), which then follows it with its
+    dim as far along, and let go of it (`release_sheet`, or `close_sheet`), which takes it the rest
+    of the way from where it is; `Sheet::on_scroll` hears the pans over it and over what it darkens.
+    1.0.0's sheets only open and close.
   - Where the application sets gpui-base's `PopupDeparture` (above), a dismissed context menu and a
     dismissed dropdown menu are drawn, without the context menu's cover over the window, while they
     leave (`Departing`; a dropdown's through its `Popover`), and a dropdown menu keeps the menu it
@@ -1323,6 +1341,10 @@ it was.
     (`refresh_active_status_soon`). The browser says so as it moves the focus, which may be while
     the application handles the key that moved it; 0.3.0 tells the application then, which cannot
     hear it, so the window is taken to be as it was.
+  - Each move of a finger is passed on with how long it waited to be heard
+    (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into one
+    are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
+    alone, as though it had just happened, and a finger in full flight seems to have stopped.
 
   Its manifest has a `[workspace]` table, patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so it builds on what the client builds, and names the crates

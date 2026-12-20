@@ -1878,7 +1878,8 @@ impl Conversation {
             .child(motion::appear(
                 "jump-to-latest-appearing",
                 motion::Appear::Rise,
-                pill,
+                // A button's press goes on to what lies under it, here a picture or a link.
+                div().block_mouse_except_scroll().child(pill),
                 cx,
             ))
     }

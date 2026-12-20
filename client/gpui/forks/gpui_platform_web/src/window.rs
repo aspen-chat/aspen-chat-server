@@ -9,6 +9,7 @@ use crate::native_views::NativeViews;
 use crate::platform::WebWindowLifecycle;
 use crate::viewport::WebViewport;
 use std::sync::Arc;
+use std::time::Duration;
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
@@ -73,6 +74,9 @@ pub(crate) struct WebWindowInner {
     // Aspen fork: the mouse wheel of a Mac.
     pub(crate) wheel: RefCell<Wheel>,
     pub(crate) touch_ids: RefCell<TouchIds>,
+    /// Aspen fork: how long the touch being dispatched waited to be heard
+    /// (`PlatformWindow::input_delay`).
+    pub(crate) touch_delay: Cell<Duration>,
     pub(crate) pressed_button: Cell<Option<MouseButton>>,
     pub(crate) last_physical_size: Cell<(u32, u32)>,
     pub(crate) notify_scale: Cell<bool>,
@@ -234,6 +238,7 @@ impl WebWindow {
             click_state: RefCell::new(ClickState::default()),
             wheel: RefCell::default(),
             touch_ids: RefCell::new(TouchIds::default()),
+            touch_delay: Cell::new(Duration::ZERO),
             pressed_button: Cell::new(None),
             last_physical_size: Cell::new((0, 0)),
             notify_scale: Cell::new(false),
@@ -877,6 +882,10 @@ impl PlatformWindow for WebWindow {
 
     fn on_visual_viewport_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner.callbacks.borrow_mut().visual_viewport_changed = Some(callback);
+    }
+
+    fn input_delay(&self) -> Duration {
+        self.inner.touch_delay.get()
     }
 
     fn insets(&self) -> WindowInsets {
