@@ -420,7 +420,7 @@ impl Element for BottomSheetSurface {
                 if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
                     return;
                 }
-                let now = cx.background_executor().now();
+                let now = window.touch_time();
                 let panned = pull
                     .borrow_mut()
                     .pan(event, now, || scrolls_up(event.position, cx));

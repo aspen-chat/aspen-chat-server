@@ -271,7 +271,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it. 0.3.0
     keeps raw touches to its recognizer. `Window::touch_time` is when the touch being heard
     happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
-    by when it hears, so a throw behind a slow frame has the wrong speed.
+    by when it hears, so a throw behind a slow frame has the wrong speed. Both go by the executor's
+    clock, which a test advances, and `VisualTestContext::simulate_input_delay` has what a test
+    sends be heard late.
   - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
     sideways over a box that scrolls only sideways, as it turns a wheel.
   - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the

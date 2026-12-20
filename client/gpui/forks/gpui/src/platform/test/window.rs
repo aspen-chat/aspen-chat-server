@@ -16,6 +16,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     sync::{self, Arc},
+    time::Duration,
 };
 
 pub(crate) struct TestWindowState {
@@ -52,6 +53,7 @@ pub(crate) struct TestWindowState {
     visual_viewport_callback: Option<Box<dyn FnMut()>>,
     insets: WindowInsets,
     insets_callback: Option<Box<dyn FnMut(WindowInsets)>>,
+    input_delay: Duration,
     virtual_keyboard_requests: usize,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
@@ -173,6 +175,7 @@ impl TestWindow {
             visual_viewport_callback: None,
             insets: WindowInsets::default(),
             insets_callback: None,
+            input_delay: Duration::ZERO,
             virtual_keyboard_requests: 0,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
@@ -277,6 +280,11 @@ impl TestWindow {
             callback(insets);
             self.0.lock().insets_callback = Some(callback);
         }
+    }
+
+    /// Aspen fork: has every input heard from now on have happened `delay` before it is.
+    pub fn simulate_input_delay(&self, delay: Duration) {
+        self.0.lock().input_delay = delay;
     }
 
     /// Aspen fork: how many times the window was asked to start a move, as a title bar pressed
@@ -456,6 +464,10 @@ impl PlatformWindow for TestWindow {
 
     fn on_visual_viewport_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().visual_viewport_callback = Some(callback);
+    }
+
+    fn input_delay(&self) -> Duration {
+        self.0.lock().input_delay
     }
 
     fn insets(&self) -> WindowInsets {
