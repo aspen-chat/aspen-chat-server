@@ -35,10 +35,12 @@ pub fn controls_at(points: &[f32]) -> Option<Vec<f32>> {
     window
         .update(&mut cx, |_, window, _| {
             points
-                .chunks_exact(2)
-                .flat_map(|at| {
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|&[across, down]| {
                     window
-                        .control_at(point(px(at[0]), px(at[1])))
+                        .control_at(point(px(across), px(down)))
                         .map_or([f32::NAN; 4], |drawn| {
                             [drawn.left(), drawn.top(), drawn.right(), drawn.bottom()]
                                 .map(f32::from)
