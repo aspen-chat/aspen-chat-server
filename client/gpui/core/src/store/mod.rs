@@ -534,6 +534,11 @@ impl RecordStore {
         self.note_touch(key, false, unapplied);
     }
 
+    /// Whether the last event the store remembers of the record `key` names took it away.
+    fn taken_away(&self, key: Touched) -> bool {
+        self.touched_at.get(&key).is_some_and(|touch| touch.removed)
+    }
+
     /// Whether `install` would install the record `key` names from a read sent at `since`.
     fn takes(&self, key: Touched, since: Option<i64>, held: bool) -> bool {
         self.fresh(key, since)
