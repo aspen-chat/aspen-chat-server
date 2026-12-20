@@ -82,10 +82,12 @@ pub fn controls(
                 .min_w_full()
                 .gap_1()
                 .on_children_prepainted(move |drawn, window, cx| {
-                    let Some((first, control)) = drawn.first().zip(drawn.get(kept).copied()) else {
+                    let Some(control) = drawn.get(kept).copied() else {
                         return;
                     };
-                    let place = (kept, control.left() - first.left(), control.size.width);
+                    // From the left whichever way the row runs, as what is scrolled is counted.
+                    let left = drawn.iter().map(Bounds::left).min().unwrap_or_default();
+                    let place = (kept, control.left() - left, control.size.width);
                     if shown.replace(Some(place)) == Some(place) {
                         return;
                     }
@@ -181,5 +183,99 @@ impl RenderOnce for Sideways {
                 keyed.set_offset(point(x, at.y));
                 window.refresh();
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::controls;
+    use gpui_kit::base::LayoutDirection;
+    use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+        ScrollHandle, Styled as _, TestAppContext, Window, div, px,
+    };
+
+    /// A row 200 wide of controls as wide as these, one of them kept in view.
+    struct Row {
+        widths: Vec<f32>,
+        kept: usize,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let drawn = self.widths.iter().enumerate().map(|(at, width)| {
+                div()
+                    .id(("control", at))
+                    .flex_none()
+                    .w(px(*width))
+                    .h(px(20.))
+                    .test_support()
+                    .into_any_element()
+            });
+            let drawn: Vec<_> = drawn.collect();
+            div()
+                .w(px(200.))
+                .child(controls("row", &self.scroll, self.kept, drawn, window, cx))
+        }
+    }
+
+    /// Where the kept control is drawn, across the row.
+    fn kept(rtl: bool, cx: &mut TestAppContext) -> Vec<(Pixels, Pixels)> {
+        if rtl {
+            cx.update(|cx| LayoutDirection::Rtl.set_global(cx));
+        }
+        let (row, cx) = cx.add_window_view(|_, _| Row {
+            widths: vec![80.; 5],
+            kept: 0,
+            scroll: ScrollHandle::new(),
+        });
+        let steps: [fn(&mut Row); 3] = [
+            |_| {},
+            |row| row.kept = 3,
+            // As a count arriving beside a name makes it wider.
+            |row| {
+                row.widths[1] += 130.;
+                row.widths[4] += 130.;
+            },
+        ];
+        let drawn = steps.map(|step| {
+            row.update(cx, |row, cx| {
+                step(row);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let kept = row.read_with(cx, |row, _| row.kept);
+            let bounds = cx.update(|window, _| window.find(("control", kept)).bounds());
+            (bounds.left(), bounds.right())
+        });
+        drawn.to_vec()
+    }
+
+    #[gpui_kit::test]
+    fn the_kept_control_stays_in_view(cx: &mut TestAppContext) {
+        let drawn = kept(false, cx);
+        assert_eq!(
+            drawn,
+            [
+                (px(0.), px(80.)),
+                (px(120.), px(200.)),
+                (px(120.), px(200.))
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_row_that_runs_right_to_left_starts_at_its_right(cx: &mut TestAppContext) {
+        let drawn = kept(true, cx);
+        assert_eq!(
+            drawn,
+            [
+                (px(120.), px(200.)),
+                (px(0.), px(80.)),
+                (px(120.), px(200.))
+            ]
+        );
     }
 }
