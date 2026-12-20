@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { audited } from "../audit.mjs";
 import { BACKENDS } from "../driver.mjs";
 import { given } from "../frames.mjs";
+import { Finger } from "../touch.mjs";
 
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
 const VIDEO = {
@@ -406,21 +407,13 @@ async function playing({ signed_in, launch_own }, backend) {
   assert.deepEqual(app.errors, []);
   await app.close();
 }
-/**
- * Draws one finger from a place down by `by`, as a screen tells of it: what is beneath decides who
- * scrolls, as no wheel would, and Playwright has no more than a tap.
- */
+/** Draws one finger from a place down by `by`: what is beneath decides who scrolls, as no wheel
+ *  would. */
 async function swiped(app, x, y, by) {
-  const session = await app.context.newCDPSession(app.page);
-  const told = (type, ...touchPoints) =>
-    session.send("Input.dispatchTouchEvent", { type, touchPoints });
-  const steps = 10;
-  await told("touchStart", { x, y });
-  for (let step = 1; step <= steps; step++) {
-    await told("touchMove", { x, y: y + (by * step) / steps });
-    await app.page.waitForTimeout(16);
-  }
-  await told("touchEnd");
+  const finger = await Finger.on(app);
+  await finger.down({ x, y });
+  await finger.move({ x, y: y + by }, 160);
+  await finger.up();
 }
 
 /** The player under a finger: a tap is its own, and a swipe across it moves the messages. */

@@ -4,8 +4,9 @@
 //!
 //! gpui-kit's own `dropdown_menu` and `context_menu` leave the menu unnamed, so this crate's
 //! `clippy.toml` refuses them outside this module: every menu is built through
-//! [`NamedDropdownMenu`] or [`NamedContextMenu`], which take its name.
+//! [`NamedDropdownMenu`], [`NamedContextMenu`], or [`NamedHeldMenu`], which take its name.
 
+use crate::hold;
 use gpui_kit::component::menu::{
     ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu, ShowContextMenu,
 };
@@ -48,7 +49,7 @@ pub trait NamedDropdownMenu: DropdownMenu {
 
 impl<T: DropdownMenu> NamedDropdownMenu for T {}
 
-/// An element with a menu opened by a right click, a long press, Shift+F10, or the Menu key.
+/// An element with a menu opened by a right click, Shift+F10, or the Menu key.
 pub trait NamedContextMenu: ContextMenuExt + Sized {
     /// Opens the menu `build` makes, named `name`: what the element is, as its menu is of it
     /// ("Message from Ada", "#general").
@@ -68,6 +69,38 @@ pub trait NamedContextMenu: ContextMenuExt + Sized {
 }
 
 impl<T: ContextMenuExt> NamedContextMenu for T {}
+
+/// An element with a context menu, and another for a finger held on it.
+pub trait NamedHeldMenu: Sized {
+    /// Opens the menu `build` makes beneath the element, or above it without room beneath, when a
+    /// finger is held on it, named `name`, a press felt in the hand. Nothing around the element
+    /// hears of the press.
+    fn named_held_menu(
+        self,
+        name: impl Into<SharedString>,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self;
+}
+
+impl<E: ParentElement + Styled> NamedHeldMenu for ContextMenu<E> {
+    fn named_held_menu(
+        self,
+        name: impl Into<SharedString>,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self {
+        let build = named(name.into(), build);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a held menu is made, named"
+        )]
+        let menu = self.held_menu(move |menu, window, cx| {
+            // Built once, as the press takes.
+            hold::feel_press(cx);
+            build(menu, window, cx)
+        });
+        menu
+    }
+}
 
 /// A control with the menu [`NamedDropdownMenu::named_menu`] gave it.
 #[derive(IntoElement)]

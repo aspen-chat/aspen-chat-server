@@ -7550,6 +7550,14 @@ impl Window {
         self.touch_prediction_enabled = enabled;
     }
 
+    /// Aspen fork: stops what a finger's pan goes on scrolling after it has lifted. For a listener
+    /// that took a pan's steps for itself, called as it is given the last of them
+    /// ([`TouchPhase::Ended`](crate::TouchPhase::Ended)): the momentum of a pan thrown otherwise
+    /// scrolls whatever is then where the pan began.
+    pub fn stop_touch_momentum(&mut self) {
+        self.touch_gestures.stop_momentum();
+    }
+
     /// Runs the portable gesture recognizer over a raw touch event and
     /// dispatches whatever it resolves (scroll steps, synthesized taps)
     /// through the ordinary mouse-event path.

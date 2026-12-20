@@ -1,4 +1,7 @@
 use super::entrance::{DialogEntrance, EntranceSurface};
+// Aspen fork: a dialog drawn as a sheet, beneath this module to read a dialog's own fields.
+#[path = "bottom_sheet.rs"]
+mod bottom_sheet;
 use crate::root::WindowState;
 use gpui_base::TestSupportExt as _;
 use std::{rc::Rc, sync::LazyLock, time::Duration};
@@ -219,10 +222,18 @@ pub(crate) struct DialogProps {
     /// Aspen fork: see [`Dialog::beside`] and [`Dialog::beside_end`].
     beside: Option<(Bounds<Pixels>, Beside)>,
     close_button: bool,
+    /// Aspen fork: see [`Dialog::fills`].
+    fills: bool,
+    /// Aspen fork: see [`Dialog::bottom_sheet`].
+    bottom_sheet: Option<bottom_sheet::BottomSheetProps>,
 
     overlay: bool,
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
+    /// Aspen fork: how far in the dialogs that also dim the window are, the furthest of them,
+    /// from 0 to 1: a dialog opening over one or in its place dims at least that much, so the
+    /// window does not lighten between them.
+    pub(crate) overlay_beneath: f32,
     keyboard: bool,
     entrance: DialogEntrance,
 }
@@ -238,7 +249,10 @@ impl Default for DialogProps {
             overlay: true,
             keyboard: true,
             overlay_visible: false,
+            overlay_beneath: 0.,
             close_button: true,
+            fills: false,
+            bottom_sheet: None,
             overlay_closable: true,
             entrance: DialogEntrance::default(),
         }
@@ -585,6 +599,17 @@ impl Dialog {
         self
     }
 
+    /// Aspen fork: the dialog fills the window, with no margin, border, or
+    /// rounded corners, clear only of what the system draws over the window's
+    /// edges: one that holds enough to fill a phone's screen. Its width and
+    /// margins say nothing then. It opens on no control, since a field would
+    /// raise the on-screen keyboard over it; content that is to be written in
+    /// at once focuses its field itself.
+    pub fn fills(mut self) -> Self {
+        self.props.fills = true;
+        self
+    }
+
     /// Sets the width of the dialog, defaults to 448px.
     ///
     /// The dialog is never wider than the viewport minus a margin on each side.
@@ -647,6 +672,10 @@ impl Dialog {
         if cx.reduce_motion() {
             return Duration::ZERO;
         }
+        // Aspen fork: a sheet slides its whole height, whatever its entrance.
+        if self.props.bottom_sheet.is_some() {
+            return cx.theme().motion_tokens().duration_slow;
+        }
 
         match self.props.entrance {
             DialogEntrance::None => Duration::ZERO,
@@ -659,7 +688,9 @@ impl Dialog {
         let transition = Transition::new(self.exit_duration(cx));
         // Use the same curve in both directions: changing the curve at the
         // reversal would resample the entrance at a different position.
-        if self.props.entrance == DialogEntrance::SlideDown {
+        if self.props.bottom_sheet.is_some() {
+            crate::sheet::Sheet::motion_transition(cx)
+        } else if self.props.entrance == DialogEntrance::SlideDown {
             transition.ease(cubic_bezier(1. / 3., 0.72, 2. / 3., 1.))
         } else {
             let easing = cx.theme().motion_tokens().easing_enter.clone();
@@ -671,6 +702,83 @@ impl Dialog {
     /// popover ([`Self::beside`]) leaves undimmed.
     pub(crate) fn dims(&self) -> bool {
         self.props.overlay && self.props.beside.is_none()
+    }
+
+    /// Aspen fork: whether focus moves to the first control as the dialog opens, rather than
+    /// staying on the dialog.
+    pub(crate) fn focuses_its_first_control(&self) -> bool {
+        self.props.bottom_sheet.is_none() && !self.props.fills
+    }
+
+    /// Whether it is the newest dialog still open, which owns Escape, the backdrop, and the
+    /// focus trap; a closing dialog keeps its layer only to finish leaving.
+    fn is_topmost(&self, window: &mut Window, cx: &mut App) -> bool {
+        WindowState::read(window, cx)
+            .active_dialogs
+            .iter()
+            .rposition(|dialog| !dialog.closing)
+            == Some(self.layer_ix)
+    }
+
+    /// The base dialog that owns the focus, the keys, the backdrop's press, and what closing
+    /// calls, for its popup to be put in.
+    fn host(
+        &mut self,
+        is_topmost: bool,
+        closing: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> BaseDialogRoot {
+        let on_close = self.button_props.close_handler();
+        let on_ok = self.button_props.ok_handler();
+        let on_cancel = self.button_props.cancel_handler();
+        let window_paddings = crate::window_border::overlay_paddings(window, cx);
+        let view_size = window.viewport_size()
+            - gpui::size(
+                window_paddings.left + window_paddings.right,
+                window_paddings.top + window_paddings.bottom,
+            );
+        self.base
+            .take()
+            .expect("Dialog base host is always present")
+            .layer(self.id, is_topmost)
+            // Aspen fork: its identity says nothing of what it is drawn over.
+            .stacked_at(self.layer_ix)
+            // Base anchors the host to the whole viewport, which includes the client-decoration
+            // shadow inset; keep it and its backdrop inside the visible window frame.
+            .top(window_paddings.top)
+            .left(window_paddings.left)
+            .w(view_size.width)
+            .h(view_size.height)
+            .focus_handle(self.focus_handle.clone())
+            .accessibility_label(self.accessible_title.clone())
+            .accessibility_description(self.accessible_description.clone())
+            .close_on_escape(self.props.keyboard && !closing)
+            .close_on_backdrop_press(self.props.overlay_closable && !closing)
+            .dismiss_below_y(TITLE_BAR_HEIGHT)
+            .passes_secondary_press(self.props.beside.is_some())
+            .when(self.props.overlay && !closing, |this| {
+                this.backdrop(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+            })
+            .on_ok(move |event, window, cx| !closing && on_ok(event, window, cx))
+            .on_cancel(move |event, window, cx| !closing && on_cancel(event, window, cx))
+            .on_close(move |event, window, cx| on_close(event, window, cx))
+            .request_close(move |deferred, window, cx| {
+                // A dialog already leaving must not close whatever sits below it.
+                if closing {
+                    return;
+                }
+                if deferred {
+                    Self::defer_close_dialog(window, cx);
+                } else {
+                    window.close_dialog(cx);
+                }
+            })
     }
 
     pub(crate) fn with_props(mut self, props: DialogProps) -> Self {
@@ -736,13 +844,12 @@ impl RenderOnce for Dialog {
         if let Some(trigger) = self.trigger.take() {
             return self.render_trigger(trigger, window, cx);
         }
+        if let Some(sheet) = self.props.bottom_sheet.take() {
+            return self.render_bottom_sheet(sheet, window, cx);
+        }
 
         let layer_ix = self.layer_ix;
         let selection_scope = self.selection_scope;
-        let on_close = self.button_props.close_handler();
-        let on_ok = self.button_props.ok_handler();
-        let on_cancel = self.button_props.cancel_handler();
-
         // Aspen fork: below the title bar the application draws.
         let window_paddings = crate::window_border::overlay_paddings(window, cx);
         let view_size = window.viewport_size()
@@ -775,6 +882,7 @@ impl RenderOnce for Dialog {
         // instead: it then fades with the surface on the entrance too,
         // as it already did on the exit.
         let paint_overlay = self.props.overlay_visible;
+        let overlay_beneath = self.props.overlay_beneath;
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let zoom = motion.zoom_enter;
         // `max_w` caps the surface below the requested width, so center the
@@ -786,6 +894,28 @@ impl RenderOnce for Dialog {
             .min((view_size.width - margin * 2.).max(px(0.)));
         let x = (view_size.width - width) / 2.;
         let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
+        // Aspen fork: one that fills the window is laid out between the system's insets.
+        let fills = self.props.fills.then(|| {
+            let insets = crate::window_border::window_safe_insets(window);
+            Bounds::from_corners(
+                point(
+                    window_paddings.left.max(insets.left),
+                    window_paddings.top.max(insets.top),
+                ),
+                point(
+                    window.viewport_size().width - window_paddings.right.max(insets.right),
+                    window.viewport_size().height - window_paddings.bottom.max(insets.bottom),
+                ),
+            )
+        });
+        let (anchor, margin) = match fills {
+            Some(_) => (Anchor::TopLeft, px(0.)),
+            None => (anchor, margin),
+        };
+        let corner = match fills {
+            Some(filled) => filled.origin,
+            None => point(window_paddings.left + x, window_paddings.top + y),
+        };
 
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
@@ -804,13 +934,7 @@ impl RenderOnce for Dialog {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
-        // The newest dialog still open owns Escape, the backdrop, and the
-        // focus trap; a closing dialog keeps its layer only to finish leaving.
-        let topmost = WindowState::read(window, cx)
-            .active_dialogs
-            .iter()
-            .rposition(|dialog| !dialog.closing);
-        let is_topmost = !closing && topmost == Some(layer_ix);
+        let is_topmost = !closing && self.is_topmost(window, cx);
 
         anchored()
             .position(point(window_paddings.left, window_paddings.top))
@@ -833,51 +957,7 @@ impl RenderOnce for Dialog {
                         this.child(div().absolute().inset_0().bg(overlay_color(true, cx)))
                     })
                     .child(
-                        self.base
-                            .take()
-                            .expect("Dialog base host is always present")
-                            .layer(self.id, is_topmost)
-                            // Aspen fork: its identity says nothing of what it is drawn over.
-                            .stacked_at(layer_ix)
-                            // Base anchors the host to the whole viewport, which includes the
-                            // client-decoration shadow inset; keep it and its backdrop inside
-                            // the visible window frame.
-                            .top(window_paddings.top)
-                            .left(window_paddings.left)
-                            .w(view_size.width)
-                            .h(view_size.height)
-                            .focus_handle(self.focus_handle.clone())
-                            .accessibility_label(self.accessible_title.clone())
-                            .accessibility_description(self.accessible_description.clone())
-                            .close_on_escape(self.props.keyboard && !closing)
-                            .close_on_backdrop_press(self.props.overlay_closable && !closing)
-                            .dismiss_below_y(TITLE_BAR_HEIGHT)
-                            .passes_secondary_press(self.props.beside.is_some())
-                            .when(self.props.overlay && !closing, |this| {
-                                this.backdrop(
-                                    div()
-                                        .absolute()
-                                        .size_full()
-                                        .window_control_area(WindowControlArea::Drag),
-                                )
-                            })
-                            .on_ok(move |event, window, cx| !closing && on_ok(event, window, cx))
-                            .on_cancel(move |event, window, cx| {
-                                !closing && on_cancel(event, window, cx)
-                            })
-                            .on_close(move |event, window, cx| on_close(event, window, cx))
-                            .request_close(move |deferred, window, cx| {
-                                // A dialog already leaving must not close
-                                // whatever sits below it.
-                                if closing {
-                                    return;
-                                }
-                                if deferred {
-                                    Self::defer_close_dialog(window, cx);
-                                } else {
-                                    window.close_dialog(cx);
-                                }
-                            })
+                        self.host(is_topmost, closing, window, cx)
                             .popup(
                                 match self.props.beside {
                                     Some((bounds, Beside::Below)) => {
@@ -898,10 +978,7 @@ impl RenderOnce for Dialog {
                                             .align(gpui_base::Align::Center)
                                             .offset(px(8.))
                                     }
-                                    None => gpui_base::Positioner::corner(
-                                        anchor,
-                                        point(window_paddings.left + x, window_paddings.top + y),
-                                    ),
+                                    None => gpui_base::Positioner::corner(anchor, corner),
                                 }
                                 .margin(margin)
                                 .child(
@@ -924,6 +1001,14 @@ impl RenderOnce for Dialog {
                                         .w(width)
                                         .when_some(self.props.max_width, |this, w| this.max_w(w))
                                         .max_h(max_height)
+                                        .when_some(fills, |this, filled| {
+                                            this.w(filled.size.width)
+                                                .max_w(filled.size.width)
+                                                .h(filled.size.height)
+                                                .max_h(filled.size.height)
+                                                .border_0()
+                                                .rounded_none()
+                                        })
                                         .child(
                                             // Both this and the body clip their content. The
                                             // matching padding and negative margin leave room
@@ -1070,7 +1155,9 @@ impl RenderOnce for Dialog {
                                 ),
                             ),
                     )
-                    .opacity(visibility),
+                    // Aspen fork: the dim alone is drawn at this, no lighter than what it
+                    // opens over.
+                    .opacity(visibility.max(overlay_beneath)),
             )
             .into_any_element()
     }

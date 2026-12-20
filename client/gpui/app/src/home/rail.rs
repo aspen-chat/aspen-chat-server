@@ -1105,7 +1105,9 @@ impl Home {
         let name = folder_name(folder);
         let options = tr::folders::options(&name);
         let menu_key = folder.id.clone();
-        let shown = focused || self.rail.menu_open.as_deref() == Some(folder.id.as_str());
+        let shown = focused
+            || self.rail.menu_open.as_deref() == Some(folder.id.as_str())
+            || crate::layout::touch_only();
         let home = cx.entity().downgrade();
         let button = Button::new(ElementId::Name(
             format!("folder-options-{}", folder.id).into(),

@@ -1,15 +1,18 @@
 //! A message's actions (`MessageActions.tsx`, `MessageContextMenu.tsx`): the row of buttons at
-//! the corner of the message under the pointer, and the menu a right click or the row's More
-//! button opens. Both offer an action through one handler, so the two never differ in
-//! what it does. The row keeps to what is done often, so that it fits a narrow pane; the menu
-//! offers everything, the quick reactions first and deleting last, away from the rest.
+//! the corner of the message under the pointer, the menu a right click or the row's More button
+//! opens, and the sheet a finger held on the message opens on a touch screen
+//! (`MessageActionSheet.tsx`). All offer an action through one handler, so they never differ in
+//! what it does. The row keeps to what is done often, so that it fits a narrow pane; the menu and
+//! the sheet offer everything, from one list ([`actions`]), the quick reactions first and deleting
+//! last, which the menu sets away from the rest.
 
+use crate::bottom_sheet::{self, Choice};
 use crate::copy_id::IdThing;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::markdown::{Clicked, OnClick, PointedLink};
 use crate::named_menu::NamedDropdownMenu as _;
-use crate::reactions::{open_reactions, pick_reaction, quick_row};
+use crate::reactions::{finger_quick_row, open_reactions, pick_reaction, quick_row};
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
 use aspen_client_core::i18n::tr;
@@ -23,7 +26,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex,
+    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -343,6 +346,185 @@ pub fn bar(
 /// The width of the border around a message's actions ([`bar`]).
 pub const BAR_BORDER: Pixels = px(1.);
 
+/// One thing the reader may do with a message, as its menu and its sheet list it, by name.
+struct Action {
+    /// Its place in the sheet, one to an action.
+    id: &'static str,
+    icon: Glyph,
+    label: SharedString,
+    /// Whether it cannot be pressed yet.
+    waits: bool,
+    /// Whether it destroys something, which sets it apart from the rest.
+    destroys: bool,
+    run: bottom_sheet::OnPress,
+}
+
+impl Action {
+    fn new(
+        id: &'static str,
+        icon: impl Into<Glyph>,
+        label: String,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Action {
+        Action {
+            id,
+            icon: icon.into(),
+            label: label.into(),
+            waits: false,
+            destroys: false,
+            run: Rc::new(run),
+        }
+    }
+}
+
+/// Every action the reader may take with the message but reacting to it, in their order, deleting
+/// it last.
+fn actions(target: &Target, on_chosen: &OnChosen, sync: &Sync) -> Vec<Action> {
+    let chosen = |chosen: Chosen| {
+        let (on_chosen, message) = (on_chosen.clone(), target.message);
+        move |window: &mut Window, cx: &mut App| on_chosen(message, chosen, window, cx)
+    };
+    let copy = |text: SharedString, copied: String| {
+        move |window: &mut Window, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            window.push_notification(Notification::new().message(copied.clone()), cx);
+        }
+    };
+    let (message, community) = (target.message, target.community);
+    let acting = |act: fn(&Sync, MessageId, &mut Window, &mut App)| {
+        let sync = sync.clone();
+        move |window: &mut Window, cx: &mut App| act(&sync, message, window, cx)
+    };
+    let unread_from = {
+        let store = sync.store();
+        store
+            .message(message)
+            .map(|held| held.channel_id)
+            .filter(|channel| target.actions.mark_unread && store.keeps_read_position(*channel))
+    };
+    let saved = sync.store().is_saved(message);
+    let mut actions = Vec::new();
+    if target.can_reply {
+        actions.push(Action::new(
+            "reply",
+            Icon::ArrowBendUpLeft.along_text(),
+            tr::replies::reply(),
+            chosen(Chosen::Reply),
+        ));
+    }
+    if target.actions.thread {
+        actions.push(Action::new(
+            "thread",
+            Icon::ChatsCircle,
+            tr::threads::reply_in_thread(),
+            chosen(Chosen::Thread),
+        ));
+    }
+    actions.push(Action::new(
+        "save",
+        save_glyph(saved),
+        save_label(saved),
+        acting(toggle_saved),
+    ));
+    if let Some(channel) = unread_from {
+        let sync = sync.clone();
+        actions.push(Action::new(
+            "mark-unread",
+            Icon::EnvelopeSimple,
+            tr::mark_unread(),
+            move |window, cx| crate::unread::mark_unread(&sync, channel, Some(message), window, cx),
+        ));
+    }
+    if let Some(pinned) = pin_state(target, sync) {
+        let sync = sync.clone();
+        actions.push(Action {
+            waits: pinned.is_none(),
+            ..Action::new(
+                "pin",
+                pin_glyph(pinned),
+                pin_label(pinned),
+                move |window, cx| set_pinned(&sync, message, pinned != Some(true), window, cx),
+            )
+        });
+    }
+    if target.has_reactions {
+        let sync = sync.clone();
+        actions.push(Action::new(
+            "view-reactions",
+            Icon::Users,
+            tr::view_reactions(),
+            move |window, cx| open_reactions(message, community, None, &sync, window, cx),
+        ));
+    }
+    if let Some(parent) = target.echo_target.clone() {
+        let sync = sync.clone();
+        actions.push(Action::new(
+            "echo",
+            Icon::ArrowSquareOut,
+            tr::threads::echo_to_parent(&parent),
+            move |window, cx| echo(&sync, message, &parent, window, cx),
+        ));
+    }
+    if target.actions.edit {
+        actions.push(Action::new(
+            "edit",
+            Icon::PencilSimple,
+            tr::edit_message(),
+            chosen(Chosen::Edit),
+        ));
+    }
+    if !target.text.is_empty() {
+        actions.push(Action::new(
+            "copy-text",
+            Icon::Copy,
+            tr::copy_message_text(),
+            copy(target.text.clone(), tr::copied_message_text()),
+        ));
+    }
+    actions.push(Action::new(
+        "copy-link",
+        Icon::Link,
+        tr::reports::copy_link(),
+        copy(target.link.clone(), tr::reports::copied_link()),
+    ));
+    if target.actions.report {
+        let sync = sync.clone();
+        actions.push(Action::new(
+            "report",
+            Icon::Flag,
+            tr::reports::report_message(),
+            move |window, cx| {
+                crate::manage::report::open_report(
+                    &sync,
+                    crate::manage::report::ReportTarget::Message(message),
+                    window,
+                    cx,
+                )
+            },
+        ));
+    }
+    if crate::copy_id::on(sync) {
+        actions.push(Action::new(
+            "copy-id",
+            Icon::IdentificationCard,
+            tr::bots::copy_id(IdThing::Message.name()),
+            move |_, cx| crate::copy_id::copy(message.0, cx),
+        ));
+    }
+    if target.actions.delete {
+        actions.push(Action {
+            destroys: true,
+            ..Action::new(
+                "delete",
+                Icon::Trash,
+                tr::delete_message(),
+                acting(confirm_delete),
+            )
+        });
+    }
+    actions
+}
+
 /// Every action the reader may take with the message, as a menu: after its quick reactions, Open
 /// link and Copy link address for `link`, the link in its text a right click landed on, opened
 /// through `on_click` as a click on it would.
@@ -353,31 +535,9 @@ pub fn menu(
     sync: &Sync,
     link: Option<(PointedLink, OnClick)>,
 ) -> PopupMenu {
-    let chosen = |chosen: Chosen| {
-        let (on_chosen, message) = (on_chosen.clone(), target.message);
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            on_chosen(message, chosen, window, cx)
-        }
-    };
-    let copy = |text: SharedString, copied: String| {
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-            window.push_notification(Notification::new().message(copied.clone()), cx);
-        }
-    };
-    let (message, sync) = (target.message, sync.clone());
-    let unread_from = {
-        let store = sync.store();
-        store
-            .message(message)
-            .map(|held| held.channel_id)
-            .filter(|channel| target.actions.mark_unread && store.keeps_read_position(*channel))
-    };
-    let marking = sync.clone();
-    let community = target.community;
-    let (quick, picking, viewing, echoing) =
-        (sync.clone(), sync.clone(), sync.clone(), sync.clone());
-    popup
+    let (message, community) = (target.message, target.community);
+    let (quick, picking) = (sync.clone(), sync.clone());
+    let popup = popup
         .when(target.actions.react, |popup| {
             popup
                 .item(
@@ -419,106 +579,86 @@ pub fn menu(
                         }),
                 )
                 .separator()
+        });
+    actions(target, on_chosen, sync)
+        .into_iter()
+        .fold(popup, |popup, action| {
+            let Action {
+                id: _,
+                icon,
+                label,
+                waits,
+                destroys,
+                run,
+            } = action;
+            let item = PopupMenuItem::new(label)
+                .icon(icon)
+                .disabled(waits)
+                .on_click(move |_, window, cx| run(window, cx));
+            if destroys {
+                popup.separator().item(item.danger())
+            } else {
+                popup.item(item)
+            }
         })
-        .when(target.can_reply, |popup| {
-            popup.item(
-                PopupMenuItem::new(tr::replies::reply())
-                    .icon(Icon::ArrowBendUpLeft.along_text())
-                    .on_click(chosen(Chosen::Reply)),
-            )
-        })
-        .when(target.actions.thread, |popup| {
-            popup.item(
-                PopupMenuItem::new(tr::threads::reply_in_thread())
-                    .icon(Icon::ChatsCircle)
-                    .on_click(chosen(Chosen::Thread)),
-            )
-        })
-        .item({
-            let (saved, saving) = (sync.store().is_saved(message), sync.clone());
-            PopupMenuItem::new(save_label(saved))
-                .icon(save_glyph(saved))
-                .on_click(move |_, window, cx| toggle_saved(&saving, message, window, cx))
-        })
-        .when_some(unread_from, |popup, channel| {
-            popup.item(
-                PopupMenuItem::new(tr::mark_unread())
-                    .icon(Icon::EnvelopeSimple)
-                    .on_click(move |_, window, cx| {
-                        crate::unread::mark_unread(&marking, channel, Some(message), window, cx)
-                    }),
-            )
-        })
-        .when_some(pin_state(target, &sync), |popup, pinned| {
-            let pinning = sync.clone();
-            popup.item(
-                PopupMenuItem::new(pin_label(pinned))
-                    .icon(pin_glyph(pinned))
-                    .disabled(pinned.is_none())
-                    .on_click(move |_, window, cx| {
-                        set_pinned(&pinning, message, pinned != Some(true), window, cx)
-                    }),
-            )
-        })
-        .when(target.has_reactions, |popup| {
-            popup.item(
-                PopupMenuItem::new(tr::view_reactions())
-                    .icon(Icon::Users)
-                    .on_click(move |_, window, cx| {
-                        open_reactions(message, community, None, &viewing, window, cx)
-                    }),
-            )
-        })
-        .when_some(target.echo_target.clone(), |popup, parent| {
-            popup.item(
-                PopupMenuItem::new(tr::threads::echo_to_parent(&parent))
-                    .icon(Icon::ArrowSquareOut)
-                    .on_click(move |_, window, cx| echo(&echoing, message, &parent, window, cx)),
-            )
-        })
-        .when(target.actions.edit, |popup| {
-            popup.item(
-                PopupMenuItem::new(tr::edit_message())
-                    .icon(Icon::PencilSimple)
-                    .on_click(chosen(Chosen::Edit)),
-            )
-        })
-        .when(!target.text.is_empty(), |popup| {
-            popup.item(
-                PopupMenuItem::new(tr::copy_message_text())
-                    .icon(Icon::Copy)
-                    .on_click(copy(target.text.clone(), tr::copied_message_text())),
-            )
-        })
-        .item(
-            PopupMenuItem::new(tr::reports::copy_link())
-                .icon(Icon::Link)
-                .on_click(copy(target.link.clone(), tr::reports::copied_link())),
-        )
-        .when(target.actions.report, |popup| {
-            let sync = sync.clone();
-            popup.item(
-                PopupMenuItem::new(tr::reports::report_message())
-                    .icon(Icon::Flag)
-                    .on_click(move |_, window, cx| {
-                        crate::manage::report::open_report(
-                            &sync,
-                            crate::manage::report::ReportTarget::Message(message),
-                            window,
-                            cx,
-                        )
-                    }),
-            )
-        })
-        .map(|popup| crate::copy_id::menu_item(popup, &sync, message.0, IdThing::Message))
-        .when(target.actions.delete, |popup| {
-            popup.separator().item(
-                PopupMenuItem::new(tr::delete_message())
-                    .icon(Icon::Trash)
-                    .danger()
-                    .on_click(move |_, window, cx| confirm_delete(message, &sync, window, cx)),
-            )
-        })
+}
+
+/// Every action the reader may take with the message, as what a touch screen's sheet holds
+/// (`MessageActionSheet.tsx`): its quick reactions and Add a reaction, when it was sent, which a
+/// message grouped under another shows nowhere else there, and the rest by icon and name. Each
+/// puts the sheet away, and what opens something opens it in the sheet's place.
+pub fn sheet(
+    target: &Target,
+    sent_at: &str,
+    on_chosen: &OnChosen,
+    sync: &Sync,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let tokens = cx.tokens();
+    let choices = actions(target, on_chosen, sync).into_iter().map(|action| {
+        let Action {
+            id,
+            icon,
+            label,
+            waits,
+            destroys,
+            run,
+        } = action;
+        Choice::new(id, icon, label)
+            .disabled(waits)
+            .danger(destroys)
+            .on_press(move |window, cx| run(window, cx))
+    });
+    let quick = target
+        .actions
+        .react
+        .then(|| finger_quick_row(target.message, target.community, sync, cx));
+    quick
+        .into_iter()
+        .chain([
+            div()
+                .id("message-sent-at")
+                .test_support()
+                .flex_none()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(tokens.line)
+                .text_start(cx)
+                .text_xs()
+                .text_color(tokens.ink_muted)
+                .child(tr::sent_at(sent_at))
+                .into_any_element(),
+            v_flex()
+                .id("message-actions-list")
+                .role(Role::Group)
+                .aria_label(tr::message_actions_label())
+                .flex_none()
+                .pt_1()
+                .children(choices)
+                .into_any_element(),
+        ])
+        .collect()
 }
 
 /// The quiet mark on a message the reader saved (`SavedMark`), which their saved messages list:
@@ -665,7 +805,7 @@ fn echo(sync: &Sync, message: MessageId, parent: &str, window: &mut Window, cx: 
 }
 
 /// Asks before deleting the message, which cannot be undone (`DeleteMessageDialog.tsx`).
-fn confirm_delete(message: MessageId, sync: &Sync, window: &mut Window, cx: &mut App) {
+fn confirm_delete(sync: &Sync, message: MessageId, window: &mut Window, cx: &mut App) {
     let work: crate::manage::Send<()> =
         Rc::new(move |sync, ()| async move { sync.delete_message(message).await }.boxed_local());
     crate::confirm::open(

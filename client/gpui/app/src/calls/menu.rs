@@ -101,7 +101,7 @@ pub fn menu_button(
         Dots::OnHover(group) => button
             .xsmall()
             .icon(Icon::DotsThreeVertical)
-            .opacity(0.)
+            .when(!crate::layout::touch_only(), |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
             .focus_visible(|style| style.opacity(1.)),
     };
@@ -119,7 +119,7 @@ pub enum Dots {
     /// At all times, white, for a dark chip over a picture.
     OnPicture,
     /// Only while the pointer is over the element of this group, or the button has the
-    /// keyboard's focus.
+    /// keyboard's focus; at all times on a touch screen.
     OnHover(SharedString),
 }
 

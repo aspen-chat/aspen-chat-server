@@ -4,17 +4,20 @@
 //! DM). It fills the width it is given with as many whole 40-pixel emoji as fit, a heading
 //! above each category, and draws only the rows in view.
 //!
-//! It is shown two ways ([`Placement`]): docked below a message box as its emoji keyboard
-//! (`composer::keyboard`), where it stays for as many picks as are made and leaves its search
-//! unfocused, or in a popover by the control that opened it ([`popover`]) or a dialog
-//! (`reactions::pick_reaction`), eight emoji wide, its search taking the keyboard, which closes
-//! on a pick, as the TypeScript client's reaction picker does. Each pick goes to its holder's callback as a [`PickedEmoji`]; Escape anywhere in
-//! it closes it. The keyboard works from the search field: the arrow keys move through the emoji
-//! (Up from the first row goes back to the text), and Enter picks the one chosen, or none, so
-//! Enter there never reaches a message box.
+//! It is shown three ways ([`Placement`]). Docked below a message box as its emoji keyboard
+//! (`composer::keyboard`), it stays for as many picks as are made and leaves its search
+//! unfocused. Anywhere else a pick closes it, as it does the TypeScript client's: on a touch
+//! screen it is a sheet across the bottom ([`open_sheet`]), its search unfocused so the
+//! on-screen keyboard does not rise over the emoji, and elsewhere a popover by the control that
+//! opened it ([`popover`]) or a dialog (`reactions::pick_reaction`), eight emoji wide, its search
+//! taking the keyboard. Each pick goes to its holder's callback as a [`PickedEmoji`]; Escape
+//! anywhere in it closes it. The keyboard works from the search field: the arrow keys move
+//! through the emoji (Up from the first row goes back to the text), and Enter picks the one
+//! chosen, or none, so Enter there never reaches a message box.
 //!
 //! The skin tone chosen is the app's, for every picker, while it runs.
 
+use crate::bottom_sheet;
 use crate::custom_emoji::Glyph;
 use crate::fonts;
 use aspen_client_core::emoji::data::{self, Names, SkinTone, picker_finds};
@@ -26,7 +29,7 @@ use gpui_kit::component::input::{
     Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp,
 };
 use gpui_kit::component::popover::{Popover, PopoverState};
-use gpui_kit::component::{ActiveTheme, Selectable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -42,6 +45,10 @@ const DEFAULT_COLUMNS: usize = 8;
 /// `EmojiPicker`'s own height.
 pub(crate) const POPOVER_WIDTH: Pixels = px(352.);
 pub(crate) const POPOVER_HEIGHT: Pixels = px(384.);
+/// The tallest a sheet's picker is, and the most of the window's height it takes
+/// (`EmojiPickerOverlay.tsx`).
+const SHEET_MAX_HEIGHT: Pixels = px(440.);
+const SHEET_SHARE: f32 = 0.6;
 
 /// An emoji picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +83,9 @@ pub enum Placement {
     Docked,
     /// In a popover or a dialog, which a pick closes.
     Popover,
+    /// Across a touch screen's sheet, which a pick closes: as wide as whole emoji fill, in its
+    /// middle.
+    Sheet,
 }
 
 /// The skin tone every picker draws in.
@@ -114,6 +124,7 @@ pub struct EmojiPicker {
     on_pick: OnPick,
     on_close: OnClose,
     community: Option<CommunityId>,
+    placement: Placement,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
     /// How many emoji a row holds, as last measured.
@@ -142,7 +153,8 @@ impl EmojiPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr::emoji_search()));
-        // In a popover the search takes the keyboard; docked, the box keeps it. It takes it once
+        // In a popover the search takes the keyboard; docked, the box keeps it, and on a touch
+        // screen it would bring the on-screen keyboard up over the emoji. The search takes it once
         // what opens the picker has run, so a dialog holding it remembers the focus it was
         // opened from, not the search, to give back on closing.
         if placement == Placement::Popover {
@@ -163,6 +175,7 @@ impl EmojiPicker {
             on_pick,
             on_close,
             community,
+            placement,
             search,
             scroll: UniformListScrollHandle::new(),
             columns: DEFAULT_COLUMNS,
@@ -599,9 +612,28 @@ impl Render for EmojiPicker {
         .size_full();
         let measure = self.measured.clone();
         let this = cx.entity().downgrade();
-        v_flex()
+        // The width the picker is given, which is the grid's too unless it is narrower than that.
+        let measuring = canvas(
+            move |bounds, window, cx| {
+                if measure.get() != bounds.size.width {
+                    measure.set(bounds.size.width);
+                    let this = this.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let picker = v_flex()
             .id("emoji-picker")
             .size_full()
+            .when(
+                self.placement == Placement::Sheet && measured > Pixels::ZERO,
+                |picker| picker.w(CELL * self.columns as f32).mx_auto(),
+            )
             .bg(theme.popover)
             .capture_action(cx.listener(|picker, _: &MoveDown, _, cx| {
                 if picker.step(1, true, cx) {
@@ -657,40 +689,78 @@ impl Render for EmojiPicker {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(list)
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                if measure.get() != bounds.size.width {
-                                    measure.set(bounds.size.width);
-                                    let this = this.clone();
-                                    window.defer(cx, move |_, cx| {
-                                        let _ = this.update(cx, |_, cx| cx.notify());
-                                    });
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    ),
+                    .child(list),
             )
+            .test_support();
+        div().relative().size_full().child(measuring).child(picker)
     }
 }
 
-/// The picker in a popover by `trigger`, named `label` for assistive technology, offering
-/// `community`'s emoji too (none in a DM): it opens on a press of the trigger with its search
-/// taking the keyboard, hands a pick to `on_pick` and closes, and closes on Escape or a press
-/// outside it. Each opening is a fresh picker, on every category with no search. Call it in a
-/// view's render, `id` unique among what that view draws.
+/// The picker in a sheet across the bottom of a touch screen, named `label` for assistive
+/// technology, offering `community`'s emoji too (none in a DM). It closes on a pick, which then
+/// goes to `on_pick`, and on `clearing`'s button under it.
+pub fn open_sheet(
+    label: SharedString,
+    sync: Sync,
+    community: Option<CommunityId>,
+    on_pick: OnPick,
+    clearing: Option<Rc<Clearing>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let picker = cx.new(|cx| {
+        EmojiPicker::new(
+            sync,
+            community,
+            Placement::Sheet,
+            Rc::new(move |picked, window, cx| {
+                window.close_dialog(cx);
+                on_pick(picked, window, cx);
+            }),
+            Rc::new(|window, cx| window.close_dialog(cx)),
+            window,
+            cx,
+        )
+    });
+    let scroll = picker.read(cx).scroll.clone();
+    bottom_sheet::open(window, cx, label, move |sheet, window, _| {
+        let scroll = scroll.clone();
+        let height = (window.viewport_size().height * SHEET_SHARE).min(SHEET_MAX_HEIGHT);
+        let clear = clearing.clone().map(|clearing| {
+            h_flex().flex_none().child(
+                Button::new("emoji-clear")
+                    .outline()
+                    .m_2()
+                    .label(clearing.label.clone())
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        (clearing.on_clear)(window, cx);
+                    }),
+            )
+        });
+        sheet
+            .bottom_sheet_scrolls_up(move |at, _| {
+                let list = &scroll.0.borrow().base_handle;
+                list.bounds().contains(&at) && list.offset().y < px(0.)
+            })
+            .child(div().flex_none().w_full().h(height).child(picker.clone()))
+            .children(clear)
+    });
+}
+
+/// The picker by `trigger`, named `label` for assistive technology, offering `community`'s emoji
+/// too (none in a DM): pressing the trigger opens it in a popover, its search taking the
+/// keyboard, or on a touch screen in a sheet ([`open_sheet`]). It hands a pick to `on_pick` and
+/// closes, and closes on Escape or a press outside it. Each opening is a fresh picker, on every
+/// category with no search. Call it in a view's render, `id` unique among what that view draws.
 pub fn popover(
     id: impl Into<ElementId>,
-    trigger: impl Selectable + IntoElement + 'static,
+    trigger: Button,
     label: impl Into<SharedString>,
     sync: Sync,
     community: Option<CommunityId>,
     on_pick: OnPick,
-) -> Popover {
+) -> AnyElement {
     popover_with(id, trigger, label.into(), sync, community, on_pick, None)
 }
 
@@ -704,12 +774,12 @@ pub struct Clearing {
 /// given, a button under the picker clears the choice and closes it.
 pub fn choice_popover(
     id: impl Into<ElementId>,
-    trigger: impl Selectable + IntoElement + 'static,
+    trigger: Button,
     label: impl Into<SharedString>,
     sync: Sync,
     on_pick: OnPick,
     clearing: Option<Clearing>,
-) -> Popover {
+) -> AnyElement {
     popover_with(
         id,
         trigger,
@@ -723,13 +793,28 @@ pub fn choice_popover(
 
 fn popover_with(
     id: impl Into<ElementId>,
-    trigger: impl Selectable + IntoElement + 'static,
+    trigger: Button,
     label: SharedString,
     sync: Sync,
     community: Option<CommunityId>,
     on_pick: OnPick,
     clearing: Option<Rc<Clearing>>,
-) -> Popover {
+) -> AnyElement {
+    if crate::layout::touch_only() {
+        return trigger
+            .on_click(move |_, window, cx| {
+                open_sheet(
+                    label.clone(),
+                    sync.clone(),
+                    community,
+                    on_pick.clone(),
+                    clearing.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .into_any_element();
+    }
     Popover::new(id)
         .accessibility_label(label)
         .anchor(Anchor::BottomRight)
@@ -788,6 +873,7 @@ fn popover_with(
                 .children(clear)
                 .test_support()
         })
+        .into_any_element()
 }
 
 /// A heading as the TypeScript client's picker shows it, which sets its data's lowercase

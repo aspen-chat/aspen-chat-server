@@ -3,7 +3,7 @@
 //! policies, and the caller's rights under the licence; and what the build it reads its versions
 //! and attributions from says of itself ([`Shipped`]).
 
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::pages::{self, Page};
 use crate::theme::ActiveTokens as _;
@@ -115,6 +115,7 @@ pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
     dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .w(px(480.))
+            .large()
             .title(tr::about::heading())
             .child(about.clone())
     });
@@ -196,9 +197,11 @@ impl Render for About {
                 .gap_3()
                 .justify_between()
                 .text_sm()
-                .child(div().text_color(tokens.ink_muted).child(label))
+                .child(div().flex_none().text_color(tokens.ink_muted).child(label))
                 .child(match value {
-                    Value::Known(value) => div().text_right().child(value).into_any_element(),
+                    Value::Known(value) => {
+                        div().min_w_0().text_right().child(value).into_any_element()
+                    }
                     Value::Coming { id, width } => waiting::loading(id)
                         .child(waiting::skeleton().h(px(14.)).w(px(width)))
                         .into_any_element(),

@@ -1541,6 +1541,12 @@ impl App {
         self.cursor_hide_mode = mode;
     }
 
+    /// Aspen fork: hides the cursor until the mouse moves, as typing does, for what an application
+    /// shows that the cursor would lie over, such as a video that fills the screen.
+    pub fn hide_cursor_until_mouse_moves(&self) {
+        self.platform.hide_cursor_until_mouse_moves();
+    }
+
     /// Returns whether the cursor is currently visible according to the
     /// platform. This will report `false` after a keyboard input has hidden
     /// the cursor and the user has not yet moved the mouse to restore it.

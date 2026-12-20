@@ -39,7 +39,36 @@ pub fn pane_heading_level(window: &Window) -> usize {
 /// browser says it of the device it runs on.
 #[cfg(not(target_family = "wasm"))]
 pub fn touch_only() -> bool {
+    #[cfg(test)]
+    if testing::TOUCH_ONLY.get() {
+        return true;
+    }
     cfg!(any(target_os = "ios", target_os = "android"))
+}
+
+#[cfg(test)]
+pub mod testing {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static TOUCH_ONLY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Has this thread's test run as on a device whose one pointer is a finger, until dropped.
+    pub struct TouchOnly(());
+
+    impl TouchOnly {
+        pub fn new() -> TouchOnly {
+            TOUCH_ONLY.set(true);
+            TouchOnly(())
+        }
+    }
+
+    impl Drop for TouchOnly {
+        fn drop(&mut self) {
+            TOUCH_ONLY.set(false);
+        }
+    }
 }
 
 #[cfg(target_family = "wasm")]

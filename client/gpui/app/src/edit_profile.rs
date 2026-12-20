@@ -4,7 +4,7 @@
 //! (`CropDialog.tsx`, [`crop`]), then uploaded as an icon the patch names.
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::{self, Enter};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::emoji_picker;
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
@@ -57,13 +57,16 @@ fn open_on(sync: &Sync, io: &Io, bot: Option<UserId>, window: &mut Window, cx: &
         )
     });
     let form = editor.clone();
+    let display_name = editor.read(cx).display_name.clone();
     let enter = Enter::submits(&editor, EditProfile::save);
     crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
         dialog
             .w(px(440.))
+            .large()
             .title(tr::profile::heading())
             .child(editor.clone())
     });
+    display_name.update(cx, |name, cx| name.focus(window, cx));
 }
 
 /// The profile the editor changes, as the store holds it now: the caller's, or `bot`'s.

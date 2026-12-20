@@ -1,4 +1,7 @@
-//! What a conversation shows as the store it draws from is filled again.
+//! What a conversation shows as the store it draws from is filled again, and, on a touch screen,
+//! what a finger does to it ([`touch`]).
+
+mod touch;
 
 use super::Conversation;
 use crate::media::Media;
@@ -24,6 +27,7 @@ use aspen_wire::limits::LIMITS;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{ChannelId, MessageId};
 use futures::future::LocalBoxFuture;
+use gpui_kit::component::Root;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, MouseButton,
@@ -277,6 +281,7 @@ struct Open {
     script: Rc<Script>,
     notes: Rc<Notes>,
     window: AnyWindowHandle,
+    shown: Entity<Shown>,
 }
 
 impl Open {
@@ -311,11 +316,10 @@ impl Open {
         cx: &mut TestAppContext,
         act: impl FnOnce(&mut Shown, &mut Window, &mut Context<Shown>) -> R,
     ) -> R {
-        self.window
-            .downcast::<Shown>()
-            .unwrap()
-            .update(cx, act)
-            .unwrap()
+        cx.update_window(self.window, |_, window, cx| {
+            self.shown.update(cx, |shown, cx| act(shown, window, cx))
+        })
+        .unwrap()
     }
 
     fn draw(&self, cx: &mut TestAppContext) {
@@ -465,12 +469,13 @@ fn open_on(
             spawn,
         })
     };
-    let shown = sync.clone();
+    let read = sync.clone();
+    let view: Rc<RefCell<Option<Entity<Shown>>>> = Rc::default();
     let window = cx.add_window(|window, cx| {
         let navigate: crate::navigate::Navigate = Rc::new(|_, _, _| {});
         let channel = cx.new(|cx| {
             Conversation::new(
-                shown.clone(),
+                read.clone(),
                 io.clone(),
                 drafts.clone(),
                 deployments.clone(),
@@ -484,7 +489,7 @@ fn open_on(
         let thread = beside.then(|| {
             cx.new(|cx| {
                 ThreadPanel::new(
-                    shown,
+                    read,
                     io,
                     drafts,
                     deployments,
@@ -497,7 +502,10 @@ fn open_on(
                 )
             })
         });
-        Shown { channel, thread }
+        let shown = cx.new(|_| Shown { channel, thread });
+        *view.borrow_mut() = Some(shown.clone());
+        // The kit's root, which the dialogs and sheets a conversation opens are drawn in.
+        Root::new(shown, window, cx)
     });
     let open = Open {
         sync,
@@ -505,6 +513,7 @@ fn open_on(
         script,
         notes,
         window: window.into(),
+        shown: view.take().unwrap(),
     };
     open.settle(cx);
     open

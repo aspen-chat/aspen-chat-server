@@ -470,7 +470,7 @@ impl Home {
     /// The button that opens a row's or a heading's menu, for the keyboard, where there is no
     /// right click, opening below it at its start, and on one pane below it at its end. It shows
     /// while the pointer is over what it belongs to, while it or that has the keyboard's focus,
-    /// and while its menu is open.
+    /// and while its menu is open, and at all times on a touch screen.
     pub(super) fn options_button(
         &self,
         id: String,
@@ -481,7 +481,9 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = tr::mute::options(name);
-        let open = self.list.menu_open.as_deref() == Some(id.as_str());
+        let shown = shown
+            || self.list.menu_open.as_deref() == Some(id.as_str())
+            || crate::layout::touch_only();
         let home = cx.entity().downgrade();
         Button::new(ElementId::Name(format!("options-{id}").into()))
             .ghost()
@@ -489,7 +491,7 @@ impl Home {
             .icon(Icon::DotsThreeVertical)
             .accessibility_label(label.clone())
             .tooltip(label.clone())
-            .when(!(shown || open), |button| button.opacity(0.))
+            .when(!shown, |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
             .named_menu(label, menu)
             // As the TypeScript client's `ChannelMenu` places it: beside the button, or on one
@@ -806,7 +808,8 @@ impl Home {
 
     /// The lock on a category's heading that opens who can use its channels
     /// (`CategoryAccessButton`), for holders of Manage categories; shown, as the heading's
-    /// options are, while the heading is pointed at or holds the focus.
+    /// options are, while the heading is pointed at or holds the focus, and at all times on a
+    /// touch screen.
     fn category_access_button(
         &self,
         category: CategoryId,
@@ -834,7 +837,9 @@ impl Home {
             .icon(Icon::LockSimple)
             .accessibility_label(label.clone())
             .tooltip(label)
-            .when(!shown, |button| button.opacity(0.))
+            .when(!(shown || crate::layout::touch_only()), |button| {
+                button.opacity(0.)
+            })
             .group_hover(group, |style| style.opacity(1.))
             .on_click(move |_, window, cx| {
                 crate::manage::access::open_access(

@@ -130,9 +130,30 @@ pub struct Drawing<'a> {
     /// Where a right click on a link records it, for a message whose menu offers links; `None`
     /// where its menu does not.
     pub pointed: Option<Pointed>,
+    /// Whether a pointer selects the text: not a message's on a touch screen, where a finger held
+    /// on it opens the message's actions, Copy text among them (`select-none`).
+    pub selectable: bool,
     /// Whether addresses are links: not in the system account's notices, which quote names
     /// others chose (`MessageBody`'s `fromSystem`), so nothing in them seems vouched for.
     pub links: bool,
+}
+
+impl Drawing<'_> {
+    /// `line`, which draws `text` as `layout` lays it out, as part of the window's selection where
+    /// the text can be selected.
+    fn selectable(
+        &self,
+        id: ElementId,
+        text: &SharedString,
+        layout: &TextLayout,
+        line: AnyElement,
+    ) -> AnyElement {
+        if self.selectable {
+            SelectableLine::new(id, text.clone(), layout.clone(), line).into_any_element()
+        } else {
+            line
+        }
+    }
 }
 
 /// No tag counted: every tag in the text drawn plain.
@@ -465,11 +486,11 @@ impl Drawer<'_, '_> {
         let code = SharedString::from(text.trim_end_matches('\n').to_owned());
         let styled = code_text(code.clone(), language, self.cx);
         let layout = styled.layout().clone();
-        let selectable = SelectableLine::new(
+        let selectable = self.drawing.selectable(
             ElementId::NamedInteger("selectable-code".into(), index as u64),
-            code.clone(),
-            layout,
-            styled,
+            &code,
+            &layout,
+            styled.into_any_element(),
         );
         Sideways::new(("code", index))
             .reached_while_scrolling()
@@ -955,7 +976,8 @@ impl Drawer<'_, '_> {
             };
             (room.clone(), name)
         }));
-        let interactive = if tips.is_empty() {
+        // A finger hovers nothing, and held on the text is the message's.
+        let interactive = if tips.is_empty() || crate::layout::touch_only() {
             interactive
         } else {
             interactive.tooltip(move |at, window, cx| {
@@ -964,12 +986,8 @@ impl Drawer<'_, '_> {
             })
         };
         let selectable = |text: AnyElement| {
-            SelectableLine::new(
-                ElementId::NamedInteger("selectable-text".into(), index as u64),
-                written.clone(),
-                layout.clone(),
-                text,
-            )
+            let id = ElementId::NamedInteger("selectable-text".into(), index as u64);
+            drawing.selectable(id, &written, &layout, text)
         };
         let plain = glyphs.is_empty() && parts.is_empty() && saved.is_none() && !unspoken;
         if plain && self.heading.is_none() && !right_to_left {
@@ -1512,8 +1530,12 @@ fn chip_menu(
         .test_support()
         .absolute()
         .inset_0()
-        .named_context_menu(tr::self_links::options(), move |menu, window, _| {
-            let at = pressed.take().unwrap_or_else(|| window.mouse_position());
+        .named_context_menu(tr::self_links::options(), move |menu, window, cx| {
+            let held = pressed.take();
+            if held.is_some() {
+                crate::hold::feel_press(cx);
+            }
+            let at = held.unwrap_or_else(|| window.mouse_position());
             let Some(href) = chip_at(at) else {
                 return menu;
             };
@@ -1647,6 +1669,7 @@ mod tests {
                 mentions: &NO_MENTIONS,
                 channel: None,
                 pointed: None,
+                selectable: true,
                 links: true,
             };
             div()

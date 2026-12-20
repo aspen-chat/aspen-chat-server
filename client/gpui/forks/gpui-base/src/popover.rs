@@ -406,8 +406,8 @@ impl Popover {
     }
 }
 
-/// A popover surface is a non-modal dialog: it takes focus and is dismissed
-/// with Escape, which is what this role tells assistive technology to expect.
+/// A popover surface is a dialog: it takes focus and is dismissed with Escape,
+/// which is what this role tells assistive technology to expect.
 /// Aspen fork: named as asked, and a menu's is the menu alone.
 fn surface(
     content: gpui::Stateful<gpui::Div>,
@@ -493,6 +493,11 @@ impl RenderOnce for Popover {
         }
 
         let content = surface(div().id("content"), self.menu, self.accessibility_label)
+            // Aspen fork: what is beside it is out of a screen reader's reach, as the shield
+            // keeps it out of the pointer's.
+            .when(!self.menu, |this| {
+                this.a11y_synthetic_children(|builder| builder.parent_node().set_modal())
+            })
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)
@@ -628,6 +633,37 @@ mod tests {
                 })
                 .on_open_change(move |open, _, _| changes.borrow_mut().push(*open))
         }
+    }
+
+    /// Aspen fork: while a popover is open, what is beside it is out of a screen reader's reach.
+    #[gpui::test]
+    fn an_open_popover_is_modal_to_assistive_technology(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| PopoverHarness {
+            changes: Rc::default(),
+            default_open: true,
+        });
+        cx.simulate_accessibility_activation();
+        let modals = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+            let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
+            let nodes = tree["nodes"].as_object().unwrap().values();
+            nodes
+                .map(|node| &node["aria"])
+                .filter(|aria| aria["modal"] == true)
+                .map(|aria| aria["role"].clone())
+                .collect::<Vec<_>>()
+        };
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(modals(cx), ["Dialog"]);
+
+        cx.simulate_mouse_down(
+            point(px(300.), px(300.)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        assert!(modals(cx).is_empty(), "a closed popover keeps nothing out");
     }
 
     #[gpui::test]

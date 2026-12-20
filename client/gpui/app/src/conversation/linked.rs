@@ -151,6 +151,7 @@ impl Conversation {
             mentions: &linked.mentions,
             channel: Some(linked.channel_id),
             pointed: None,
+            selectable: !crate::layout::touch_only(),
             links: markdown::vouched(store, linked.author),
         };
         let media = attachments::contents(linked, store, Some(&self.sync), self.loopback);
@@ -174,6 +175,7 @@ impl Conversation {
                 may_remove: false,
                 on_media,
                 message_menu: no_actions,
+                more_actions: None,
                 waits: &self.waits,
                 ids: crate::copy_id::on(&self.sync),
                 #[cfg(calls)]

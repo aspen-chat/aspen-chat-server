@@ -243,11 +243,15 @@ async function filling_the_window(app, backend, { x, y, width, height }) {
     const [colour] = await app.colours(position, [[0.25, 0.5]]);
     return colour.every((part) => part > 200);
   };
+  const pointed = () => app.page.evaluate(() => getComputedStyle(document.body).cursor !== "none");
   await app.until(controlled, "its controls to show");
+  assert.ok(await pointed(), "the pointer is hidden while its controls show");
   await app.until(async () => !(await controlled()), "its controls to go", 10_000);
+  await app.until(async () => !(await pointed()), "the pointer to go with them", 2_000);
   await app.find("Exit full screen", "Button");
   await mouse.move(whole.width / 2, whole.height / 3);
   await app.until(controlled, "its controls to come back", 2_000);
+  assert.ok(await pointed(), "the pointer did not come back");
   await app.shot(`${backend}-full-screen-controls`);
   await app.click("Exit full screen", "Button");
   await filled(false);
@@ -292,12 +296,15 @@ async function narrow({ signed_in }) {
   await app.click("Play tall.webm", "Button");
   await app.find("Pause tall.webm", "Button");
   await app.shot("narrow");
+  // Read at once, as the list may yet be moving to where its newest message stays.
   const { nodes } = await app.tree();
+  const { bounds: room } = nodes.find(({ role, name }) => role === "Group" && name === "tall.webm");
+  assert.deepEqual([room.width, room.height], [poster.width, poster.height], "its room changed");
   const on = ({ bounds: { x, y, width, height } }) =>
-    x >= poster.x &&
-    y >= poster.y &&
-    x + width <= poster.x + poster.width &&
-    y + height <= poster.y + poster.height;
+    x >= room.x &&
+    y >= room.y &&
+    x + width <= room.x + room.width &&
+    y + height <= room.y + room.height;
   const operated = nodes.filter(
     ({ role, name }) =>
       (role === "Button" && /^(Pause|Mute) tall\.webm$|^Full screen$/.test(name ?? "")) ||
@@ -309,7 +316,7 @@ async function narrow({ signed_in }) {
     "Pause tall.webm",
     "Position in tall.webm",
   ]);
-  assert.ok(operated.every(on), `some lie outside ${JSON.stringify(poster)}: ${told}`);
+  assert.ok(operated.every(on), `some lie outside ${JSON.stringify(room)}: ${told}`);
   for (const [at, one] of operated.entries()) {
     for (const other of operated.slice(at + 1)) {
       const [a, b] = [one.bounds, other.bounds];

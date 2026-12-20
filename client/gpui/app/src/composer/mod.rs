@@ -3,14 +3,15 @@
 //! completions for tags, and the note on the text's length. The conversation's message list is
 //! above it (`conversation`).
 //!
-//! Enter sends and Shift+Enter writes a new line. The text is written in a [`field::Field`], which
-//! the message editor (`editor`) shares: what was picked in it, completions of tags, emoji, and,
-//! here alone, bots' commands and their arguments, which sending invokes (`commands`), emoticons
-//! becoming emoji, and the emoji keyboard. What is written is kept as a draft per account and
-//! channel (`Drafts`), noted on every change and kept a moment later, and at once when the box
-//! goes, the window is put away, or the app quits. Others hear the caller is typing as the text
-//! changes, and that they stopped once it is empty, sent, or the box goes; a draft the box opens
-//! with is not typing.
+//! Enter sends and Shift+Enter writes a new line, but on a touch screen, whose keyboard has no easy
+//! Shift+Enter, Enter writes the line and only the button sends. The text is written in a
+//! [`field::Field`], which the message editor (`editor`) shares: what was picked in it, completions
+//! of tags, emoji, and, here alone, bots' commands and their arguments, which sending invokes
+//! (`commands`), emoticons becoming emoji, and the emoji keyboard. What is written is kept as a
+//! draft per account and channel (`Drafts`), noted on every change and kept a moment later, and at
+//! once when the box goes, the window is put away, or the app quits. Others hear the caller is
+//! typing as the text changes, and that they stopped once it is empty, sent, or the box goes; a
+//! draft the box opens with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
 //! once the deployment has the message, posted or held. Where the caller may not post, the box

@@ -553,13 +553,16 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   microphone that plays a recording, and require each to play what the other says, to draw the
   other's camera and screen (the camera a known picture, read back from the page's pixels, on WebGL
   and on WebGPU), picture and sound to stay in step, a machine too slow for a video to drop its
-  frames rather than hold up a key press, a DM to ring, and a file to arrive whole. `dragging` and
-  `drawer` touch a phone's window with fingers (`fingers.mjs`). `embedding` and `plugin_view` hold
-  the pages the app shows to their place, their frames, and the pointer and the keyboard where they
-  show, and `playing` plays a message's sounds and videos. `plugin_view` and part of `auditing` need
-  the operator command, as `ASPEN_OPERATOR`, and the first the `wasm32-wasip2` target, since it
-  builds `plugins/calendar`. A change to `web/`, to `accesskit_dom`, or to what the app does only on
-  the web, runs it.
+  frames rather than hold up a key press, a DM to ring, and a file to arrive whole. `embedding` and
+  `plugin_view` hold the pages the app shows to their place, their frames, and the pointer and the
+  keyboard where they show, and `playing` plays a message's sounds and videos. `touching`,
+  `reaching`, `filling`, `dragging`, and `drawer` are a finger's alone, on a page opened as a
+  phone's (`touch.mjs`): the sheets a held message and a picker open, right to left too, and Enter
+  in the message box; what hovering shows a mouse drawn outright; a large dialog filling the screen;
+  the messages under a finger, dragged, thrown, and stopped; and the member drawer drawn out and
+  away. `plugin_view` and part of `auditing` need the operator command, as `ASPEN_OPERATOR`, and the
+  first the `wasm32-wasip2` target, since it builds `plugins/calendar`. A change to `web/`, to
+  `accesskit_dom`, or to what the app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

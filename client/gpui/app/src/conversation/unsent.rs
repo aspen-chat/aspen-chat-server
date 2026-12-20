@@ -291,6 +291,7 @@ impl Conversation {
                     mentions: &markdown::NO_MENTIONS,
                     channel: Some(self.channel),
                     pointed: None,
+                    selectable: true,
                     // The caller's own, who is never the system account.
                     links: true,
                 };
