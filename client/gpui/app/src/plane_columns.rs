@@ -71,6 +71,11 @@ pub fn balanced_height(heights: &[f32], columns: usize, gap: f32) -> f32 {
     best.last().copied().unwrap_or(0.)
 }
 
+/// Has the window drawn once more after the frame being drawn, within which a refresh is dropped.
+fn draw_again(window: &mut Window, cx: &mut App) {
+    window.defer(cx, |window, _| window.refresh());
+}
+
 impl PlaneColumns {
     /// `planes`, in order, in as many balanced columns as the container's width holds.
     pub fn draw(&self, id: impl Into<ElementId>, planes: Vec<AnyElement>, window: &Window) -> Div {
@@ -91,17 +96,17 @@ impl PlaneColumns {
         let each = (width - gap * (columns as f32 - 1.)) / columns as f32;
         let measure_width = {
             let measured = self.0.clone();
-            move |bounds: Bounds<Pixels>, window: &mut Window| {
+            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 let mut measured = measured.borrow_mut();
                 if (measured.width - bounds.size.width).abs() > px(0.5) {
                     measured.width = bounds.size.width;
-                    window.refresh();
+                    draw_again(window, cx);
                 }
             }
         };
         let measure_heights = {
             let measured = self.0.clone();
-            move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
+            move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, cx: &mut App| {
                 let heights: Vec<Pixels> = bounds.iter().map(|plane| plane.size.height).collect();
                 let mut measured = measured.borrow_mut();
                 let moved = heights.len() != measured.heights.len()
@@ -111,7 +116,7 @@ impl PlaneColumns {
                         .any(|(now, then)| (*now - *then).abs() > px(0.5));
                 if moved {
                     measured.heights = heights;
-                    window.refresh();
+                    draw_again(window, cx);
                 }
             }
         };
@@ -120,7 +125,7 @@ impl PlaneColumns {
             .w_full()
             .child(
                 canvas(
-                    move |bounds, window, _| measure_width(bounds, window),
+                    move |bounds, window, cx| measure_width(bounds, window, cx),
                     |_, _, _, _| {},
                 )
                 .absolute()
@@ -150,9 +155,14 @@ impl PlaneColumns {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{PlaneColumns, balanced_height, columns_for};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+        point, px,
+    };
 
-    #[::core::prelude::v1::test]
+    #[test]
     fn the_container_s_width_decides_the_columns() {
         let rem = px(16.);
         assert_eq!(columns_for(px(0.), rem), 1);
@@ -164,7 +174,28 @@ mod tests {
         assert_eq!(columns_for(px(1024.), px(20.)), 2);
     }
 
-    #[::core::prelude::v1::test]
+    /// Three planes in a container wide enough for two columns.
+    struct Planes(PlaneColumns);
+
+    impl Render for Planes {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let planes = (0..3).map(|_| div().h(px(100.)).into_any_element());
+            div()
+                .w(px(800.))
+                .child(self.0.draw("planes", planes.collect(), window))
+        }
+    }
+
+    /// What one frame measures is laid out by the next with nothing else asking for it.
+    #[gpui_kit::test]
+    fn planes_reach_their_columns_by_themselves(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Planes(PlaneColumns::default()));
+        cx.run_until_parked();
+        let last = cx.update(|window, _| window.find("plane-2").bounds());
+        assert_eq!(last.origin, point(px(408.), px(0.)));
+    }
+
+    #[test]
     fn the_balance_is_the_tallest_column_of_the_best_split() {
         // One column holds everything, the gaps between included.
         assert_eq!(balanced_height(&[100., 50., 30.], 1, 10.), 200.);
