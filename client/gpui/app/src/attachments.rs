@@ -288,30 +288,35 @@ pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<Any
     }
     if more > 0 {
         let (on_media, all) = (drawing.on_media.clone(), all.clone());
-        items.push(
-            Button::new("more-pictures")
-                .outline()
-                .w(MORE_SIDE)
-                .h(MORE_SIDE)
-                .rounded(px(6.))
-                .accessibility_label(tr::view_all_images(pictures.len() as u64))
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground)
-                        .child(tr::more_images(more as u64)),
+        let tile = Button::new("more-pictures")
+            .outline()
+            .w(MORE_SIDE)
+            .h(MORE_SIDE)
+            .rounded(px(6.))
+            .accessibility_label(tr::view_all_images(pictures.len() as u64))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(tr::more_images(more as u64)),
+            )
+            .on_click(move |_, window, cx| {
+                on_media(
+                    MediaAction::View {
+                        pictures: all.clone(),
+                        at: INLINE_IMAGE_LIMIT,
+                    },
+                    window,
+                    cx,
                 )
-                .on_click(move |_, window, cx| {
-                    on_media(
-                        MediaAction::View {
-                            pictures: all.clone(),
-                            at: INLINE_IMAGE_LIMIT,
-                        },
-                        window,
-                        cx,
-                    )
-                })
+            });
+        items.push(
+            div()
+                .id("more-pictures-item")
+                .role(Role::ListItem)
+                .child(tile)
+                .test_support()
                 .into_any_element(),
         );
     }
