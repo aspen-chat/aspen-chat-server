@@ -3,7 +3,8 @@
 
 import { Finger, PHONE } from "./touch.mjs";
 
-const LATEST = /^Morning! Is everyone around.*\(59\)$/;
+/** The last message, which says so once it is saved. */
+const LATEST = /^Morning! Is everyone around.*\(59\)( Saved)?$/;
 
 /** The dashboard's tabs, as its addresses name them. */
 const DASHBOARD = [
@@ -91,6 +92,22 @@ export async function screens({ signed_in, operator, name }, at, context = {}) {
   await app.press("View reactions", "Button");
   await shown("Reactions", "Dialog", "reactions");
   await escape("Reactions", "Dialog");
+  // Pinned and saved, or the lists of both would have nothing to measure.
+  for (const [wanted, undone] of [
+    ["Pin message", "Unpin message"],
+    ["Save message", "Remove from saved"],
+  ]) {
+    await finger.hold(await finger.resting(LATEST));
+    await finger.up();
+    const offered = new RegExp(`^(${wanted}|${undone})$`);
+    // Done already where a scenario ran before on the same account.
+    if ((await app.find(offered, "Button")).name === wanted) {
+      await app.press(wanted, "Button");
+      await app.gone("Message actions", "Dialog");
+    } else {
+      await escape("Message actions", "Dialog");
+    }
+  }
   await app.press("Insert an emoji", "Button");
   await shown(/^grinning face$/, undefined, "emoji");
   await app.press("Insert an emoji", "Button");
@@ -104,7 +121,7 @@ export async function screens({ signed_in, operator, name }, at, context = {}) {
   await shown("Members", "Dialog", "members");
   await escape("Members", "Dialog");
   await app.press("Pinned messages", "Button");
-  await shown(/./, "Dialog", "pins");
+  await shown("Unpin message", "Button", "pins");
   await escape(/./, "Dialog");
   await app.press("Search messages", "Button");
   await shown("Words", undefined, "search");
@@ -132,7 +149,10 @@ export async function screens({ signed_in, operator, name }, at, context = {}) {
   await app.press(/^Activity/, "Link");
   await shown(/./, "Tab", "activity");
   await app.press("Saved messages", "Link");
-  await at(app, "saved");
+  await shown("Remove from saved", "Button", "saved");
+  // The scenarios share an account, and the others know the message by its words alone.
+  await app.press("Remove from saved", "Button");
+  await app.gone("Remove from saved", "Button");
   await app.page.goBack();
   await app.page.goBack();
   await app.press("Direct messages", "Link");
