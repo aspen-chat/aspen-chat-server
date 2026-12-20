@@ -268,8 +268,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     where `Window::set_touch_area` gives a size, an element with a click listener, or marked
     `touch_control`, is pressed anywhere in a square that large about its middle, the nearer of two
     whose squares meet, and never where another small control is drawn. `not_by_touch` has a finger
-    pass an element by, and `Window::control_at` says what a press at a place reaches. 0.3.0
-    presses a control only where it is drawn.
+    pass an element by, and `Window::control_at` says what a press at a place reaches. 0.3.0 presses
+    a control only where it is drawn.
   - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
     for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
     throw otherwise scrolls whatever is then where the pan began.
