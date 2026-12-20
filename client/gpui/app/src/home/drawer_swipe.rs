@@ -6,8 +6,8 @@
 
 use super::Home;
 use super::members::{drawer_width, large_window};
-use aspen_client_core::i18n::{self, Direction};
-use aspen_client_core::touch::{self, VelocityTracker};
+use crate::layout::toward_end;
+use aspen_client_core::touch;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     App, Context, Entity, IntoElement, Pixels, Point, ScrollEvent, ScrollSource, Styled as _,
@@ -25,12 +25,10 @@ pub(super) struct DrawerSwipe {
 
 struct Swipe {
     finger: TouchId,
-    /// Where the finger touched.
-    from: Point<Pixels>,
+    moves: touch::Swipe,
     /// Whether it draws the drawer out, rather than puts it away.
     draws_out: bool,
     began: Instant,
-    tracker: VelocityTracker,
 }
 
 impl Swipe {
@@ -40,27 +38,14 @@ impl Swipe {
         now.saturating_duration_since(self.began).as_secs_f64() * 1000.
     }
 
-    /// How far the finger has gone along the inline axis, positive toward the end.
-    fn travel(&self, at: Point<Pixels>) -> f64 {
-        f64::from(f32::from(at.x - self.from.x)) * toward_end()
-    }
-
-    /// How much of the drawer is out (0 to 1) under a finger gone `travel`.
-    fn shown(&self, travel: f64, width: Pixels) -> f64 {
-        let share = travel / f64::from(f32::from(width));
+    /// How much of the drawer is out (0 to 1) under a finger at `x`.
+    fn shown(&self, x: Pixels, width: Pixels) -> f64 {
+        let share = self.moves.travel(x.into()) / f64::from(width);
         if self.draws_out {
             (-share).clamp(0., 1.)
         } else {
             (1. - share).clamp(0., 1.)
         }
-    }
-}
-
-/// 1 where the inline end is the right, -1 where it is the left.
-fn toward_end() -> f64 {
-    match i18n::shown().direction {
-        Direction::LeftToRight => 1.,
-        Direction::RightToLeft => -1.,
     }
 }
 
@@ -123,13 +108,12 @@ impl Home {
         let moved = at - event.position;
         let swipe = Swipe {
             finger,
-            from: event.position,
+            moves: touch::Swipe::new(event.position.x.into(), toward_end()),
             draws_out,
             began: window.touch_time(),
-            tracker: VelocityTracker::default(),
         };
         let takes = touch::swipes(f32::from(moved.x).into(), f32::from(moved.y).into())
-            && (swipe.travel(at) < 0.) == draws_out;
+            && (swipe.moves.travel(at.x.into()) < 0.) == draws_out;
         if takes {
             self.drawer_swipe.swipe = Some(swipe);
         }
@@ -145,10 +129,9 @@ impl Home {
         let Some((_, at)) = fingers.iter().find(|(finger, _)| *finger == swipe.finger) else {
             return;
         };
-        let travel = swipe.travel(*at);
         let now = swipe.elapsed(window);
-        swipe.tracker.add(travel, now);
-        let shown = swipe.shown(travel, drawer_width(window));
+        swipe.moves.moved(at.x.into(), now);
+        let shown = swipe.shown(at.x, drawer_width(window));
         window.hold_sheet(shown as f32, cx);
     }
 
@@ -189,8 +172,8 @@ impl Home {
                 let opens = if event.phase == TouchPhase::Cancelled {
                     !swipe.draws_out
                 } else {
-                    let shown = swipe.shown(swipe.travel(event.position), drawer_width(window));
-                    let velocity = swipe.tracker.velocity(swipe.elapsed(window));
+                    let shown = swipe.shown(event.position.x, drawer_width(window));
+                    let velocity = swipe.moves.velocity(swipe.elapsed(window));
                     touch::drawer_opens(shown, -velocity)
                 };
                 self.settle_drawer(opens, window, cx);

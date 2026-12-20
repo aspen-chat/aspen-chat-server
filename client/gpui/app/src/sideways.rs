@@ -12,14 +12,22 @@ use crate::theme::ActiveTokens as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Whether the region had room to go the way a finger has just moved it by `moved`, its offset
-/// already past it.
+/// Whether the region has room to go the way a finger moving by `moved` takes it.
+pub fn room_toward(scroll: &ScrollHandle, moved: Pixels) -> bool {
+    room_from(scroll.offset().x, scroll, moved)
+}
+
+/// Whether it had room that way before the finger moved it by `moved`, its offset already past
+/// it.
 fn had_room(scroll: &ScrollHandle, moved: Pixels) -> bool {
-    let before = scroll.offset().x - moved;
+    room_from(scroll.offset().x - moved, scroll, moved)
+}
+
+fn room_from(offset: Pixels, scroll: &ScrollHandle, moved: Pixels) -> bool {
     if moved < px(0.) {
-        before > px(1.) - scroll.max_offset().x
+        offset > px(1.) - scroll.max_offset().x
     } else {
-        moved > px(0.) && before < px(-1.)
+        moved > px(0.) && offset < px(-1.)
     }
 }
 

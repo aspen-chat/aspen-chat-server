@@ -100,6 +100,40 @@ impl VelocityTracker {
     }
 }
 
+/// A finger that swipes along the inline axis, followed from where it touched.
+#[derive(Debug)]
+pub struct Swipe {
+    from: f64,
+    /// 1 where the inline end is the right, -1 where it is the left.
+    toward_end: f64,
+    tracker: VelocityTracker,
+}
+
+impl Swipe {
+    pub fn new(from: f64, toward_end: f64) -> Swipe {
+        Swipe {
+            from,
+            toward_end,
+            tracker: VelocityTracker::default(),
+        }
+    }
+
+    /// How far a finger at `x` has gone, positive toward the inline end, as every travel is.
+    pub fn travel(&self, x: f64) -> f64 {
+        (x - self.from) * self.toward_end
+    }
+
+    /// The finger is now at `x`.
+    pub fn moved(&mut self, x: f64, at_ms: f64) {
+        self.tracker.add(self.travel(x), at_ms);
+    }
+
+    /// How fast it is going as it lifts, the same way as its travel.
+    pub fn velocity(&self, at_ms: f64) -> f64 {
+        self.tracker.velocity(at_ms)
+    }
+}
+
 /// Whether a finger that has moved `along` a swipe's axis and `across` it, past the slop, swipes
 /// rather than scrolls.
 pub fn swipes(along: f64, across: f64) -> bool {

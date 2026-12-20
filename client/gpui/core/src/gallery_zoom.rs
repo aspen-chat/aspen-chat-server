@@ -14,6 +14,13 @@ pub struct Point {
 }
 
 impl Point {
+    pub fn from(self, other: Point) -> Point {
+        Point {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
+    }
+
     /// How far it is from where points are measured from.
     pub fn length(self) -> f64 {
         self.x.hypot(self.y)

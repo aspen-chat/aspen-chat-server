@@ -22,6 +22,7 @@ pub mod dms;
 pub mod emoji;
 pub mod font_file;
 pub mod font_library;
+pub mod gallery_fingers;
 pub mod gallery_zoom;
 pub mod game_capture;
 pub mod groups;
