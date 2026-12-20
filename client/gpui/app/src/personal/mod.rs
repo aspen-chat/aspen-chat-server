@@ -259,8 +259,10 @@ impl Personal {
         }
     }
 
-    /// The rail's links between the two pages, and the feed's filters on the activity page.
-    pub fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The rail's links between the two pages, and the feed's filters on the activity page: a
+    /// column beside the page, or where `above` it, the links in a row and the whole no taller
+    /// than half the window.
+    pub fn rail(&self, above: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
         let link = |page: Page, icon: Icon, label: String, cx: &mut Context<Self>| {
             let current = self.page == page;
@@ -307,16 +309,25 @@ impl Personal {
         };
         v_flex()
             .id("personal-rail")
-            .flex_1()
-            .min_h_0()
+            .map(|rail| match above {
+                true => rail
+                    .flex_none()
+                    .max_h(window.viewport_size().height / 2.)
+                    .bg(tokens.surface_sunken),
+                false => rail.flex_1().min_h_0(),
+            })
             .gap_1()
             .p_2()
             .overflow_y_scroll()
             .child(
-                v_flex()
+                div()
                     .id("personal-pages")
                     .role(Role::List)
                     .aria_label(tr::activity::personal())
+                    .map(|pages| match above {
+                        true => pages.flex_row_dir(cx).flex_wrap(),
+                        false => pages.flex().flex_col(),
+                    })
                     .gap_0p5()
                     .child(item(
                         0,

@@ -7,8 +7,11 @@
 //! which Tab reaches itself.
 
 use crate::theme::ActiveTokens as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// How far one press of an arrow key scrolls.
 const STEP: Pixels = px(48.);
@@ -41,6 +44,63 @@ impl Sideways {
         self.while_scrolling = true;
         self
     }
+}
+
+/// A row the whole width holding `controls`, each of which Tab reaches itself, in reading order and
+/// scrolling sideways where they are wider than it. The `kept`th is scrolled into view when the row
+/// first shows, and whenever it is another than it was or what is before it changes its width.
+pub fn controls(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    kept: usize,
+    controls: impl IntoIterator<Item = AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let shown = window
+        .use_keyed_state(format!("{id}-kept"), cx, |_, _| {
+            Rc::new(Cell::new(None::<(usize, Pixels, Pixels)>))
+        })
+        .read(cx)
+        .clone();
+    let handle = scroll.clone();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a row of controls, each a stop of its own"
+    )]
+    let row = div().id(id).w_full().overflow_x_scroll();
+    row.restrict_scroll_to_axis()
+        .track_scroll(scroll)
+        .flex()
+        .flex_row()
+        // A row as wide as what it holds, since what a reversed row runs over its left edge by
+        // cannot be scrolled to.
+        .child(
+            div()
+                .flex_row_dir(cx)
+                .flex_none()
+                .min_w_full()
+                .gap_1()
+                .on_children_prepainted(move |drawn, window, cx| {
+                    let Some((first, control)) = drawn.first().zip(drawn.get(kept).copied()) else {
+                        return;
+                    };
+                    let place = (kept, control.left() - first.left(), control.size.width);
+                    if shown.replace(Some(place)) == Some(place) {
+                        return;
+                    }
+                    let handle = handle.clone();
+                    window.defer(cx, move |window, _| {
+                        let view = handle.bounds();
+                        let before = (view.left() - control.left()).max(px(0.));
+                        let after = (control.right() - view.right()).max(px(0.));
+                        let at = handle.offset();
+                        handle.set_offset(point(at.x + before - after, at.y));
+                        window.refresh();
+                    });
+                })
+                .children(controls),
+        )
 }
 
 impl Styled for Sideways {

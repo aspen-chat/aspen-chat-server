@@ -21,10 +21,12 @@ use crate::failure::{failure_text, say_failure};
 use crate::fonts;
 use crate::hold::{self, Hold};
 use crate::icons::Icon;
+use crate::layout::medium_window;
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
 use crate::motion::Pops;
 use crate::person_chip::on_the_way;
+use crate::sideways::controls;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -593,6 +595,7 @@ pub fn open_reactions(
         community,
         chosen: emoji,
         lists: HashMap::new(),
+        tabs_scroll: ScrollHandle::new(),
     });
     dialogs::open(window, cx, Enter::Nothing, move |modal, _, _| {
         modal
@@ -620,6 +623,7 @@ struct ReactionsDialog {
     community: Option<CommunityId>,
     chosen: Option<String>,
     lists: HashMap<String, Reactors>,
+    tabs_scroll: ScrollHandle,
 }
 
 impl ReactionsDialog {
@@ -715,8 +719,11 @@ impl ReactionsDialog {
 }
 
 impl Render for ReactionsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
+        // The emoji stand beside the people where there is room, and in a row above them where
+        // one pane shows.
+        let beside = medium_window(window);
         let entries = self.entries();
         if entries.is_empty() {
             return div()
@@ -754,7 +761,8 @@ impl Render for ReactionsDialog {
                 Button::new(("reaction-tab", at))
                     .ghost()
                     .selected(chosen)
-                    .w_full()
+                    .flex_none()
+                    .when(beside, |tab| tab.w_full())
                     .accessibility_label(tr::reaction_count(&spoken, *count))
                     .child(
                         h_flex()
@@ -768,6 +776,24 @@ impl Render for ReactionsDialog {
                     .into_any_element()
             })
             .collect();
+        const TABS: &str = "reaction-tabs";
+        let tabs = match beside {
+            true => div()
+                .id(TABS)
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap_1()
+                .w(px(112.))
+                .max_h(px(384.))
+                .overflow_y_scroll()
+                .children(tabs),
+            false => {
+                let kept = entries.iter().position(|(emoji, _)| *emoji == shown);
+                let scroll = &self.tabs_scroll;
+                controls(TABS, scroll, kept.unwrap_or(0), tabs, window, cx).flex_none()
+            }
+        };
         let list = self.lists.get(&shown);
         let users = list.map(|list| list.users.clone()).unwrap_or_default();
         let loading = list.is_none_or(|list| list.loading.is_some());
@@ -840,25 +866,21 @@ impl Render for ReactionsDialog {
             .collect();
         let read_emoji = shown.clone();
         drop(store);
-        h_flex()
-            .items_start()
+        div()
+            .flex()
             .gap_3()
-            .child(
-                v_flex()
-                    .id("reaction-tabs")
-                    .role(Role::Group)
-                    .aria_label(tr::reactions_label())
-                    .w(px(112.))
-                    .flex_none()
-                    .max_h(px(384.))
-                    .overflow_y_scroll()
-                    .gap_1()
-                    .children(tabs),
-            )
+            .map(|panes| match beside {
+                true => panes.flex_row_dir(cx).items_start(),
+                false => panes.flex_col(),
+            })
+            .child(tabs.role(Role::Group).aria_label(tr::reactions_label()))
             .child(
                 v_flex()
                     .id("reactors")
-                    .flex_1()
+                    .map(|list| match beside {
+                        true => list.flex_1(),
+                        false => list.w_full(),
+                    })
                     .min_w_0()
                     .max_h(px(384.))
                     .overflow_y_scroll()

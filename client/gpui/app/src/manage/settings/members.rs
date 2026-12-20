@@ -662,7 +662,7 @@ impl Render for Members {
                                 )
                             }),
                     )
-                    .child(hint(tr::bulk_ban::open_hint(), cx))
+                    .child(hint(tr::bulk_ban::open_hint(), cx).min_w_0())
             }))
             .children(may_ban.then(|| anchor(Setting::CommunityBanned, self.banned(cx), cx)))
             .children(

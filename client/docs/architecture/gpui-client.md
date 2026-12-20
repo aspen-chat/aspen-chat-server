@@ -1171,11 +1171,12 @@ each state.
 `app/src/admin/` is the Administration Dashboard (`AdminDashboard.tsx`), opened from the tile under
 the rail's communities that `admin::offered` draws only for someone holding a deployment role with a
 dashboard permission; the tile counts the open reports for a reviewer. While it is open the sidebar
-holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen. It
-is the home's: opening it while another deployment is shown shows the home first, and the tile
-follows the home's permissions. Which tabs are offered is `core::admin` (`allowed_tabs`,
-`tab_shown`), from the caller's deployment permissions; the deployment checks every request itself.
-A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
+holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen; on
+one pane the tabs are above it instead ([On a touch screen](#on-a-touch-screen)). It is the home's:
+opening it while another deployment is shown shows the home first, and the tile follows the home's
+permissions. Which tabs are offered is `core::admin` (`allowed_tabs`, `tab_shown`), from the
+caller's deployment permissions; the deployment checks every request itself. A change to them, or a
+report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
 
 - **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
   sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
@@ -1598,6 +1599,12 @@ client does there ([Layout and touch](layout.md#touch)).
   body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
   where something moves that scroller, as a settings search does. A small dialog keeps its margins.
   `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
+- **On one pane what stands side by side is stacked**, as the TypeScript client's `md` classes stack
+  it. The dashboard's rail, and the activity and saved messages pages', is above what it leads to,
+  the dashboard's tabs in a row that scrolls sideways (`sideways::controls`) and keeps the open one
+  in view, and the user bar beneath it (`RailPage`). A list and the editor of what is picked in it
+  are one above the other (`layout::list_and_pick`: the roles of a community and of the deployment,
+  and the user's bots), and the Reactions dialog's emoji are in a row above who reacted.
 - **Enter writes a new line** in the message box and in a message's editor (`composer/field.rs`),
   since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
   on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a

@@ -2,7 +2,9 @@
 //! (`core::layout::medium_screen`).
 
 use aspen_client_core::layout::medium_screen;
-use gpui_kit::Window;
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{App, Div, IntoElement, Length, ParentElement as _, Styled as _, Window, div};
 
 /// Whether the window lays out as a wide screen (`useMediaQuery(MEDIUM_SCREEN)`): a phone's
 /// finger is the coarse pointer that makes a short window a phone's.
@@ -22,6 +24,44 @@ pub fn medium_window(window: &Window) -> bool {
 /// beside the sidebar, whose title is the page's.
 pub fn pane_heading_level(window: &Window) -> usize {
     if medium_window(window) { 2 } else { 1 }
+}
+
+/// A list, `width` wide, and beside it what was picked in it; on one pane the list is above, each
+/// the whole width (`flex flex-col gap-4 md:flex-row`).
+pub fn list_and_pick(
+    list: impl IntoElement,
+    width: Length,
+    pick: Option<impl IntoElement>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let beside = medium_window(window);
+    div()
+        .flex()
+        .w_full()
+        .gap_4()
+        .map(|panes| match beside {
+            true => panes.flex_row_dir(cx).items_start(),
+            false => panes.flex_col(),
+        })
+        .child(
+            div()
+                .flex_none()
+                .map(|pane| match beside {
+                    true => pane.w(width),
+                    false => pane.w_full(),
+                })
+                .child(list),
+        )
+        .children(pick.map(|pick| {
+            div()
+                .min_w_0()
+                .map(|pane| match beside {
+                    true => pane.flex_1(),
+                    false => pane.w_full(),
+                })
+                .child(pick)
+        }))
 }
 
 /// Whether the device's one pointer is a finger (`(pointer: coarse)` with no fine pointer, the
