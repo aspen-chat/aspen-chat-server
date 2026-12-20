@@ -864,11 +864,21 @@ impl RenderOnce for Dialog {
         // margin so that the preferred offset does not waste usable height.
         let margin = cx.theme().spacing_tokens().lg;
         let layer_offset = px(self.stack_depth as f32 * 16.);
+        // Aspen fork: it is laid out between the system's insets, where they are deeper than that.
+        let covered = crate::window_border::covered_beyond(
+            window_paddings.map(|padding| *padding + margin),
+            window,
+        );
+        let room = view_size
+            - gpui::size(
+                covered.left + covered.right,
+                covered.top + covered.bottom,
+            );
         let (anchor, y) = if self.props.centered {
-            (Anchor::LeftCenter, view_size.height / 2.)
+            (Anchor::LeftCenter, covered.top + room.height / 2.)
         } else {
-            let y = self.props.margin_top.unwrap_or(view_size.height / 10.);
-            (Anchor::TopLeft, y)
+            let y = self.props.margin_top.unwrap_or(room.height / 10.);
+            (Anchor::TopLeft, covered.top + y)
         };
         let y = y + layer_offset;
         let entrance = self.props.entrance;
@@ -891,9 +901,9 @@ impl RenderOnce for Dialog {
             .props
             .width
             .min(self.props.max_width.unwrap_or(self.props.width))
-            .min((view_size.width - margin * 2.).max(px(0.)));
-        let x = (view_size.width - width) / 2.;
-        let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
+            .min((room.width - margin * 2.).max(px(0.)));
+        let x = covered.left + (room.width - width) / 2.;
+        let max_height = (room.height - margin * 2. - layer_offset).max(px(0.));
         // Aspen fork: one that fills the window is laid out between the system's insets.
         let fills = self.props.fills.then(|| {
             let insets = crate::window_border::window_safe_insets(window);

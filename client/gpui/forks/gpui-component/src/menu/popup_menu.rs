@@ -1505,6 +1505,11 @@ impl PopupMenu {
             Size::Small => (rems(1.25), options.radius.half()),
             _ => (rems(1.625), options.radius),
         };
+        // Aspen fork: tall enough for a finger to tell from the next.
+        let item_height = match window.touch_area() {
+            Some(_) => rems(2.5),
+            None => item_height,
+        };
 
         let this = MenuItemElement::new(ix)
             .relative()
@@ -1784,7 +1789,14 @@ impl PopupMenu {
                                     anchored()
                                         .attach(submenu_target(item, window.rem_size()), corner)
                                         .anchor(anchor)
-                                        .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
+                                        .snap_to_window_with_margin(
+                                            // Aspen fork: nor under what the system draws over
+                                            // the window's edges.
+                                            crate::window_border::edge_margins(
+                                                EDGE_PADDING,
+                                                window,
+                                            ),
+                                        )
                                         .child(match departing {
                                             Some(departure) => gpui_base::Departing::new(
                                                 departure,

@@ -20,6 +20,7 @@
 use crate::bottom_sheet;
 use crate::custom_emoji::Glyph;
 use crate::fonts;
+use crate::layout::touch_only;
 use aspen_client_core::emoji::data::{self, Names, SkinTone, picker_finds};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
@@ -445,6 +446,8 @@ impl EmojiPicker {
                 .aria_label(section.heading.clone())
                 .aria_selected(current)
                 .size_8()
+                // Across the whole width under a finger, so none is narrower than it.
+                .when(touch_only(), |button| button.flex_1())
                 .flex()
                 .items_center()
                 .justify_center()

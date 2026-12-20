@@ -237,6 +237,10 @@ impl RenderOnce for Radio {
                 Size::Size(_) => this,
                 size => this.input_text_size(size),
             })
+            // Aspen fork: tall enough for a finger to tell from the next.
+            .when(has_content && window.touch_area().is_some(), |this| {
+                this.py_2()
+            })
             .refine_style(&self.style)
             .child(
                 div()

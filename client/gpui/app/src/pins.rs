@@ -7,6 +7,7 @@
 //! and the list shown reads its channel's again, as asking for a list the store lacks does.
 
 use crate::icons::Icon;
+use crate::layout::BarButton as _;
 use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, Run};
 use crate::message_actions;
 use crate::navigate::Navigate;
@@ -20,7 +21,7 @@ use aspen_wire::ChannelId;
 use aspen_wire::permissions::Permissions;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -97,7 +98,7 @@ pub fn button(pins: &Entity<Pins>, channel: ChannelId, name: &str) -> impl IntoE
         .trigger(
             Button::new("pins-open")
                 .ghost()
-                .small()
+                .in_a_bar()
                 .icon(Icon::PushPin)
                 .accessibility_label(label.clone())
                 .tooltip(label),

@@ -75,6 +75,7 @@ pub(crate) mod a11y;
 mod contain;
 mod native_view;
 mod prompts;
+pub(crate) mod touch_area;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use contain::{Contained, contained};
@@ -889,7 +890,9 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position);
+        let hit_test = window
+            .rendered_frame
+            .hit_test(position, window.touch_area);
         hit_test
             .ids
             .iter()
@@ -1187,6 +1190,8 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    /// Aspen fork: the hitboxes a press does something on.
+    controls: FxHashMap<HitboxId, touch_area::Control>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1245,6 +1250,7 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            controls: FxHashMap::default(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1277,6 +1283,7 @@ impl Frame {
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
+        self.controls.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
@@ -1310,18 +1317,38 @@ impl Frame {
             .into_inner()
     }
 
-    pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        self.hit_test_for(position, false)
+    pub(crate) fn hit_test(
+        &self,
+        position: Point<Pixels>,
+        touch_area: Option<Pixels>,
+    ) -> HitTest {
+        self.hit_test_for(position, touch_area, false)
     }
 
     /// Aspen fork: `hit_test`, for a press of the right button without Shift where
     /// `secondary_press` is set, which `HitboxBehavior::BlockMouseExceptSecondaryPress` lets by.
-    fn hit_test_for(&self, position: Point<Pixels>, secondary_press: bool) -> HitTest {
+    fn hit_test_for(
+        &self,
+        position: Point<Pixels>,
+        touch_area: Option<Pixels>,
+        secondary_press: bool,
+    ) -> HitTest {
+        // Aspen fork: see `Window::set_touch_area`.
+        let reached = touch_area.and_then(|area| self.reached_by_touch(position, area));
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
+            // Aspen fork: see `InteractiveElement::not_by_touch`.
+            if touch_area.is_some()
+                && matches!(
+                    self.controls.get(&hitbox.id),
+                    Some(touch_area::Control::Passed)
+                )
+            {
+                continue;
+            }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
+            if bounds.contains(&position) || reached == Some(hitbox.id) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1713,6 +1740,8 @@ pub struct Window {
     default_prevented: bool,
     mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
+    /// Aspen fork: see [`Window::set_touch_area`].
+    touch_area: Option<Pixels>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -2996,6 +3025,7 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            touch_area: None,
             modifiers,
             capslock,
             scale_factor,
@@ -5022,7 +5052,9 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.mouse_hit_test = self
+            .next_frame
+            .hit_test(self.mouse_position, self.touch_area);
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
@@ -5327,6 +5359,13 @@ impl Window {
                 .iter()
                 .cloned(),
         );
+        for hitbox in
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+        {
+            if let Some(control) = self.rendered_frame.controls.get(&hitbox.id) {
+                self.next_frame.controls.insert(hitbox.id, *control);
+            }
+        }
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -7691,7 +7730,7 @@ impl Window {
             .is_some_and(|press| press.button == MouseButton::Right && !press.modifiers.shift);
         self.mouse_hit_test = self
             .rendered_frame
-            .hit_test_for(self.mouse_position(), secondary_press);
+            .hit_test_for(self.mouse_position(), self.touch_area, secondary_press);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -7727,7 +7766,9 @@ impl Window {
         self.rendered_frame.mouse_listeners = mouse_listeners;
         if secondary_press {
             // Aspen fork: what the press alone was let by is behind what covers it again.
-            self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+            self.mouse_hit_test = self
+                .rendered_frame
+                .hit_test(self.mouse_position(), self.touch_area);
         }
 
         if cx.has_active_drag() {

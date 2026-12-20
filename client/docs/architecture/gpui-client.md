@@ -1599,6 +1599,22 @@ client does there ([Layout and touch](layout.md#touch)).
   body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
   where something moves that scroller, as a settings search does. A small dialog keeps its margins.
   `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
+- **A control answers a finger over 44px**, however small it is drawn, as `tap-target` has it
+  (`layout::TOUCH_AREA`, which the window's root gives the gpui fork's `Window::set_touch_area`). A
+  press that lands on no control is the nearest's whose 44px square holds it, within what that
+  control is cut off by, so nothing moves and no two areas overlap. Where two would, in a bar or at
+  a row's end, the controls are drawn larger under a finger (`BarButton::in_a_bar`,
+  `layout::FINGER_BUTTON`), and a menu's items and a check box's line taller. An element that takes
+  its press on the way down rather than as a click says it is a control (`touch_control`), and one
+  for the keyboard or a screen reader alone that a finger passes it by (`not_by_touch`). A mouse
+  reaches what is drawn beneath it, as everywhere.
+- **Nothing is beneath what the system draws over the edges**: the page covers the whole screen
+  (`viewport-fit=cover`), the window's root keeps the app within the insets, and what is drawn over
+  it keeps clear of them too, dialogs, sheets, menus, and popovers alike (the gpui-base fork's
+  positioner). `web/drive`'s `fitting` opens every screen, dialog, sheet, and menu on a phone held
+  either way beneath a notch (`phone_screens.mjs`), measures what a press at each side of each
+  control reaches (`touch_areas.mjs`), and finds what is beneath an edge or runs off the screen's
+  sides (`insets.mjs`).
 - **On one pane what stands side by side is stacked**, as the TypeScript client's `md` classes stack
   it. The dashboard's rail, and the activity and saved messages pages', is above what it leads to,
   the dashboard's tabs in a row that scrolls sideways (`sideways::controls`) and keeps the open one

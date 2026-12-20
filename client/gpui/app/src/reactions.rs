@@ -21,7 +21,7 @@ use crate::failure::{failure_text, say_failure};
 use crate::fonts;
 use crate::hold::{self, Hold};
 use crate::icons::Icon;
-use crate::layout::medium_window;
+use crate::layout::{FINGER_BUTTON, medium_window, touch_only};
 use crate::manage::colors::name_color;
 use crate::message_text::MessageText;
 use crate::motion::Pops;
@@ -853,6 +853,7 @@ impl Render for ReactionsDialog {
                             Button::new(("remove-reactor", at))
                                 .ghost()
                                 .xsmall()
+                                .when(touch_only(), |button| button.size(FINGER_BUTTON))
                                 .icon(Icon::X)
                                 .accessibility_label(label.clone())
                                 .tooltip(label)

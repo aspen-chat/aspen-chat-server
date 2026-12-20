@@ -965,7 +965,8 @@ impl RenderOnce for Input {
             .track_focus(&frame_focus_handle)
             .when(!presentation.is_disabled(), |this| {
                 let state = state.clone();
-                this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                // Aspen fork: pressed by a finger near it too.
+                this.touch_control().on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     // Forward frame-padding clicks to the inner text state when no
                     // prefix/suffix control already consumed the press, and prevent
                     // BaseInput::track_focus from reclaiming focus onto the outer frame.

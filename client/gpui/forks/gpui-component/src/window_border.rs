@@ -194,6 +194,25 @@ pub(crate) fn window_safe_insets(window: &Window) -> Edges<Pixels> {
     }
 }
 
+/// Aspen fork: `margin` from each edge of the window, or what the system covers of it
+/// ([`window_safe_insets`]) where that is more.
+pub(crate) fn edge_margins(margin: Pixels, window: &Window) -> Edges<Pixels> {
+    window_safe_insets(window).map(|covered| (*covered).max(margin))
+}
+
+/// Aspen fork: what the system covers of each edge of the window ([`window_safe_insets`]) beyond
+/// the `kept` an overlay keeps from it anyway.
+pub(crate) fn covered_beyond(kept: Edges<Pixels>, window: &Window) -> Edges<Pixels> {
+    let covered = window_safe_insets(window);
+    let beyond = |covered: Pixels, kept: Pixels| (covered - kept).max(px(0.));
+    Edges {
+        top: beyond(covered.top, kept.top),
+        right: beyond(covered.right, kept.right),
+        bottom: beyond(covered.bottom, kept.bottom),
+        left: beyond(covered.left, kept.left),
+    }
+}
+
 impl ParentElement for WindowBorder {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);

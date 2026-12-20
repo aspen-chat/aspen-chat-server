@@ -531,14 +531,19 @@ impl Element for Positioner {
         // where the window's frame takes no room.
         let (viewport_size, margin) = match beyond_window_area(window) {
             Some(area) => area_limits(area, self.margin),
-            None => (
-                window.viewport_size(),
-                frame_insets(
+            None => {
+                let viewport = window.viewport_size();
+                let margin = frame_insets(
                     window.window_decorations(),
                     window.client_inset().unwrap_or(px(0.)),
                 )
-                .map(|inset| *inset + self.margin),
-            ),
+                .map(|inset| *inset + self.margin);
+                // Aspen fork: nor under what the system draws over the window's edges.
+                (
+                    viewport,
+                    boundary_margin(margin, window.fully_visible_bounds(), viewport),
+                )
+            }
         };
         let position = resolve_in(
             strategy,

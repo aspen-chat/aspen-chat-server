@@ -5,6 +5,7 @@
 
 use super::Home;
 use crate::icons::Icon;
+use crate::layout::BarButton as _;
 use crate::members::MemberList;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -13,7 +14,7 @@ use aspen_client_core::store::Topic;
 use aspen_wire::CommunityId;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Placement, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Placement, WindowExt as _, v_flex};
 use gpui_kit::*;
 
 /// How wide the drawer is: 20rem, or the window less 3rem when that is narrower
@@ -164,7 +165,7 @@ impl Home {
         };
         let button = Button::new("members-toggle")
             .ghost()
-            .small()
+            .in_a_bar()
             .accessibility_label(label.clone())
             .tooltip(label)
             .on_click(cx.listener(|home, _, window, cx| home.toggle_members(window, cx)));
