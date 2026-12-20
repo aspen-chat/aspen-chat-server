@@ -38,6 +38,11 @@ export const BACKENDS = {
   ],
 };
 
+/** A name of those words, in the language shown: the right-to-left one sets marks around each. */
+export function said(words) {
+  return new RegExp(`^\\P{L}*${words.split(" ").join("\\P{L}+")}\\P{L}*$`, "u");
+}
+
 /** One node of the app's accessibility tree, its bounds in the page's own pixels. */
 class Node {
   constructor(tree, key) {

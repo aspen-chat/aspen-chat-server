@@ -195,7 +195,7 @@ impl WebWindow {
         let ime_mirror = ImeMirror::new(&document, accessibility.container(), touch_input)?;
         let native_views = NativeViews::new(&document, &canvas)?;
         let mut viewport = WebViewport::new(&document)?;
-        viewport.update(&browser_window, &canvas)?;
+        viewport.update(&browser_window, &canvas, touch_input)?;
 
         let display: Rc<dyn PlatformDisplay> = Rc::new(WebDisplay::new(browser_window.clone()));
 
@@ -426,11 +426,11 @@ impl WebWindow {
 
 impl WebWindowInner {
     fn sample_viewport(&self) -> bool {
-        match self
-            .viewport
-            .borrow_mut()
-            .update(&self.browser_window, &self.canvas)
-        {
+        match self.viewport.borrow_mut().update(
+            &self.browser_window,
+            &self.canvas,
+            self.touch_input,
+        ) {
             Ok(changed) => changed,
             Err(error) => {
                 log::warn!("Failed to update browser viewport: {error:#}");

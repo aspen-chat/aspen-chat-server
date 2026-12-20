@@ -1630,6 +1630,14 @@ client does there ([Layout and touch](layout.md#touch)).
 - **Every emoji picker but the docked one** opens in a sheet (`emoji_picker::open_sheet`), in the
   place of the sheet it was opened from: as many whole emoji across as its width holds, in its
   middle, its search left unfocused so the on-screen keyboard does not rise over them.
+- **A finger held on a row that moves** (`home::CarriedRow`), of the rail, the channel list, or a
+  community's Layout, picks it up, felt in the hand as a held message is, and carries it as the
+  mouse does, its name following the finger; the lift drops it. The fork begins a drag by a finger
+  only where an element asks (`drag_on_long_press`), so a slider or a pane's edge has none. Before
+  the press takes, a finger that moves scrolls the list, and one that taps opens the row; one let go
+  of where it was changes nothing, and no menu opens. What a finger carries within 48 pixels of the
+  top or bottom of a box scrolls the box, the faster the nearer, since the finger is not free to;
+  the mouse has its wheel. `web/drive`'s `reordering` holds these on a phone's page.
 - **Nothing is found only by hovering.** A finger hovers nothing, so what a mouse finds so is drawn
   at all times there: the options of a channel, a category, a folder of the rail, and a person in a
   call, and a category's lock. A folder's are drawn though the TypeScript client leaves them to the
@@ -1671,6 +1679,20 @@ client does there ([Layout and touch](layout.md#touch)).
   since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
   on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a
   pointer has its Enter send again at once.
+- **The message box stands on the phone's keyboard, and the emoji keyboard in its place**
+  (`app/src/soft_keyboard.rs`, `core/src/soft_keyboard.rs`;
+  [The emoji keyboard](composer-and-drafts.md#the-emoji-keyboard) says what the two do). The window
+  keeps its size whatever a keyboard covers of it, and `Root` keeps its contents clear of that by
+  the window's insets, which the web platform fork reports however the browser shows a keyboard: by
+  a shorter page, which the fork holds the canvas against, or by showing less of it. An open emoji
+  keyboard has `Root` keep nothing clear, and reaches the window's foot itself, as tall as the
+  phone's own last was. Put away by its field taking the focus, its room stays until the phone's has
+  come and gone, or for a second where none comes (`Stand`), so nothing above the two moves as one
+  takes the other's place. A drag on the messages on iOS puts both away. `soft_keyboard`'s tests
+  hold the steps and their times. `web/drive`'s `keyboards` holds where the box and the messages are
+  throughout, right to left and in motion too, with the page made shorter, or less of it shown, in
+  place of a keyboard: no browser there has one, so that it rises as the box is touched is only seen
+  on a phone.
 
 ## Activity and saved messages
 

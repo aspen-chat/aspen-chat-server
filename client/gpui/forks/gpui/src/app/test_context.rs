@@ -1063,6 +1063,11 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Aspen fork: has the system cover `insets` of the window, as by a phone's keyboard.
+    pub fn simulate_insets(&self, insets: crate::WindowInsets) {
+        self.test_window(self.window).simulate_insets_change(insets);
+    }
+
     /// Aspen fork: has every input heard from now on have happened `delay` before it is, as
     /// what waits behind a slow frame did.
     pub fn simulate_input_delay(&self, delay: Duration) {

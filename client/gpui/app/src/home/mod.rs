@@ -12,6 +12,7 @@
 
 mod abroad;
 mod accounts;
+mod carried;
 mod channels;
 mod dms;
 mod drawer_swipe;
@@ -62,6 +63,7 @@ use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+pub use carried::CarriedRow;
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -1416,34 +1418,6 @@ fn with_menu(
         .child(row)
         .named_context_menu(name, menu)
         .into_any_element()
-}
-
-/// What follows the pointer while a row is dragged: its name, as its handle would say it.
-pub struct DragGhost {
-    label: SharedString,
-}
-
-impl DragGhost {
-    pub fn new(label: SharedString) -> DragGhost {
-        DragGhost { label }
-    }
-}
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = cx.tokens();
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.surface_raised)
-            .text_color(tokens.ink)
-            .text_sm()
-            .shadow_md()
-            .child(self.label.clone())
-    }
 }
 
 impl Home {

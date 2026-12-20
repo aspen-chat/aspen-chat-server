@@ -257,7 +257,9 @@ impl TooltipOverlay {
     ) {
         // Gate both delayed display and the immediate grace-period switch.
         // Keep this in Base so every managed component shares the policy.
-        if !self.enabled {
+        // Aspen fork: nor on a page open on a touch screen, where what was touched last counts as
+        // hovered though no finger is on it.
+        if !self.enabled || window.last_input_was_touch() {
             return;
         }
         self.hide_task = None;
@@ -628,6 +630,46 @@ mod tests {
             state.update(cx, |tooltip, cx| tooltip.hide(cx));
         });
         cx.update(|_, cx| assert!(state.read(cx).content.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_finger_shows_no_tooltip(cx: &mut gpui::TestAppContext) {
+        use gpui::{InputEvent as _, TouchEvent, TouchId, TouchPhase};
+
+        let state = cx.update(|cx| cx.new(|_| TooltipOverlay::new()));
+        let cx = cx.add_empty_window();
+        let mut shown = |by_touch: bool| {
+            cx.update(|window, cx| {
+                let position = gpui::point(px(5.), px(5.));
+                let input = if by_touch {
+                    TouchEvent {
+                        id: TouchId(1),
+                        phase: TouchPhase::Started,
+                        position,
+                        predicted_position: None,
+                        force: None,
+                    }
+                    .to_platform_input()
+                } else {
+                    gpui::MouseMoveEvent {
+                        position,
+                        ..Default::default()
+                    }
+                    .to_platform_input()
+                };
+                window.dispatch_event(input, cx);
+                state.update(cx, |tooltip, cx| {
+                    let request = TooltipRequest::new(bounds(0., 0., 20., 20.), |_, _| {
+                        panic!("content is not rendered by this test")
+                    })
+                    .with_show_delay(Duration::ZERO);
+                    tooltip.request_show(request, window, cx);
+                });
+                state.read(cx).content.is_some()
+            })
+        };
+        assert!(!shown(true));
+        assert!(shown(false));
     }
 
     #[gpui::test]
