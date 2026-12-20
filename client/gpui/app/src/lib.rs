@@ -70,6 +70,7 @@ mod nickname_form;
 mod notices;
 mod notify;
 mod overscroll;
+mod page_address;
 mod pages;
 mod password_reset;
 mod people_picker;

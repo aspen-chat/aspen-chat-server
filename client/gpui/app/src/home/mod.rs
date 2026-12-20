@@ -241,6 +241,8 @@ pub struct Home {
     reading_community: Option<(CommunityId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
+    /// The screen `missing` is said in place of, where one was being gone to.
+    missing_at: Option<Destination>,
     /// The group DM this home asked to leave: removed while open, it gives way to the DMs with
     /// none open, as `DmHeader`'s Leave goes to them, rather than to a note that it is gone. The
     /// leave's request sets it as it is sent and clears it when refused.
@@ -251,6 +253,9 @@ pub struct Home {
     /// ([`crate::device_link::LinkPage`]), or another deployment's, waiting to be signed in to
     /// ([`foreign::ForeignScope`]).
     invite: Option<AnyView>,
+    /// The route of the screen `invite` is; `None` for a sign-in code's, whose code is spent by
+    /// being opened.
+    invite_at: Option<Destination>,
     /// The join form the home shows while the caller belongs to no community.
     join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.
@@ -315,9 +320,9 @@ pub struct Home {
     /// What is told of the messages and notices that arrive, and of each deployment's
     /// connection (`telling`).
     telling: telling::Telling,
-    /// The path last put in the web build's page address, which follows what is shown so that
-    /// a reload, a shared address, and a flow that leaves the page come back to it.
-    page_path: Option<String>,
+    /// Whether what is shown since the window's root last asked was settled by the app rather than
+    /// gone to by the reader ([`crate::page_address`]).
+    settled: Cell<bool>,
 }
 
 impl Home {
@@ -431,7 +436,7 @@ impl Home {
             sync: sync.clone(),
             home_sync: sync,
             shown: None,
-            page_path: None,
+            settled: Cell::new(false),
             deployments,
             _deployments: deployments_changed,
             accounts,
@@ -456,8 +461,10 @@ impl Home {
             reading: None,
             reading_community: None,
             missing: None,
+            missing_at: None,
             leaving_dm: Rc::default(),
             invite: None,
+            invite_at: None,
             join: None,
             linked: None,
             presence: None,
@@ -757,6 +764,9 @@ impl Home {
             };
             (community, channel)
         };
+        if self.community != community || self.channel != channel {
+            self.settled.set(true);
+        }
         self.community = community;
         self.open(channel, window, cx);
     }
@@ -837,7 +847,7 @@ impl Home {
                         home.open_thread(*starter, window, cx)
                     },
                 ),
-                // The page's address follows (`follow_page_address`, as the home draws).
+                // The page's address follows (`Root::follow_address`, as the window draws).
                 cx.subscribe(conversation, |_, _, _: &LeftLinked, cx| cx.notify()),
             ],
             None => Vec::new(),
@@ -1374,7 +1384,7 @@ fn landing_in(store: &RecordStore, community: CommunityId, window: &Window) -> O
 }
 
 /// Where `community` opens ([`landing_channel`]).
-fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
+pub(crate) fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
     let channels = store.channels(community);
     landing_channel(store.community(community), &channels).map(|channel| channel.id)
 }
@@ -1471,9 +1481,6 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if cfg!(target_family = "wasm") {
-            self.follow_page_address(cx);
-        }
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
         if !self.belongs_nowhere() {

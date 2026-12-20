@@ -29,6 +29,8 @@ enum Lookup {
 pub struct InviteScreen {
     sync: Sync,
     navigate: Navigate,
+    /// [`Self::navigate`], in this screen's place.
+    in_place: Navigate,
     code: String,
     lookup: Lookup,
     joining: bool,
@@ -38,11 +40,18 @@ pub struct InviteScreen {
 
 impl InviteScreen {
     /// The screen of the home's invite `code`.
-    pub fn new(sync: Sync, navigate: Navigate, code: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        sync: Sync,
+        navigate: Navigate,
+        in_place: Navigate,
+        code: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let read = Self::look_up(sync.clone(), code.clone(), cx);
         InviteScreen {
             sync,
             navigate,
+            in_place,
             code,
             lookup: Lookup::Loading,
             joining: false,
@@ -56,6 +65,7 @@ impl InviteScreen {
     pub fn registration(
         sync: Sync,
         navigate: Navigate,
+        in_place: Navigate,
         code: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -70,16 +80,17 @@ impl InviteScreen {
                     screen._read = Self::look_up(screen.sync.clone(), invite, cx);
                     cx.notify();
                 }
-                Ok(None) => (screen.navigate)(Destination::Home, window, cx),
+                Ok(None) => (screen.in_place)(Destination::Home, window, cx),
                 Err(error) => {
                     log::warn!("reading a registration invite failed: {error}");
-                    (screen.navigate)(Destination::Home, window, cx);
+                    (screen.in_place)(Destination::Home, window, cx);
                 }
             });
         });
         InviteScreen {
             sync,
             navigate,
+            in_place,
             code: String::new(),
             lookup: Lookup::Opening,
             joining: false,
@@ -118,8 +129,20 @@ impl InviteScreen {
             let _ = screen.update_in(cx, |screen, window, cx| {
                 screen.joining = false;
                 match joined {
-                    // To the channel it opens at, where their join message is.
-                    Ok(()) => (screen.navigate)(Destination::Community(community), window, cx),
+                    // To the channel it opens at, where their join message is, on every screen.
+                    Ok(()) => {
+                        let landing = crate::home::landing(&screen.sync.store(), community);
+                        let to = match landing {
+                            Some(channel) => Destination::Channel {
+                                community: Some(community),
+                                channel,
+                                message: None,
+                                thread: None,
+                            },
+                            None => Destination::Community(community),
+                        };
+                        (screen.in_place)(to, window, cx)
+                    }
                     Err(error) => {
                         screen.join_error =
                             Some(failure_text(&error, screen.sync.client().base_url()));

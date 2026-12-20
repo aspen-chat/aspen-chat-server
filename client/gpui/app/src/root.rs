@@ -8,19 +8,21 @@ use crate::contained::{Boundary, Kept};
 use crate::documents::DocumentPage;
 use crate::handoff;
 use crate::home::Home;
+use crate::page_address::{PageAddress, Step};
 use crate::pages::{self, Page};
 use crate::saved::Saved;
 use crate::security::gates::{Enrollment, Verification};
 use crate::signed_out::{SignedIn, SignedOut};
 use crate::theme::{self, Choices, Look};
 use crate::title_bar;
+use aspen_client_api::DocumentKind;
 use aspen_client_core::accounts::{Account, AccountRegistry, PRIMARY_ACCOUNT, window_front};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
     self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
 };
-use aspen_client_core::route::Destination;
+use aspen_client_core::route::{Destination, page_path};
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use aspen_client_markup::links::{PageRoute, SelfLinkTarget, SelfRoute, page_route};
@@ -65,6 +67,11 @@ pub struct Root {
     _forced_colors: Task<()>,
     #[cfg(target_family = "wasm")]
     _pointer: Task<()>,
+    /// Opens what the browser's Back and Forward lead to.
+    #[cfg(target_family = "wasm")]
+    _moves: Task<()>,
+    /// The web build's page address, which follows what the account in front shows.
+    address: PageAddress,
     /// The window's title as last set, which the system shows and assistive technology reads.
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
@@ -99,6 +106,22 @@ impl OpenPage {
         match self {
             OpenPage::Attributions(_) => AttributionsPage::title(),
             OpenPage::Document(page) => page.read(cx).title(),
+        }
+    }
+
+    /// The routes of the pages, under which none of the screens' are.
+    const PATHS: [&str; 3] = ["/attributions", "/privacy", "/terms"];
+
+    /// Its route; `None` for a document only a newer deployment has.
+    fn path(&self, cx: &App) -> Option<&'static str> {
+        let [attributions, privacy, terms] = Self::PATHS;
+        match self {
+            OpenPage::Attributions(_) => Some(attributions),
+            OpenPage::Document(page) => match page.read(cx).kind() {
+                DocumentKind::PrivacyPolicy => Some(privacy),
+                DocumentKind::TermsOfUse => Some(terms),
+                DocumentKind::Unrecognized => None,
+            },
         }
     }
 
@@ -220,6 +243,9 @@ impl Root {
             _forced_colors: crate::forced_colors::follow(window, cx),
             #[cfg(target_family = "wasm")]
             _pointer: crate::layout::follow_pointer(cx),
+            #[cfg(target_family = "wasm")]
+            _moves: Self::follow_moves(window, cx),
+            address: PageAddress::default(),
             title: String::new(),
             page: None,
             boundary: Boundary::default(),
@@ -605,6 +631,90 @@ impl Root {
         self.signed_in_home()?.read(cx).shown_path(cx)
     }
 
+    /// Puts what is shown in the web build's page address: as an entry of the browser's history
+    /// after the one it is at where the reader went there, and else in its place.
+    fn follow_address(&mut self, cx: &App) {
+        let (path, shown, settled) = match (&self.page, self.signed_in_home()) {
+            (Some(page), _) => {
+                let Some(path) = page.path(cx) else {
+                    return;
+                };
+                (path.to_owned(), None, false)
+            }
+            (None, Some(home)) => {
+                let home = home.read(cx);
+                let Some(shown) = home.shown_destination(cx) else {
+                    return;
+                };
+                let Some(path) = page_path(&shown) else {
+                    return;
+                };
+                (path, Some(shown), home.take_settled())
+            }
+            // Signed out, the address stays at what opens once signed in, but for a page that
+            // was shown and left.
+            (None, None) => match self.address.path() {
+                Some(path) if OpenPage::PATHS.contains(&path) => ("/".to_owned(), None, false),
+                Some(_) | None => return,
+            },
+        };
+        match self.address.follow(&path, shown, settled) {
+            Step::Stay => {}
+            Step::Replace => handoff::replace_page_address(&self.io, &path),
+            Step::Add => handoff::add_page_address(&self.io, &path),
+        }
+    }
+
+    /// Hears the browser's Back and Forward for as long as the task is held.
+    #[cfg(target_family = "wasm")]
+    fn follow_moves(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        let moves = web_sys::window().map(|page| crate::web_page::Events::of(&page, "popstate"));
+        cx.spawn_in(window, async move |root, cx| {
+            let Some(mut moves) = moves else {
+                return;
+            };
+            while moves.next().await.is_some() {
+                let _ = root.update_in(cx, |root, window, cx| root.moved(window, cx));
+            }
+        })
+    }
+
+    /// Shows what the browser's Back or Forward led to, the page's address being at it already.
+    /// On one pane what is open over the screen goes with the screen, as the TypeScript client's
+    /// dialogs and drawer go with the one that holds them; beside the sidebar they stay.
+    #[cfg(target_family = "wasm")]
+    fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.address.moved(handoff::here(&self.io));
+        let route = handoff::page_address(&self.io).and_then(|address| page_route(&address));
+        if !crate::layout::medium_window(window) {
+            window.close_all_dialogs(cx);
+            window.close_sheet(cx);
+            if let Some(home) = self.signed_in_home().cloned() {
+                home.update(cx, |home, cx| home.dialogs_closed(window, cx));
+            }
+        }
+        // A page is opened by its route in its turn, over whatever is shown until then.
+        let page = matches!(
+            self.address.path(),
+            Some(path) if OpenPage::PATHS.contains(&path)
+        );
+        if !page {
+            self.page = None;
+        }
+        if let Some(home) = self.signed_in_home().cloned() {
+            home.update(cx, |home, cx| home.come_back(route.as_ref(), window, cx));
+        } else if let (Screen::SignedOut { signed_out, .. }, Some(route)) = (&self.screen, &route) {
+            let opened =
+                signed_out.update(cx, |signed_out, cx| signed_out.open_page(route, window, cx));
+            if !opened {
+                self.hold_page_address();
+            }
+        } else {
+            self.hold_page_address();
+        }
+        cx.notify();
+    }
+
     /// The home of the deployment signed in to, while it is shown: not while a gate the session
     /// owes holds it.
     pub(crate) fn signed_in_home(&self) -> Option<&Entity<Home>> {
@@ -791,6 +901,9 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if cfg!(target_family = "wasm") {
+            self.follow_address(cx);
+        }
         // Before anything beneath draws a picture, which is decoded for the window's scale.
         crate::media::Media::note_window(window, cx);
         // The regional CJK face follows the language shown, which can change while it is open.

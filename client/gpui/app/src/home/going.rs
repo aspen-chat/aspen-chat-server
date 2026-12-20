@@ -143,7 +143,7 @@ impl Home {
             | Destination::Channel { .. }
             | Destination::StarterThread { .. } => {
                 self.going = Some(destination);
-                self.arrive(window, cx);
+                self.arrive_if_held(window, cx);
             }
             Destination::Invite(code) => self.open_invite(code, window, cx),
             Destination::Registration(code) => self.open_registration(code, window, cx),
@@ -184,9 +184,18 @@ impl Home {
         self.close_thread(cx);
     }
 
+    /// Goes on to where a link leads, in the place of the link's own route, which is shown as it
+    /// is read ([`Self::shown_destination`]).
+    pub(super) fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.going.is_some() {
+            self.settled.set(true);
+            self.arrive_if_held(window, cx);
+        }
+    }
+
     /// Goes on to where a link leads once the store holds what it names, or says it is not
     /// there once the deployment says so.
-    pub(super) fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn arrive_if_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(going) = self.going.clone() else {
             return;
         };
@@ -252,7 +261,7 @@ impl Home {
                         thread: Some(held.id),
                     });
                     return match self.going {
-                        Some(_) => self.arrive(window, cx),
+                        Some(_) => self.arrive_if_held(window, cx),
                         None => self.show_missing(absent, window, cx),
                     };
                 }
@@ -391,9 +400,10 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.going = None;
+        let at = self.going.take();
         self.open(None, window, cx);
         self.dms = absent == Absent::Dm;
+        self.missing_at = at;
         self.missing = Some(absent);
         cx.notify();
     }
@@ -475,15 +485,17 @@ impl Home {
         }
     }
 
-    /// What is shown, as the route that shows it; `None` while a link's destination is on its
-    /// way, and for a screen a link opened in place of a channel, which leave the address at
-    /// the link's.
-    pub(super) fn shown_destination(&self, cx: &App) -> Option<Destination> {
-        if self.invite.is_some() || self.going.is_some() {
-            return None;
-        }
-        let shown = if self.admin.is_some() {
-            Destination::Admin(None)
+    /// What is shown, or on its way, as the route that shows it; `None` for what has no route of
+    /// its own: a sign-in code's screen, and what is gone while open.
+    pub(crate) fn shown_destination(&self, cx: &App) -> Option<Destination> {
+        let shown = if let Some(going) = &self.going {
+            going.clone()
+        } else if self.missing.is_some() {
+            self.missing_at.clone()?
+        } else if self.invite.is_some() {
+            return self.invite_at.clone();
+        } else if let Some((admin, _)) = &self.admin {
+            Destination::Admin(admin.read(cx).shown_tab())
         } else if self.personal.is_some() {
             match self.personal_page {
                 Page::Activity => Destination::Activity,
@@ -495,11 +507,18 @@ impl Home {
                 // A message a link led to stays in the address until the reader scrolls on
                 // from it, as the web client's route keeps it, or a thread opens beside it.
                 (Some(channel), community) => match &self.thread {
-                    Some(thread) => Destination::Channel {
-                        community,
-                        channel,
-                        message: None,
-                        thread: thread.read(cx).thread(),
+                    Some(panel) => match panel.read(cx).thread() {
+                        Some(thread) => Destination::Channel {
+                            community,
+                            channel,
+                            message: None,
+                            thread: Some(thread),
+                        },
+                        None => Destination::StarterThread {
+                            community,
+                            channel,
+                            starter: panel.read(cx).starter(),
+                        },
                     },
                     None => Destination::Channel {
                         community,
@@ -524,18 +543,38 @@ impl Home {
         self.shown_destination(cx).as_ref().and_then(page_path)
     }
 
-    /// Puts what is shown in the web build's page address, while this account is in front.
-    pub(super) fn follow_page_address(&mut self, cx: &App) {
-        if !self.in_front.get() {
-            return;
+    /// Whether the app settled on what is shown since this was last asked, rather than its reader
+    /// going there.
+    pub(crate) fn take_settled(&self) -> bool {
+        self.settled.take()
+    }
+
+    /// Opens the route the browser's Back or Forward led to: whatever the app settles on from
+    /// there takes that entry's place. An address of no route of the app says so.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn come_back(
+        &mut self,
+        route: Option<&PageRoute>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settled.set(true);
+        match route {
+            Some(route) => self.open_page(route, window, cx),
+            None => self.show_missing(Absent::Route, window, cx),
         }
-        let Some(path) = self.shown_path(cx) else {
-            return;
-        };
-        if self.page_path.as_ref() != Some(&path) {
-            handoff::replace_page_address(&self.io, &path);
-            self.page_path = Some(path);
-        }
+    }
+
+    /// Goes where asked in the place of the screen that asks, as joining by an invite does, so
+    /// that coming back does not lead to it.
+    fn in_place(&self, cx: &Context<Self>) -> crate::navigate::Navigate {
+        let home = cx.weak_entity();
+        std::rc::Rc::new(move |destination, window, cx| {
+            let _ = home.update(cx, |home, cx| {
+                home.settled.set(true);
+                home.go(destination, window, cx);
+            });
+        })
     }
 
     /// Shows the home deployment's document `kind`.
@@ -629,16 +668,15 @@ impl Home {
         self.open(None, window, cx);
         let deployments = self.deployments.clone();
         let screen = cx.new(|cx| ForeignScope::new(domain.clone(), deployments, window, cx));
-        let destination = Destination::At {
-            domain,
-            to: Box::new(to),
-        };
+        let destination = to.at(Some(&domain));
+        let at = destination.clone();
         // Heard only while the screen stands: one that gave way to another place is dropped.
         cx.subscribe_in(&screen, window, move |home, _, Arrived, window, cx| {
             home.go(destination.clone(), window, cx)
         })
         .detach();
         self.invite = Some(screen.into());
+        self.invite_at = Some(at);
         cx.notify();
     }
 
@@ -664,6 +702,7 @@ impl Home {
         })
         .detach();
         self.invite = Some(page.into());
+        self.invite_at = None;
         cx.notify();
     }
 
@@ -671,8 +710,10 @@ impl Home {
     fn open_invite(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open(None, window, cx);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        let in_place = self.in_place(cx);
+        self.invite_at = Some(Destination::Invite(code.clone()).at(self.shown.as_deref()));
         self.invite = Some(
-            cx.new(|cx| InviteScreen::new(sync, navigate, code, cx))
+            cx.new(|cx| InviteScreen::new(sync, navigate, in_place, code, cx))
                 .into(),
         );
     }
@@ -681,8 +722,10 @@ impl Home {
     fn open_registration(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open(None, window, cx);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        let in_place = self.in_place(cx);
+        self.invite_at = Some(Destination::Registration(code.clone()));
         self.invite = Some(
-            cx.new(|cx| InviteScreen::registration(sync, navigate, code, window, cx))
+            cx.new(|cx| InviteScreen::registration(sync, navigate, in_place, code, window, cx))
                 .into(),
         );
     }
@@ -697,6 +740,10 @@ impl Home {
     ) {
         self.open(None, window, cx);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite_at = Some(Destination::BotAdd {
+            bot,
+            permissions: permissions.clone(),
+        });
         self.invite = Some(
             cx.new(|cx| BotAddScreen::new(sync, navigate, bot, permissions, cx))
                 .into(),

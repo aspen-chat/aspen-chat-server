@@ -1,0 +1,138 @@
+// The browser's Back and Forward: each place the reader goes to is an entry of the page's history,
+// what the app settles on by itself is none, and what was open over a place on a phone goes with it.
+
+import assert from "node:assert/strict";
+import { Finger, PHONE } from "../touch.mjs";
+
+const COMMUNITY = /^\/communities\/[^/]+$/;
+const CHANNEL = /^\/communities\/[^/]+\/channels\/[^/]+$/;
+const LATEST = /^Morning! Is everyone around.*\(59\)$/;
+
+/** The page's address and how many entries its tab's history holds. */
+function place(app) {
+  return app.page.evaluate(() => ({
+    path: window.location.pathname,
+    entries: window.history.length,
+  }));
+}
+
+/** Waits for the address to be `path`, and answers it and the entries. */
+async function at(app, path) {
+  const there = (now) => (path instanceof RegExp ? path.test(now) : now === path);
+  let now;
+  await app.until(
+    async () => there((now = await place(app)).path),
+    () => `the address to be ${path}, not ${now.path}`,
+  );
+  return now;
+}
+
+/** On a phone, where a place takes the whole screen. */
+async function on_a_phone(signed_in) {
+  const app = await signed_in("/", PHONE);
+  const finger = await Finger.on(app);
+  await app.find(/^general/, "Link");
+  const list = await at(app, COMMUNITY);
+  // Lost if the page is ever loaded again.
+  await app.page.evaluate(() => (window.kept = true));
+  const back = async (path) => {
+    await app.page.goBack();
+    return at(app, path);
+  };
+  const open_general = async () => {
+    await finger.press(/^general/, "Link");
+    await finger.resting(LATEST);
+    return at(app, CHANNEL);
+  };
+
+  const channel = await open_general();
+  assert.equal(channel.entries, list.entries + 1, "opening a channel added no one entry");
+  await back(list.path);
+  await app.find(/^general/, "Link");
+  await app.shot("back-at-the-list");
+  await app.page.goForward();
+  await at(app, channel.path);
+  await finger.resting(LATEST);
+
+  // What is open over the channel goes with it.
+  await finger.hold(await finger.resting(LATEST));
+  await finger.up();
+  await app.find("Message actions", "Dialog");
+  await back(list.path);
+  await app.gone(/./, "Dialog");
+  await open_general();
+  await finger.press("Show members", "Button");
+  await app.find("Members", "Dialog");
+  await back(list.path);
+  await app.gone("Members", "Dialog");
+  await app.shot("back-from-the-members");
+
+  // A thread not begun is a place of its own.
+  const open = await open_general();
+  await finger.hold(await finger.resting(LATEST));
+  await finger.up();
+  await finger.press("Reply in thread", "Button");
+  const thread = await at(app, /\/messages\/[^/]+\/thread$/);
+  assert.equal(thread.entries, open.entries + 1, "a thread opened added no one entry");
+  await app.shot("a-thread");
+  await back(channel.path);
+  await finger.resting(LATEST);
+  await back(list.path);
+
+  // The pages of the reader's own, and one in place of every screen.
+  await finger.press("Activity", "Link");
+  await at(app, "/activity");
+  await finger.press("Saved messages", "Link");
+  await at(app, "/saved");
+  await back("/activity");
+  await back(list.path);
+  await finger.press("Settings", "Button");
+  await app.press("About Aspen", "Button");
+  await finger.press("Open source attributions", "Link");
+  await at(app, "/attributions");
+  await app.find("Open source attributions", "Heading");
+  await app.shot("attributions");
+  await back(list.path);
+  await app.gone("Open source attributions");
+  await app.find(/^general/, "Link");
+  assert.equal(await app.page.evaluate(() => window.kept), true, "the page was loaded again");
+  assert.deepEqual(app.errors, []);
+
+  // A reload is at the same place, with the way back it had.
+  await open_general();
+  await app.page.reload({ waitUntil: "load" });
+  await app.find(LATEST);
+  assert.equal((await place(app)).path, channel.path);
+  await back(list.path);
+  await app.find(/^general/, "Link");
+}
+
+/** Beside the sidebar, where Back changes what is beside it alone. */
+async function beside_the_sidebar(signed_in) {
+  const app = await signed_in("/");
+  await app.find(LATEST);
+  const general = await at(app, CHANNEL);
+  await app.click(/^random/, "Link");
+  const random = await app.until(async () => {
+    const now = await place(app);
+    return now.path !== general.path && now;
+  }, "the other channel's address");
+  assert.equal(random.entries, general.entries + 1, "opening a channel added no one entry");
+  await app.click("Settings", "Button");
+  await app.find("Settings", "Dialog");
+  await app.page.goBack();
+  await at(app, general.path);
+  await app.find(LATEST);
+  await app.find("Settings", "Dialog");
+  await app.page.keyboard.press("Escape");
+  await app.gone("Settings", "Dialog");
+  await app.page.goForward();
+  await at(app, random.path);
+  await app.gone(LATEST);
+  assert.deepEqual(app.errors, []);
+}
+
+export default async function going_back({ signed_in }) {
+  await on_a_phone(signed_in);
+  await beside_the_sidebar(signed_in);
+}
