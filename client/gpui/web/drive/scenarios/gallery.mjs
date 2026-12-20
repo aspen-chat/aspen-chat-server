@@ -5,6 +5,7 @@
 // on the point tapped and back out. A tap on a picture leaves it; one beside it leaves the gallery.
 
 import assert from "node:assert/strict";
+import { audited } from "../audit.mjs";
 import { api_of } from "../calls.mjs";
 import { Finger, PHONE } from "../touch.mjs";
 import { png } from "../history.mjs";
@@ -78,6 +79,8 @@ async function under_fingers(app, mirrored) {
   const settled = async (what) => drawn(what, FITTED, X);
 
   await app.until(async () => (await app.tree()).nodes.some(shown_in_message), "the pictures");
+  // More pictures than a message shows by itself, the rest behind a button.
+  assert.deepEqual(await audited(app, "pictures"), []);
   const first = (await app.tree()).nodes.find(shown_in_message);
   await finger.tap(first.middle);
   await shows(1);
@@ -128,6 +131,7 @@ async function under_fingers(app, mirrored) {
   await settled("thrown back");
   await finger.throw(at(100, middle), at(170, middle), 64);
   await shows(1);
+  await settled("thrown back to the first");
 
   // Past the first there is nothing, and it gives less than the finger asks.
   await finger.down(at(100, middle));
