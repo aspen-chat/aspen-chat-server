@@ -7,6 +7,7 @@ use super::{
     REACTION_SUMMARY_USERS, RecordStore, WINDOW_MAX_MESSAGES, remember,
 };
 use aspen_client_api::ReactionSummary;
+use aspen_wire::channel::ChannelType;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::{Attachment, Message};
 use aspen_wire::{AttachmentId, ChannelId, MessageId, UserId};
@@ -25,6 +26,15 @@ pub struct MessageWindow {
     /// Whether the window reaches the channel's latest message, so that messages arriving live
     /// are appended to it.
     pub at_latest: bool,
+}
+
+/// Where a window held without a read stands among those trimmed past `KEPT_WINDOWS_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowRecency {
+    /// As the window shown most recently: a view is opening it.
+    Shown,
+    /// As the window shown longest ago: no view asked for it, so it is the first to go.
+    Unshown,
 }
 
 /// Who reacted to a message with one emoji.
@@ -50,6 +60,14 @@ impl RecordStore {
     /// Topic `Attachment(id)`.
     pub fn attachment(&self, id: AttachmentId) -> Option<&Attachment> {
         self.attachments.get(&id)
+    }
+
+    /// Whether a message the store holds names `attachment`, which is then the caller's to read
+    /// once that message is committed. Walks every message held, which the store bounds.
+    pub fn names_attachment(&self, attachment: AttachmentId) -> bool {
+        self.messages
+            .values()
+            .any(|message| message.attachments.contains(&attachment))
     }
 
     /// Topic `Messages(channel)`; `None` until a window has been loaded.
@@ -134,6 +152,41 @@ impl RecordStore {
             store.touch(Topic::Messages(channel));
             store.trim_windows();
         });
+    }
+
+    /// Holds an empty window at the latest for `channel` when it is a thread whose record says it
+    /// has no replies and no window is held, and answers whether it did: a thread's `replyCount`
+    /// counts its replies in the transaction that posts or deletes each, so one of 0 has none to
+    /// read, and what comes after arrives by event, which a window at the latest takes in. The
+    /// held messages of the thread that came before it are taken in too. `recency` says where it
+    /// stands among the windows trimmed past `KEPT_WINDOWS_MAX`.
+    pub fn hold_unreplied_thread(&mut self, channel: ChannelId, recency: WindowRecency) -> bool {
+        let unreplied = self
+            .channels
+            .get(&channel)
+            .is_some_and(|held| held.ty == ChannelType::Thread && held.reply_count == 0);
+        if !unreplied || self.windows.contains_key(&channel) {
+            return false;
+        }
+        self.batch(|store| {
+            let ids = store.held_after(channel, MessageId(uuid::Uuid::nil()));
+            let window = MessageWindow {
+                ids,
+                has_older: false,
+                at_latest: true,
+            };
+            match recency {
+                WindowRecency::Shown => {
+                    store.windows.insert(channel, window);
+                }
+                WindowRecency::Unshown => {
+                    store.windows.shift_insert(0, channel, window);
+                }
+            }
+            store.touch(Topic::Messages(channel));
+            store.trim_windows();
+        });
+        true
     }
 
     /// Adds messages older than the window's oldest, as a `before` read returns them. Past

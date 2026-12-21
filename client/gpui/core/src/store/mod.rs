@@ -39,7 +39,7 @@ pub use access::{CommunityAccess, DM_MODERATION, DM_PERMISSIONS, DM_READ_ONLY};
 pub use held::{HeldEntry, HeldPlace, held_in_place};
 pub use kept::FrequentEmojiEntry;
 pub use live::ChosenPresence;
-pub use messages::{EmojiReactions, MessageWindow, Reactions};
+pub use messages::{EmojiReactions, MessageWindow, Reactions, WindowRecency};
 pub use moderation::{PagedList, further_along};
 pub use polls::Options;
 pub use reads::MuteInForce;

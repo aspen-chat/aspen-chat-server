@@ -89,7 +89,7 @@ fn main() {
         "image/jpeg",
         json!({ "width": 600, "height": 900 }),
     );
-    wait_for_previews(&me, &[landscape, portrait]);
+    support::wait_for_previews(&me, &[landscape, portrait]);
     let pair = post(
         &me,
         channel,
@@ -114,7 +114,7 @@ fn main() {
             )
         })
         .collect();
-    wait_for_previews(&me, &five);
+    support::wait_for_previews(&me, &five);
     post(&me, channel, "Five at once", &five);
     shows(&mut cx, window, &tr::view_all_images(5));
     linger(&mut cx, window, Duration::from_secs(2));
@@ -201,7 +201,7 @@ fn main() {
         "image/png",
         json!({ "width": 1280, "height": 960 }),
     );
-    wait_for_previews(&me, &[overstated]);
+    support::wait_for_previews(&me, &[overstated]);
     post(&me, channel, "Said to be larger", &[overstated]);
     shows(&mut cx, window, "Image: overstated.png");
     cx.update_window(window, |_, window, cx| {
@@ -245,7 +245,7 @@ fn main() {
         "text/plain",
         json!({ "spoiler": true }),
     );
-    wait_for_previews(&me, &[secret_picture]);
+    support::wait_for_previews(&me, &[secret_picture]);
     post(
         &me,
         channel,
@@ -330,7 +330,7 @@ fn main() {
     let video = video();
     if let Some(video) = &video {
         let clip = upload(&me, &io, video.clone(), "clip.mp4", "video/mp4", json!({}));
-        wait_for_previews(&me, &[clip]);
+        support::wait_for_previews(&me, &[clip]);
         drawn.push(clip);
     }
     post(&me, channel, "A drawing and a clip", &drawn);
@@ -519,26 +519,6 @@ fn community(me: &Client) -> (aspen_wire::CommunityId, ChannelId) {
     ))))
     .expect("making the community");
     (community.id, support::default_channel(&community))
-}
-
-/// Waits until the server has made the previews of `attachments`.
-fn wait_for_previews(me: &Client, attachments: &[AttachmentId]) {
-    let started = Instant::now();
-    for attachment in attachments {
-        loop {
-            let record =
-                block_on(me.call(operations::get_attachment(attachment))).expect("reading it");
-            if record.preview.is_some() {
-                break;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(90),
-                "no preview of {} was made",
-                record.file_name
-            );
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
 }
 
 /// Whether the server makes `attachment`'s preview within `limit`.
