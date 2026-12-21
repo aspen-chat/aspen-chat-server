@@ -44,6 +44,10 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
+mod words;
+
+pub(crate) use words::words;
+
 /// A spoiler of one message, by the place of its line among the message's lines of text and its
 /// place among that line's spoilers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -297,6 +301,84 @@ pub fn time_mark(id: impl Into<ElementId>, time: &GroupTime, cx: &App) -> AnyEle
         .child(time.shown.clone())
         .described_tip(time.full.clone())
         .into_any_element()
+}
+
+/// The chip a link to `target` is drawn as, asking for the DM it names when the store lacks it,
+/// whose title names it.
+fn chip(
+    target: &SelfLinkTarget,
+    store: &RecordStore,
+    hosts: &KnownHosts,
+    sync: Option<&Sync>,
+) -> Chip {
+    if let (Some(dm), Some(sync)) = (link_dm(target), sync) {
+        sync.ensure_channel(dm);
+    }
+    let home = hosts.home.first().map_or("", String::as_str);
+    let names = link_names(target, store, home);
+    // A DM leads the names of a link into it; while it is read, a skeleton stands in.
+    let reading = link_dm(target).is_some_and(|dm| {
+        store.channel(dm).is_none() && sync.is_some_and(|sync| sync.channel_loading(dm))
+    });
+    match names.split_first() {
+        Some((_, rest)) if reading => {
+            let shown = std::iter::once(NAME_SKELETON.to_owned())
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>();
+            let spoken = std::iter::once(tr::loading())
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>();
+            Chip {
+                shown: shown.join(CARET),
+                spoken: spoken.join(", "),
+                skeleton: Some(0..NAME_SKELETON.len()),
+            }
+        }
+        _ => Chip {
+            shown: names.join(CARET),
+            spoken: names.join(", "),
+            skeleton: None,
+        },
+    }
+}
+
+/// What a tag shows: the name of whom it tags, or what was written where it names no one the
+/// reader can see (`Mention`).
+fn tag_shown(
+    kind: MentionKind,
+    id: &str,
+    text: &str,
+    store: &RecordStore,
+    community: Option<CommunityId>,
+    sync: Option<&Sync>,
+) -> String {
+    let named = match kind {
+        MentionKind::Everyone => Some("everyone".to_owned()),
+        // Someone the store lacks is asked for, and named once they arrive, as the TypeScript
+        // client's `PersonName` does.
+        MentionKind::User => uuid::Uuid::parse_str(id)
+            .ok()
+            .map(UserId::from)
+            .and_then(|user| {
+                called(user, community, store)
+                    .or_else(|| Some(crate::person_chip::name_in(user, community, sync?)))
+            }),
+        MentionKind::Role => uuid::Uuid::parse_str(id)
+            .ok()
+            .map(RoleId::from)
+            .and_then(|role| store.role(role))
+            .map(|role| role.name.clone()),
+    };
+    named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
+}
+
+/// What `user` is called in `community`: their nickname there, else the name they show; `None`
+/// while the store lacks them.
+fn called(user: UserId, community: Option<CommunityId>, store: &RecordStore) -> Option<String> {
+    community
+        .and_then(|community| store.nickname(community, user))
+        .map(str::to_owned)
+        .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
 }
 
 struct Drawer<'a, 'b> {
@@ -722,7 +804,9 @@ impl Drawer<'_, '_> {
         let chips: Vec<Option<Chip>> = targets
             .iter()
             .map(|target| match target {
-                LinkTarget::SelfLink(target) => Some(self.chip(target)),
+                LinkTarget::SelfLink(target) => {
+                    Some(chip(target, drawing.store, drawing.hosts, drawing.sync))
+                }
                 LinkTarget::Invite { .. } | LinkTarget::External(_) | LinkTarget::Text => None,
             })
             .collect();
@@ -859,7 +943,8 @@ impl Drawer<'_, '_> {
             {
                 continue;
             }
-            let name = self.called(user).unwrap_or_else(tr::unknown_user);
+            let name = called(user, self.drawing.community, self.drawing.store)
+                .unwrap_or_else(tr::unknown_user);
             keys.push((range, self.person_key(at, user, name)));
         }
         // A chip's address is its tooltip, as a link's title is.
@@ -1241,48 +1326,19 @@ impl Drawer<'_, '_> {
         })
     }
 
-    /// The chip a link to `target` is drawn as, asking for the DM it names when the store lacks
-    /// it, whose title names it.
-    fn chip(&self, target: &SelfLinkTarget) -> Chip {
-        let drawing = self.drawing;
-        if let (Some(dm), Some(sync)) = (link_dm(target), drawing.sync) {
-            sync.ensure_channel(dm);
-        }
-        let home = drawing.hosts.home.first().map_or("", String::as_str);
-        let names = link_names(target, drawing.store, home);
-        // A DM leads the names of a link into it; while it is read, a skeleton stands in.
-        let reading = link_dm(target).is_some_and(|dm| {
-            drawing.store.channel(dm).is_none()
-                && drawing.sync.is_some_and(|sync| sync.channel_loading(dm))
-        });
-        match names.split_first() {
-            Some((_, rest)) if reading => {
-                let shown = std::iter::once(NAME_SKELETON.to_owned())
-                    .chain(rest.iter().cloned())
-                    .collect::<Vec<_>>();
-                let spoken = std::iter::once(tr::loading())
-                    .chain(rest.iter().cloned())
-                    .collect::<Vec<_>>();
-                Chip {
-                    shown: shown.join(CARET),
-                    spoken: spoken.join(", "),
-                    skeleton: Some(0..NAME_SKELETON.len()),
-                }
-            }
-            _ => Chip {
-                shown: names.join(CARET),
-                spoken: names.join(", "),
-                skeleton: None,
-            },
-        }
-    }
-
     /// Writes what `run` shows into `line`.
     fn write(&mut self, run: &Run, line: &mut Written) {
         let shown = match &run.piece {
             Piece::Text(text) | Piece::Code(text) => text.clone(),
             Piece::Break => "\n".to_owned(),
-            Piece::Mention { kind, id, text } => self.mention(*kind, id, text),
+            Piece::Mention { kind, id, text } => tag_shown(
+                *kind,
+                id,
+                text,
+                self.drawing.store,
+                self.drawing.community,
+                self.drawing.sync,
+            ),
             Piece::CustomEmoji { id, .. } => {
                 let drawing = self.drawing;
                 let glyph = match (uuid::Uuid::parse_str(id), drawing.sync) {
@@ -1342,49 +1398,6 @@ impl Drawer<'_, '_> {
         };
         line.text.push_str(&shown);
         line.spoken.push_str(&shown);
-    }
-
-    /// What a tag shows: the name of whom it tags, or what was written where it names no one
-    /// the reader can see (`Mention`).
-    fn mention(&self, kind: MentionKind, id: &str, text: &str) -> String {
-        let store = self.drawing.store;
-        let named = match kind {
-            MentionKind::Everyone => Some("everyone".to_owned()),
-            // Someone the store lacks is asked for, and named once they arrive, as the
-            // TypeScript client's `PersonName` does.
-            MentionKind::User => {
-                uuid::Uuid::parse_str(id)
-                    .ok()
-                    .map(UserId::from)
-                    .and_then(|user| {
-                        self.called(user).or_else(|| {
-                            let sync = self.drawing.sync?;
-                            Some(crate::person_chip::name_in(
-                                user,
-                                self.drawing.community,
-                                sync,
-                            ))
-                        })
-                    })
-            }
-            MentionKind::Role => uuid::Uuid::parse_str(id)
-                .ok()
-                .map(RoleId::from)
-                .and_then(|role| store.role(role))
-                .map(|role| role.name.clone()),
-        };
-        named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
-    }
-
-    /// What `user` is called where the message was sent: their nickname in its community, else
-    /// the name they show; `None` while the store lacks them.
-    fn called(&self, user: UserId) -> Option<String> {
-        let store = self.drawing.store;
-        self.drawing
-            .community
-            .and_then(|community| store.nickname(community, user))
-            .map(str::to_owned)
-            .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
     }
 
     /// The colour a tag is drawn in (`Mention`): a person's name colour where the message is,

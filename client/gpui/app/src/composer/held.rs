@@ -9,6 +9,7 @@
 use super::Composer;
 use super::scheduled::line_of;
 use crate::failure::failure_text;
+use crate::heard::{joined, on_one_line};
 use crate::icons::Icon;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::{HeldEntry, HeldPlace, RecordStore, held_in_place};
@@ -126,9 +127,17 @@ impl Composer {
         let row = self.held.0.get(&id);
         let pending = row.is_some_and(|row| row.pending);
         let error = row.and_then(|row| row.error.clone());
+        let words = shown(entry, store, self.community(store));
+        let status = match &entry.failure {
+            None if entry.message.waiting == HeldWaiting::Mana => tr::held::waiting_for_channel(),
+            None => tr::held::waiting(),
+            Some(failure) => tr::held::failed(error.as_deref().unwrap_or(failure)),
+        };
         let base = h_flex()
             .id(key("held", id))
             .role(Role::ListItem)
+            // Named by what it says and what holds it, for its buttons to be told from another's.
+            .aria_label(joined([on_one_line(&words), status.clone()]))
             .flex_wrap()
             .items_center()
             .gap_x_3()
@@ -145,7 +154,7 @@ impl Composer {
             .min_w_0()
             .truncate()
             .text_color(theme.muted_foreground)
-            .child(shown(entry, store, self.community(store)));
+            .child(words);
         match &entry.failure {
             None => {
                 let for_mana = entry.message.waiting == HeldWaiting::Mana;
@@ -166,11 +175,7 @@ impl Composer {
                         .role(Role::Status)
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(if for_mana {
-                            tr::held::waiting_for_channel()
-                        } else {
-                            tr::held::waiting()
-                        }),
+                        .child(status),
                 )
                 .when(for_mana, |row| {
                     row.child(
@@ -195,7 +200,7 @@ impl Composer {
                 }))
                 .into_any_element()
             }
-            Some(failure) => base
+            Some(_) => base
                 .child(
                     Glyph::new(Icon::WarningCircle)
                         .small()
@@ -209,7 +214,7 @@ impl Composer {
                         .w_full()
                         .text_xs()
                         .text_color(theme.danger)
-                        .child(tr::held::failed(error.as_deref().unwrap_or(failure))),
+                        .child(status),
                 )
                 .when(can_send_held_again(entry), |row| {
                     row.child(

@@ -9,6 +9,7 @@
 use super::{Latest, Personal, Scope, hidden, tab_name};
 use crate::composer::Composer;
 use crate::failure::{failure_text, say_failure};
+use crate::heard::joined;
 use crate::icons::Icon;
 use crate::listed::{self, Listed, RowAction, go_link, unread_mark};
 use crate::named_menu::NamedContextMenu as _;
@@ -976,6 +977,13 @@ impl Personal {
         let (navigate, menu_destination) = (self.navigate.clone(), destination.clone());
         let sync = scope.sync.clone();
         let label = place.clone();
+        let said = joined(
+            unread
+                .then(tr::activity::unread)
+                .into_iter()
+                .chain([place.clone()])
+                .chain(count.clone()),
+        );
         div()
             .id(SharedString::from(format!("{id}-head")))
             .child(
@@ -1008,6 +1016,7 @@ impl Personal {
                     .children(destination.map(|destination| {
                         go_link(
                             SharedString::from(format!("{id}-go")),
+                            said,
                             destination,
                             None,
                             &self.navigate,
