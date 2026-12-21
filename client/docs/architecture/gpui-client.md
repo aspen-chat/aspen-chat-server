@@ -1217,11 +1217,12 @@ each state.
 `app/src/admin/` is the Administration Dashboard (`AdminDashboard.tsx`), opened from the tile under
 the rail's communities that `admin::offered` draws only for someone holding a deployment role with a
 dashboard permission; the tile counts the open reports for a reviewer. While it is open the sidebar
-holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen. It
-is the home's: opening it while another deployment is shown shows the home first, and the tile
-follows the home's permissions. Which tabs are offered is `core::admin` (`allowed_tabs`,
-`tab_shown`), from the caller's deployment permissions; the deployment checks every request itself.
-A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
+holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen; on
+one pane the tabs are above it instead ([On a touch screen](#on-a-touch-screen)). It is the home's:
+opening it while another deployment is shown shows the home first, and the tile follows the home's
+permissions. Which tabs are offered is `core::admin` (`allowed_tabs`, `tab_shown`), from the
+caller's deployment permissions; the deployment checks every request itself. A change to them, or a
+report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
 
 - **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
   sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
@@ -1652,6 +1653,28 @@ client does there ([Layout and touch](layout.md#touch)).
   body (`large`), or by a scroller within them that takes the rest of the screen (`large_around`),
   where something moves that scroller, as a settings search does. A small dialog keeps its margins.
   `web/drive`'s `filling` opens them on a phone's page, beneath a notch too.
+- **A control answers a finger over 44px**, however small it is drawn, as `tap-target` has it
+  (`layout::TOUCH_AREA`, which the window's root gives the gpui fork's `Window::set_touch_area`). A
+  press that lands on no control is the nearest's whose 44px square holds it, within what that
+  control is cut off by, so nothing moves and no two areas overlap. Where two would, in a bar or at
+  a row's end, the controls are drawn larger under a finger (`BarButton::in_a_bar`,
+  `layout::FINGER_BUTTON`), and a menu's items and a check box's line taller. An element that takes
+  its press on the way down rather than as a click says it is a control (`touch_control`), and one
+  for the keyboard or a screen reader alone that a finger passes it by (`not_by_touch`). A mouse
+  reaches what is drawn beneath it, as everywhere.
+- **Nothing is beneath what the system draws over the edges**: the page covers the whole screen
+  (`viewport-fit=cover`), the window's root keeps the app within the insets, and what is drawn over
+  it keeps clear of them too, dialogs, sheets, menus, and popovers alike (the gpui-base fork's
+  positioner). `web/drive`'s `fitting` opens every screen, dialog, sheet, and menu on a phone held
+  either way beneath a notch (`phone_screens.mjs`), measures what a press at each side of each
+  control reaches (`touch_areas.mjs`), and finds what is beneath an edge or runs off the screen's
+  sides (`insets.mjs`).
+- **On one pane what stands side by side is stacked**, as the TypeScript client's `md` classes stack
+  it. The dashboard's rail, and the activity and saved messages pages', is above what it leads to,
+  the dashboard's tabs in a row that scrolls sideways (`sideways::controls`) and keeps the open one
+  in view, and the user bar beneath it (`RailPage`). A list and the editor of what is picked in it
+  are one above the other (`layout::list_and_pick`: the roles of a community and of the deployment,
+  and the user's bots), and the Reactions dialog's emoji are in a row above who reacted.
 - **Enter writes a new line** in the message box and in a message's editor (`composer/field.rs`),
   since a phone's keyboard has no easy Shift+Enter, and only the button sends or saves; the
   on-screen keyboard names its Enter so. Picking a completion with Enter stays. A tablet given a
@@ -1817,20 +1840,33 @@ can open it (`SignedOut::open_page`), which opens the create-account form with `
 `app::provider_return`), and the documents and attributions; an invite naming its deployment
 (`?at=`) says it opens once signed in, whichever deployment the account is on, as `SignedOut` says
 it. Any other route waits for a session and then opens as a link of the home would. Signed in, the
-address follows what is shown (`Home::follow_page_address`, through `core::route::page_path`),
-replaced rather than pushed, while the account is in front, so a reload, an address shared, and a
-flow that leaves the page come back to it; a screen a link opened in place of a channel leaves the
-address at the link's. A channel a link opened around a message keeps the message in the address
-(`/…/messages/{id}`) while the conversation holds it out (`Conversation::linked`) and no thread is
-open beside it, as the web client's route does. Every move of the reader's own lets go of it,
-telling the home by `LeftLinked` (`Conversation::steered`, `steered` in `listScroller.ts`): the
-wheel or a finger, the scrollbar (through `SteeredList`, the list as the scrollbar moves it), Page
-Up and Down and assistive technology's scrolling, a row key or Tab whose focus moved the view, and
-Jump to latest; layout, files arriving, and focus moving within the view do not. The links driver
-reads the address through `Root::shown_path` and holds the wheel, the scrollbar, Page Down, and Down
-letting go, and the link kept while the list stays put. Another deployment's route opens in the app,
-as a link to it does. The page is served by the deployment at every route, so its script is named
-from the root (`web/index.html`).
+address follows what is shown (`Root::follow_address`, through `core::route::page_path`), or what is
+on its way, so a reload, an address shared, and a flow that leaves the page come back to it. A
+sign-in code's screen and a channel gone while open have no address of their own and leave the one
+before.
+
+Each place the reader goes to is an entry of the browser's history, as the router's links make them,
+so Back returns to the channel list from a channel, to the channel from a thread, and from the
+attributions and documents, which have addresses of their own, to what they covered
+(`app::page_address`). What the app settles on by itself takes the place of the entry it stands on:
+the first screen of a page, the channel a community opens at, what an invite joined leads to
+(`Home::settled`), a linked message let go of, and a thread its first reply begins
+(`Destination::settles_as`). Back and Forward (`popstate`, `Root::moved`) open the route the browser
+has gone to. On one pane they also close the dialogs, sheets, and member drawer open over the
+screen, which belong to it, unsaved changes among them, as the web client's go with their screen;
+beside the sidebar what is open stays. `web/drive`'s `going_back` holds this.
+
+A channel a link opened around a message keeps the message in the address (`/…/messages/{id}`) while
+the conversation holds it out (`Conversation::linked`) and no thread is open beside it, as the web
+client's route does. Every move of the reader's own lets go of it, telling the home by `LeftLinked`
+(`Conversation::steered`, `steered` in `listScroller.ts`): the wheel or a finger, the scrollbar
+(through `SteeredList`, the list as the scrollbar moves it), Page Up and Down and assistive
+technology's scrolling, a row key or Tab whose focus moved the view, and Jump to latest; layout,
+files arriving, and focus moving within the view do not. The links driver reads the address through
+`Root::shown_path` and holds the wheel, the scrollbar, Page Down, and Down letting go, and the link
+kept while the list stays put. Another deployment's route opens in the app, as a link to it does.
+The page is served by the deployment at every route, so its script is named from the root
+(`web/index.html`).
 
 ### Links the system hands the app
 

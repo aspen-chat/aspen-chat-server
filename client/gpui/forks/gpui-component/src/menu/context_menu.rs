@@ -286,7 +286,7 @@ impl DeferredMenu {
                 this.child(gpui_base::shield(window, cx))
             })
             .child(
-                deferred(self.menu())
+                deferred(self.menu(window))
                     .with_priority(gpui_base::POPUP_PRIORITY)
                     .extend_beyond_window(cx),
             )
@@ -300,7 +300,7 @@ impl DeferredMenu {
     /// size, whose corner opposite the anchor is the point itself, so
     /// `attach` flips the menu over it. A held menu hangs beneath its trigger
     /// instead, a little away from it.
-    fn menu(&self) -> impl IntoElement + use<> {
+    fn menu(&self, window: &Window) -> impl IntoElement + use<> {
         let (target, corner, anchor, offset) = match self.beneath {
             Some(trigger) => (
                 trigger,
@@ -318,7 +318,8 @@ impl DeferredMenu {
         anchored()
             .attach(target, corner)
             .offset(offset)
-            .snap_to_window_with_margin(px(8.))
+            // Aspen fork: nor under what the system draws over the window's edges.
+            .snap_to_window_with_margin(crate::window_border::edge_margins(px(8.), window))
             .anchor(anchor)
             .child(match self.departure {
                 // Aspen fork: dismissed, it leaves where it rests.

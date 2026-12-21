@@ -35,6 +35,7 @@ use crate::icons::Icon;
 use crate::navigate::Navigate;
 use crate::settings_search::index::{ADMIN_SETTINGS, AdminContext};
 use crate::settings_search::{Pick, Reveal, Setting, Surface, anchor};
+use crate::sideways::controls;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::admin::{AdminTab, allowed_tabs, offers_dashboard, tab_label, tab_shown};
@@ -43,7 +44,7 @@ use aspen_client_core::store::Topic;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::deployment::DeploymentPermission;
-use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon as KitIcon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -298,8 +299,9 @@ impl Dashboard {
     }
 
     /// The rail of tabs, drawn where the channel list stands: the dashboard's title over a link
-    /// to each tab the caller may open, the one open marked.
-    pub fn rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// to each tab the caller may open, the one open marked. Where it is `above` the tab instead,
+    /// the links are a row that scrolls sideways.
+    pub fn rail(&mut self, above: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The dashboard stays open while the language changes, so its field says what it is for
         // in the language shown now.
         let placeholder = tr::setting_search::placeholder();
@@ -319,6 +321,12 @@ impl Dashboard {
             Vec::new()
         };
         let open = tab_shown(&held, self.asked);
+        let rtl = LayoutDirection::global(cx).is_rtl();
+        let (onward, back) = match (above, rtl) {
+            (false, _) => ("down", "up"),
+            (true, false) => ("right", "left"),
+            (true, true) => ("left", "right"),
+        };
         let reports = self.sync.store().open_reports().unwrap_or(0);
         let links: Vec<AnyElement> = allowed
             .iter()
@@ -376,8 +384,10 @@ impl Dashboard {
                                     cx.stop_propagation();
                                     return;
                                 }
-                                "down" => order.get(at + 1),
-                                "up" => at.checked_sub(1).and_then(|at| order.get(at)),
+                                key if key == onward => order.get(at + 1),
+                                key if key == back => {
+                                    at.checked_sub(1).and_then(|at| order.get(at))
+                                }
                                 "home" => order.first(),
                                 "end" => order.last(),
                                 _ => return,
@@ -389,7 +399,12 @@ impl Dashboard {
                         }),
                     )
                     .child(KitIcon::new(tab_icon(tab)).size(px(18.)).flex_none())
-                    .child(div().flex_1().min_w_0().child(label))
+                    .map(|link| match above {
+                        true => link
+                            .flex_none()
+                            .child(div().whitespace_nowrap().child(label)),
+                        false => link.child(div().flex_1().min_w_0().child(label)),
+                    })
                     .when(tab == AdminTab::Reports, |link| {
                         link.child(mention_badge("reports-tags", reports, cx))
                     });
@@ -398,14 +413,28 @@ impl Dashboard {
             .collect();
         let query = self.search.read(cx).value().to_string();
         let shown = if query.trim().is_empty() {
-            v_flex()
-                .id("admin-tabs")
-                .test_support()
-                .role(Role::Navigation)
-                .aria_label(tr::admin::tabs())
-                .gap_1()
-                .children(links)
-                .into_any_element()
+            const TABS: &str = "admin-tabs";
+            match above {
+                true => {
+                    let kept = allowed.iter().position(|tab| Some(*tab) == open);
+                    let scroll = &self.rail_scroll;
+                    controls(TABS, scroll, kept.unwrap_or(0), links, window, cx)
+                        .role(Role::Navigation)
+                        .aria_label(tr::admin::tabs())
+                        .test_support()
+                        .into_any_element()
+                }
+                false => div()
+                    .id(TABS)
+                    .role(Role::Navigation)
+                    .aria_label(tr::admin::tabs())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .test_support()
+                    .children(links)
+                    .into_any_element(),
+            }
         } else {
             let found =
                 crate::settings_search::find(ADMIN_SETTINGS, &query, &AdminContext::of(held));
@@ -421,10 +450,31 @@ impl Dashboard {
             )
         };
         let title = tr::admin::title();
+        let shown = match above {
+            true if query.trim().is_empty() => shown,
+            // What the search found, no taller than the list it opens as (`max-h-80`), nor than
+            // leaves the rest of the screen in view.
+            true => div()
+                .id("admin-found-scroll")
+                .max_h((window.rem_size() * 20.).min(window.viewport_size().height * 0.4))
+                .overflow_y_scroll()
+                .child(shown)
+                .into_any_element(),
+            false => div()
+                .id("admin-rail-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.rail_scroll)
+                .child(shown)
+                .into_any_element(),
+        };
         v_flex()
             .id("admin-rail")
-            .flex_1()
-            .min_h_0()
+            .map(|rail| match above {
+                true => rail.flex_none(),
+                false => rail.flex_1().min_h_0(),
+            })
             .gap_2()
             .p_3()
             .bg(tokens.surface_sunken)
@@ -439,15 +489,7 @@ impl Dashboard {
                     .px_1()
                     .child(crate::settings_search::field(&self.search)),
             )
-            .child(
-                div()
-                    .id("admin-rail-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.rail_scroll)
-                    .child(shown),
-            )
+            .child(shown)
             .into_any_element()
     }
 
@@ -477,7 +519,10 @@ impl Dashboard {
                     .max_w(px(CONTENT_WIDTH))
                     .mx_auto()
                     .gap_4()
-                    .px_6()
+                    .map(|column| match crate::layout::medium_window(window) {
+                        true => column.px_6(),
+                        false => column.px_4(),
+                    })
                     .py_6()
                     .child(body),
             )

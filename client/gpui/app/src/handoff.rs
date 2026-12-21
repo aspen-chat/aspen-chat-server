@@ -265,6 +265,14 @@ pub fn replace_page_address(io: &Io, path: &str) {
     let _ = (io, path);
 }
 
+/// Adds `path` to the page's history as the address it is at; nothing off the web.
+pub fn add_page_address(io: &Io, path: &str) {
+    #[cfg(target_family = "wasm")]
+    io.add_page_address(path);
+    #[cfg(not(target_family = "wasm"))]
+    let _ = (io, path);
+}
+
 /// Claims the flow the provider sent this tab back from, with the verifier this tab kept when it
 /// left (`claimOnce`), and what the tab kept of it. The fragment holding the spent code is taken
 /// off the address at once, and the address set to where the flow was started, which the app

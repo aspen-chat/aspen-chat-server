@@ -26,6 +26,31 @@ pub fn accessibility_tree() -> Option<String> {
         .flatten()
 }
 
+/// Where the control a press reaches is drawn, for each of `points`, two numbers each (across and
+/// down, in the app's own pixels): its left, top, right, and bottom in those pixels, all NaN where
+/// a press reaches none.
+#[wasm_bindgen]
+pub fn controls_at(points: &[f32]) -> Option<Vec<f32>> {
+    let (window, mut cx) = WINDOW.with_borrow(Clone::clone)?;
+    window
+        .update(&mut cx, |_, window, _| {
+            points
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|&[across, down]| {
+                    window
+                        .control_at(point(px(across), px(down)))
+                        .map_or([f32::NAN; 4], |drawn| {
+                            [drawn.left(), drawn.top(), drawn.right(), drawn.bottom()]
+                                .map(f32::from)
+                        })
+                })
+                .collect()
+        })
+        .ok()
+}
+
 /// Fails as a defect in the app would, while it is drawing.
 #[wasm_bindgen]
 pub fn panic_in_drawing() {

@@ -264,6 +264,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - A control answers a finger around it, however small it is drawn (`src/window/touch_area.rs`):
+    where `Window::set_touch_area` gives a size, an element with a click listener, or marked
+    `touch_control`, is pressed anywhere in a square that large about its middle, the nearer of two
+    whose squares meet, and never where another small control is drawn. `not_by_touch` has a finger
+    pass an element by, and `Window::control_at` says what a press at a place reaches. 0.3.0 presses
+    a control only where it is drawn.
   - A finger's pan begins where its slop ended, so what it drags does not jump by the slop, and one
     that stops something coasting waits out the slop too, so a stop moves nothing. 0.3.0 scrolls by
     the slop at once.
@@ -800,7 +806,9 @@ rm Cargo.lock
   draw. `Dialog::stacked_at` (and `AlertDialog`'s) gives a dialog its place among those open, which
   it is drawn by; upstream draws a dialog by the index that names it, which gpui-component numbers
   over every dialog the window ever opened, so after some ninety a dialog is drawn over the popups
-  opened from it.
+  opened from it. A popover's trigger and a text field answer a finger near them (the `gpui` fork's
+  `touch_control`), and a `Positioner` keeps its popup out from under what the system draws over the
+  window's edges, as a status bar; upstream keeps it within the window alone.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -1214,6 +1222,11 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     edit menu arrive from the side they open on, as every other popup does, and a tooltip shown
     afresh adds no motion of its own to its positioner's. 1.0.0 slides a dropdown 8 pixels from
     above whichever side it lands on and a tooltip 4 pixels from below, and shows menus in place.
+  - Under a finger (the `gpui` fork's `Window::touch_area`) a menu's items are 40 pixels high, since
+    they stand one against the next, a check box's and a radio button's words are padded apart from
+    the next's, and a text field's frame answers one near it. 1.0.0 draws them as beside a mouse.
+  - A dialog is centred in, and no larger than, what the system leaves of the window, and a context
+    menu and a submenu keep out from under what it draws over the edges. 1.0.0 goes by the window.
   - Under forced colours (`App::forced_highlight` above) the track of a slider and of a progress bar
     is the theme's text colour, so it shows apart from its ground and from the part filled in.
 

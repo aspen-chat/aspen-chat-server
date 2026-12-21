@@ -245,6 +245,8 @@ pub struct Home {
     reading_community: Option<(CommunityId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
+    /// The screen `missing` is said in place of, where one was being gone to.
+    missing_at: Option<Destination>,
     /// The group DM this home asked to leave: removed while open, it gives way to the DMs with
     /// none open, as `DmHeader`'s Leave goes to them, rather than to a note that it is gone. The
     /// leave's request sets it as it is sent and clears it when refused.
@@ -255,6 +257,9 @@ pub struct Home {
     /// ([`crate::device_link::LinkPage`]), or another deployment's, waiting to be signed in to
     /// ([`foreign::ForeignScope`]).
     invite: Option<AnyView>,
+    /// The route of the screen `invite` is; `None` for a sign-in code's, whose code is spent by
+    /// being opened.
+    invite_at: Option<Destination>,
     /// The join form the home shows while the caller belongs to no community.
     join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.
@@ -319,9 +324,9 @@ pub struct Home {
     /// What is told of the messages and notices that arrive, and of each deployment's
     /// connection (`telling`).
     telling: telling::Telling,
-    /// The path last put in the web build's page address, which follows what is shown so that
-    /// a reload, a shared address, and a flow that leaves the page come back to it.
-    page_path: Option<String>,
+    /// Whether what is shown since the window's root last asked was settled by the app rather than
+    /// gone to by the reader ([`crate::page_address`]).
+    settled: Cell<bool>,
 }
 
 impl Home {
@@ -435,7 +440,7 @@ impl Home {
             sync: sync.clone(),
             home_sync: sync,
             shown: None,
-            page_path: None,
+            settled: Cell::new(false),
             deployments,
             _deployments: deployments_changed,
             accounts,
@@ -460,8 +465,10 @@ impl Home {
             reading: None,
             reading_community: None,
             missing: None,
+            missing_at: None,
             leaving_dm: Rc::default(),
             invite: None,
+            invite_at: None,
             join: None,
             linked: None,
             presence: None,
@@ -762,6 +769,9 @@ impl Home {
             };
             (community, channel)
         };
+        if self.community != community || self.channel != channel {
+            self.settled.set(true);
+        }
         self.community = community;
         self.open(channel, window, cx);
     }
@@ -842,7 +852,7 @@ impl Home {
                         home.open_thread(*starter, window, cx)
                     },
                 ),
-                // The page's address follows (`follow_page_address`, as the home draws).
+                // The page's address follows (`Root::follow_address`, as the window draws).
                 cx.subscribe(conversation, |_, _, _: &LeftLinked, cx| cx.notify()),
             ],
             None => Vec::new(),
@@ -1251,22 +1261,24 @@ impl Home {
     }
 
     /// The sidebar's own content: its title over the channels, the DMs, or another screen's tabs,
-    /// the call bar, and the user, with the edge it is resized by where `resizes`.
+    /// the call bar, and the user, with the edge it is resized by where `resizes`. Where it stands
+    /// `above` the screen its tabs are of, it is its title and the tabs alone.
     fn sidebar(
         &mut self,
         call_bar: Option<AnyElement>,
         resizes: bool,
+        above: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (header, list) =
             if let Some(admin) = self.admin.as_ref().map(|(admin, _)| admin.clone()) {
-                let rail = admin.update(cx, |admin, cx| admin.rail(window, cx));
+                let rail = admin.update(cx, |admin, cx| admin.rail(above, window, cx));
                 (div().into_any_element(), rail)
             } else if let Some(personal) = self.personal.clone() {
                 (
                     crate::personal::heading(self.personal_page, window, cx),
-                    personal.update(cx, |personal, cx| personal.rail(cx)),
+                    personal.update(cx, |personal, cx| personal.rail(above, window, cx)),
                 )
             } else if self.dms {
                 (self.dms_header(window, cx), self.dms_list(window, cx))
@@ -1295,6 +1307,13 @@ impl Home {
                 )
             }
         });
+        if above {
+            return v_flex()
+                .w_full()
+                .child(header)
+                .child(list)
+                .into_any_element();
+        }
         v_flex()
             .size_full()
             .child(header)
@@ -1379,7 +1398,7 @@ fn landing_in(store: &RecordStore, community: CommunityId, window: &Window) -> O
 }
 
 /// Where `community` opens ([`landing_channel`]).
-fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
+pub(crate) fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
     let channels = store.channels(community);
     landing_channel(store.community(community), &channels).map(|channel| channel.id)
 }
@@ -1448,9 +1467,6 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if cfg!(target_family = "wasm") {
-            self.follow_page_address(cx);
-        }
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
         if !self.belongs_nowhere() {
@@ -1499,9 +1515,12 @@ impl Render for Home {
         // On a window too narrow for a list and a channel side by side, one of them is shown:
         // the list at a community's index or among the DMs with none open, otherwise what is
         // open, the whole width, the rail included (`useOnePane`).
-        let one_pane = !crate::layout::medium_window(window)
-            && self.admin.is_none()
-            && self.personal.is_none();
+        let narrow = !crate::layout::medium_window(window);
+        let has_tabs = self.admin.is_some() || self.personal.is_some();
+        let one_pane = narrow && !has_tabs;
+        // There the dashboard's tabs and the reader's own pages' are above what they show, and
+        // the user bar beneath it (`RailPage`).
+        let above = narrow && has_tabs;
         // There the sidebar holding the call bar is not beside the channel open, so the bar of
         // its call, from the moment Join is pressed, shows under the call instead.
         #[cfg(calls)]
@@ -1585,12 +1604,16 @@ impl Render for Home {
             Some(_) => self.admin_pane.width(&self.home_sync),
             None => self.pane.width(&self.sync),
         };
+        let (call_bar, bar_beneath) = match above {
+            true => (None, call_bar),
+            false => (call_bar, None),
+        };
         let sidebar = (show_list && !sidebar_failed).then(|| {
             contained::screen(
                 self,
                 SIDEBAR,
                 place.sidebar(),
-                |home, window, cx| home.sidebar(call_bar, show_main, window, cx),
+                |home, window, cx| home.sidebar(call_bar, show_main, above, window, cx),
                 // What takes its place is the error beside it, from the next frame.
                 |_| Empty.into_any_element(),
                 window,
@@ -1613,6 +1636,46 @@ impl Render for Home {
                 window,
                 cx,
             )
+        });
+        let foot = (above && !sidebar_failed).then(|| {
+            v_flex()
+                .flex_none()
+                .bg(tokens.surface_sunken)
+                .children(bar_beneath)
+                .child(self.footer(window, cx))
+        });
+        let sidebar = sidebar.map(|content| {
+            v_flex()
+                .id("sidebar")
+                // Shown alone, the list is the window's main content (`useOnePane`).
+                .role(if show_main { Role::Region } else { Role::Main })
+                .aria_label(self.sidebar_title())
+                .relative()
+                .bg(tokens.surface_raised)
+                .border_color(tokens.line)
+                .map(|sidebar| match (above, show_main) {
+                    (true, _) => sidebar.w_full().flex_none().border_b_1(),
+                    (false, true) => sidebar
+                        .h_full()
+                        .w(px(width))
+                        .flex_none()
+                        .border_e(px(1.), cx),
+                    (false, false) => sidebar.h_full().flex_1().min_w_0(),
+                })
+                .child(content)
+        });
+        let main = main.map(|content| {
+            v_flex()
+                .id("main")
+                .role(Role::Main)
+                .flex_1()
+                .min_w_0()
+                .on_scroll(cx.listener(Self::swiped_channel))
+                .map(|main| match above {
+                    true => main.w_full().min_h_0(),
+                    false => main.h_full(),
+                })
+                .child(content)
         });
         div()
             .relative()
@@ -1638,40 +1701,17 @@ impl Render for Home {
             .child(crate::activity::listener(&self.everywhere))
             .child(Self::finger_listener(cx.entity()))
             .when(show_rail, |row| row.child(rail))
-            .when_some(sidebar, |row, content| {
-                row.child(
+            .map(|row| match above {
+                true => row.child(
                     v_flex()
-                        .id("sidebar")
-                        // Shown alone, the list is the window's main content (`useOnePane`).
-                        .role(if show_main { Role::Region } else { Role::Main })
-                        .aria_label(self.sidebar_title())
-                        .relative()
-                        .map(|sidebar| {
-                            if show_main {
-                                sidebar.w(px(width)).flex_none()
-                            } else {
-                                sidebar.flex_1().min_w_0()
-                            }
-                        })
-                        .h_full()
-                        .bg(tokens.surface_raised)
-                        .when(show_main, |sidebar| {
-                            sidebar.border_e(px(1.), cx).border_color(tokens.line)
-                        })
-                        .child(content),
-                )
-            })
-            .when_some(main, |row, content| {
-                row.child(
-                    v_flex()
-                        .id("main")
-                        .role(Role::Main)
                         .flex_1()
-                        .h_full()
                         .min_w_0()
-                        .on_scroll(cx.listener(Self::swiped_channel))
-                        .child(content),
-                )
+                        .h_full()
+                        .children(sidebar)
+                        .children(main)
+                        .children(foot),
+                ),
+                false => row.children(sidebar).children(main),
             })
             .when(show_main, |row| row.children(thread))
             .when(show_main && !thread_alone, |row| row.children(members))

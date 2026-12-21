@@ -2680,6 +2680,7 @@ impl Conversation {
                 .top_0()
                 .right_0()
                 .size(px(1.))
+                .not_by_touch()
                 .on_click(move |_, window, cx| {
                     let _ = this.update(cx, |conversation, cx| {
                         if touch {

@@ -52,7 +52,7 @@ export async function violations(app) {
 }
 
 /** What a person operates, which offers something to do to it unless it is disabled, and only then. */
-const OPERATED = new Set([
+export const OPERATED = new Set([
   "Button",
   "Link",
   "CheckBox",

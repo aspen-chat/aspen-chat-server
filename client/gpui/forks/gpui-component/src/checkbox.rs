@@ -346,6 +346,10 @@ impl RenderOnce for Checkbox {
             .when(focus_visible && self.focus_ring_enabled, |this| {
                 this.focus_ring_style(window, cx)
             })
+            // Aspen fork: tall enough for a finger to tell from the next.
+            .when(has_content && window.touch_area().is_some(), |this| {
+                this.py_2()
+            })
             .refine_style(&self.style)
             .child(
                 CheckboxIndicator::new()

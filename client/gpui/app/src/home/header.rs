@@ -8,6 +8,7 @@ use super::Home;
 use crate::icons::Icon;
 use crate::joining::bootstrapped;
 use crate::joining::invites::{offers_invites, open_invites};
+use crate::layout::BarButton as _;
 use crate::manage::settings::open_settings;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
@@ -59,7 +60,6 @@ pub(super) fn sidebar_bar(
                 .aria_label(title)
                 .min_w_0()
                 .flex_1()
-                .overflow_hidden()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(shown),
         )
@@ -84,7 +84,7 @@ impl Home {
         };
         Button::new("pane-back")
             .ghost()
-            .small()
+            .in_a_bar()
             .accessibility_label(label.clone())
             .tooltip(label)
             .child(Icon::ArrowLeft.along_text().size(px(18.)))
@@ -170,7 +170,7 @@ impl Home {
                 let sync = self.sync.clone();
                 Button::new("community-invite")
                     .ghost()
-                    .small()
+                    .in_a_bar()
                     .icon(Icon::UserPlus)
                     .accessibility_label(tr::invite_people())
                     .tooltip(tr::invite_people())
@@ -181,7 +181,7 @@ impl Home {
             let (sync, io) = (self.sync.clone(), self.io.clone());
             Button::new("community-settings")
                 .ghost()
-                .small()
+                .in_a_bar()
                 .icon(Icon::Wrench)
                 .accessibility_label(tr::community_settings::open())
                 .tooltip(tr::community_settings::open())

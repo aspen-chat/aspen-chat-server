@@ -42,6 +42,7 @@ use std::{
 };
 
 use super::ImageCacheProvider;
+use crate::window::touch_area::Control;
 
 #[cfg(feature = "stacker")]
 type StackSafe<T> = stacksafe::StackSafe<T>;
@@ -1307,6 +1308,21 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Aspen fork: has the element answer a finger around it, as one with a click listener does
+    /// ([`Window::set_touch_area`]), for an element pressed by a listener of another kind.
+    fn touch_control(mut self) -> Self {
+        self.interactivity().touch_control = true;
+        self
+    }
+
+    /// Aspen fork: has a finger ([`Window::set_touch_area`]) press what is behind the element as
+    /// though it were not there, for one drawn only for a pointer that hovers or for assistive
+    /// technology, which presses it still.
+    fn not_by_touch(mut self) -> Self {
+        self.interactivity().not_by_touch = true;
+        self
+    }
+
     /// Aspen fork: [`Self::occlude`], but for a press of the right button, which goes to the
     /// elements behind this one (`HitboxBehavior::BlockMouseExceptSecondaryPress`).
     fn occlude_except_secondary_press(mut self) -> Self {
@@ -2385,6 +2401,10 @@ pub struct Interactivity {
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
+    /// Aspen fork: see [`InteractiveElement::touch_control`].
+    pub(crate) touch_control: bool,
+    /// Aspen fork: see [`InteractiveElement::not_by_touch`].
+    pub(crate) not_by_touch: bool,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
@@ -2592,12 +2612,21 @@ impl Interactivity {
                     }
                 }
 
+                // Aspen fork: what clips the element, not what the element clips.
+                let around = window.content_mask();
                 window.with_text_style(style.text_style().cloned(), |window| {
                     window.with_content_mask(
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
+                                // Aspen fork: see `Window::set_touch_area`.
+                                if self.not_by_touch {
+                                    window.mark_control(hitbox.id, Control::Passed);
+                                } else if self.touch_control || !self.click_listeners.is_empty() {
+                                    window.mark_control(hitbox.id, Control::Pressed(around));
+                                }
+                                Some(hitbox)
                             } else {
                                 None
                             };
@@ -2644,6 +2673,7 @@ impl Interactivity {
             || !self.mouse_move_listeners.is_empty()
             || !self.mouse_exit_listeners.is_empty()
             || !self.file_drop_exit_listeners.is_empty()
+            || self.touch_control
             || !self.click_listeners.is_empty()
             || !self.aux_click_listeners.is_empty()
             || !self.scroll_listeners.is_empty()

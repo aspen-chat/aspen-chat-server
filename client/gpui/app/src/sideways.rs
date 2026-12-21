@@ -9,8 +9,11 @@
 //! which Tab reaches itself.
 
 use crate::theme::ActiveTokens as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// Whether the region has room to go the way a finger moving by `moved` takes it.
 pub fn room_toward(scroll: &ScrollHandle, moved: Pixels) -> bool {
@@ -62,6 +65,65 @@ impl Sideways {
         self.while_scrolling = true;
         self
     }
+}
+
+/// A row the whole width holding `controls`, each of which Tab reaches itself, in reading order and
+/// scrolling sideways where they are wider than it. The `kept`th is scrolled into view when the row
+/// first shows, and whenever it is another than it was or what is before it changes its width.
+pub fn controls(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    kept: usize,
+    controls: impl IntoIterator<Item = AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let shown = window
+        .use_keyed_state(format!("{id}-kept"), cx, |_, _| {
+            Rc::new(Cell::new(None::<(usize, Pixels, Pixels)>))
+        })
+        .read(cx)
+        .clone();
+    let handle = scroll.clone();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a row of controls, each a stop of its own"
+    )]
+    let row = div().id(id).w_full().overflow_x_scroll();
+    row.restrict_scroll_to_axis()
+        .track_scroll(scroll)
+        .flex()
+        .flex_row()
+        // A row as wide as what it holds, since what a reversed row runs over its left edge by
+        // cannot be scrolled to.
+        .child(
+            div()
+                .flex_row_dir(cx)
+                .flex_none()
+                .min_w_full()
+                .gap_1()
+                .on_children_prepainted(move |drawn, window, cx| {
+                    let Some(control) = drawn.get(kept).copied() else {
+                        return;
+                    };
+                    // From the left whichever way the row runs, as what is scrolled is counted.
+                    let left = drawn.iter().map(Bounds::left).min().unwrap_or_default();
+                    let place = (kept, control.left() - left, control.size.width);
+                    if shown.replace(Some(place)) == Some(place) {
+                        return;
+                    }
+                    let handle = handle.clone();
+                    window.defer(cx, move |window, _| {
+                        let view = handle.bounds();
+                        let before = (view.left() - control.left()).max(px(0.));
+                        let after = (control.right() - view.right()).max(px(0.));
+                        let at = handle.offset();
+                        handle.set_offset(point(at.x + before - after, at.y));
+                        window.refresh();
+                    });
+                })
+                .children(controls),
+        )
 }
 
 impl Styled for Sideways {
@@ -148,5 +210,99 @@ impl RenderOnce for Sideways {
                 keyed.set_offset(point(x, at.y));
                 window.refresh();
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::controls;
+    use gpui_kit::base::LayoutDirection;
+    use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+        ScrollHandle, Styled as _, TestAppContext, Window, div, px,
+    };
+
+    /// A row 200 wide of controls as wide as these, one of them kept in view.
+    struct Row {
+        widths: Vec<f32>,
+        kept: usize,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let drawn = self.widths.iter().enumerate().map(|(at, width)| {
+                div()
+                    .id(("control", at))
+                    .flex_none()
+                    .w(px(*width))
+                    .h(px(20.))
+                    .test_support()
+                    .into_any_element()
+            });
+            let drawn: Vec<_> = drawn.collect();
+            div()
+                .w(px(200.))
+                .child(controls("row", &self.scroll, self.kept, drawn, window, cx))
+        }
+    }
+
+    /// Where the kept control is drawn, across the row.
+    fn kept(rtl: bool, cx: &mut TestAppContext) -> Vec<(Pixels, Pixels)> {
+        if rtl {
+            cx.update(|cx| LayoutDirection::Rtl.set_global(cx));
+        }
+        let (row, cx) = cx.add_window_view(|_, _| Row {
+            widths: vec![80.; 5],
+            kept: 0,
+            scroll: ScrollHandle::new(),
+        });
+        let steps: [fn(&mut Row); 3] = [
+            |_| {},
+            |row| row.kept = 3,
+            // As a count arriving beside a name makes it wider.
+            |row| {
+                row.widths[1] += 130.;
+                row.widths[4] += 130.;
+            },
+        ];
+        let drawn = steps.map(|step| {
+            row.update(cx, |row, cx| {
+                step(row);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let kept = row.read_with(cx, |row, _| row.kept);
+            let bounds = cx.update(|window, _| window.find(("control", kept)).bounds());
+            (bounds.left(), bounds.right())
+        });
+        drawn.to_vec()
+    }
+
+    #[gpui_kit::test]
+    fn the_kept_control_stays_in_view(cx: &mut TestAppContext) {
+        let drawn = kept(false, cx);
+        assert_eq!(
+            drawn,
+            [
+                (px(0.), px(80.)),
+                (px(120.), px(200.)),
+                (px(120.), px(200.))
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_row_that_runs_right_to_left_starts_at_its_right(cx: &mut TestAppContext) {
+        let drawn = kept(true, cx);
+        assert_eq!(
+            drawn,
+            [
+                (px(120.), px(200.)),
+                (px(0.), px(80.)),
+                (px(120.), px(200.))
+            ]
+        );
     }
 }

@@ -19,6 +19,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::layout::BarButton as _;
 use crate::people_picker::{self, Choosing, Host};
 use crate::person_chip::{name_on_the_way, on_the_way};
 use crate::person_menu;
@@ -191,7 +192,7 @@ impl Home {
         let title = self.sidebar_title();
         let new = Button::new("dms-new")
             .ghost()
-            .small()
+            .in_a_bar()
             .icon(Icon::NotePencil)
             .accessibility_label(tr::dms::new_message())
             .tooltip(tr::dms::new_message())
@@ -797,7 +798,7 @@ impl Home {
                         .child(
                             Button::new("dm-add-people")
                                 .ghost()
-                                .small()
+                                .in_a_bar()
                                 .icon(Icon::UserPlus)
                                 .accessibility_label(tr::dms::add_people())
                                 .tooltip(tr::dms::add_people())
@@ -808,7 +809,7 @@ impl Home {
                         .child(
                             Button::new("dm-leave")
                                 .ghost()
-                                .small()
+                                .in_a_bar()
                                 .icon(Icon::SignOut)
                                 .accessibility_label(tr::dms::leave())
                                 .tooltip(tr::dms::leave())
@@ -849,7 +850,7 @@ impl Home {
             Some(
                 Button::new("dm-call")
                     .ghost()
-                    .small()
+                    .in_a_bar()
                     .icon(Icon::Phone)
                     .accessibility_label(label.clone())
                     .tooltip(label)

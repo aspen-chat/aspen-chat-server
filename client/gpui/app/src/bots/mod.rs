@@ -15,7 +15,7 @@ use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
-use crate::layout::medium_window;
+use crate::layout::list_and_pick;
 use crate::manage::{failed, hint};
 use crate::people_picker::{self, Choosing, Host};
 use crate::security::reauth::with_reauth;
@@ -807,8 +807,6 @@ impl BotsDialog {
             .test_support()
             .role(Role::Group)
             .aria_label(name.clone())
-            .flex_1()
-            .min_w_0()
             .gap_3()
             .p_4()
             .rounded_lg()
@@ -996,24 +994,16 @@ impl Render for BotsDialog {
                 bots.max_h(window.viewport_size().height * 0.75)
                     .overflow_y_scroll()
             })
-            .child(
-                div()
-                    .flex()
-                    .map(|panes| match medium_window(window) {
-                        true => panes.flex_row().items_start(),
-                        false => panes.flex_col(),
-                    })
-                    .gap_4()
-                    .child(
-                        v_flex()
-                            .when(medium_window(window), |list| list.w(px(240.)))
-                            .flex_none()
-                            .gap_4()
-                            .child(list)
-                            .child(form)
-                            .children(failed("bots-error", self.error.clone(), cx)),
-                    )
-                    .children(editor),
-            )
+            .child(list_and_pick(
+                v_flex().gap_4().child(list).child(form).children(failed(
+                    "bots-error",
+                    self.error.clone(),
+                    cx,
+                )),
+                px(240.).into(),
+                editor,
+                window,
+                cx,
+            ))
     }
 }

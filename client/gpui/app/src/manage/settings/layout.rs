@@ -9,6 +9,7 @@ use crate::failure::failure_text;
 use crate::home::CarriedRow as _;
 use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
 use crate::icons::Icon;
+use crate::layout::{FINGER_BUTTON, touch_only};
 use crate::manage::add::CreateCategory;
 use crate::manage::{failed, hint, open, open_confirm, open_name_form};
 use crate::motion::Glides;
@@ -356,6 +357,7 @@ fn row_button(
     Button::new(SharedString::from(id))
         .ghost()
         .xsmall()
+        .when(touch_only(), |button| button.size(FINGER_BUTTON))
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)

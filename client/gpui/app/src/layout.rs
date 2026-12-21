@@ -3,7 +3,17 @@
 
 use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::layout::medium_screen;
-use gpui_kit::Window;
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Sizable, Size};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, Div, IntoElement, Length, ParentElement as _, Pixels, Styled as _, Window, div, px,
+};
+
+/// How large a square about a control's middle answers a finger, however small the control is
+/// drawn (`tap-target`, the smallest a fingertip reliably hits).
+pub const TOUCH_AREA: Pixels = px(44.);
 
 /// Whether the window lays out as a wide screen (`useMediaQuery(MEDIUM_SCREEN)`): a phone's
 /// finger is the coarse pointer that makes a short window a phone's.
@@ -17,6 +27,24 @@ pub fn medium_window(window: &Window) -> bool {
         fine_pointer,
     )
 }
+
+/// How large a small button is drawn under a finger where 8px lie between it and the next: from the
+/// middle of one to the next's is [`TOUCH_AREA`].
+pub const FINGER_BUTTON: Pixels = px(36.);
+
+/// How large a button of a bar is drawn: small beside a mouse, and under a finger large enough that
+/// its neighbours leave it [`TOUCH_AREA`].
+pub trait BarButton: Sizable {
+    fn in_a_bar(self) -> Self {
+        if touch_only() {
+            self.with_size(Size::Medium)
+        } else {
+            self.small()
+        }
+    }
+}
+
+impl BarButton for Button {}
 
 /// 1 where the inline end is the right, -1 where it is the left, by which a distance across the
 /// window becomes one along the way text runs.
@@ -32,6 +60,44 @@ pub fn toward_end() -> f64 {
 /// beside the sidebar, whose title is the page's.
 pub fn pane_heading_level(window: &Window) -> usize {
     if medium_window(window) { 2 } else { 1 }
+}
+
+/// A list, `width` wide, and beside it what was picked in it; on one pane the list is above, each
+/// the whole width (`flex flex-col gap-4 md:flex-row`).
+pub fn list_and_pick(
+    list: impl IntoElement,
+    width: Length,
+    pick: Option<impl IntoElement>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let beside = medium_window(window);
+    div()
+        .flex()
+        .w_full()
+        .gap_4()
+        .map(|panes| match beside {
+            true => panes.flex_row_dir(cx).items_start(),
+            false => panes.flex_col(),
+        })
+        .child(
+            div()
+                .flex_none()
+                .map(|pane| match beside {
+                    true => pane.w(width),
+                    false => pane.w_full(),
+                })
+                .child(list),
+        )
+        .children(pick.map(|pick| {
+            div()
+                .min_w_0()
+                .map(|pane| match beside {
+                    true => pane.flex_1(),
+                    false => pane.w_full(),
+                })
+                .child(pick)
+        }))
 }
 
 /// Whether the device's one pointer is a finger (`(pointer: coarse)` with no fine pointer, the
@@ -102,5 +168,109 @@ mod browser {
                 cx.update(|cx| cx.refresh_windows());
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, ElementId, Pixels, TestAppContext, div, point, rgb, size};
+
+    /// Controls by name, each where it is drawn: left, top, width, and height.
+    struct Drawn(&'static [(&'static str, [f32; 4])]);
+
+    impl Render for Drawn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .children(self.0.iter().map(|(name, [x, y, width, height])| {
+                    div()
+                        .id(ElementId::from(*name))
+                        .absolute()
+                        .left(px(*x))
+                        .top(px(*y))
+                        .w(px(*width))
+                        .h(px(*height))
+                        .bg(rgb(0))
+                        .on_click(|_, _, _| {})
+                }))
+        }
+    }
+
+    /// The name of the control a press at each of `points` reaches.
+    fn reached(
+        cx: &mut TestAppContext,
+        drawn: &'static [(&'static str, [f32; 4])],
+        area: Option<Pixels>,
+        points: &[(f32, f32)],
+    ) -> Vec<Option<&'static str>> {
+        let window = cx.add_window(|window, _| {
+            window.set_touch_area(area);
+            Drawn(drawn)
+        });
+        cx.run_until_parked();
+        window
+            .update(cx, |_, window, _| {
+                points
+                    .iter()
+                    .map(|(x, y)| {
+                        let at = window.control_at(point(px(*x), px(*y)))?;
+                        let found = drawn.iter().find(|(_, [left, top, width, height])| {
+                            at.origin == point(px(*left), px(*top))
+                                && at.size == size(px(*width), px(*height))
+                        });
+                        Some(found.expect("a control that was drawn").0)
+                    })
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_small_control_answers_a_finger_around_it(cx: &mut TestAppContext) {
+        const DRAWN: &[(&str, [f32; 4])] = &[("small", [100., 100., 20., 20.])];
+        let points = [(110., 110.), (89., 131.), (87., 110.), (110., 133.)];
+        assert_eq!(
+            reached(cx, DRAWN, Some(TOUCH_AREA), &points),
+            [Some("small"), Some("small"), None, None]
+        );
+        assert_eq!(
+            reached(cx, DRAWN, None, &points),
+            [Some("small"), None, None, None]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn between_two_controls_the_nearer_is_pressed(cx: &mut TestAppContext) {
+        const DRAWN: &[(&str, [f32; 4])] = &[
+            ("first", [100., 100., 20., 20.]),
+            ("second", [124., 100., 20., 20.]),
+        ];
+        // Within the first, though in the second's area, and to either side of halfway between.
+        let points = [(119., 110.), (121., 110.), (123., 110.)];
+        assert_eq!(
+            reached(cx, DRAWN, Some(TOUCH_AREA), &points),
+            [Some("first"), Some("first"), Some("second")]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_row_gives_way_to_its_own_button_and_to_no_other_rows(cx: &mut TestAppContext) {
+        const DRAWN: &[(&str, [f32; 4])] = &[
+            ("row", [0., 100., 300., 32.]),
+            ("next row", [0., 132., 300., 32.]),
+            ("options", [270., 106., 20., 20.]),
+        ];
+        let points = [(260., 116.), (280., 130.), (280., 134.), (200., 116.)];
+        assert_eq!(
+            reached(cx, DRAWN, Some(TOUCH_AREA), &points),
+            [
+                Some("options"),
+                Some("options"),
+                Some("next row"),
+                Some("row")
+            ]
+        );
     }
 }

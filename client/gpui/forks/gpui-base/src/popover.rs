@@ -465,6 +465,10 @@ impl RenderOnce for Popover {
                     cx.notify(parent_view_id);
                 }
             })
+            // Aspen fork: pressed by a finger near it too.
+            .when(self.mouse_button == MouseButton::Left, |popup| {
+                popup.touch_control()
+            })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
                 move |_, window, cx| {
