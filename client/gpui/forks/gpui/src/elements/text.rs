@@ -1068,7 +1068,9 @@ impl TextLayout {
         let mut line_start_ix = 0;
         for line in &element_state.lines {
             let line_bottom = line_origin.y + line.size(line_height).height;
-            if position.y > line_bottom {
+            // Aspen fork: a point where two lines meet is the lower one's, whose carets start
+            // there; upstream gives it to the upper one, as a row past its last.
+            if position.y >= line_bottom {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {

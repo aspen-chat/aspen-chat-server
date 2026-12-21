@@ -91,7 +91,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     caret goes to), and the new `selection_bounds` (`WrappedLineLayout::selection_bounds` for each
     line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
     as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
-    place and an emoji drawn over its room lands beside it.
+    place and an emoji drawn over its room lands beside it. A point where two lines meet is the
+    lower one's, whose carets start there; upstream gives it to the upper one, past its last row, so
+    a word double-clicked and dragged from into the next line selected others.
   - `TextLayout::row_bounds` answers where a range is drawn, a box for each row it reaches, which
     the positions of its ends do not say of right-to-left and bidirectional text.
   - `TextLayout::set_selected` draws what of a text is selected, on a ground and in an ink of its
@@ -903,7 +905,7 @@ a menu arriving and leaving, and a popover leaving, in the app:
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: \
-  shield:: tabs::
+  shield:: tabs:: text_selection::
 rm Cargo.lock
 ```
 
