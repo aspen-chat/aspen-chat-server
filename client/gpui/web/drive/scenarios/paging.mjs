@@ -92,6 +92,17 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   await guest.click("Withdraw", "Button");
   await phone.find("Files", "Button");
 
+  // On a computer the screen holds them, but in a window so narrow that its call is pages too.
+  await guest.page.setViewportSize({ width: 600, height: 720 });
+  await guest.find("Pages of the call", "List");
+  await guest.gone("Offer a file", "Button");
+  await guest.click("Files", "Button");
+  await guest.find("Offer a file", "Button");
+  await guest.page.keyboard.press("Escape");
+  await guest.gone("Files", "Dialog");
+  await guest.page.setViewportSize({ width: 1100, height: 720 });
+  await guest.find("Offer a file", "Button");
+
   // A screen shared is a page, the people another.
   await guest.click("Share screen", "Button");
   await shows(phone, "Page 1 of 2");
@@ -107,9 +118,24 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   assert.equal((await phone.tree()).all("Sharing a screen", "Image").length, 1);
   assert.deepEqual(await audited(phone, "screen-page"), []);
 
-  // A finger that goes a little way, slowly, leaves the page where it was; past halfway toward
-  // the inline start it shows the next, and the member drawer does not come out with it.
+  // The pages go as far as the finger has gone.
   const y = pages.y + pages.height / 2;
+  await finger.down({ x: 300, y });
+  await finger.move({ x: 200, y });
+  await phone.until(async () => {
+    const { x } = (await phone.find(`${other}'s screen`, "Image")).bounds;
+    return Math.abs(screen.x - 100 - x) <= 2;
+  }, "the page to be 100 pixels along under the finger");
+  await finger.move({ x: 300, y });
+  await finger.let_go();
+  await phone.until(async () => {
+    const { x } = (await phone.find(`${other}'s screen`, "Image")).bounds;
+    return Math.abs(screen.x - x) <= 1;
+  }, "the page to be back in its place");
+  assert.equal(await page(phone), "Page 1 of 2", "a finger that came back");
+
+  // One that goes a little way, slowly, leaves the page where it was; past halfway toward the
+  // inline start it shows the next, and the member drawer does not come out with it.
   await finger.drag({ x: 300, y }, { x: 240, y }, 400);
   await phone.page.waitForTimeout(300);
   assert.equal(await page(phone), "Page 1 of 2", "a short slow drag");
@@ -184,15 +210,20 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   await phone.page.mouse.move(PHONE.viewport.width / 2, y);
   await phone.page.mouse.wheel(150, 0);
   await shows(phone, "Page 2 of 2");
-  // Once this gesture has rested.
-  await phone.page.waitForTimeout(500);
-  await phone.page.mouse.wheel(-40, 0);
-  await phone.page.waitForTimeout(100);
-  await phone.page.mouse.wheel(-40, 0);
-  await phone.page.waitForTimeout(100);
-  assert.equal(await page(phone), "Page 2 of 2", "a wheel that has not gone a quarter page");
-  await phone.page.mouse.wheel(-40, 0);
+  const rests = () => phone.page.waitForTimeout(500);
+  await rests();
+  await phone.page.mouse.wheel(-60, 0);
+  await rests();
+  assert.equal(await page(phone), "Page 2 of 2", "a wheel that went less than a quarter page");
+  // Sent together, so a busy machine puts no rest between them.
+  await Promise.all([phone.page.mouse.wheel(-60, 0), phone.page.mouse.wheel(-60, 0)]);
   await shows(phone, "Page 1 of 2");
+
+  // With motion they slide, and come to rest in their places.
+  await phone.page.emulateMedia({ reducedMotion: "no-preference" });
+  await finger.throw({ x: 200, y }, { x: 100, y });
+  await shows(phone, "Page 2 of 2");
+  near((await finger.resting(other, "ListItem")).x, theirs.x + theirs.width / 2, "a page at rest");
   assert.deepEqual(phone.errors, []);
   assert.deepEqual(guest.errors, []);
 }
