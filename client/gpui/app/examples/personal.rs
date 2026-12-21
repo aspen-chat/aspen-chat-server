@@ -32,8 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Screen, click, is_message_box, linger, no_close_only_buttons, press, save, show_section,
-    shows_box, sign_in, type_into,
+    BoxOf, Screen, click, click_at, is_message_box, linger, no_close_only_buttons, press, save,
+    show_section, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -655,7 +655,14 @@ fn thread_head(
                     .is_some_and(|label| label.starts_with(&tr::threads::replies(2)))
             })
             .expect("the thread's summary");
-        click(window, &summary, cx);
+        // On its count: the message beneath, if the pointer was over it, has its actions over the
+        // rest of the line.
+        let bounds = summary.bounds();
+        click_at(
+            window,
+            point(bounds.left() + px(24.), bounds.center().y),
+            cx,
+        );
     })
     .unwrap();
     settle(

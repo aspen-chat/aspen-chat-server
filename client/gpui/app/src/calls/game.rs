@@ -253,6 +253,7 @@ impl Render for GameDialog {
                     Button::new("game-share")
                         .primary()
                         .label(tr::voice::share_game_choose_window())
+                        .loading(self.starting)
                         .disabled(self.starting)
                         .on_click(cx.listener(|dialog, _, window, cx| dialog.share(window, cx))),
                 )

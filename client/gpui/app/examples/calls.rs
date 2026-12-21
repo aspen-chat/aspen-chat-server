@@ -331,6 +331,9 @@ fn own_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, screens: &Pa
     shows(cx, window, &tr::voice::pick_screen_number("1".to_owned()));
     shows(cx, window, &tr::voice::pick_screen_number("2".to_owned()));
     shows(cx, window, window_name);
+    for place in ["voice-share", "call-bar"] {
+        shows_within(cx, window, place, &tr::voice::choosing_share());
+    }
     save(cx, window, screens, "09-source-picker");
 
     press(cx, window, "escape");

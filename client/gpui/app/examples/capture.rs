@@ -32,6 +32,8 @@ mod support;
 
 #[path = "../../webrtc/tests/support/private_bus.rs"]
 mod private_bus;
+#[path = "../../webrtc/tests/support/private_pipewire.rs"]
+mod private_pipewire;
 
 use aspen_client_core::game_capture::AUDIO_REFRESH;
 use aspen_client_core::i18n::tr;
@@ -42,6 +44,7 @@ use aspen_gpui::calls::engine::CallEngine;
 use aspen_gpui::calls::live::{CallAudio, CallCamera, CallScreen};
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
+use private_pipewire::{PipeWire, command, run_directory};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -65,46 +68,11 @@ const FRAMES: usize = 30;
 const GAME: &str = "Driver Game";
 const MUSIC: &str = "Driver Music";
 
-/// The daemon: protocol, clients' nodes and links, and a driver for nodes no device drives.
-/// `module-access` gives each client its permissions, without which none is answered.
-const PIPEWIRE_CONF: &str = r#"
-context.properties = {
-    support.dbus = false
-    core.daemon = true
-    core.name = pipewire-0
-    default.clock.rate = 48000
-}
-context.spa-libs = {
-    audio.convert.* = audioconvert/libspa-audioconvert
-    support.*       = support/libspa-support
-}
-context.modules = [
-    { name = libpipewire-module-protocol-native }
-    { name = libpipewire-module-access }
-    { name = libpipewire-module-client-node }
-    { name = libpipewire-module-adapter }
-    { name = libpipewire-module-link-factory }
-    { name = libpipewire-module-metadata }
-    { name = libpipewire-module-spa-node-factory }
-]
-context.objects = [
-    { factory = spa-node-factory
-        args = {
-            factory.name    = support.node.driver
-            node.name       = Dummy-Driver
-            node.group      = pipewire.dummy
-            priority.driver = 20000
-        }
-    }
-]
-"#;
-
 /// A PipeWire daemon of the driver's own and the players playing into it, each stopped when
 /// this is dropped.
 struct Rig {
     work: PathBuf,
-    run: PathBuf,
-    daemon: Child,
+    _daemon: PipeWire,
     players: Vec<(&'static str, Child)>,
     /// Set to end the stand-in for a session manager (`configure_captures`).
     done: Arc<AtomicBool>,
@@ -118,41 +86,18 @@ impl Rig {
     ///
     /// Sets the environment, so it must be called before any thread that reads it starts.
     unsafe fn start(work: &Path) -> Rig {
-        let run = work.join("run");
-        let _ = std::fs::remove_dir_all(&run);
-        std::fs::create_dir_all(&run).unwrap();
-        let conf = work.join("pipewire.conf");
-        std::fs::write(&conf, PIPEWIRE_CONF).unwrap();
+        let daemon = PipeWire::start(work);
         write_tone(&work.join("tone.wav"));
         // SAFETY: the caller calls this before any other thread starts.
-        unsafe { std::env::set_var("PIPEWIRE_RUNTIME_DIR", &run) };
-        let log = std::fs::File::create(work.join("pipewire.log")).unwrap();
-        let daemon = Command::new("pipewire")
-            .arg("-c")
-            .arg(&conf)
-            .env("XDG_RUNTIME_DIR", &run)
-            .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
-            .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .spawn()
-            .expect("pipewire starts");
-        let socket = run.join("pipewire-0");
-        for _ in 0..250 {
-            if socket.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(socket.exists(), "the driver's PipeWire made no socket");
+        unsafe { std::env::set_var("PIPEWIRE_RUNTIME_DIR", run_directory(work)) };
         let done = Arc::new(AtomicBool::new(false));
         let manager = std::thread::spawn({
-            let (run, done) = (run.clone(), done.clone());
-            move || configure_captures(&run, &done)
+            let (work, done) = (work.to_owned(), done.clone());
+            move || configure_captures(&work, &done)
         });
         Rig {
             work: work.to_owned(),
-            run,
-            daemon,
+            _daemon: daemon,
             players: Vec::new(),
             done,
             manager: Some(manager),
@@ -164,15 +109,13 @@ impl Rig {
     /// manager would otherwise make.
     fn play(&mut self, name: &'static str) {
         let log = std::fs::File::create(self.work.join(format!("{name}.log"))).unwrap();
-        let player = Command::new("pw-play")
+        let player = command(&self.work, "pw-play")
             .arg("-P")
             .arg(format!(
                 "{{ application.name = \"{name}\" node.always-process = true \
                  adapter.auto-port-config = {{ mode = dsp monitor = false position = preserve }} }}"
             ))
             .arg(self.work.join("tone.wav"))
-            .env("XDG_RUNTIME_DIR", &self.run)
-            .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
@@ -202,8 +145,6 @@ impl Drop for Rig {
             let _ = player.kill();
             let _ = player.wait();
         }
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
     }
 }
 
@@ -216,15 +157,11 @@ const CAPTURE_PORTS: &str = r#"{ "direction": "Input", "mode": "dsp", "monitor":
 
 /// Stands in for a session manager until `done`: each capture stream of the helper's that
 /// appears in the graph is given its ports (`CAPTURE_PORTS`).
-fn configure_captures(run: &Path, done: &AtomicBool) {
+fn configure_captures(work: &Path, done: &AtomicBool) {
     let mut configured = std::collections::HashSet::new();
     while !done.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
-        let Ok(dump) = Command::new("pw-dump")
-            .env("PIPEWIRE_RUNTIME_DIR", run)
-            .stderr(Stdio::null())
-            .output()
-        else {
+        let Ok(dump) = command(work, "pw-dump").stderr(Stdio::null()).output() else {
             continue;
         };
         let Ok(objects) = serde_json::from_slice::<Vec<serde_json::Value>>(&dump.stdout) else {
@@ -239,9 +176,8 @@ fn configure_captures(run: &Path, done: &AtomicBool) {
                 continue;
             }
             let id = object["id"].as_u64().unwrap_or_default();
-            let set = Command::new("pw-cli")
+            let set = command(work, "pw-cli")
                 .args(["set-param", &id.to_string(), "PortConfig", CAPTURE_PORTS])
-                .env("PIPEWIRE_RUNTIME_DIR", run)
                 .stdout(Stdio::null())
                 .status();
             assert!(

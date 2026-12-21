@@ -61,8 +61,11 @@ pub(super) struct Own {
     /// Tells the window what became of a share, by its serial, from its capture thread, which
     /// may tell before `WebRtc::open_screen` has returned its track.
     shares: Option<mpsc::UnboundedSender<(u64, ShareState)>>,
-    /// The serial of the latest share asked for.
+    /// The serial of the latest share asked for, which one forgotten (`Calls::forget_share`) is no
+    /// longer known by.
     share_serial: u64,
+    /// Whether the latest share asked for has yet to be picked, or come to nothing.
+    choosing: bool,
     _shares: Option<Task<()>>,
     /// The game's share asked for, until it starts or comes to nothing.
     game: Option<GameShare>,
@@ -332,19 +335,23 @@ impl Calls {
         self.share(ScreenContent::Detail, window, cx);
     }
 
+    pub(super) fn choosing_share(&self) -> bool {
+        self.own.choosing
+    }
+
     /// Asks for a share of `content`; the serial it is known by, or `None` when there is no
-    /// call to share into.
+    /// call to share into, or another is chosen or sent already.
     fn share(
         &mut self,
         content: ScreenContent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        if self.engine.is_none() || self.own.shares.is_none() {
+        if self.engine.is_none() || self.own.shares.is_none() || self.sharing() != Sharing::No {
             return None;
         }
         self.share_failure = None;
-        self.forget_game();
+        self.own.choosing = true;
         self.own.share_serial += 1;
         let serial = self.own.share_serial;
         if let Some(CallScreen(choice)) = cx.try_global::<CallScreen>().cloned() {
@@ -378,8 +385,7 @@ impl Calls {
                 (Picker::System | Picker::Unsupported, _) => None,
             };
             let _ = calls.update_in(cx, |calls, window, cx| {
-                // Another share asked for since, or the call left, decides instead.
-                if calls.own.share_serial != serial || !connected(calls.state.status) {
+                if calls.own.share_serial != serial {
                     return;
                 }
                 match (picker, sources) {
@@ -390,14 +396,10 @@ impl Calls {
                         calls.pick_source(serial, sources, forcing, content, window, cx)
                     }
                     (Picker::Own, None) => {
-                        calls.share_failure = Some(ShareFailure::Failed);
-                        calls.forget_game();
-                        cx.notify();
+                        calls.share_came_to_nothing(Some(ShareFailure::Failed), cx)
                     }
                     (Picker::Unsupported, _) => {
-                        calls.share_failure = Some(ShareFailure::Unsupported);
-                        calls.forget_game();
-                        cx.notify();
+                        calls.share_came_to_nothing(Some(ShareFailure::Unsupported), cx)
                     }
                 }
             });
@@ -407,8 +409,9 @@ impl Calls {
         Some(serial)
     }
 
-    /// Opens the app's own picker over `window` with `sources` for the share `serial`; what is
-    /// picked is shared, or the pattern where the sources are the drivers' (`forced`).
+    /// Opens the app's own picker over `window` with `sources` for the share `serial`, which
+    /// closes once that share is no longer asked for, the call left; what is picked is shared, or
+    /// the pattern where the sources are the drivers' (`forced`).
     fn pick_source(
         &mut self,
         serial: u64,
@@ -418,14 +421,17 @@ impl Calls {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let calls = cx.entity().downgrade();
+        let calls = cx.entity();
+        let asking = calls.downgrade();
         source_picker::open(
             sources,
             Box::new(move |picked, cx| {
-                let _ = calls.update(cx, |calls, cx| {
+                let _ = asking.update(cx, |calls, cx| {
                     calls.picked(serial, picked, forced, content, cx)
                 });
             }),
+            &calls,
+            move |calls| calls.own.share_serial == serial,
             window,
             cx,
         );
@@ -441,16 +447,13 @@ impl Calls {
         content: ScreenContent,
         cx: &mut Context<Self>,
     ) {
-        if self.own.share_serial != serial || !connected(self.state.status) {
+        if self.own.share_serial != serial {
             return;
         }
         match picked {
             Some(_) if forced => self.open_share(serial, ScreenChoice::Pattern, content, cx),
             Some(source) => self.open_share(serial, ScreenChoice::Source(source), content, cx),
-            None => {
-                self.forget_game();
-                cx.notify();
-            }
+            None => self.share_came_to_nothing(None, cx),
         }
     }
 
@@ -463,7 +466,7 @@ impl Calls {
         cx: &mut Context<Self>,
     ) {
         let (Some(engine), Some(shares)) = (&self.engine, &self.own.shares) else {
-            return;
+            return self.share_came_to_nothing(Some(ShareFailure::Failed), cx);
         };
         let shares = shares.clone();
         let opened = engine.start_share(
@@ -475,9 +478,17 @@ impl Calls {
             self.refused(MediaSource::Screen),
         );
         if !opened {
-            self.share_failure = Some(ShareFailure::Failed);
-            self.forget_game();
+            return self.share_came_to_nothing(Some(ShareFailure::Failed), cx);
         }
+        cx.notify();
+    }
+
+    /// The share asked for ended with nothing of it sent, as the share control shows and
+    /// `failure` says, `None` for one the user declined; a game's answer is dropped with it.
+    fn share_came_to_nothing(&mut self, failure: Option<ShareFailure>, cx: &mut Context<Self>) {
+        self.own.choosing = false;
+        self.own.game = None;
+        self.share_failure = failure;
         cx.notify();
     }
 
@@ -490,22 +501,25 @@ impl Calls {
         let Some(track) = engine.screen().filter(|_| serial == self.own.share_serial) else {
             return;
         };
+        let given = engine.given(&track);
         match state {
-            ShareState::Started => engine.picked(&track),
+            ShareState::Started => {
+                engine.picked(&track);
+                self.own.choosing = false;
+                self.send_game_sound(serial, &track, cx);
+            }
             ShareState::Declined => {
                 engine.stop_share(Some(&track));
-                self.forget_game();
+                self.share_came_to_nothing(None, cx);
             }
             ShareState::Ended => {
-                if !engine.given(&track) {
-                    self.share_failure = Some(ShareFailure::Failed);
-                }
                 engine.stop_share(Some(&track));
-                self.forget_game();
+                if !given {
+                    // WebRTC's own lines before this one say what failed.
+                    log::warn!("the share ended before anything of it was sent");
+                    self.share_came_to_nothing(Some(ShareFailure::Failed), cx);
+                }
             }
-        }
-        if state == ShareState::Started {
-            self.send_game_sound(serial, &track, cx);
         }
         self.follow_video(cx);
         cx.notify();
@@ -540,15 +554,15 @@ impl Calls {
         }));
     }
 
-    /// The call was left: a share still being picked comes to nothing.
+    /// The call was left: its share ends, and one still being picked comes to nothing, whatever
+    /// is answered in its picker afterwards.
     pub(super) fn forget_share(&mut self) {
-        self.forget_game();
-    }
-
-    /// The share asked for came to nothing, or another takes its place: a game's answer is
-    /// dropped with it.
-    fn forget_game(&mut self) {
+        self.own.share_serial += 1;
+        self.own.choosing = false;
         self.own.game = None;
+        if let Some(engine) = &self.engine {
+            engine.stop_share(None);
+        }
     }
 
     /// Shares a game as the Linux desktop does (`GameCaptureDialog`'s button): the picture is
@@ -564,9 +578,7 @@ impl Calls {
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let (told, answer) = oneshot::channel();
-        if !self.sharing()
-            && let Some(serial) = self.share(ScreenContent::Motion, window, cx)
-        {
+        if let Some(serial) = self.share(ScreenContent::Motion, window, cx) {
             self.own.game = Some(GameShare {
                 serial,
                 sound,

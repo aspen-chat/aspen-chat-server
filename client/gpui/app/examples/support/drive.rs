@@ -388,10 +388,14 @@ pub fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &s
 /// Clicks the middle of `element`, found by its label, since controls of one kind share their
 /// element ids.
 pub fn click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
-    let center = element.bounds().center();
-    window.pointer_move(center, None, cx);
-    window.pointer_down(center, MouseButton::Left, cx);
-    window.pointer_up(center, MouseButton::Left, cx);
+    click_at(window, element.bounds().center(), cx);
+}
+
+/// Clicks at `position`, the pointer moved there first.
+pub fn click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.pointer_move(position, None, cx);
+    window.pointer_down(position, MouseButton::Left, cx);
+    window.pointer_up(position, MouseButton::Left, cx);
 }
 
 /// Double clicks the middle of `element`.
@@ -717,6 +721,31 @@ pub fn shows_within(
     settle_on(cx, window, &format!("{label} in {scope}"), |window| {
         in_scope(window, scope, label).is_some()
     });
+}
+
+/// Has `window` write its accessibility, which it does only while something reads it: an adapter
+/// that asks for it once, as a screen reader connecting does, and reads nothing more.
+pub fn write_accessibility(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let attached = cx
+        .update_window(window, |_, window, _| {
+            window.attach_a11y_adapter(|callbacks| {
+                std::thread::spawn(move || {
+                    let _ = (callbacks.activation)();
+                    // Kept for as long as the window, so the adapter never reads as gone.
+                    std::mem::forget(callbacks.deactivation);
+                });
+                Box::new(|_| {})
+            })
+        })
+        .unwrap();
+    assert!(attached, "the window takes an adapter");
+    settle(cx, window, |window| window.is_a11y_active());
+}
+
+/// The accessibility `window` last wrote (`write_accessibility`), as GPUI's inspector shows it.
+pub fn accessibility(window: &Window) -> serde_json::Value {
+    let tree = window.debug_a11y_tree_json();
+    serde_json::from_str(&tree.expect("the window's accessibility tree")).unwrap()
 }
 
 /// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.

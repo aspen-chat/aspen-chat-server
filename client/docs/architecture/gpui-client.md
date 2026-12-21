@@ -2868,33 +2868,45 @@ desktop's; In a browser, below, says where the web build differs.
   sender's statistics. The portal answers over D-Bus, dispatched on a GLib main context the share's
   own thread makes and iterates. `ShareEvents` hears whether the user picked (`Started`), closed the
   picker (`Declined`), or the share failed or was stopped from the system's own control (`Ended`).
-  The portal gives no sound, so a share from Linux has none but a game's (below), and a share from
-  macOS has none, as the Electron app's on macOS has none: it takes the system's sound along only on
-  Windows (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture
-  helper, which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the
-  portal whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a
-  desktop whose portal offers neither, or has no portal, gets the `unsupported` failure rather than
-  a picker that never comes. A macOS before 14 has no such picker (`screen_picker_available`,
-  WebRTC's own check), so the app opens its own, `calls::source_picker` (the TypeScript client's
-  `SourcePickerDialog`), which `source_picker::choose` picks after the system's and before none:
-  `shareable_sources` lists the screens and windows through WebRTC's capturers that predate
-  ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its
-  thumbnail and from its display stream while it is shared, the share's thread turning the run loop
-  the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame
-  scaled into 320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile
-  shares that source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows
-  no failure, as declining the system's picker does. The listing opens a capture of each, so it is
-  made only once a share is asked for, and on the background executor. On macOS closing the picker
-  is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
-  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
-  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
-  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
-  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
-  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
-  screen, and nothing shared. `CallSources` forces the app's own picker with sources of the
-  driver's, on any desktop, and shares the pattern for the source picked: `--example calls` opens
-  it, requires the screens named by their place and the window by its name, declines it by Escape
-  with nothing shared, and then shares from it.
+  Until something is picked, in the system's picker or the app's own, the user is choosing
+  (`calls::live::Sharing`), which is not sharing: both share controls say so, busy and taking no
+  press, nothing is sent, and nothing reads as shared. WebRTC keeps the portal's request to itself
+  and a browser gives no way to close its picker, so the app offers no cancel of its own; closing
+  the picker is the cancel. Leaving the call closes the share's session with the portal and the
+  app's own picker, and whatever a picker left open answers afterwards is ignored. The portal gives
+  no sound, so a share from Linux has none but a game's (below), and a share from macOS has none, as
+  the Electron app's on macOS has none: it takes the system's sound along only on Windows
+  (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture helper,
+  which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the portal
+  whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a desktop whose
+  portal offers neither, or has no portal, gets the `unsupported` failure rather than a picker that
+  never comes. A macOS before 14 has no such picker (`screen_picker_available`, WebRTC's own check),
+  so the app opens its own, `calls::source_picker` (the TypeScript client's `SourcePickerDialog`),
+  which `source_picker::choose` picks after the system's and before none: `shareable_sources` lists
+  the screens and windows through WebRTC's capturers that predate ScreenCaptureKit
+  (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its thumbnail and
+  from its display stream while it is shared, the share's thread turning the run loop the stream
+  reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame scaled into
+  320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile shares that
+  source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows no failure,
+  as declining the system's picker does. The listing opens a capture of each, so it is made only
+  once a share is asked for, and on the background executor. On macOS closing the picker is told by
+  ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for `Declined` only
+  while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for checks, which
+  never open a picker on the desktop they run on. WebRTC waits for the desktop portal's answer to an
+  open picker for as long as it takes, so the shim watches the portal's name on the session bus
+  until the share's first frame (`PortalWatch`): a portal gone before then ends the share as failed,
+  which the control says, offering it again. `webrtc/tests/portal.rs` asks on a private D-Bus bus
+  that starts no service (`webrtc/tests/support/private_bus.rs`), with no portal there and with one
+  of the test's own (`webrtc/tests/support/fake_portal.rs`) whose picker is closed, that fails, and
+  that crashes while its picker is open, and `--example share_portal` starts a share from a voice
+  channel's header in each case, and requires both controls choosing while the picker is open, what
+  is said of the share on the call bar and the channel's screen, and sharing offered again. It also
+  leaves the call with the picker open, and has a screen picked, whose picture a PipeWire of the
+  driver's own gives (`webrtc/tests/support/test_screen.rs`). `CallSources` forces the app's own
+  picker with sources of the driver's, on any desktop, and shares the pattern for the source picked:
+  `--example calls` opens it, requires the screens named by their place and the window by its name,
+  declines it by Escape with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2980,10 +2992,10 @@ desktop's; In a browser, below, says where the web build differs.
     `calls::live::Unsent`), each until its own line is dismissed or the source is sent again. The
     TypeScript client keeps a microphone the voice server refused only in the call's `error`, which
     its call bar shows only once the call has failed, so it shows nothing of it. A voice channel's
-    header has Share screen (Stop sharing while the user shares) too, while the user is in its call
-    and may share (`ShareControl`'s `panel`), and why the screen is not sent shows at the top of the
-    channel's screen as well; on one pane, where the header has no room for it, and in a DM's call,
-    the call bar alone has both;
+    header has Share screen (Choosing what to share… while its picker is open, and Stop sharing
+    while the user shares) too, while the user is in its call and may share (`ShareControl`'s
+    `panel`), and why the screen is not sent shows at the top of the channel's screen as well; on
+    one pane, where the header has no room for it, and in a DM's call, the call bar alone has both;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave

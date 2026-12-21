@@ -1,5 +1,6 @@
 //! What assistive technology is told of each control of the kit that can be disabled: that it is,
-//! and nothing to do to it, or that it is not, and what to do.
+//! and nothing to do to it, or that it is not, and what to do; and of a button shown loading, that
+//! it is busy.
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -151,21 +152,23 @@ fn offered(aria: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
+/// The accessibility tree of the control `make` makes.
+fn told(make: Make, disabled: bool, cx: &mut TestAppContext) -> serde_json::Value {
+    let (_, cx) = cx.add_window_view(|_, _| Shown { make, disabled });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    serde_json::from_str(&tree.expect("an accessibility tree")).unwrap()
+}
+
 #[gpui_kit::test]
 fn a_disabled_control_says_so_and_offers_nothing(cx: &mut TestAppContext) {
     cx.update(gpui_kit::component::init);
     let mut wrong = Vec::new();
     for (name, count, make) in CONTROLS {
         for disabled in [false, true] {
-            let (_, cx) = cx.add_window_view(|_, _| Shown {
-                make: *make,
-                disabled,
-            });
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.simulate_accessibility_activation();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let tree = cx.update(|window, _| window.debug_a11y_tree_json());
-            let tree = serde_json::from_str(&tree.expect("an accessibility tree")).unwrap();
+            let tree = told(*make, disabled, cx);
             let found = operated(&tree);
             assert_eq!(found.len(), *count, "{name}: {tree:#}");
             for aria in &found {
@@ -178,4 +181,23 @@ fn a_disabled_control_says_so_and_offers_nothing(cx: &mut TestAppContext) {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui_kit::test]
+fn a_loading_button_says_it_is_busy(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::component::init);
+    let made: [(bool, Make); 2] = [
+        (false, |_, _, _| {
+            Button::new("button").label("Press").into_any_element()
+        }),
+        (true, |_, _, _| {
+            let button = Button::new("button").label("Press");
+            button.loading(true).into_any_element()
+        }),
+    ];
+    for (loading, make) in made {
+        let found = operated(&told(make, false, cx));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["busy"] == true, loading, "{}", found[0]);
+    }
 }
