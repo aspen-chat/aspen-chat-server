@@ -613,6 +613,116 @@ fn a_row_is_named_by_all_its_message_says(cx: &mut TestAppContext) {
     );
 }
 
+const RUDE: &str = "11111111-1111-7111-8111-000000000002";
+const ELSEWHERE: &str = "eeeeeeee-eeee-7eee-8eee-000000000004";
+const ECHOED: &str = "eeeeeeee-eeee-7eee-8eee-000000000005";
+
+/// `deployment`, its channel holding a message by [`RUDE`] and an echo of their reply in a thread,
+/// then [`TOLD`], which answers that message and links to another of theirs with a covered picture.
+fn told_of_another(request: &Request) -> Response {
+    if path(request) != format!("/api/v1/channels/{CHANNEL}/messages") {
+        return deployment(request);
+    }
+    let by_them = |id: &str, channel: &str, content: &str| {
+        let mut message = message(id, channel, content, None);
+        message["author"] = RUDE.into();
+        message
+    };
+    let mut echo = by_them(REPLY, CHANNEL, "");
+    echo["kind"] = "threadEcho".into();
+    echo["echoOf"] = ECHOED.into();
+    let mut linked = by_them(ELSEWHERE, THREAD, "A rude link with ||a secret||");
+    linked["attachments"] = json!([PICTURE]);
+    let mut told = message(TOLD, CHANNEL, "Did you see this?", None);
+    told["replyTo"] = STARTER.into();
+    told["linkedMessages"] = json!([ELSEWHERE]);
+    let picture = record_json(
+        "attachment",
+        json!({
+            "id": PICTURE, "fileName": "img.png", "mimeType": "image/png", "spoiler": true,
+            "downloadUrl": "https://files.invalid/img.png", "inline": true,
+            "description": "A rude picture",
+        }),
+    );
+    json(
+        200,
+        json!({
+            "data": [by_them(STARTER, CHANNEL, "A rude remark"), echo, told],
+            "included": {
+                "users": [record_json("user", json!({ "id": RUDE, "name": "rude" }))],
+                "attachments": [picture],
+                "messages": [by_them(ECHOED, THREAD, "A rude reply"), linked],
+                "linkedMessages": [
+                    { "community": COMMUNITY, "id": ELSEWHERE, "state": "available" },
+                ],
+            },
+            "moreBefore": false, "moreAfter": false,
+        }),
+    )
+}
+
+/// `told_of_another`, the reader having blocked [`RUDE`].
+fn told_of_someone_blocked(request: &Request) -> Response {
+    if path(request) == "/api/v1/users/@me/blocks" {
+        let block = json!({ "user": RUDE, "createdAt": SERVER_TIME });
+        return json(
+            200,
+            json!({ "data": [block], "included": {}, "nextCursor": null }),
+        );
+    }
+    told_of_another(request)
+}
+
+/// A row's name says of a message by someone the reader blocked what the row shows of it: the run
+/// it is folded into tells nothing it said, and a message answering or linking to one draws that
+/// one whoever wrote it, but for what a spoiler covers, and so is named.
+#[gpui_kit::test]
+fn a_row_is_named_by_what_it_shows_of_someone_blocked(cx: &mut TestAppContext) {
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    // The names of the rows, and all the tree says beside them.
+    let read = |deployment, cx: &mut TestAppContext| {
+        let open = open_on(deployment, None, false, cx);
+        VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+        assert!(open.draws(TOLD, cx), "the channel never loaded");
+        let heard = open.heard(cx);
+        let (rows, rest): (Vec<_>, Vec<_>) =
+            heard.iter().partition(|aria| aria["role"] == "Article");
+        let names: Vec<String> = rows
+            .iter()
+            .map(|aria| aria["label"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        (
+            names,
+            rest.iter().map(|aria| aria.to_string()).collect::<String>(),
+        )
+    };
+    let answer = "me, Replying to rude, Did you see this? Quoting rude: A rude link with hidden \
+                  spoiler, Image hidden as a spoiler, ";
+    let (names, _) = read(told_of_another, cx);
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(names[0].starts_with("rude, A rude remark, "), "{names:?}");
+    assert!(names[1].contains("A rude reply"), "{names:?}");
+    assert!(names[2].starts_with(answer), "{names:?}");
+
+    let (names, drawn) = read(told_of_someone_blocked, cx);
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[0], "2 blocked messages");
+    assert!(names[1].starts_with(answer), "{names:?}");
+    assert!(
+        drawn.contains("A rude link with"),
+        "the frame shows its text: {drawn}"
+    );
+    assert!(
+        drawn.contains("A rude remark"),
+        "the reply's line quotes it: {drawn}"
+    );
+    let all = format!("{}{drawn}", names.concat());
+    for unsaid in ["A rude reply", "a secret", "A rude picture"] {
+        assert!(!all.contains(unsaid), "{unsaid:?} is said: {all}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_channels_messages_are_read_again_once_a_bootstrap_lets_them_go(cx: &mut TestAppContext) {
     let open = open(None, false, cx);

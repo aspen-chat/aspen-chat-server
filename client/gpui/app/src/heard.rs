@@ -316,7 +316,8 @@ impl Teller<'_> {
         said.extend(unavailable.iter().map(|_| tr::attachment_unavailable()));
     }
 
-    /// A message `linked` to beneath another, by its author and text.
+    /// A message `linked` to beneath another: its author, text, and files, as its frame shows them,
+    /// whoever wrote it. Its spoilered files are always covered.
     fn linked(&self, linked: MessageId) -> Option<String> {
         use aspen_client_api::LinkedState;
         let link = self.store.linked_message(linked)?;
@@ -324,11 +325,20 @@ impl Teller<'_> {
             (LinkedState::Available, Some(found)) => {
                 let teller = Teller {
                     community: link.community,
+                    revealed_files: None,
                     ..*self
                 };
+                let media =
+                    crate::attachments::contents(found, self.store, Some(self.sync), self.loopback);
+                let mut said = Vec::new();
+                if !media.picture_only {
+                    said.push(teller.text(found));
+                }
+                teller.files(&media.sorted, &mut said);
+                said.retain(|part| !part.is_empty());
                 Some(tr::heard::quoting(
                     author_of(found, link.community, self.store),
-                    teller.text(found),
+                    joined(said),
                 ))
             }
             (LinkedState::Deleted, _) | (LinkedState::Available, None) => {
