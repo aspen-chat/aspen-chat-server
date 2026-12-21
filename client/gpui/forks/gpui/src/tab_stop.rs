@@ -1,6 +1,7 @@
 use std::fmt::Debug;
 
 use gpui_util::collections::FxHashMap;
+use smallvec::SmallVec;
 
 use crate::{FocusHandle, FocusId};
 
@@ -17,6 +18,19 @@ pub(crate) struct TabStopMap {
     by_id: FxHashMap<FocusId, usize>,
     nodes: Vec<TabStopNode>,
     sorted: bool,
+    /// Aspen fork: every hold begun this frame.
+    holds: Vec<Hold>,
+    /// Aspen fork: the innermost hold open now, by its index in `holds`.
+    open_hold: Option<usize>,
+}
+
+/// Aspen fork: part of the window whose tab stops are held back but while focus is on `by` or among
+/// them ([`InteractiveElement::tab_stops_while_focused`](crate::InteractiveElement)).
+#[derive(Debug, Clone, Copy)]
+struct Hold {
+    by: FocusId,
+    /// The hold this one is within, by its index in `holds`.
+    within: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +38,9 @@ pub enum TabStopOperation {
     Insert(FocusHandle),
     Group(TabIndex),
     GroupEnd,
+    /// Aspen fork: see [`TabStopMap::begin_hold`].
+    Hold(FocusId),
+    HoldEnd,
 }
 
 impl TabStopOperation {
@@ -38,7 +55,7 @@ impl TabStopOperation {
 type TabIndex = isize;
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Ord, PartialOrd)]
-struct TabStopPath(smallvec::SmallVec<[TabIndex; 6]>);
+struct TabStopPath(SmallVec<[TabIndex; 6]>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct TabStopNode {
@@ -51,6 +68,9 @@ struct TabStopNode {
 
     /// Whether this node is a tab stop
     tab_stop: bool,
+
+    /// Aspen fork: the innermost hold it is within, by its index in `holds`.
+    held: Option<usize>,
 }
 
 impl Ord for TabStopNode {
@@ -78,6 +98,7 @@ impl TabStopMap {
         self.nodes.push(TabStopNode {
             node_insertion_index: self.insertion_history.len() - 1,
             tab_stop: focus_handle.tab_stop,
+            held: self.open_hold,
             path,
         });
     }
@@ -93,6 +114,54 @@ impl TabStopMap {
         self.current_path.0.pop();
     }
 
+    /// Aspen fork: begins a part of the window whose tab stops are passed over but while focus is on
+    /// `by` or within the part.
+    pub fn begin_hold(&mut self, by: FocusId) {
+        self.insertion_history.push(TabStopOperation::Hold(by));
+        self.holds.push(Hold {
+            by,
+            within: self.open_hold,
+        });
+        self.open_hold = Some(self.holds.len() - 1);
+    }
+
+    /// Aspen fork: ends the part last begun.
+    pub fn end_hold(&mut self) {
+        self.insertion_history.push(TabStopOperation::HoldEnd);
+        self.open_hold = self.open_hold.and_then(|hold| self.holds[hold].within);
+    }
+
+    /// Aspen fork: the holds `node` is within, innermost first.
+    fn holds_of(&self, node: &TabStopNode) -> impl Iterator<Item = FocusId> {
+        std::iter::successors(node.held.map(|hold| self.holds[hold]), |hold| {
+            hold.within.map(|hold| self.holds[hold])
+        })
+        .map(|hold| hold.by)
+    }
+
+    /// Aspen fork: the holds that let their tab stops go while focus is on `focused`.
+    fn released(&self, focused: Option<&FocusId>) -> SmallVec<[FocusId; 2]> {
+        let Some(focused) = focused else {
+            return SmallVec::new();
+        };
+        let within = self
+            .by_id
+            .get(focused)
+            .into_iter()
+            .flat_map(|position| self.holds_of(&self.nodes[*position]));
+        std::iter::once(*focused).chain(within).collect()
+    }
+
+    /// Aspen fork: whether tab stops at `node` while the holds of `released` let theirs go.
+    fn stops_at(&self, node: &TabStopNode, released: &[FocusId]) -> bool {
+        node.tab_stop && self.holds_of(node).all(|by| released.contains(&by))
+    }
+
+    /// Aspen fork: how many holds are open.
+    pub fn hold_depth(&self) -> usize {
+        std::iter::successors(self.open_hold, |hold| self.holds[*hold].within).count()
+    }
+
     /// Aspen fork: how many groups are open.
     pub fn group_depth(&self) -> usize {
         self.current_path.0.len()
@@ -104,22 +173,26 @@ impl TabStopMap {
         self.by_id.clear();
         self.nodes.clear();
         self.sorted = false;
+        self.holds.clear();
+        self.open_hold = None;
     }
 
     pub fn next(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
         self.ensure_sorted();
+        let released = self.released(focused_id);
         let start = focused_id
             .and_then(|id| self.by_id.get(id))
             .map_or(0, |position| position + 1);
         let node = self.nodes[start..]
             .iter()
             .chain(&self.nodes[..start])
-            .find(|node| node.tab_stop)?;
+            .find(|node| self.stops_at(node, &released))?;
         self.focus_handle_for_order(node)
     }
 
     pub fn prev(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
         self.ensure_sorted();
+        let released = self.released(focused_id);
         let end = focused_id
             .and_then(|id| self.by_id.get(id).copied())
             .unwrap_or(self.nodes.len());
@@ -127,7 +200,7 @@ impl TabStopMap {
             .iter()
             .rev()
             .chain(self.nodes[end..].iter().rev())
-            .find(|node| node.tab_stop)?;
+            .find(|node| self.stops_at(node, &released))?;
         self.focus_handle_for_order(node)
     }
 
@@ -161,6 +234,8 @@ impl TabStopMap {
                 TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
                 TabStopOperation::GroupEnd => self.end_group(),
+                TabStopOperation::Hold(by) => self.begin_hold(*by),
+                TabStopOperation::HoldEnd => self.end_hold(),
             }
         }
     }
@@ -391,6 +466,46 @@ mod tests {
                     .map(|handle| handle.id),
                 expected.first().cloned(),
             );
+        }
+    }
+
+    /// Aspen fork: what is held is passed over, both ways, but while focus is on what holds it or
+    /// among it, and replaying a frame's operations holds it alike.
+    #[test]
+    fn test_aspen_held_stops_are_reached_only_from_within() {
+        let focus_map = Arc::new(RwLock::new(FocusMap::default()));
+        let stop = || FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
+        // Of two rows, one is a stop itself, as in a list with one stop.
+        let (before, row, first, last, after) = (stop(), stop(), stop(), stop(), stop());
+        let (other_row, within_other) = (stop().tab_stop(false), stop());
+        let mut drawn = TabStopMap::default();
+        drawn.insert(&before);
+        for (row, within) in [
+            (&other_row, vec![&within_other]),
+            (&row, vec![&first, &last]),
+        ] {
+            drawn.insert(row);
+            drawn.begin_hold(row.id);
+            within.into_iter().for_each(|handle| drawn.insert(handle));
+            drawn.end_hold();
+        }
+        drawn.insert(&after);
+        let mut replayed = TabStopMap::default();
+        replayed.replay(&drawn.insertion_history);
+        for mut map in [drawn, replayed] {
+            for (from, next, prev) in [
+                (&before, &row, &after),
+                (&row, &first, &before),
+                (&first, &last, &row),
+                (&last, &after, &first),
+                (&after, &before, &row),
+                (&other_row, &within_other, &before),
+                (&within_other, &row, &before),
+            ] {
+                assert_eq!(map.next(Some(&from.id)).as_ref(), Some(next));
+                assert_eq!(map.prev(Some(&from.id)).as_ref(), Some(prev));
+            }
+            assert_eq!(map.next(None), Some(before.clone()));
         }
     }
 

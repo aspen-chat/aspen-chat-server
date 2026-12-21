@@ -245,11 +245,22 @@ pub struct Conversation {
     pointed: Pointed,
     /// Each row's focus handle, kept while its message is in the window.
     row_focus: HashMap<MessageId, FocusHandle>,
-    /// The row focus last went into, which the Tab key stops at while it is on screen.
+    /// The row focus last went into, which the Tab key stops at while the window holds it.
     chosen_row: Option<MessageId>,
+    /// The chosen row that last left the window, while focus may yet be on it: what a dialog or a
+    /// menu gives focus back to is a button of the row it was opened from, gone or not.
+    left_row: Option<LeftRow>,
     /// The row focus is in, itself or one of its controls, as of the last render: its actions
     /// show as they do under the pointer.
     focus_in: Option<MessageId>,
+    /// The focus of the starter's row this draws at the head of its thread's panel
+    /// ([`Conversation::starter_row`]) and of that row's actions, apart from those of the same
+    /// message's row in the list, and whether focus was in that row as of the last render.
+    starter_focus: FocusHandle,
+    starter_actions: Rc<ActionsFocus>,
+    in_starter: bool,
+    /// Whether focus was in what heads this thread's replies as of the last render.
+    in_head: bool,
     /// The one row of the list that is a stop of the Tab key (`settle_stop`).
     stop: Option<MessageId>,
     /// The message whose actions' menu is open, whose actions stay while it is.
@@ -296,14 +307,19 @@ pub struct Conversation {
     unsent_pictures: RefCell<HashMap<UploadKey, String>>,
     _activation: Subscription,
     _arrivals: Subscription,
-    _tabbed: Subscription,
+    _focus_lost: Subscription,
     _release: Subscription,
     _text_size: [Subscription; 2],
 }
 
-/// Draws what heads a thread's replies in its list: the starter, drawn by its channel's
-/// conversation ([`Conversation::starter_row`]).
-pub type Head = Rc<dyn Fn(&App) -> AnyElement>;
+/// What heads a thread's replies in its list: the starter, drawn by its channel's conversation
+/// ([`Conversation::starter_row`]).
+#[derive(Clone)]
+pub struct Head {
+    pub draw: Rc<dyn Fn(&App) -> AnyElement>,
+    /// The focus of its row, while that conversation is open.
+    pub focus: Option<FocusHandle>,
+}
 
 impl Conversation {
     /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
@@ -390,7 +406,7 @@ impl Conversation {
     /// thread is read from its newest, and the head stands above its oldest reply.
     fn head_row(&self, cx: &App) -> Option<AnyElement> {
         let (_, head) = self.head.as_ref().filter(|_| self.at_the_beginning())?;
-        Some(head(cx))
+        Some((head.draw)(cx))
     }
 
     /// Whether the window reaches the conversation's first message, or has not been read.
@@ -476,17 +492,7 @@ impl Conversation {
         let on_jump: OnJump = Rc::new(move |message, _, cx| {
             let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
         });
-        // Shift+Tab onto a stand-in arrives from after the actions it stands for, and goes on
-        // to the last of them; any other way there goes on to the first (`settle_stop`).
-        let tabbed = cx.observe_keystrokes(|conversation, event, window, cx| {
-            let keystroke = &event.keystroke;
-            if keystroke.key == "tab"
-                && keystroke.modifiers.shift
-                && let Some(id) = conversation.stand_in_focused(window)
-            {
-                conversation.reach_actions(id, ActionsEnd::Last, window, cx);
-            }
-        });
+        let focus_lost = cx.on_focus_lost(window, Conversation::focus_lost);
         let shown = ShownSet::new(sync.clone());
         let text = MessageText::current(cx);
         let mut conversation = Conversation {
@@ -543,7 +549,12 @@ impl Conversation {
             pointed: Pointed::default(),
             row_focus: HashMap::new(),
             chosen_row: None,
+            left_row: None,
             focus_in: None,
+            starter_focus: cx.focus_handle(),
+            starter_actions: Rc::default(),
+            in_starter: false,
+            in_head: false,
             stop: None,
             menu_open: None,
             stand_ins: RefCell::default(),
@@ -564,7 +575,7 @@ impl Conversation {
             unsent_pictures: RefCell::default(),
             _activation: activation,
             _arrivals: arrivals,
-            _tabbed: tabbed,
+            _focus_lost: focus_lost,
             _release: release,
             _text_size: message_text::observe(cx, Conversation::text_size_changed),
         };
@@ -839,6 +850,9 @@ impl Conversation {
                 self.list.splice_focusable(0..0, handles(0..ids.len()));
             }
         }
+        if read {
+            self.note_left_row(&ids);
+        }
         self.ids = ids;
         let community = self
             .sync
@@ -853,6 +867,32 @@ impl Conversation {
         self.reshape();
         self.regroup();
         cx.notify();
+    }
+
+    /// Notes the chosen row as it leaves the window, which goes on to hold `ids`, with the row that
+    /// comes after it, or before it where none does.
+    fn note_left_row(&mut self, ids: &[MessageId]) {
+        let Some((id, at)) = self
+            .chosen_row
+            .and_then(|id| Some((id, self.ids.iter().position(|held| *held == id)?)))
+        else {
+            return;
+        };
+        let staying: HashSet<MessageId> = ids.iter().copied().collect();
+        if staying.contains(&id) {
+            return;
+        }
+        let stays = |id: &&MessageId| staying.contains(id);
+        let next = self.ids[at..]
+            .iter()
+            .find(stays)
+            .or_else(|| self.ids[..at].iter().rev().find(stays))
+            .copied();
+        self.left_row = Some(LeftRow {
+            row: self.row_focus[&id].clone(),
+            actions: self.actions_focus_of(id, false),
+            next,
+        });
     }
 
     /// Drops what is kept of each message that is no longer in the window, nor linked to from it.
@@ -1070,9 +1110,11 @@ impl Conversation {
         let Some(editor) = MessageEditor::open(self.sync.clone(), message, window, cx) else {
             return;
         };
-        let done = cx.subscribe(&editor, |conversation, _, _: &EditorDone, cx| {
-            conversation.stop_editing(cx)
-        });
+        let done = cx.subscribe_in(
+            &editor,
+            window,
+            |conversation, _, _: &EditorDone, window, cx| conversation.stop_editing(window, cx),
+        );
         // The editor grows and shrinks with its text, its notes, and its keyboard.
         let resized = cx.observe(&editor, move |conversation, _, _| {
             conversation.remeasure(message)
@@ -1080,6 +1122,7 @@ impl Conversation {
         if let Some(previous) = self.editing.replace(Editing {
             message,
             editor,
+            by_keyboard: window.last_input_was_keyboard(),
             _done: done,
             _resized: resized,
         }) {
@@ -1088,9 +1131,15 @@ impl Conversation {
         self.remeasure(message);
     }
 
-    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+    /// Closes the editor. Focus in it goes to the message for whoever opened it by the keyboard,
+    /// and to the message box for whoever pressed Edit with a pointer.
+    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editing) = self.editing.take() {
             self.remeasure(editing.message);
+            if editing.editor.read(cx).holds_focus(window, cx) {
+                let row = self.row_focus.get(&editing.message).cloned();
+                self.give_focus(row.filter(|_| editing.by_keyboard), window, cx);
+            }
             cx.notify();
         }
     }
@@ -1366,9 +1415,14 @@ impl Conversation {
                 // Which rows are on screen is known only once the list is laid out, so the Tab
                 // stop is settled here and the list drawn again when it moves.
                 if let Some(id) = conversation.stand_in_focused(window) {
-                    conversation.reach_actions(id, ActionsEnd::First, window, cx);
+                    conversation.reach_actions(id, window, cx);
                 }
-                let settled = (conversation.focus_in, conversation.stop);
+                conversation.leave_row_that_left(window, cx);
+                let place = |conversation: &Conversation| {
+                    let head = (conversation.in_starter, conversation.in_head);
+                    (conversation.focus_in, conversation.stop, head)
+                };
+                let settled = place(conversation);
                 // A page or a video full screen has the focus it will give its row back, which leaves
                 // the row the one focus is in, not one moved into on its return. What held the
                 // focus before is found in its row again once the row is drawn with it.
@@ -1376,13 +1430,17 @@ impl Conversation {
                     conversation.settle_stop(window, cx);
                 }
                 let uncovered = std::mem::take(&mut conversation.uncovered);
-                if (conversation.focus_in, conversation.stop) != settled {
+                if place(conversation) != settled {
                     // A row the keyboard moved focus into is brought into view, as a browser
                     // brings what it focuses, but not one given focus as Escape leaves full
                     // screen: the list is as it was before.
-                    if conversation.focus_in != settled.0
-                        && !uncovered
-                        && window.last_input_was_keyboard()
+                    let brought = !uncovered && window.last_input_was_keyboard();
+                    let (_, was_in_head) = settled.2;
+                    if brought && conversation.in_head && !was_in_head {
+                        conversation.reveal_head(cx);
+                    }
+                    if brought
+                        && conversation.focus_in != settled.0
                         && let Some(at) = conversation
                             .focus_in
                             .and_then(|row| conversation.ids.iter().position(|id| *id == row))
@@ -1454,9 +1512,9 @@ impl Conversation {
         self.watched.set(on_screen.max(moved_to));
     }
 
-    /// Notes the row focus is in, and settles the list's one Tab stop: the row focus is in,
-    /// else the row it last went into while that is on screen, else the newest on screen, else
-    /// the newest held. A row off screen is not drawn, so Tab could not reach it.
+    /// Notes the row focus is in, and settles the list's one Tab stop: the row focus is in, else
+    /// the row it last went into, else the newest on screen, else the newest held. The list draws it
+    /// wherever it is, so Tab comes back to it though the reader has scrolled away.
     fn settle_stop(&mut self, window: &Window, cx: &App) {
         // The actions' buttons count before they are drawn: focus is handed to one ahead of the
         // frame drawing it (`reach_actions`), and given back to one by what it opened.
@@ -1472,42 +1530,151 @@ impl Conversation {
             })
         });
         drop(actions_focus);
+        self.in_starter = self.starter_focus.contains_focused(window, cx)
+            || self.starter_actions.holds_focus(window);
+        self.in_head = self
+            .head_focus()
+            .is_some_and(|head| head.contains_focused(window, cx));
         if focus_in.is_some() {
             self.chosen_row = focus_in;
+            self.left_row = None;
         }
         self.focus_in = focus_in;
-        let on_screen = |at: &usize| {
-            self.list.item_is_above_viewport(*at) == Some(false)
-                && self.list.item_is_below_viewport(*at) == Some(false)
-        };
         let chosen = self
             .chosen_row
             .and_then(|chosen| self.ids.iter().position(|id| *id == chosen))
-            .map(|at| self.row_standing_for(at))
-            .filter(on_screen);
+            .map(|at| self.row_standing_for(at));
         self.stop = focus_in.or_else(|| {
             chosen
                 .or_else(|| self.newest_on_screen())
                 .or(self.ids.len().checked_sub(1))
                 .map(|at| self.ids[at])
         });
+        // What heads the replies is drawn with the first of them.
+        let drawn = self.ids.first().filter(|_| self.in_head);
+        self.list.keep_drawn(
+            drawn
+                .or(self.stop.as_ref())
+                .and_then(|id| self.row_focus.get(id).cloned()),
+        );
     }
 
-    /// A key pressed in the list. On a row itself (not a control in it), Up and Down move focus
-    /// to the row before or after, and Home and End to the first and last the window holds, the
-    /// way of travel reading history ahead as a scroll would; the Menu key opens the menu of the
-    /// row focus is in, as Shift+F10 does. Page Up and Page Down scroll the list by a screen.
+    /// The focus of the row heading this thread's replies.
+    fn head_focus(&self) -> Option<&FocusHandle> {
+        self.head.as_ref()?.1.focus.as_ref()
+    }
+
+    /// Focus is no longer on anything drawn. Where what had it was in a row and went from it (a
+    /// spoiler revealed, a control its message no longer offers) it goes to the row, and where the
+    /// row itself left, to the one that took its place.
+    fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let elsewhere = window
+            .focused(cx)
+            .is_some_and(|focus| focus.is_rendered(window));
+        if elsewhere || !window.focus_lost_with_its_element() {
+            return;
+        }
+        let kept = window.focus_lost_restore_target(cx).filter(|kept| {
+            let mut rows = self.row_focus.values().chain([&self.starter_focus]);
+            rows.any(|row| row.contains(kept, window))
+        });
+        if let Some(kept) = kept {
+            self.give_focus(Some(kept), window, cx);
+        } else if let Some(left) = self
+            .left_row
+            .take_if(|left| window.focus_lost_from(&left.row))
+        {
+            self.go_on_to(left.next, window, cx);
+        }
+    }
+
+    /// Goes on from the row that left the window where focus is on a button of it, as a dialog or
+    /// a menu opened from it has just given it back, and nothing draws that button.
+    fn leave_row_that_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(left) = self
+            .left_row
+            .take_if(|left| left.row.is_focused(window) || left.actions.holds_focus(window))
+        {
+            self.go_on_to(left.next, window, cx);
+        }
+    }
+
+    /// Moves focus to the row of `next`, after the one it was in left.
+    fn go_on_to(&mut self, next: Option<MessageId>, window: &mut Window, cx: &mut Context<Self>) {
+        let row = next
+            .and_then(|next| self.ids.iter().position(|id| *id == next))
+            .map(|at| self.row_standing_for(at))
+            .and_then(|at| self.row_focus.get(&self.ids[at]).cloned());
+        self.give_focus(row, window, cx);
+    }
+
+    /// Gives the focus, which is on nothing that stays drawn, to `row`; or to the message box where
+    /// there is no row, or the reader last used a pointer and would see a row they had left shaded
+    /// as if they were in it. A finger is given nothing, as the message box would bring up the
+    /// keyboard.
+    fn give_focus(
+        &mut self,
+        row: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match row.filter(|_| window.last_input_was_keyboard()) {
+            Some(row) => window.focus(&row, cx),
+            None if crate::layout::touch_only() => return,
+            None => self
+                .composer
+                .update(cx, |composer, cx| composer.focus(window, cx)),
+        }
+        // Nothing is drawn again for focus moved as it is lost.
+        window.defer(cx, |window, _| window.refresh());
+    }
+
+    /// A key pressed in the list. Up and Down move focus to the row before or after the one it is
+    /// in, from a control in it too unless the control has them do something of its own, as the
+    /// message box rewriting a message does; on a row itself Home and End go to the first and last
+    /// the window holds. The way of travel reads history ahead as a scroll would. What heads a
+    /// thread's replies comes before the first. The Menu key opens the menu of the row focus is in,
+    /// as Shift+F10 does. Page Up and Page Down scroll the list by a screen.
     fn rows_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let on_row = self.ids.iter().position(|id| {
             self.row_focus
                 .get(id)
-                .is_some_and(|focus| focus.is_focused(window))
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+        });
+        let in_control = on_row.is_some_and(|at| !self.row_focus[&self.ids[at]].is_focused(window));
+        let rewriting = on_row.is_some_and(|at| {
+            let editing = self.editing.as_ref();
+            in_control && editing.is_some_and(|editing| editing.message == self.ids[at])
         });
         // A closed run of blocked messages is one row, under its newest.
         let rows = self.drawn_rows();
+        let head = self
+            .head_focus()
+            .filter(|head| head.is_rendered(window))
+            .cloned();
+        let plain_key = !keystroke.modifiers.modified();
+        if let Some(head) = head {
+            if plain_key && keystroke.key == "down" && head.contains_focused(window, cx) {
+                if let Some(first) = rows.first() {
+                    self.move_to_row(*first, *first, true, window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            let on_first = on_row.is_some() && on_row == rows.first().copied();
+            if plain_key && keystroke.key == "up" && on_first && !rewriting {
+                head.focus(window, cx);
+                self.reveal_head(cx);
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+        }
         if let Some(at) = on_row
             && !keystroke.modifiers.alt
+            && !rewriting
+            && (!in_control || matches!(keystroke.key.as_str(), "up" | "down"))
             && let Some(place) = rows.iter().position(|row| *row == at)
             && let Some(RowKey::Focus(to)) = row_key(keystroke, place, rows.len(), false)
         {
@@ -1660,7 +1827,9 @@ impl Conversation {
             || self.heard(message, community, &store),
         );
         let mut node = accesskit::Node::new(Role::Article);
-        let name = self.hearing.name(id, &told, self.focused_in(id, false));
+        let name = self
+            .hearing
+            .name((id, false), &told, self.focused_in(id, false));
         node.set_label(name.as_ref());
         // Within the row too, for a screen reader that reads a page's text rather than names.
         let mut body = accesskit::Node::new(Role::Label);
@@ -1705,13 +1874,11 @@ impl Conversation {
         let told = self
             .hearing
             .on_screen(message.id, || self.heard(message, community, store));
-        // The same message may head its thread's panel and be a row of the list at once; focus is
-        // only ever in the row.
-        if starter {
-            return told.name;
-        }
-        self.hearing
-            .name(message.id, &told, self.focused_in(message.id, false))
+        self.hearing.name(
+            (message.id, starter),
+            &told,
+            self.focused_in(message.id, starter),
+        )
     }
 
     /// Brings the row at `at`, which the reader moved focus to, into view: the reader's own move
@@ -1723,6 +1890,17 @@ impl Conversation {
         if self.list.scroll_px_offset_for_scrollbar() != before {
             self.steered(cx);
         }
+    }
+
+    /// Brings what heads the thread into view from its beginning, which the reader moved focus to.
+    fn reveal_head(&mut self, cx: &mut Context<Self>) {
+        self.scroll_watch.moving("key", &self.list, || {
+            self.list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            })
+        });
+        self.steered(cx);
     }
 
     /// Scrolls the list a screen `way`, as Page Up and Page Down, and assistive technology's
@@ -2321,10 +2499,15 @@ impl Conversation {
                 .into_any_element(),
             Shape::OpenFirst { count } => v_flex()
                 .w_full()
-                .child(in_open_run(
-                    self.run_line(RunOf::Window(start), count, true, cx),
-                    cx,
-                ))
+                .child(
+                    div()
+                        .w_full()
+                        .tab_stops_while_focused(&self.row_focus[&id])
+                        .child(in_open_run(
+                            self.run_line(RunOf::Window(start), count, true, cx),
+                            cx,
+                        )),
+                )
                 .child(in_open_run(self.message_row_of(id, false, cx), cx))
                 .into_any_element(),
             Shape::Open => in_open_run(self.message_row_of(id, false, cx), cx),
@@ -2719,13 +2902,12 @@ impl Conversation {
         let arriving = self.arriving_since(id, store.arrived_within(id, ARRIVING_MS), cx);
         drop(store);
         let menu = self.this.clone();
-        // A row whose actions are not drawn keeps one unseen button in their place, a stop of
-        // the Tab key where they would be (`ActionsStandIn`): focus reaching it draws them and
-        // goes on to the first of them, or to the last from after them (`reach_actions`), so
-        // Tab and Shift+Tab meet the actions in one order whether they were drawn or not, and a
-        // screen reader moving through the messages without moving focus comes upon it in every
-        // row. The pointer never meets it, as hovering draws the actions. On a touch screen it
-        // opens the sheet of them when pressed, for whoever cannot hold a finger on the message.
+        // A row whose actions are not drawn keeps one unseen button in their place, so a screen
+        // reader moving through the messages without moving focus comes upon them in every row
+        // (`ActionsStandIn`). Pressed or given focus, it draws them and goes on to the first of them
+        // (`reach_actions`), as does Tab from the row in the frame before they are drawn. The pointer
+        // never meets it, as hovering draws the actions. On a touch screen it opens the sheet of
+        // them when pressed, for whoever cannot hold a finger on the message.
         let stand_in = (!shows_actions && editing.is_none() && !starter).then(|| {
             let focus = self
                 .stand_ins
@@ -2751,7 +2933,7 @@ impl Conversation {
                         if touch {
                             conversation.open_actions(id, starter, window, cx);
                         } else {
-                            conversation.reach_actions(id, ActionsEnd::First, window, cx);
+                            conversation.reach_actions(id, window, cx);
                         }
                     });
                 })
@@ -2787,7 +2969,7 @@ impl Conversation {
                         &target,
                         &self.on_chosen,
                         &self.sync,
-                        &self.actions_focus_of(id),
+                        &self.actions_focus_of(id, starter),
                         on_menu,
                         self.on_pointer(Under::Bar, id),
                         cx,
@@ -2973,7 +3155,8 @@ impl Conversation {
     }
 
     /// A row of the list as the keyboard and assistive technology reach it: an article, one of
-    /// the rows the keyboard moves through, shaded while focus is in it.
+    /// the rows the keyboard moves through, shaded while focus is in it, whose controls are stops of
+    /// the Tab key only while it is.
     fn row_frame(&self, id: MessageId, starter: bool, cx: &App) -> ObservedElement<Stateful<Div>> {
         let tokens = cx.tokens();
         div()
@@ -2991,7 +3174,9 @@ impl Conversation {
                 })
             })
             .when_some(self.row_focus_of(id, starter), |row, focus| {
-                row.track_focus(&focus.clone().tab_stop(self.stop == Some(id)))
+                let stop = starter || self.stop == Some(id);
+                row.track_focus(&focus.clone().tab_stop(stop))
+                    .tab_stops_while_focused(focus)
                     .focus_visible(|row| row.bg(tokens.surface_hover))
             })
             .when(self.focused_in(id, starter), |row| {
@@ -2999,19 +3184,33 @@ impl Conversation {
             })
     }
 
-    /// The focus of `id`'s row. A row drawn at the head of its thread's panel is outside the
-    /// list, and takes no part in moving through it.
+    /// The focus of `id`'s row, in the list or, for a `starter`, at the head of its thread's
+    /// panel.
     fn row_focus_of(&self, id: MessageId, starter: bool) -> Option<&FocusHandle> {
-        self.row_focus.get(&id).filter(|_| !starter)
+        match starter {
+            true => Some(&self.starter_focus),
+            false => self.row_focus.get(&id),
+        }
     }
 
-    /// Whether focus is in `id`'s row of the list, or in a control inside it.
+    /// Whether focus is in `id`'s row, or in a control inside it.
     fn focused_in(&self, id: MessageId, starter: bool) -> bool {
-        self.row_focus_of(id, starter).is_some() && self.focus_in == Some(id)
+        match starter {
+            true => self.in_starter,
+            false => self.focus_in == Some(id),
+        }
     }
 
-    /// The focus of `id`'s actions.
-    fn actions_focus_of(&self, id: MessageId) -> Rc<ActionsFocus> {
+    /// The focus of the starter's row ([`Conversation::starter_row`]).
+    pub fn starter_focus(&self) -> &FocusHandle {
+        &self.starter_focus
+    }
+
+    /// The focus of the actions of `id`'s row.
+    fn actions_focus_of(&self, id: MessageId, starter: bool) -> Rc<ActionsFocus> {
+        if starter {
+            return self.starter_actions.clone();
+        }
         self.actions_focus
             .borrow_mut()
             .entry(id)
@@ -3032,16 +3231,10 @@ impl Conversation {
             .map(|(id, _)| *id)
     }
 
-    /// Hands focus from `id`'s stand-in to the `end` of its actions, drawn from the next frame
+    /// Hands focus from `id`'s stand-in to the first of its actions, drawn from the next frame
     /// as focus in the row draws them (`ActionsStandIn`'s `onReach`). A row focus arrives in this
     /// way is brought into view, as a browser brings the button it focuses.
-    fn reach_actions(
-        &mut self,
-        id: MessageId,
-        end: ActionsEnd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn reach_actions(&mut self, id: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         let button = {
             let store = self.sync.store();
             let Some(message) = store.message(id) else {
@@ -3051,15 +3244,14 @@ impl Conversation {
                 .channel(self.channel)
                 .and_then(|channel| channel.community);
             let target = self.target(message, community, false, &store);
-            match end {
-                ActionsEnd::First => message_actions::offered(&target, &self.sync)
-                    .first()
-                    .copied()
-                    .unwrap_or(BarButton::More),
-                ActionsEnd::Last => BarButton::More,
-            }
+            message_actions::offered(&target, &self.sync)
+                .first()
+                .copied()
+                .unwrap_or(BarButton::More)
         };
-        self.actions_focus_of(id).of(button, cx).focus(window, cx);
+        self.actions_focus_of(id, false)
+            .of(button, cx)
+            .focus(window, cx);
         if self.focus_in != Some(id)
             && let Some(at) = self.ids.iter().position(|row| *row == id)
         {
@@ -3409,11 +3601,12 @@ impl ScrollbarHandle for SteeredList {
     }
 }
 
-/// An end of a row's actions, as the tab order meets them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActionsEnd {
-    First,
-    Last,
+/// A row focus was in, or was last in, whose message has left the window.
+struct LeftRow {
+    row: FocusHandle,
+    actions: Rc<ActionsFocus>,
+    /// The row that took its place.
+    next: Option<MessageId>,
 }
 
 /// Who a command message was sent to, beside its author (`MessageHeader`'s `commandBot`): the
@@ -3527,6 +3720,8 @@ fn in_open_run(row: AnyElement, cx: &App) -> AnyElement {
 struct Editing {
     message: MessageId,
     editor: Entity<MessageEditor>,
+    /// Whether it was opened by the keyboard.
+    by_keyboard: bool,
     _done: Subscription,
     _resized: Subscription,
 }

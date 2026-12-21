@@ -32,7 +32,7 @@ use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
 use futures::channel::oneshot;
 use futures::executor::block_on;
 use gpui_kit::base::LayoutDirection;
-use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use image::ImageFormat;
 use serde_json::json;
@@ -205,9 +205,8 @@ fn main() {
     shot(&mut cx, window, &directory, "draft-grew");
     no_jumps_recorded(&mut cx, window);
 
-    // Shift+Tab back from the message box reaches the newest row drawn at the last of its
-    // actions, though they were not drawn, through the button standing in for them; on back
-    // through them is the row itself, which is then the list's one stop of the Tab key.
+    // Shift+Tab back from the message box, past its own controls, reaches the newest row drawn, the
+    // list's one stop of the Tab key: the controls in the rows are passed over.
     let newest_drawn = cx
         .update_window(window, |_, window, _| {
             message_rows(window)
@@ -217,49 +216,36 @@ fn main() {
         })
         .unwrap()
         .expect("a row is drawn");
-    cx.update_window(window, |_, window, _| {
-        assert!(
-            !actions_of(window, newest_drawn),
-            "the newest row's actions are not drawn before the keyboard reaches them"
-        );
-    })
-    .unwrap();
-    let mut presses = 0;
+    let mut passed = Vec::new();
     let reached = loop {
         press(&mut cx, window, "shift-tab");
         settle(&mut cx, window, |_| true);
-        if let Some(reached) = cx
-            .update_window(window, |_, window, _| focused_in_row(window))
-            .unwrap()
-        {
+        let (reached, on) = cx
+            .update_window(window, |_, window, _| {
+                let on = window
+                    .elements()
+                    .into_iter()
+                    .filter(|element| element.focused_itself() == Some(true))
+                    .find_map(|element| element.label().map(str::to_owned));
+                (focused_in_row(window), on)
+            })
+            .unwrap();
+        if let Some(reached) = reached {
             break reached;
         }
-        presses += 1;
-        assert!(presses < 20, "Shift+Tab never reached a row");
+        passed.push(on);
+        assert!(
+            passed.len() < 20,
+            "Shift+Tab never reached a row: {passed:?}"
+        );
     };
     assert_eq!(
         reached,
-        (newest_drawn, Some(tr::more_message_actions())),
-        "Shift+Tab into the newest row reached the last of its actions"
+        (newest_drawn, None),
+        "Shift+Tab from the message box reached the newest row itself"
     );
-    shot(&mut cx, window, &directory, "shift-tab-last-action");
-    let mut presses = 0;
-    let stop = loop {
-        press(&mut cx, window, "shift-tab");
-        settle(&mut cx, window, |_| true);
-        if let Some(row) = cx
-            .update_window(window, |_, window, _| focused_row_itself(window))
-            .unwrap()
-        {
-            break row;
-        }
-        presses += 1;
-        assert!(presses < 20, "Shift+Tab never reached the row itself");
-    };
-    assert_eq!(
-        stop, newest_drawn,
-        "Shift+Tab went back through the row to it"
-    );
+    println!("Shift+Tab from the message box passed {passed:?} before the newest message");
+    let stop = newest_drawn;
     awaited(
         &mut cx,
         window,
@@ -299,41 +285,119 @@ fn main() {
         "the row below focused",
         |window| focused_row_in(window) == Some(stop),
     );
-    // Tab on from the row above, through its actions, reaches the first of the stop's, which
-    // were put away as focus left it; Shift+Tab from there goes back to the row itself.
-    press(&mut cx, window, "up");
-    awaited(
-        &mut cx,
-        window,
-        &directory,
-        "the row above focused again",
-        |window| focused_row_in(window) == Some(order[at - 1]) && !actions_of(window, stop),
+    // Tab from the row goes through what is in it, its actions last, and past the last of them out
+    // of the list; Shift+Tab from the first of them goes back to the row itself.
+    press(&mut cx, window, "tab");
+    settle(&mut cx, window, |_| true);
+    let first = cx
+        .update_window(window, |_, window, _| focused_in_row(window))
+        .unwrap();
+    assert!(
+        matches!(first, Some((row, Some(_))) if row == stop),
+        "Tab from the row went into it: {first:?}"
     );
-    let mut presses = 0;
-    let reached = loop {
-        press(&mut cx, window, "tab");
-        settle(&mut cx, window, |_| true);
-        let reached = cx
-            .update_window(window, |_, window, _| focused_in_row(window))
-            .unwrap();
-        if reached.as_ref().is_some_and(|(row, _)| *row == stop) {
-            break reached;
-        }
-        presses += 1;
-        assert!(presses < 20, "Tab never reached the row below");
-    };
-    assert_eq!(
-        reached,
-        Some((stop, Some(tr::add_reaction()))),
-        "Tab into a row reached the first of its actions"
-    );
-    shot(&mut cx, window, &directory, "tab-first-action");
     press(&mut cx, window, "shift-tab");
     awaited(
         &mut cx,
         window,
         &directory,
-        "the row itself focused from its first action",
+        "the row itself focused from the first control in it",
+        |window| focused_row_itself(window) == Some(stop),
+    );
+    let mut passed = Vec::new();
+    loop {
+        press(&mut cx, window, "tab");
+        settle(&mut cx, window, |_| true);
+        match cx
+            .update_window(window, |_, window, _| focused_in_row(window))
+            .unwrap()
+        {
+            Some((row, control)) => {
+                assert_eq!(row, stop, "Tab went from the row into another");
+                passed.extend(control);
+            }
+            None => break,
+        }
+        if passed.last() == Some(&tr::add_reaction()) {
+            shot(&mut cx, window, &directory, "tab-first-action");
+        }
+        assert!(passed.len() < 20, "Tab never left the row: {passed:?}");
+    }
+    assert!(
+        passed.contains(&tr::add_reaction()),
+        "Tab went through the row's actions: {passed:?}"
+    );
+    assert_eq!(
+        passed.last(),
+        Some(&tr::more_message_actions()),
+        "Tab left the list from the last of the row's actions"
+    );
+
+    // Back in the list, focus is where it was, though the reader scrolled the row out of view
+    // meanwhile; and from a control in a row, Up goes to the row above as from the row itself.
+    let back = |cx: &mut HeadlessAppContext| {
+        let mut presses = 0;
+        loop {
+            press(cx, window, "shift-tab");
+            settle(cx, window, |_| true);
+            if let Some(row) = cx
+                .update_window(window, |_, window, _| focused_row_itself(window))
+                .unwrap()
+            {
+                break row;
+            }
+            presses += 1;
+            assert!(presses < 20, "Shift+Tab never went back to a row");
+        }
+    };
+    wheel(&mut cx, window, 3000.);
+    linger(&mut cx, window, Duration::from_millis(300));
+    assert_eq!(
+        row_bounds_in_view(&mut cx, window, stop),
+        None,
+        "the row was scrolled out of view"
+    );
+    assert_eq!(
+        back(&mut cx),
+        stop,
+        "focus came back to the row it was last in"
+    );
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the row focus came back to in view",
+        |window| {
+            row_bounds(window, stop).is_some_and(|row| {
+                let view = list_bounds(window);
+                row.top() >= view.top() - px(1.) && row.bottom() <= view.bottom() + px(1.)
+            })
+        },
+    );
+    press(&mut cx, window, "tab");
+    settle(&mut cx, window, |_| true);
+    press(&mut cx, window, "tab");
+    settle(&mut cx, window, |_| true);
+    assert!(
+        cx.update_window(window, |_, window, _| focused_row_itself(window))
+            .unwrap()
+            .is_none(),
+        "focus is on a control in the row"
+    );
+    press(&mut cx, window, "up");
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the row above focused from a control",
+        |window| focused_row_itself(window) == Some(order[at - 1]),
+    );
+    press(&mut cx, window, "down");
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the stop focused again",
         |window| focused_row_itself(window) == Some(stop),
     );
     press(&mut cx, window, "home");
@@ -469,6 +533,16 @@ fn main() {
     .unwrap();
     shot(&mut cx, window, &directory, "focus-returned");
 
+    focus_outlasts_what_had_it(
+        &mut cx,
+        window,
+        &directory,
+        &io,
+        &origin,
+        &name,
+        seeded.channel,
+    );
+
     // A message being edited offers no menu of its own: its field opens a text field's.
     awaited(
         &mut cx,
@@ -487,9 +561,7 @@ fn main() {
     })
     .unwrap();
     awaited(&mut cx, window, &directory, "the editor", |window| {
-        window
-            .try_find_by_label(&tr::edit_message_label())
-            .is_some()
+        editing(window)
     });
     press(&mut cx, window, "shift-f10");
     awaited(&mut cx, window, &directory, "the field's menu", |window| {
@@ -521,12 +593,7 @@ fn main() {
         |window| window.find_all_by_role(Role::Menu).is_empty(),
     );
     cx.update_window(window, |_, window, _| {
-        assert!(
-            window
-                .try_find_by_label(&tr::edit_message_label())
-                .is_some(),
-            "Escape closed the field's menu alone"
-        );
+        assert!(editing(window), "Escape closed the field's menu alone");
     })
     .unwrap();
 
@@ -568,11 +635,16 @@ fn main() {
     shot(&mut cx, window, &directory, "text-size-24");
 
     press(&mut cx, window, "escape");
-    awaited(&mut cx, window, &directory, "the editor closed", |window| {
-        window
-            .try_find_by_label(&tr::edit_message_label())
-            .is_none()
-    });
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the editor a click opened closed, and the message box focused",
+        |window| {
+            let message_box = support::drive::message_box(window, "general");
+            !editing(window) && message_box.is_some_and(|held| held.try_focused() == Ok(Some(true)))
+        },
+    );
     wheel(&mut cx, window, 1200.);
     linger(&mut cx, window, Duration::from_millis(400));
     let (held, row) = row_at_top(&mut cx, window).expect("a row at the top of the view");
@@ -637,6 +709,98 @@ fn main() {
 /// How many short lines `reading_back_short_lines` reads back through: a little more than the
 /// store's window of 300, so reading back to the first drops the newest.
 const SHORT_LINES: usize = 320;
+
+/// Focus goes on to what is nearest where what had it goes from the list: from a spoiler, once
+/// revealed, and an editor, once closed, to its message, and from a message deleted, by another
+/// device or from its own menu, to the one that takes its place, or the one before the last. Ends
+/// on the message that was newest.
+fn focus_outlasts_what_had_it(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    channel: ChannelId,
+) {
+    let me = support::signed_in(io, origin, name);
+    let before = cx
+        .update_window(window, |_, window, _| focused_in_row(window))
+        .unwrap()
+        .expect("focus is in a row")
+        .0;
+    let spoiled = post_line(&me, channel, "The ending: ||they all lived||");
+    let last = post_line(&me, channel, "Said after it");
+    let on = |cx: &mut HeadlessAppContext, what: &str, row: MessageId| {
+        awaited(cx, window, directory, what, |window| {
+            focused_row_itself(window) == Some(row)
+        });
+    };
+    awaited(cx, window, directory, "the messages posted", |window| {
+        row_bounds(window, last).is_some()
+    });
+    press(cx, window, "down");
+    on(cx, "the message with a spoiler", spoiled);
+    let tab_until = |cx: &mut HeadlessAppContext, label: &str| {
+        for _ in 0..20 {
+            press(cx, window, "tab");
+            settle(cx, window, |_| true);
+            let reached = cx
+                .update_window(window, |_, window, _| {
+                    let deepest = window
+                        .elements()
+                        .into_iter()
+                        .filter(|element| element.try_focused().ok().flatten() == Some(true))
+                        .max_by_key(|element| element.path().len());
+                    deepest.and_then(|element| element.label().map(str::to_owned))
+                })
+                .unwrap();
+            if reached.as_deref() == Some(label) {
+                return;
+            }
+        }
+        shot(cx, window, directory, "stuck");
+        panic!("Tab never reached {label:?}");
+    };
+    let tap = |cx: &mut HeadlessAppContext, key: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.key_down(key, false, cx);
+            window.key_up(key, cx);
+        })
+        .unwrap();
+    };
+    tab_until(cx, &tr::reveal_spoiler());
+    press(cx, window, "enter");
+    on(cx, "the message once its spoiler was revealed", spoiled);
+
+    block_on(me.call(operations::delete_message(&spoiled))).expect("deleting");
+    on(cx, "the message after the one deleted", last);
+
+    tab_until(cx, &tr::edit_message());
+    tap(cx, "enter");
+    awaited(cx, window, directory, "the editor", |window| {
+        editing(window)
+    });
+    press(cx, window, "escape");
+    on(cx, "the message once its editor was closed", last);
+
+    tab_until(cx, &tr::more_message_actions());
+    press(cx, window, "enter");
+    awaited(cx, window, directory, "the message's menu", |window| {
+        !window.find_all_by_role(Role::Menu).is_empty()
+    });
+    press(cx, window, "up");
+    press(cx, window, "enter");
+    awaited(cx, window, directory, "the question", |window| {
+        !window.find_all_by_role(Role::AlertDialog).is_empty()
+            || !window.find_all_by_role(Role::Dialog).is_empty()
+    });
+    linger(cx, window, Duration::from_millis(300));
+    shot(cx, window, directory, "deleting");
+    tab_until(cx, &tr::delete());
+    tap(cx, "space");
+    on(cx, "the message before the last, deleted", before);
+}
 
 /// Reads back by gentle strokes of the wheel through a channel of short lines a little longer
 /// than the window the store keeps, in a window tall enough that all of what the store holds is
@@ -1272,7 +1436,15 @@ fn row_at_top(
     .unwrap()
 }
 
-/// The message row that has focus itself, not a control inside it.
+/// Whether a message is being rewritten: the field of it is drawn.
+fn editing(window: &Window) -> bool {
+    window
+        .find_all_by_label(&tr::edit_message_label())
+        .iter()
+        .any(|element| element.role() == Some(Role::MultilineTextInput))
+}
+
+/// The message row focus is in, itself or a control inside it.
 fn focused_row_in(window: &Window) -> Option<MessageId> {
     window
         .elements()
@@ -1282,39 +1454,31 @@ fn focused_row_in(window: &Window) -> Option<MessageId> {
         .map(|(message, _)| message)
 }
 
-/// The row focus is on itself, rather than on a control inside it: no element observed within
-/// the row holds focus.
+/// The row focus is on itself, rather than on a control inside it.
 fn focused_row_itself(window: &Window) -> Option<MessageId> {
-    let holding: Vec<Vec<ElementId>> = window
+    window
         .elements()
         .into_iter()
-        .filter(|element| element.try_focused().ok().flatten() == Some(true))
-        .map(|element| element.path().to_vec())
-        .collect();
-    holding.iter().find_map(|path| {
-        let row = row_message(path.last()?)?;
-        let inner = holding
-            .iter()
-            .any(|other| other.len() > path.len() && other.starts_with(path));
-        (!inner).then_some(row)
-    })
+        .filter(|element| element.focused_itself() == Some(true))
+        .find_map(|element| row_message(element.path().last()?))
 }
 
-/// The message row focus is in, with the label of what holds it inside the row (`None` for the
-/// row itself).
+/// The message row focus is in, with the label of the control inside the row that holds it: empty
+/// for one whose focus no query sees, as one with a focus of its own making has, and `None` for the
+/// row itself.
 fn focused_in_row(window: &Window) -> Option<(MessageId, Option<String>)> {
-    let holding: Vec<ElementSnapshot> = window
+    let row = focused_row_in(window)?;
+    if focused_row_itself(window) == Some(row) {
+        return Some((row, None));
+    }
+    let control = window
         .elements()
         .into_iter()
         .filter(|element| element.try_focused().ok().flatten() == Some(true))
-        .collect();
-    let deepest = holding.iter().max_by_key(|element| element.path().len())?;
-    let row = deepest.path().iter().rev().find_map(row_message)?;
-    let inner = row_message(deepest.path().last()?).is_none();
-    Some((
-        row,
-        inner.then(|| deepest.label().map(str::to_owned)).flatten(),
-    ))
+        .max_by_key(|element| element.path().len())
+        .filter(|element| row_message(element.path().last().unwrap()).is_none())
+        .and_then(|element| element.label().map(str::to_owned));
+    Some((row, Some(control.unwrap_or_default())))
 }
 
 /// Whether `message`'s row shows its actions.

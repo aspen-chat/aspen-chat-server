@@ -34,6 +34,7 @@ pub struct ElementSnapshot {
     bounds: Bounds<Pixels>,
     visible: bool,
     focused: Option<bool>,
+    focused_itself: Option<bool>,
     focus_action: bool,
     disabled: Option<bool>,
     label: Option<SharedString>,
@@ -65,6 +66,7 @@ impl fmt::Debug for ElementSnapshot {
             .field("bounds", &self.bounds)
             .field("visible", &self.visible)
             .field("focused", focused)
+            .field("focused_itself", &self.focused_itself)
             .field("focus_action", &self.focus_action)
             .field("disabled", &self.disabled)
             .field("label", &self.label)
@@ -127,6 +129,11 @@ impl ElementSnapshot {
             ));
         }
         Ok(self.focused)
+    }
+    /// Aspen fork: whether the tracked focus is focused itself, rather than something within its
+    /// scope, whose own binding may be one that is not observed. `None` as for [`Self::focused`].
+    pub fn focused_itself(&self) -> Option<bool> {
+        self.focused_itself
     }
     /// `None` means the native element does not expose a disabled flag.
     /// Absence is not evidence that a control accepts input.
@@ -237,6 +244,7 @@ impl Registration {
             value: semantics.value.clone(),
             numeric_value: semantics.numeric_value,
             focused: semantics.focused,
+            focused_itself: semantics.focused_itself,
             focus_action: semantics.focus_action,
             disabled: semantics.disabled,
             label: semantics.label.clone(),
@@ -530,6 +538,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                 .focus
                 .as_ref()
                 .map(|focus| focus.contains_focused(window, cx)),
+            focused_itself: self.focus.as_ref().map(|focus| focus.is_focused(window)),
             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
             disabled: node.is_disabled().then_some(true),
             label: node.label().map(|label| label.to_owned().into()),
@@ -601,6 +610,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                 .focus
                 .as_ref()
                 .map(|focus| focus.contains_focused(window, cx));
+            facts.focused_itself = self.focus.as_ref().map(|focus| focus.is_focused(window));
         }
         self.inner
             .paint(id, inspector, bounds, layout, &mut paint.0, window, cx);

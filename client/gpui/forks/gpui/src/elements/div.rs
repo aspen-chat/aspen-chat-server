@@ -846,6 +846,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Aspen fork: makes what is within this element a stop of Tab only while focus is on `by` or among
+    /// what is so held for it, as the controls of a row are in a list whose rows the arrow keys move
+    /// through. What this element tracks itself, a row's own focus, is not held, and what is can be
+    /// given focus as ever.
+    fn tab_stops_while_focused(mut self, by: &FocusHandle) -> Self {
+        self.interactivity().holds_tab_stops_for = Some(by.id);
+        self
+    }
+
     /// Designate this div as a "tab group". Tab groups have their own location in the tab-index order,
     /// but for children of the tab group, the tab index is reset to 0. This can be useful for swapping
     /// the order of tab stops within the group, without having to renumber all the tab stops in the whole
@@ -2410,6 +2419,8 @@ pub struct Interactivity {
     pub(crate) not_by_touch: bool,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
+    /// Aspen fork: see [`InteractiveElement::tab_stops_while_focused`].
+    pub(crate) holds_tab_stops_for: Option<FocusId>,
     pub(crate) tab_stop: bool,
 
     pub(crate) a11y_action_listeners:
@@ -2814,6 +2825,7 @@ impl Interactivity {
                 if self.tab_group {
                     tab_group = self.tab_index;
                 }
+                let holds_for = self.holds_tab_stops_for;
 
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
@@ -2832,6 +2844,9 @@ impl Interactivity {
                                         // to the first item in the whole window instead of its own.
                                         if let Some(focus_handle) = &self.tracked_focus_handle {
                                             window.next_frame.tab_stops.insert(focus_handle);
+                                        }
+                                        if let Some(by) = holds_for {
+                                            window.next_frame.tab_stops.begin_hold(by);
                                         }
                                         if let Some(hitbox) = hitbox {
                                             #[cfg(debug_assertions)]
@@ -2896,6 +2911,9 @@ impl Interactivity {
                                         }
 
                                         f(&style, window, cx);
+                                        if holds_for.is_some() {
+                                            window.next_frame.tab_stops.end_hold();
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]

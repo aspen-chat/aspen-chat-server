@@ -50,6 +50,9 @@ impl Told {
     }
 }
 
+/// A message's row, in the list or (`true`) at the head of its thread's panel.
+pub type Row = (MessageId, bool);
+
 #[derive(Default)]
 pub struct Hearing {
     told: RefCell<HashMap<MessageId, Told>>,
@@ -60,8 +63,8 @@ pub struct Hearing {
     /// The rows told of since assistive technology began to listen, which every later frame tells
     /// of.
     begun: RefCell<HashSet<MessageId>>,
-    /// The message focus is in, as its row was named when focus arrived ([`Hearing::name`]).
-    steady: RefCell<Option<(MessageId, Told)>>,
+    /// The row focus is in, as it was named when focus arrived ([`Hearing::name`]).
+    steady: RefCell<Option<(Row, Told)>>,
 }
 
 impl Hearing {
@@ -116,13 +119,13 @@ impl Hearing {
         }
     }
 
-    /// What the row of `id` is named: `told`, but for the row focus is in, which keeps the name it
+    /// What `row` is named: `told`, but for the row focus is in, which keeps the name it
     /// had when focus arrived for as long as its message says the same. A screen reader says a
     /// focused row's name again, from its start, each time it changes: every reaction, vote, and
     /// reply to a message being listened to would begin it over.
-    pub fn name(&self, id: MessageId, told: &Told, focused: bool) -> SharedString {
+    pub fn name(&self, row: Row, told: &Told, focused: bool) -> SharedString {
         let mut steady = self.steady.borrow_mut();
-        let held = steady.as_ref().filter(|(held, _)| *held == id);
+        let held = steady.as_ref().filter(|(held, _)| *held == row);
         if !focused {
             if held.is_some() {
                 *steady = None;
@@ -132,7 +135,7 @@ impl Hearing {
         match held {
             Some((_, kept)) if kept.heard.says_the_same(&told.heard) => kept.name.clone(),
             _ => {
-                *steady = Some((id, told.clone()));
+                *steady = Some((row, told.clone()));
                 told.name.clone()
             }
         }
@@ -265,6 +268,7 @@ mod tests {
         let name = |hearing: &Hearing| tell(hearing, first, "changed", false).0.name;
         assert_eq!(name(&hearing).as_ref(), "Ada, first, today");
         hearing.changed(&[Topic::Message(first)]);
+        hearing.begin();
         assert_eq!(name(&hearing).as_ref(), "Ada, changed, today");
     }
 
@@ -315,7 +319,7 @@ mod tests {
         let id = MessageId::from(Uuid::from_u128(1));
         let told =
             |text, since: &[&str]| Told::new(Heard::of("Ada", &[text], since, "today"), true);
-        let name = |told: &Told, focused| hearing.name(id, told, focused).to_string();
+        let name = |told: &Told, focused| hearing.name((id, false), told, focused).to_string();
         assert_eq!(name(&told("hello", &[]), true), "Ada, hello, today");
         let liked = told("hello", &["1 like"]);
         assert_eq!(name(&liked, true), "Ada, hello, today");

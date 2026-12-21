@@ -213,7 +213,7 @@ impl ThreadPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Body {
-        let head = starter_head(sync, parent, starter);
+        let head = starter_head(sync, parent, starter, cx);
         let (sync, io, drafts, deployments) = (
             sync.clone(),
             io.clone(),
@@ -456,11 +456,10 @@ impl Render for ThreadPanel {
             Body::New { composer } => v_flex()
                 .flex_1()
                 .min_h_0()
-                .child(div().flex_none().max_h(px(240.)).child(starter_head(
-                    &self.sync,
-                    &self.parent,
-                    self.starter,
-                )(cx)))
+                .child({
+                    let head = starter_head(&self.sync, &self.parent, self.starter, cx);
+                    div().flex_none().max_h(px(240.)).child((head.draw)(cx))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -487,9 +486,17 @@ impl Render for ThreadPanel {
 
 /// The head of the thread of `starter`: the starter as `parent`, its channel's conversation,
 /// draws it, or a note that it was deleted.
-fn starter_head(sync: &Sync, parent: &WeakEntity<Conversation>, starter: MessageId) -> Head {
+fn starter_head(
+    sync: &Sync,
+    parent: &WeakEntity<Conversation>,
+    starter: MessageId,
+    cx: &App,
+) -> Head {
     let (sync, parent) = (sync.clone(), parent.clone());
-    Rc::new(move |cx| {
+    let focus = parent
+        .upgrade()
+        .map(|parent| parent.read(cx).starter_focus().clone());
+    let draw = Rc::new(move |cx: &App| {
         let tokens = cx.tokens();
         let row = parent
             .upgrade()
@@ -514,5 +521,6 @@ fn starter_head(sync: &Sync, parent: &WeakEntity<Conversation>, starter: Message
                 )
             })
             .into_any_element()
-    })
+    });
+    Head { draw, focus }
 }
