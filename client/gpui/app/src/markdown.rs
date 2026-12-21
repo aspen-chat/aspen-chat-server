@@ -1305,6 +1305,7 @@ impl Drawer<'_, '_> {
             let on_key = on_click.clone();
             div()
                 .id(("spoiler", key.spoiler))
+                .test_support()
                 .size_full()
                 .rounded_sm()
                 .cursor_pointer()

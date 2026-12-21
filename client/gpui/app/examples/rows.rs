@@ -119,22 +119,13 @@ fn row_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
         .find(|element| element.path().last() == Some(&id))
 }
 
-/// The message whose row has focus itself, not a control inside it: no element observed within
-/// the row holds focus.
+/// The message whose row has focus itself, not a control inside it.
 fn focused_row(window: &Window) -> Option<MessageId> {
-    let holding: Vec<Vec<ElementId>> = window
+    window
         .elements()
         .into_iter()
-        .filter(|element| element.try_focused().ok().flatten() == Some(true))
-        .map(|element| element.path().to_vec())
-        .collect();
-    holding.iter().find_map(|path| {
-        let row = row_message(path.last()?)?;
-        let inner = holding
-            .iter()
-            .any(|other| other.len() > path.len() && other.starts_with(path));
-        (!inner).then_some(row)
-    })
+        .filter(|element| element.focused_itself() == Some(true))
+        .find_map(|element| row_message(element.path().last()?))
 }
 
 /// The message whose row has the id `id` (`row_id`).
@@ -314,11 +305,8 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     .unwrap();
     shot(cx, window, "runs-collapsed");
 
-    // The rows are one stop of the Tab key, the newest row in view: the run standing for p3,
-    // reached back from the message box past the control in it. (Tab from the window's start
-    // passes through the controls in the rows above, the names in the join notices among them,
-    // which the drive cannot tell from the rows that hold them.) Up passes the closed run of two
-    // as one row.
+    // The rows are one stop of the Tab key, the newest row in view: the run standing for p3. Up
+    // passes the closed run of two as one row.
     click_box(cx, window, "general");
     let mut presses = 0;
     loop {
@@ -344,6 +332,14 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     press(cx, window, "down");
     settle(cx, window, "Down moving past the run", |window| {
         focused_row(window) == Some(p2)
+    });
+    // The run's own control is reached from the run, as a message's are from the message.
+    press(cx, window, "tab");
+    settle(cx, window, "Tab reaching the run's control", |window| {
+        window.elements().into_iter().any(|element| {
+            element.try_focused().ok().flatten() == Some(true)
+                && element.label() == Some(&tr::blocking::show())
+        })
     });
     press(cx, window, "down");
     settle(cx, window, "Down moving out of the run", |window| {
@@ -553,7 +549,12 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         let shown = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                if in_row(window, tagged, &chip).is_some() {
+                let foot = window
+                    .find(SharedString::from("messages"))
+                    .bounds()
+                    .bottom();
+                if in_row(window, tagged, &chip).is_some_and(|chip| chip.bounds().bottom() <= foot)
+                {
                     return true;
                 }
                 let above = general_box(window).top_center() - point(px(0.), px(80.));
@@ -1632,27 +1633,56 @@ fn check_code(
         ink(&image, first, scale, |_, _| true).count() > 20,
         "the first line shows at the block's left: {first:?}"
     );
-    // Reached by Tab, back from the message box: the long block, never the short one.
+    // Reached by Tab from its message, as the short block never is.
     click_box(cx, window, "general");
-    let mut presses = 0;
-    loop {
-        press(cx, window, "shift-tab");
-        settle(cx, window, "a key's effect", |_| true);
-        let (on_long, on_short) = cx
-            .update_window(window, |_, window, _| {
-                let focused = |message| {
-                    code_of(window, message).and_then(|code| code.try_focused().ok().flatten())
-                        == Some(true)
-                };
-                (focused(long), focused(short))
-            })
-            .unwrap();
-        assert!(!on_short, "a code block that fits is no Tab stop");
-        if on_long {
-            break;
+    let row = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| focused_row(window))
+            .unwrap()
+    };
+    for (message, stops) in [(short, false), (long, true)] {
+        let mut presses = 0;
+        while row(cx).is_none() {
+            press(cx, window, "shift-tab");
+            settle(cx, window, "a key's effect", |_| true);
+            presses += 1;
+            assert!(presses < 20, "Shift+Tab never reached a row");
         }
-        presses += 1;
-        assert!(presses < 60, "Shift+Tab never reached the long code block");
+        let mut presses = 0;
+        press(cx, window, "end");
+        settle(cx, window, "a key's effect", |_| true);
+        while row(cx) != Some(message) {
+            press(cx, window, "up");
+            settle(cx, window, "a key's effect", |_| true);
+            presses += 1;
+            assert!(presses < 60, "Up never reached the message with the block");
+        }
+        let mut presses = 0;
+        let reached = loop {
+            press(cx, window, "tab");
+            settle(cx, window, "a key's effect", |_| true);
+            let (on_code, within) = cx
+                .update_window(window, |_, window, _| {
+                    let code = code_of(window, message).expect("the message's block is drawn");
+                    let within = window.elements().into_iter().any(|element| {
+                        element.try_focused().ok().flatten() == Some(true)
+                            && element
+                                .path()
+                                .iter()
+                                .any(|id| row_message(id) == Some(message))
+                    });
+                    (code.try_focused().ok().flatten() == Some(true), within)
+                })
+                .unwrap();
+            if on_code || !within {
+                break on_code;
+            }
+            presses += 1;
+            assert!(presses < 20, "Tab never left the message with the block");
+        };
+        assert_eq!(
+            reached, stops,
+            "a code block is a Tab stop only where it does not fit"
+        );
     }
     shot(
         cx,

@@ -604,18 +604,31 @@ and holds the view by the row at its top and an offset into it. It does what the
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
   they are drawn.
-- **Keyboard and assistive technology.** Of the rows themselves, one is a stop of the Tab key: the
-  row focus is in, else the row it last went into while that is on screen, else the newest on
-  screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
-  in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
-  itself Up and Down move to the row before and after, and Home and End to the first and last the
+- **Keyboard and assistive technology.** The list is one stop of the Tab key: the row focus is in,
+  else the row it last went into, else the newest on screen, settled once each frame is laid out and
+  drawn wherever it is (the gpui fork's `ListState::keep_drawn`), so Tab comes back to it though the
+  reader has scrolled away. Whatever is in a row (its author, links, mentions, spoilers, files,
+  players, poll, card, reactions, actions) is a stop only while focus is in that row (the fork's
+  `tab_stops_while_focused`): Tab from a row goes through what is in it, its actions last, and past
+  the last of them out of the list. In the TypeScript client those of every row drawn are stops
+  always, which puts a dozen of them between the message box and the newest message, and those of
+  every other row drawn between it and whatever is before the list; whoever hears the app by a
+  screen reader hears each.
+  A thread's starter is a row as they are, and a stop of its own at the head of the panel. Up and
+  Down move to the row before and after, from a control in a row too, unless the control does
+  something of its own with them, and on a row itself Home and End go to the first and last the
   window holds; the last brought into view leaves the list at its end, following what arrives, as
-  scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
-  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row whose
-  actions are not drawn holds an unseen button, "Show message actions", a Tab stop that hands focus
-  to the first of them, or to the last when Shift+Tab reached it, as `ActionsStandIn` does, so Tab
-  and Shift+Tab pass through a row's actions as though they were always drawn, and a screen reader
-  moving through the messages without moving focus finds them in every row. The actions' focus
+  scrolling there does (the fork's `ListState::scroll_to_reveal_item`). A row the keyboard moves
+  focus into is brought into view. Focus is never left on what is gone (`Conversation::focus_lost`):
+  from a control that goes from its row, as a spoiler does once revealed, it goes to the row, and
+  from a row that leaves, as its message is deleted, to the row after it, or before the last; where
+  the pointer was used last it goes to the message box instead, so no row shows as focused for it.
+  Focus anywhere in a row shows its actions as the pointer does, and Shift+F10 or the Menu key opens
+  its menu. A row whose actions are not drawn holds an unseen button, "Show message actions", which
+  pressed or given focus hands it to the first of them (`ActionsStandIn`), so a screen reader moving
+  through the messages without moving focus finds them in every row. The rows of pins, search
+  results, saved messages, and activity are others (`listed::row`), whose link to the message and
+  actions are stops always. The actions' focus
   handles are the conversation's (`message_actions::ActionsFocus`), kept while the bar is put away,
   so focus can be handed to a button before it is drawn, and a dialog one of them opened gives focus
   back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so

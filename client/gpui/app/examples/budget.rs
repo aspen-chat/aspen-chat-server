@@ -532,20 +532,12 @@ impl<'a> Meter<'a> {
     /// Moves focus up a hundred rows and down again, a held key's, from the message box.
     fn move_focus(&mut self) {
         let mut presses = 0;
-        // A row can read as focused with focus in something it holds, where Up does not move
-        // between rows.
-        loop {
+        while self.seen(focused_row).is_none() {
             press(self.cx, self.window, "shift-tab");
             presses += 1;
             assert!(presses < 60, "Shift+Tab never reached a row");
-            let Some(row) = self.seen(focused_row) else {
-                continue;
-            };
-            press(self.cx, self.window, "up");
-            if self.seen(focused_row).is_some_and(|above| above != row) {
-                break;
-            }
         }
+        press(self.cx, self.window, "up");
         self.frame = Duration::ZERO;
         let started = self.seen(focused_row);
         for key in ["up", "down"] {
@@ -654,11 +646,12 @@ fn awaited(
 /// The id of the message row focus is on, where it is on a row itself rather than on something in
 /// one.
 fn focused_row(window: &Window) -> Option<ElementId> {
-    let focused = window
+    window
         .elements()
         .into_iter()
-        .filter(|element| element.try_focused().ok().flatten() == Some(true))
-        .max_by_key(|element| element.path().len())?;
-    let id = focused.path().last()?.clone();
-    matches!(&id, ElementId::Name(name) if name.starts_with("message-message-id-")).then_some(id)
+        .filter(|element| element.focused_itself() == Some(true))
+        .filter_map(|element| element.path().last().cloned())
+        .find(|id| {
+            matches!(id, ElementId::Name(name) if name.starts_with("message-message-id-"))
+        })
 }

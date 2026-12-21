@@ -313,6 +313,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
     for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
     throw otherwise scrolls whatever is then where the pan began.
+  - `InteractiveElement::tab_stops_while_focused` holds back the Tab stops within an element but
+    while focus is on the handle it is given or among them (`TabStopMap::begin_hold`), as the
+    controls of a list's row are where the arrow keys move between rows; `ListState::keep_drawn` has
+    the item given that focus handle drawn though it is out of view, as the item focus is in is, so
+    Tab reaches a list's one stop wherever it is. In 0.3.0 whatever is drawn is a stop, and nothing
+    else is.
+  - While focus-lost listeners are told, `Window::focus_lost_from` says whether what had it is a
+    handle or was within it, and `Window::focus_lost_with_its_element` whether it went because it is
+    no longer drawn rather than by `Window::blur`.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -842,7 +851,8 @@ rm Cargo.lock
   over every dialog the window ever opened, so after some ninety a dialog is drawn over the popups
   opened from it. A popover's trigger and a text field answer a finger near them (the `gpui` fork's
   `touch_control`), and a `Positioner` keeps its popup out from under what the system draws over the
-  window's edges, as a status bar; upstream keeps it within the window alone.
+  window's edges, as a status bar; upstream keeps it within the window alone. A test's
+  `ElementSnapshot::focused_itself` tells focus on the element from focus on something within it.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all

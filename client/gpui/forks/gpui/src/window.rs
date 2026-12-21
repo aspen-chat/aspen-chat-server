@@ -3373,6 +3373,24 @@ impl Window {
         })
     }
 
+    /// Aspen fork: while focus-lost listeners are being dispatched, whether what was focused before
+    /// is `handle`, or was within it.
+    pub fn focus_lost_from(&self, handle: &FocusHandle) -> bool {
+        self.focus_lost_path.contains(&handle.id)
+    }
+
+    /// Aspen fork: while focus-lost listeners are being dispatched, whether focus was lost because
+    /// what had it is no longer drawn, rather than given up ([`Window::blur`]) by something still
+    /// drawn.
+    pub fn focus_lost_with_its_element(&self) -> bool {
+        self.focus_lost_path.last().is_some_and(|leaf| {
+            self.rendered_frame
+                .dispatch_tree
+                .focusable_node_id(*leaf)
+                .is_none()
+        })
+    }
+
     /// Move focus to the element associated with the given [`FocusHandle`].
     pub fn focus(&mut self, handle: &FocusHandle, cx: &mut App) {
         if !self.focus_enabled || self.focus == Some(handle.id) {
