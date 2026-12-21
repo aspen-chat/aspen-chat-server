@@ -500,7 +500,9 @@ fn looks(drive: &mut Drive) {
         drive.cx.update(|cx| {
             theme::apply(choices, WindowAppearance::Light, cx);
             cx.refresh_windows();
-        })
+        });
+        // A screenshot is of the frame last drawn.
+        drive.read(|_| ());
     };
     look(dark, drive);
     drive.save("wide-more-contrast");

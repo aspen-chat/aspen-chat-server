@@ -132,15 +132,6 @@ impl Settings {
             .collect()
     }
 
-    /// The section shown: the one chosen, or the first while that one is not offered.
-    fn shown(&self, offered: &[Section]) -> Section {
-        if offered.contains(&self.section) {
-            self.section
-        } else {
-            offered[0]
-        }
-    }
-
     /// The focus of `section`'s tab.
     pub(super) fn focus_of(&self, section: Section) -> &FocusHandle {
         &self.tabs[section as usize]
@@ -183,8 +174,10 @@ impl Settings {
 
     /// Goes to the first section once the one shown is offered no more, as Other servers is once
     /// the last is left. A reader who was in it is taken to the first's tab, which says where they
-    /// are; one who was elsewhere is left there.
-    pub(super) fn keep_offered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// are; one who was elsewhere is left there. Asked as Settings draws, while the frame before
+    /// still holds the section and its tab: drawn without them first, the window would have given
+    /// the focus to the dialog.
+    fn keep_offered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let offered = self.offered(cx);
         if offered.contains(&self.section) {
             return;
@@ -298,8 +291,9 @@ impl Settings {
             // A window narrowed around someone in a section keeps them there.
             self.opened = self.panel.contains_focused(window, cx);
         }
+        self.keep_offered(window, cx);
         let offered = self.offered(cx);
-        let shown = self.shown(&offered);
+        let shown = self.section;
         let rem = window.rem_size();
         // Within the window's height less the dialog's margins, its title, and the foot.
         let height = (window.viewport_size().height - px(200.))

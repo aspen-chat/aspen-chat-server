@@ -75,11 +75,7 @@ pub fn open(
             cx.new(|cx| InputState::new(window, cx).placeholder(tr::setting_search::placeholder()));
         let searching = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let other_servers = cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx));
-        let leaving = cx.observe_in(
-            &other_servers,
-            window,
-            |settings: &mut Settings, _, window, cx| settings.keep_offered(window, cx),
-        );
+        let leaving = cx.observe(&other_servers, |_: &mut Settings, _, cx| cx.notify());
         Settings {
             section,
             opened: false,
