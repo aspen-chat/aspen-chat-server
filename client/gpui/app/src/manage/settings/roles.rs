@@ -9,7 +9,7 @@ use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::plane;
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::{IconButton as _, list_and_pick};
+use crate::layout::{IconButton as _, TOUCH_AREA, list_and_pick, touch_only};
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, field_label, hint};
 use crate::spoken;
@@ -339,6 +339,8 @@ impl Roles {
                     .py_1()
                     .rounded_md()
                     .text_sm()
+                    // The buttons that move it are as high to a finger as the row is.
+                    .when(touch_only(), |row| row.min_h(TOUCH_AREA))
                     .cursor_pointer()
                     .hover(|row| row.bg(theme.accent))
                     .focus_visible(|row| row.bg(theme.accent))
