@@ -11,6 +11,7 @@ use crate::composer::Composer;
 use crate::failure::{failure_text, say_failure};
 use crate::heard::joined;
 use crate::icons::Icon;
+use crate::layout::accent_words;
 use crate::listed::{self, Listed, RowAction, go_link, unread_mark};
 use crate::named_menu::NamedContextMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -553,8 +554,7 @@ impl Personal {
                         panel.child(
                             h_flex().justify_end().child(
                                 Button::new("mark-all-read")
-                                    .ghost()
-                                    .small()
+                                    .custom(accent_words(cx))
                                     .label(tr::activity::mark_all_read())
                                     .loading(self.feed.marking)
                                     .disabled(self.feed.marking)
@@ -582,8 +582,7 @@ impl Personal {
                 panel.child(
                     div().flex().justify_center().child(
                         Button::new("activity-more")
-                            .ghost()
-                            .small()
+                            .custom(accent_words(cx))
                             .label(tr::activity::more())
                             .loading(self.feed.reading())
                             .on_click(cx.listener(move |personal, _, _, cx| {

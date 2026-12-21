@@ -26,7 +26,7 @@ use aspen_wire::{CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// What the deployment says of the bot the link names.
@@ -274,6 +274,7 @@ impl BotAddScreen {
                 h_flex().child(
                     Button::new("bot-add")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::bots::adding()
                         } else {

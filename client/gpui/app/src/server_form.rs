@@ -8,7 +8,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{ServerAddressError, host_of, normalize_server_url};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -158,6 +158,7 @@ impl Render for ServerForm {
             .child(
                 Button::new("continue")
                     .primary()
+                    .large()
                     .label(tr::r#continue())
                     .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
             )

@@ -881,12 +881,12 @@ impl Root {
                                         cx.notify();
                                     })),
                             )
-                            .child(Button::new("go-on").label(other).on_click(cx.listener(
-                                move |root, _, window, cx| {
+                            .child(Button::new("go-on").outline().label(other).on_click(
+                                cx.listener(move |root, _, window, cx| {
                                     root.go_on(unreadable, window, cx);
                                     cx.notify();
-                                },
-                            ))),
+                                }),
+                            )),
                     ),
             )
             .into_any_element()

@@ -195,6 +195,16 @@ impl ButtonVariant {
     }
 
     #[inline]
+    fn is_primary(&self) -> bool {
+        matches!(self, Self::Primary)
+    }
+
+    #[inline]
+    fn is_danger(&self) -> bool {
+        matches!(self, Self::Danger)
+    }
+
+    #[inline]
     fn is_default(&self) -> bool {
         matches!(self, Self::Default)
     }
@@ -722,9 +732,35 @@ impl RenderOnce for Button {
         let mut base = self.base;
         let children = self.children;
         let instance_style = base.style().clone();
-        let normal_style = style.normal(self.outline, cx);
-        let selected_style = style.selected(self.outline, cx);
-        let disabled_style = style.disabled(self.outline, cx);
+        let mut normal_style = style.normal(self.outline, cx);
+        let mut selected_style = style.selected(self.outline, cx);
+        // Aspen fork: a ghost button that is only an icon is drawn in the muted
+        // ink, in the full ink while pointed at or pressed, and one held on in
+        // the accent with no ground.
+        let quiet_icon = style.is_ghost()
+            && self.icon.is_some()
+            && self.label.is_none()
+            && children.is_empty();
+        if quiet_icon {
+            normal_style.fg = cx.theme().muted_foreground;
+            if self.selected {
+                selected_style.bg = cx.theme().transparent.into();
+                selected_style.fg = cx.theme().primary;
+            }
+        }
+        // Aspen fork: an outlined button chosen of several is drawn in the
+        // accent on the chosen row's ground, apart from one pointed at.
+        if self.outline && self.selected && style.is_default() {
+            selected_style.bg = cx.theme().tokens.list_active.into();
+            selected_style.border = cx.theme().primary;
+            selected_style.fg = cx.theme().primary_hover;
+        }
+        // Aspen fork: a disabled button keeps its colours and fades whole.
+        let faded = match (disabled, quiet_icon) {
+            (false, _) => None,
+            (true, true) => Some(0.4),
+            (true, false) => Some(0.6),
+        };
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -755,6 +791,13 @@ impl RenderOnce for Button {
             ButtonRounded::None => Pixels::ZERO,
         };
 
+        let has_border = style.is_default() || self.outline;
+        let rem_size = window.rem_size();
+        let bordered = |rems: f32| {
+            let border = if has_border { gpui::px(2.) } else { Pixels::ZERO };
+            gpui::rems(rems).to_pixels(rem_size) + border
+        };
+
         let root = base
             .cursor_default()
             .flex()
@@ -783,19 +826,28 @@ impl RenderOnce for Button {
                     // Normal Button
                     match self.size {
                         Size::Size(size) => this.px(size * 0.2),
-                        Size::XSmall => this.h_5().px_1().when(self.compact, |this| this.min_w_5()),
-                        Size::Small => this
-                            .h_6()
+                        // Aspen fork: a label's line with the room above and below it that the
+                        // TypeScript client's buttons keep, and any border outside that.
+                        Size::XSmall => this
+                            .h(bordered(1.25))
                             .px_2()
-                            .when(self.compact, |this| this.min_w_6().px_1p5()),
+                            .when(self.compact, |this| this.min_w_5().px_1p5()),
+                        Size::Small => this
+                            .h(bordered(1.75))
+                            .px_2()
+                            .when(self.compact, |this| this.min_w_7().px_1p5()),
                         Size::Medium => this
-                            .h_8()
-                            .px_2p5()
-                            .when(self.compact, |this| this.min_w_8().px_2()),
-                        Size::Large => this
-                            .h_8()
+                            .h(bordered(if style.is_default() && !self.outline {
+                                2.25
+                            } else {
+                                2.
+                            }))
                             .px_3()
                             .when(self.compact, |this| this.min_w_8().px_2()),
+                        Size::Large => this
+                            .h(bordered(2.5))
+                            .px_4()
+                            .when(self.compact, |this| this.min_w_10().px_2()),
                     }
                 }
             })
@@ -805,13 +857,13 @@ impl RenderOnce for Button {
             .when(border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
-            .when(self.variant.is_default() || self.outline, |this| {
+            .when(has_border, |this| {
                 this.when(border_edges.left, |this| this.border_l_1())
                     .when(border_edges.right, |this| this.border_r_1())
                     .when(border_edges.top, |this| this.border_t_1())
                     .when(border_edges.bottom, |this| this.border_b_1())
             })
-            .when(!self.disabled && !selected, |this| {
+            .when(!selected, |this| {
                 this.border_color(normal_style.border)
                     .bg(normal_style.bg)
                     .text_color(normal_style.fg)
@@ -834,9 +886,14 @@ impl RenderOnce for Button {
                             this
                         } else {
                             let active_style = style.active(self.outline, cx);
-                            this.bg(active_style.bg)
+                            let this = this
+                                .bg(active_style.bg)
                                 .border_color(active_style.border)
-                                .text_color(active_style.fg)
+                                .text_color(active_style.fg);
+                            match style.pressed_opacity(self.outline) {
+                                Some(opacity) => this.opacity(opacity),
+                                None => this,
+                            }
                         };
                         match &self.active_style {
                             Some(caller_style) => this.refine_style(caller_style),
@@ -853,11 +910,22 @@ impl RenderOnce for Button {
                     return this;
                 }
                 let hover_style = style.hovered(self.outline, cx);
-                this.bg(hover_style.bg)
+                let this = this
+                    .bg(hover_style.bg)
                     .border_color(hover_style.border)
-                    .text_color(hover_style.fg)
+                    .text_color(hover_style.fg);
+                match style.pointed_opacity(self.outline) {
+                    Some(opacity) => this.opacity(opacity),
+                    None => this,
+                }
             })
             .line_height(relative(1.25))
+            // Aspen fork: what a filled or a large button says is heavier than the text around it.
+            .when(
+                (!self.outline && (style.is_primary() || style.is_danger()))
+                    || matches!(self.size, Size::Large),
+                |this| this.font_medium(),
+            )
             .refine_style(&instance_style);
 
         // The explicit name wins, then the visible label. An icon-only button
@@ -945,14 +1013,7 @@ impl RenderOnce for Button {
                         .text_color(selected_style.fg)
                         .refine_style(&instance_style)
                 })
-                .disabled(|style| {
-                    style
-                        .bg(disabled_style.bg)
-                        .text_color(disabled_style.fg)
-                        .border_color(disabled_style.border)
-                        .shadow_none()
-                        .refine_style(&instance_style)
-                })
+                .disabled(|style| style.shadow_none().refine_style(&instance_style))
         })
         .when_some(accessibility_label, |this, label| {
             this.accessibility_label(label)
@@ -983,6 +1044,7 @@ impl RenderOnce for Button {
         // `Ghost`, `Link` and `Text` are transparent, so an alpha on their
         // background changes nothing.
         .when(loading && !disabled, |this| this.opacity(0.8))
+        .when_some(faded, |this, faded| this.opacity(faded))
         .when(!disabled, |this| {
             this.on_any_mouse_down(move |event, window, cx| {
                 // A press with any mouse button must not focus the button.
@@ -1068,17 +1130,16 @@ enum ButtonStyleState {
 impl ButtonVariant {
     fn outline_background(&self, state: ButtonStyleState, cx: &mut App) -> Background {
         match (self, state) {
-            (Self::Default, ButtonStyleState::Normal) => cx.theme().input_background().into(),
-            (Self::Default, ButtonStyleState::Hovered) => cx
-                .theme()
-                .input
-                .mix_oklab(cx.theme().transparent, 0.5)
-                .into(),
-            (Self::Default, ButtonStyleState::Active) => cx
-                .theme()
-                .input
-                .mix_oklab(cx.theme().transparent, 0.7)
-                .into(),
+            // Aspen fork: an outlined button, and one that would undo or delete
+            // something, stands on the ground it is on, and on the hover ground
+            // while pointed at or pressed.
+            (Self::Default | Self::Danger, ButtonStyleState::Normal) => {
+                cx.theme().transparent.into()
+            }
+            (
+                Self::Default | Self::Danger,
+                ButtonStyleState::Hovered | ButtonStyleState::Active,
+            ) => cx.theme().tokens.accent.into(),
             (Self::Primary, ButtonStyleState::Normal) => {
                 cx.theme().tokens.primary.background.opacity(0.1)
             }
@@ -1096,15 +1157,6 @@ impl ButtonVariant {
             }
             (Self::Secondary, ButtonStyleState::Active) => {
                 cx.theme().tokens.secondary_active.background.opacity(0.4)
-            }
-            (Self::Danger, ButtonStyleState::Normal) => {
-                cx.theme().tokens.danger.background.opacity(0.1)
-            }
-            (Self::Danger, ButtonStyleState::Hovered) => {
-                cx.theme().tokens.danger_hover.background.opacity(0.2)
-            }
-            (Self::Danger, ButtonStyleState::Active) => {
-                cx.theme().tokens.danger_active.background.opacity(0.4)
             }
             (Self::Warning, ButtonStyleState::Normal) => {
                 cx.theme().tokens.warning.background.opacity(0.1)
@@ -1215,7 +1267,7 @@ impl ButtonVariant {
             Self::Primary => cx.theme().primary,
             Self::Danger => {
                 if outline {
-                    cx.theme().danger.mix_oklab(transparent_white(), 0.4)
+                    cx.theme().input
                 } else {
                     cx.theme().button_danger
                 }
@@ -1334,14 +1386,7 @@ impl ButtonVariant {
                 }
             }
             Self::Custom(colors) => colors.hover.into(),
-            Self::Ghost => {
-                let accent: Background = cx.theme().tokens.accent.into();
-                if cx.theme().mode.is_dark() {
-                    accent.opacity(0.5)
-                } else {
-                    accent
-                }
-            }
+            Self::Ghost => cx.theme().tokens.accent.into(),
             Self::Link => cx.theme().transparent.into(),
             Self::Text => cx.theme().transparent.into(),
         };
@@ -1390,7 +1435,7 @@ impl ButtonVariant {
                     cx.theme().tokens.button_secondary_active.into()
                 }
             }
-            Self::Ghost => cx.theme().tokens.button_active.into(),
+            Self::Ghost => cx.theme().tokens.accent.into(),
             Self::Danger => {
                 if outline {
                     self.outline_background(ButtonStyleState::Active, cx)
@@ -1483,53 +1528,14 @@ impl ButtonVariant {
         }
     }
 
-    fn disabled(&self, outline: bool, cx: &mut App) -> ButtonVariantStyle {
-        let bg = match self {
-            Self::Default | Self::Link | Self::Ghost | Self::Text => cx.theme().transparent.into(),
-            Self::Primary => cx.theme().tokens.button_primary.background.opacity(0.15),
-            Self::Danger => cx.theme().tokens.button_danger.background.opacity(0.15),
-            Self::Warning => cx.theme().tokens.button_warning.background.opacity(0.15),
-            Self::Success => cx.theme().tokens.button_success.background.opacity(0.15),
-            Self::Info => cx.theme().tokens.button_info.background.opacity(0.15),
-            Self::Secondary => cx.theme().tokens.button_secondary.background.opacity(1.5),
-            Self::Custom(style) => style.color.opacity(0.15).into(),
-        };
-        let fg = cx.theme().muted_foreground.opacity(0.5);
-        let (bg, border) = if outline {
-            (
-                self.outline_background(ButtonStyleState::Normal, cx)
-                    .opacity(0.5),
-                self.border_color(true, cx).opacity(0.5),
-            )
-        } else if let Self::Default = self {
-            (
-                cx.theme().input_background().opacity(0.5).into(),
-                cx.theme().input.opacity(0.5),
-            )
-        } else {
-            let border = match self {
-                Self::Primary => cx.theme().button_primary.opacity(0.15),
-                Self::Secondary => cx.theme().button_secondary.opacity(1.5),
-                Self::Danger => cx.theme().button_danger.opacity(0.15),
-                Self::Warning => cx.theme().button_warning.opacity(0.15),
-                Self::Success => cx.theme().button_success.opacity(0.15),
-                Self::Info => cx.theme().button_info.opacity(0.15),
-                Self::Custom(style) => style.color.opacity(0.15),
-                Self::Default | Self::Link | Self::Ghost | Self::Text => cx.theme().transparent,
-            };
-            (bg, border)
-        };
+    /// Aspen fork: how far a filled button fades, whole, while pointed at.
+    fn pointed_opacity(&self, outline: bool) -> Option<f32> {
+        (!outline && self.is_danger()).then_some(0.9)
+    }
 
-        let underline = self.underline(cx);
-        let shadow = false;
-
-        ButtonVariantStyle {
-            bg,
-            border,
-            fg,
-            underline,
-            shadow,
-        }
+    /// Aspen fork: how far a filled button fades, whole, while pressed.
+    fn pressed_opacity(&self, outline: bool) -> Option<f32> {
+        (!outline && (self.is_danger() || self.is_primary())).then_some(0.8)
     }
 }
 
@@ -2447,9 +2453,9 @@ mod tests {
                     "button.primary.background": "linear-gradient(180deg, #FFFFFF, #E5E7EB)",
                     "button.primary.hover.background": "linear-gradient(180deg, #F9FAFB, #E5E7EB)",
                     "button.primary.active.background": "linear-gradient(180deg, #E5E7EB, #D1D5DB)",
-                    "danger.background": "linear-gradient(180deg, #EF4444, #DC2626)",
-                    "danger.hover.background": "linear-gradient(180deg, #F87171, #EF4444)",
-                    "danger.active.background": "linear-gradient(180deg, #DC2626, #B91C1C)",
+                    "warning.background": "linear-gradient(180deg, #EF4444, #DC2626)",
+                    "warning.hover.background": "linear-gradient(180deg, #F87171, #EF4444)",
+                    "warning.active.background": "linear-gradient(180deg, #DC2626, #B91C1C)",
                     "button.danger.background": "linear-gradient(180deg, #FEF2F2, #FEE2E2)",
                     "button.danger.hover.background": "linear-gradient(180deg, #FEE2E2, #FECACA)",
                     "button.danger.active.background": "linear-gradient(180deg, #FECACA, #FCA5A5)"
@@ -2463,16 +2469,16 @@ mod tests {
                 cx.theme().tokens.primary.background.opacity(0.1)
             );
             assert_eq!(
-                ButtonVariant::Danger.normal(true, cx).bg,
-                cx.theme().tokens.danger.background.opacity(0.1)
+                ButtonVariant::Warning.normal(true, cx).bg,
+                cx.theme().tokens.warning.background.opacity(0.1)
             );
             assert_eq!(
-                ButtonVariant::Danger.hovered(true, cx).bg,
-                cx.theme().tokens.danger_hover.background.opacity(0.2)
+                ButtonVariant::Warning.hovered(true, cx).bg,
+                cx.theme().tokens.warning_hover.background.opacity(0.2)
             );
             assert_eq!(
-                ButtonVariant::Danger.active(true, cx).bg,
-                cx.theme().tokens.danger_active.background.opacity(0.4)
+                ButtonVariant::Warning.active(true, cx).bg,
+                cx.theme().tokens.warning_active.background.opacity(0.4)
             );
             assert_eq!(
                 ButtonVariant::Primary.normal(false, cx).bg,
@@ -2490,12 +2496,12 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_disabled_outline_buttons_keep_semantic_backgrounds(cx: &mut gpui::TestAppContext) {
+    fn outline_buttons_are_grounded_by_what_they_do(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let window = cx.add_empty_window();
         window.update(|_, cx| {
             let config = serde_json::from_value::<crate::ThemeConfig>(serde_json::json!({
-                "name": "Disabled Outline Gradient",
+                "name": "Outline Gradient",
                 "mode": "light",
                 "colors": {
                     "primary.background": "linear-gradient(180deg, #111827, #020617)",
@@ -2508,30 +2514,16 @@ mod tests {
             crate::Theme::global_mut(cx).apply_config(&std::rc::Rc::new(config));
 
             assert_eq!(
-                ButtonVariant::Primary.disabled(true, cx).bg,
-                cx.theme()
-                    .tokens
-                    .primary
-                    .background
-                    .opacity(0.1)
-                    .opacity(0.5)
+                ButtonVariant::Primary.normal(true, cx).bg,
+                cx.theme().tokens.primary.background.opacity(0.1)
             );
+            let undoing = ButtonVariant::Danger.normal(true, cx);
+            assert_eq!(undoing.bg, cx.theme().transparent.into());
+            assert_eq!(undoing.border, cx.theme().input);
+            assert_eq!(undoing.fg, cx.theme().danger);
             assert_eq!(
-                ButtonVariant::Danger.disabled(true, cx).bg,
-                cx.theme()
-                    .tokens
-                    .danger
-                    .background
-                    .opacity(0.1)
-                    .opacity(0.5)
-            );
-            assert_ne!(
-                ButtonVariant::Danger.disabled(true, cx).bg,
-                cx.theme().input_background().opacity(0.5).into()
-            );
-            assert_ne!(
-                ButtonVariant::Danger.disabled(true, cx).bg,
-                cx.theme().tokens.button_danger.background.opacity(0.15)
+                ButtonVariant::Danger.hovered(true, cx).bg,
+                cx.theme().tokens.accent.into()
             );
         });
     }

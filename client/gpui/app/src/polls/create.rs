@@ -373,7 +373,6 @@ impl Render for PollForm {
                         h_flex().child(
                             Button::new("poll-add-option")
                                 .outline()
-                                .small()
                                 .icon(Icon::Plus.sized(14.))
                                 .label(tr::poll::add_option())
                                 .disabled(!addable)
@@ -445,6 +444,7 @@ impl Render for PollForm {
                 h_flex().justify_end().child(
                     Button::new("poll-create")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::poll::creating()
                         } else {

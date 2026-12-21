@@ -216,6 +216,7 @@ pub mod incoming {
     use crate::avatar::{AvatarSize, avatar};
     use crate::dialogs::{self, Enter};
     use crate::icons::Icon;
+    use crate::layout::BesideLarge as _;
     use aspen_client_core::dms::dm_title_of;
     use aspen_client_core::i18n::tr;
     use aspen_client_core::identity::shown_name;
@@ -225,7 +226,7 @@ pub mod incoming {
     use aspen_wire::{ChannelId, VoiceSessionId};
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::dialog::DialogId;
-    use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+    use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
     use gpui_kit::*;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -464,6 +465,7 @@ pub mod incoming {
                                 .child(
                                     Button::new("incoming-decline")
                                         .danger()
+                                        .beside_large()
                                         .flex_1()
                                         .icon(Icon::PhoneX.sized(18.))
                                         .label(tr::voice::decline())
@@ -475,6 +477,7 @@ pub mod incoming {
                                 .child(
                                     Button::new("incoming-accept")
                                         .primary()
+                                        .large()
                                         .flex_1()
                                         .icon(Icon::Phone.sized(18.))
                                         .label(tr::voice::accept())

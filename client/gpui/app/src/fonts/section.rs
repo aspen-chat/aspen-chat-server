@@ -18,7 +18,7 @@ use aspen_client_core::net::Storage;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -250,7 +250,6 @@ impl FontsSection {
                         .child(
                             Button::new(("settings-font-remove", at))
                                 .outline()
-                                .small()
                                 .label(tr::fonts::remove())
                                 .accessibility_label(tr::fonts::remove_family(&family.name))
                                 .on_click(move |_, _, cx| {

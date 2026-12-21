@@ -15,7 +15,7 @@ use aspen_client_io::Io;
 use aspen_wire::IdentityProviderId;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -359,6 +359,7 @@ impl SignIn {
             .child(
                 Button::new("sign-in")
                     .primary()
+                    .large()
                     .label(if self.pending == Pending::Password {
                         tr::signing_in()
                     } else {
@@ -382,6 +383,7 @@ impl SignIn {
                 step.child(
                     Button::new("sign-in-passkey")
                         .outline()
+                        .large()
                         .icon(Icon::Key.sized(18.))
                         .label(match self.passkeys {
                             Some(passkeys) if self.pending == Pending::Passkey => {
@@ -398,6 +400,7 @@ impl SignIn {
                 let waiting = self.pending == Pending::Provider(id);
                 Button::new(("sign-in-provider", at))
                     .outline()
+                    .large()
                     .icon(Icon::SignIn.sized(18.))
                     .label(if waiting {
                         handoff::provider_waiting(&provider.name)
@@ -473,6 +476,7 @@ impl SignIn {
                 step.child(
                     Button::new("verify")
                         .primary()
+                        .large()
                         .label(if self.pending == Pending::Password {
                             tr::two_factor::verifying()
                         } else {
@@ -486,6 +490,7 @@ impl SignIn {
                 step.child(
                     Button::new("verify-passkey")
                         .outline()
+                        .large()
                         .icon(Icon::Key.sized(18.))
                         .label(if self.pending == Pending::Passkey {
                             passkeys.waiting()

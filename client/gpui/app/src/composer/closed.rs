@@ -9,7 +9,7 @@ use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::RecordStore;
 use aspen_wire::UserId;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
 impl Composer {
@@ -49,7 +49,6 @@ impl Composer {
         .child(
             Button::new("unblock")
                 .outline()
-                .small()
                 .label(tr::blocking::unblock())
                 .on_click(move |_, window, cx| set_blocked(&sync, blocked, false, window, cx)),
         )

@@ -7,7 +7,7 @@ use crate::media::{Fit, Media, Seen};
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -140,6 +140,7 @@ impl Render for Describe {
                 h_flex().justify_end().child(
                     Button::new("save-description")
                         .primary()
+                        .large()
                         .label(tr::save())
                         .on_click(cx.listener(|describe, _, window, cx| describe.save(window, cx))),
                 ),

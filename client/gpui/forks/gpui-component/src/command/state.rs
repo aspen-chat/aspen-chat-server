@@ -2631,17 +2631,22 @@ mod tests {
         state: &Entity<CommandState>,
         cx: &mut TestAppContext,
     ) {
-        let (selected_row, offset) = state.read_with(cx, |state, _| {
+        let (selected_row, offset, end) = state.read_with(cx, |state, _| {
+            let scrolled = state.scroll_handle.base_handle();
             (
                 state.matched[state.selected_index.unwrap()].row_ix,
-                state.scroll_handle.base_handle().offset().y,
+                scrolled.offset().y,
+                scrolled.max_offset().y,
             )
         });
 
         assert!(selected_row > 30);
-        assert!(
-            offset < px(-900.),
-            "the list should scroll to the selected row, not row zero ({offset:?})",
+        // Aspen fork: the selected row is the last, so the list is at its end, however tall a
+        // line of text makes each row.
+        assert!(end > px(0.));
+        assert_eq!(
+            offset, -end,
+            "the list should scroll to the selected row, not row zero",
         );
     }
 

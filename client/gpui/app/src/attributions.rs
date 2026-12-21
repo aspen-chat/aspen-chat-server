@@ -324,7 +324,6 @@ impl AttributionsPage {
                         let name = held.name.clone();
                         Button::new(("attribution-texts", at))
                             .outline()
-                            .small()
                             .label(tr::about::open_chromium_notices())
                             .tooltip(tr::about::chromium_notices())
                             .accessibility_description(tr::about::chromium_notices())

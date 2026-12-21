@@ -38,8 +38,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::admin::Person;
 use support::drive::{
-    click, click_box, click_label, linger, message_box, press, save, shows_box, sign_in,
-    sign_in_at, within,
+    click, click_box, click_label, click_summary, linger, message_box, press, save, shows_box,
+    sign_in, sign_in_at, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -480,7 +480,7 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     });
     cx.update_window(window, |_, window, cx| {
         let summary = window.find(SharedString::from(format!("thread-summary-{}", thread.0)));
-        click(window, &summary, cx);
+        click_summary(window, &summary, cx);
     })
     .unwrap();
     settle(cx, window, "the thread's head collapsed", |window| {
@@ -693,9 +693,10 @@ fn own_chip_drawn(
                 .height
         };
         let (emoji, count) = (height("reaction-emoji"), height("reaction-count"));
+        // The emoji is set solid, and the count, of 14 pixels, in a line of 20.
         assert!(
-            emoji > count * 1.15,
-            "the emoji is drawn larger than its count: {emoji:?} beside {count:?}"
+            (emoji - count * (1.5 * 14. / 20.)).abs() < px(0.5),
+            "the emoji is half again as large as its count: {emoji:?} beside a line of {count:?}"
         );
     })
     .unwrap();

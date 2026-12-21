@@ -13,7 +13,7 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 
@@ -151,7 +151,6 @@ impl Render for MutedList {
                                 .child(
                                     Button::new(("lift-voice-mute", at))
                                         .outline()
-                                        .small()
                                         .label(if busy {
                                             tr::members::lifting_voice_mute()
                                         } else {
@@ -195,7 +194,6 @@ impl Render for MutedList {
             .children(more.then(|| {
                 Button::new("voice-mutes-more")
                     .outline()
-                    .small()
                     .label(tr::show_more())
                     .on_click(cx.listener(|list, _, window, cx| list.load(true, window, cx)))
             }))

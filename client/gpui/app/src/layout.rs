@@ -1,15 +1,16 @@
 //! Where the window stands against the TypeScript client's one layout breakpoint
 //! (`core::layout::medium_screen`).
 
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::layout::{medium_screen, medium_width};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon as Glyph;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonCustomVariant};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, IntoElement, Length, ParentElement as _, Pixels, Styled as _, Window,
-    div, px,
+    AnyElement, App, Div, Hsla, IntoElement, Length, ParentElement as _, Pixels, Styled as _,
+    Window, div, px, rems,
 };
 
 /// How large a square about a control's middle answers a finger, however small the control is
@@ -66,6 +67,45 @@ impl IconButton for Button {
             button
         }
     }
+}
+
+/// A button of the common size in a row with a large one.
+pub trait BesideLarge {
+    /// As tall as the large one, as a row stretches its buttons in the TypeScript client.
+    fn beside_large(self) -> Self;
+}
+
+impl BesideLarge for Button {
+    fn beside_large(self) -> Self {
+        self.h(rems(2.5))
+    }
+}
+
+/// How a button whose words are in `ink`, pointed at or not, is drawn on `ground`, and on `pointed`
+/// while it is pointed at or pressed; a ghost button's words take the full ink then.
+pub fn toned(
+    ink: impl Into<Hsla>,
+    ground: impl Into<Hsla>,
+    pointed: impl Into<Hsla>,
+    cx: &App,
+) -> ButtonCustomVariant {
+    let pointed = pointed.into();
+    ButtonCustomVariant::new(cx)
+        .foreground(ink.into())
+        .color(ground.into())
+        .hover(pointed)
+        .active(pointed)
+}
+
+/// How a button of the accent's words alone is drawn, for what a list offers to do besides itself.
+pub fn accent_words(cx: &App) -> ButtonCustomVariant {
+    let tokens = cx.tokens();
+    toned(
+        tokens.accent,
+        gpui_kit::transparent_black(),
+        tokens.surface_hover,
+        cx,
+    )
 }
 
 /// 1 where the inline end is the right, -1 where it is the left, by which a distance across the

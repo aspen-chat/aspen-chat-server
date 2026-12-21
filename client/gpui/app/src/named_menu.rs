@@ -32,7 +32,6 @@ pub fn dropdown(
 ) -> Button {
     let shown = shown.into();
     Button::new(id)
-        .outline()
         .w_full()
         .accessibility_label(label)
         .accessibility_description(shown.clone())

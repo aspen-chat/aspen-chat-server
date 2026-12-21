@@ -23,7 +23,9 @@ use aspen_client_core::sync::Sync;
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -205,6 +207,7 @@ impl Render for NameForm {
                 h_flex().justify_end().child(
                     Button::new("name-save")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             self.busy.clone()
                         } else {

@@ -11,7 +11,7 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::ChannelId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// Opens `channel`'s mana settings, titled by its `name`.
@@ -187,6 +187,7 @@ impl Render for ManaForm {
                 h_flex().justify_end().child(
                     Button::new("mana-save")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::community_settings::saving()
                         } else {

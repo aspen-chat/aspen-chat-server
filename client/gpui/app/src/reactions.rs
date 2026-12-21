@@ -926,7 +926,6 @@ impl Render for ReactionsDialog {
                         list.child(
                             Button::new("reactors-more")
                                 .outline()
-                                .small()
                                 .label(tr::show_more())
                                 .on_click(cx.listener(move |dialog, _, _, cx| {
                                     dialog.read_more(&read_emoji, cx)

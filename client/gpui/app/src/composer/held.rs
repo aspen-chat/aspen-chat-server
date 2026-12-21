@@ -17,7 +17,7 @@ use aspen_client_core::sync::can_send_held_again;
 use aspen_wire::held::{HeldKind, HeldWaiting};
 use aspen_wire::{CommunityId, HeldMessageId};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -179,7 +179,6 @@ impl Composer {
                     row.child(
                         Button::new(key("held-cancel", id))
                             .outline()
-                            .xsmall()
                             .label(tr::held::cancel())
                             .disabled(pending)
                             .on_click(
@@ -214,7 +213,6 @@ impl Composer {
                     row.child(
                         Button::new(key("held-again", id))
                             .outline()
-                            .xsmall()
                             .label(tr::held::send_again())
                             .disabled(pending)
                             .on_click(cx.listener(move |composer, _, _, cx| {
@@ -225,7 +223,6 @@ impl Composer {
                 .child(
                     Button::new(key("held-discard", id))
                         .outline()
-                        .xsmall()
                         .label(tr::held::discard())
                         .disabled(pending)
                         .on_click(

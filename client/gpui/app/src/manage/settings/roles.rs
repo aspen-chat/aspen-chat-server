@@ -385,7 +385,6 @@ impl Roles {
                 list.child(
                     Button::new("role-create")
                         .outline()
-                        .small()
                         .icon(Icon::Plus.sized(14.))
                         .label(tr::roles::create())
                         .on_click(cx.listener(|roles, _, window, cx| roles.create(window, cx))),
@@ -516,7 +515,6 @@ impl Roles {
                     .map(|(id, label, template)| {
                         Button::new(SharedString::from(format!("role-template-{id}")))
                             .outline()
-                            .small()
                             .label(label)
                             // A template sets the permissions the editor holds, and leaves the
                             // rest as they were.
@@ -594,6 +592,7 @@ impl Roles {
                 .child(
                     Button::new("role-save")
                         .primary()
+                        .large()
                         .label(if self.saving {
                             tr::roles::saving()
                         } else {
@@ -613,7 +612,7 @@ impl Roles {
                                 if self.confirming_delete {
                                     button.danger()
                                 } else {
-                                    button.outline()
+                                    button.outline().danger()
                                 }
                             })
                             .label(tr::roles::delete())
