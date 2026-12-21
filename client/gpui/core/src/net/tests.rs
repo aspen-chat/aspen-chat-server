@@ -1,6 +1,7 @@
 use super::*;
 use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
 use futures::FutureExt;
+use futures::channel::oneshot;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -29,7 +30,16 @@ fn harness(
     solver: Rc<dyn PuzzleSolver>,
     respond: impl Fn(&Request) -> Response + 'static,
 ) -> Harness {
-    let script = Script::new(respond);
+    harness_over(held, solver, Script::new(respond), ScriptedTransport)
+}
+
+/// [`harness`], sending through what `transport` makes of the script.
+fn harness_over<T: Transport + 'static>(
+    held: Option<Session>,
+    solver: Rc<dyn PuzzleSolver>,
+    script: Rc<Script>,
+    transport: impl FnOnce(Rc<Script>) -> T,
+) -> Harness {
     let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
     let sessions = MemorySessionStore::default();
     if let Some(held) = &held {
@@ -38,7 +48,7 @@ fn harness(
     let client = Client::new(ClientOptions {
         base_url: ORIGIN.into(),
         loopback_plain_text: false,
-        transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
+        transport: Rc::new(transport(Rc::clone(&script))),
         runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
         unrecorded_session: UnrecordedSession::Adopt,
@@ -286,6 +296,95 @@ fn requests_without_a_session_earn_one_credential_together() {
     let _ = futures::executor::block_on(h.client.call(me()));
     let sent = h.script.sent.borrow();
     assert_eq!(header(&sent[before], DEVICE_HEADER), Some("renewed"));
+}
+
+/// Answers the first request sent only once `heard` resolves, though it was answered at once.
+struct FirstHeardLate {
+    script: ScriptedTransport,
+    heard: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+impl Transport for FirstHeardLate {
+    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
+        let answer = self.script.send(request);
+        let heard = self.heard.borrow_mut().take();
+        async move {
+            let answer = answer.await;
+            if let Some(heard) = heard {
+                heard.await.unwrap();
+            }
+            answer
+        }
+        .boxed_local()
+    }
+
+    fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
+        self.script.put_file(put)
+    }
+}
+
+/// Sends two requests at once, both refused, the first of them heard only once the second has
+/// been answered after all; how many requests went to `path_asked` in the end.
+fn asked_when_a_refusal_is_heard_late(
+    held: Option<Session>,
+    path_asked: &str,
+    respond: impl Fn(&Request) -> Response + 'static,
+) -> usize {
+    let (hear, heard) = oneshot::channel();
+    let h = harness_over(
+        held,
+        Rc::new(Solved(Some(7))),
+        Script::new(respond),
+        |script| FirstHeardLate {
+            script: ScriptedTransport(script),
+            heard: RefCell::new(Some(heard)),
+        },
+    );
+    let (late, soon) =
+        futures::executor::block_on(futures::future::join(h.client.call(me()), async {
+            let answer = h.client.call(me()).await;
+            hear.send(()).unwrap();
+            answer
+        }));
+    assert_eq!(late.unwrap()["ok"], true);
+    assert_eq!(soon.unwrap()["ok"], true);
+    let sent = h.script.sent.borrow();
+    sent.iter()
+        .filter(|request| path(request) == path_asked)
+        .count()
+}
+
+#[test]
+fn a_refusal_heard_after_a_credential_was_earned_solves_no_second_puzzle() {
+    let deployment = device_deployment(8, 0);
+    let asked = asked_when_a_refusal_is_heard_late(
+        None,
+        "/api/v1/auth/device-challenges",
+        move |request| match header(request, DEVICE_HEADER) {
+            Some(_) => json(200, serde_json::json!({ "ok": true })),
+            None => deployment(request),
+        },
+    );
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn a_refusal_heard_after_the_session_was_refreshed_refreshes_no_second_time() {
+    let asked = asked_when_a_refusal_is_heard_late(
+        Some(session("old", LATER)),
+        "/api/v1/auth/token-refresh",
+        |request| match path(request).as_str() {
+            "/api/v1/auth/token-refresh" => json(
+                200,
+                serde_json::json!({ "sessionToken": "new", "sessionTokenExpires": LATER }),
+            ),
+            _ if header(request, "authorization") == Some("Bearer new") => {
+                json(200, serde_json::json!({ "ok": true }))
+            }
+            _ => problem(401, "unauthorized"),
+        },
+    );
+    assert_eq!(asked, 1);
 }
 
 #[test]
