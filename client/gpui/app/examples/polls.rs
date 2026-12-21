@@ -37,8 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_label, click_within, in_scope, input, linger, press, reveal, save, shows_box,
-    sign_in, type_into,
+    click, click_label, click_within, in_scope, input, linger, press, save, shows_box, sign_in,
+    type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -303,7 +303,12 @@ fn create(
     linger(cx, window, Duration::from_millis(200));
     save(cx, window, directory, "create-filled");
     // The form runs past a short window, and its button with it.
-    reveal(cx, window, &tr::poll::create());
+    support::drive::reveal_in(
+        cx,
+        window,
+        &tr::poll::create(),
+        support::drive::dialog_surface,
+    );
     click_label(cx, window, &tr::poll::create());
     let card = tr::poll::label(QUESTION);
     settle(cx, window, |window| {

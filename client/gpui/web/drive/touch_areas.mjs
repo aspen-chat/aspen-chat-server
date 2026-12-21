@@ -23,6 +23,7 @@ const SCROLLED = new Set([
   "ScrollView",
   "Table",
   "TabList",
+  "TabPanel",
 ]);
 
 /** What is drawn over the rest of the page, which then answers nothing. */
@@ -63,19 +64,23 @@ function same(one, other) {
   return ["left", "top", "right", "bottom"].every((side) => Math.abs(one[side] - other[side]) < 1);
 }
 
-/** The controls wholly in view: on the screen, and within everything they scroll in. Each is given
- *  `shown`, the sides of what it is seen through: the screen, cut by everything it scrolls in. */
+/** The controls wholly in view, on the screen and within everything they scroll in, each with the
+ *  sides of what it is seen through: the screen, cut by everything it scrolls in. */
 function in_view(app, nodes) {
   const { width, height } = app.page.viewportSize();
   const screen = sides({ x: 0, y: 0, width, height });
   const parents = new Map(nodes.flatMap((node) => node.children.map((child) => [child, node])));
-  return nodes.flatMap((node) => {
-    if (!OPERATED.has(node.role) || node.aria.disabled === true || node.bounds.width <= 1) {
+  return nodes.flatMap((control) => {
+    if (
+      !OPERATED.has(control.role) ||
+      control.aria.disabled === true ||
+      control.bounds.width <= 1
+    ) {
       return [];
     }
-    const drawn = sides(node.bounds);
+    const drawn = sides(control.bounds);
     let shown = screen;
-    for (let around = parents.get(node.key); around; around = parents.get(around.key)) {
+    for (let around = parents.get(control.key); around; around = parents.get(around.key)) {
       if (SCROLLED.has(around.role)) {
         const scroller = sides(around.bounds);
         if (!holds(scroller, drawn)) {
@@ -89,7 +94,7 @@ function in_view(app, nodes) {
         };
       }
     }
-    return holds(screen, drawn) ? [{ ...node, shown }] : [];
+    return holds(screen, drawn) ? [{ control, shown }] : [];
   });
 }
 
@@ -105,10 +110,11 @@ export async function small_controls(app) {
   const covered = nodes.some(({ role }) => COVERING.has(role));
   const answers = await reached(
     app,
-    controls.map(({ middle }) => middle),
+    controls.map(({ control }) => control.middle),
   );
   const found = [];
-  for (const [at, { key, name, role, bounds, shown }] of controls.entries()) {
+  for (const [at, { control, shown }] of controls.entries()) {
+    const { key, name, role, bounds } = control;
     const answer = answers[at];
     if (!answer) {
       if (!covered) {
