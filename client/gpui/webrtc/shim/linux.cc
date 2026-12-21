@@ -92,25 +92,75 @@ webrtc::DesktopCaptureOptions PortalOptions() {
   return options;
 }
 
+// Whether the desktop portal left the session bus after it was there. WebRTC waits for the
+// portal's answer to an open picker for as long as it takes, and a portal that crashed gives none.
+class PortalWatch {
+ public:
+  // Told through the thread's default main context.
+  PortalWatch()
+      : id_(g_bus_watch_name(G_BUS_TYPE_SESSION,
+                             "org.freedesktop.portal.Desktop",
+                             G_BUS_NAME_WATCHER_FLAGS_NONE,
+                             Appeared,
+                             Vanished,
+                             this,
+                             /*user_data_free_func=*/nullptr)) {}
+  ~PortalWatch() { g_bus_unwatch_name(id_); }
+  PortalWatch(const PortalWatch&) = delete;
+  PortalWatch& operator=(const PortalWatch&) = delete;
+  bool gone() const { return gone_; }
+
+ private:
+  static void Appeared(GDBusConnection*, const char*, const char*, gpointer watch) {
+    static_cast<PortalWatch*>(watch)->seen_ = true;
+  }
+  // Also told once at the start where the portal is not running yet, which the share's first
+  // request starts.
+  static void Vanished(GDBusConnection*, const char*, gpointer watch) {
+    auto* const self = static_cast<PortalWatch*>(watch);
+    self->gone_ = self->gone_ || self->seen_;
+  }
+
+  bool seen_ = false;
+  bool gone_ = false;
+  const guint id_;
+};
+
 // A screen, or a window, the user picks in the desktop's own picker (xdg-desktop-portal's
 // ScreenCast, its frames over PipeWire).
-class PortalScreen : public Screen {
+class PortalScreen : public Screen, public webrtc::DesktopCapturer::Callback {
  public:
   explicit PortalScreen(int fps) : capturer_(PortalOptions()) { capturer_.SetMaxFrameRate(fps); }
-  void Start(webrtc::DesktopCapturer::Callback* callback) override { capturer_.Start(callback); }
+  void Start(webrtc::DesktopCapturer::Callback* callback) override {
+    callback_ = callback;
+    capturer_.Start(this);
+  }
   void CaptureFrame() override {
     while (g_main_context_iteration(context_.get(), 0)) {
     }
+    // A share under way takes its frames from PipeWire, and needs the portal no more.
+    if (!flowing_ && watch_.gone()) {
+      RTC_LOG(LS_ERROR) << "The desktop portal went away before the share it was asked for began.";
+      callback_->OnCaptureResult(webrtc::DesktopCapturer::Result::ERROR_PERMANENT, nullptr);
+      return;
+    }
     capturer_.CaptureFrame();
+  }
+  void OnCaptureResult(webrtc::DesktopCapturer::Result result,
+                       std::unique_ptr<webrtc::DesktopFrame> frame) override {
+    flowing_ = flowing_ || result == webrtc::DesktopCapturer::Result::SUCCESS;
+    callback_->OnCaptureResult(result, std::move(frame));
   }
   bool Declined() const override {
     return capturer_.response == webrtc::xdg_portal::RequestResponse::kUserCancelled;
   }
 
  private:
-  // Declared first, so it is made before the capturer, whose portal requests it dispatches, and
-  // let go after it.
+  // Declared first, so it is made before what it dispatches for, and let go after them.
   ThreadContext context_;
+  PortalWatch watch_;
+  webrtc::DesktopCapturer::Callback* callback_ = nullptr;
+  bool flowing_ = false;
   PortalCapturer capturer_;
 };
 

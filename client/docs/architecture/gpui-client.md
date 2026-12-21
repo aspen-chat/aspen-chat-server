@@ -1673,9 +1673,22 @@ client does there ([Layout and touch](layout.md#touch)).
   member drawer, a dialog, a sheet, a popover, or a menu (each in the kit's forks), the gallery, a
   picture or a video made full screen (`Filling`), the emoji keyboard, and the message box's
   suggestions. Each draws gpui-base's `claims_back` first within itself, so of several the one drawn
-  last, in front, has the gesture. A dialog Escape does not close keeps it from what is beneath, and
-  with nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send
-  the gesture to each, alone and over one another.
+  last, in front, has the gesture. A dialog says whether it closes on it (`Dialog::closes_on_back`),
+  by default as it does on Escape; over one that does not, the gesture does nothing at all. So it
+  does over the recovery codes, which are shown once and would be lost, and over an incoming call,
+  which Escape declines but which a gesture made by accident would decline too: the call rings on.
+  (The TypeScript app goes back beneath either, and the codes go with the page that holds them.)
+
+  With nothing open it goes back through the places the reader came by, those the browser's Back
+  returns to in the web build (The web build's page address, below), bringing back the account that
+  was in front there. The app keeps them itself (`page_address::History`, the latest 100), as no
+  browser does, and forgets an account's as it signs out. `Root` claims the gesture for that beneath
+  everything else, and only where there is somewhere to go back to: at the first place, on the
+  sign-in screens, and before them it is the platform's, and Android leaves the app, as it does its
+  own apps. (The TypeScript app stays, doing nothing.) `app/src/back.rs` and
+  `conversation/tests/touch.rs` send the gesture to each thing open, alone and over one another, and
+  the `back` example sends it from place to place.
+
 - **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
   in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
   finger goes down, when it was sent, and everything the right-click menu offers, from the one list
@@ -1775,7 +1788,8 @@ the row's own actions, and the message drawn as its channel draws it, its text, 
 link cards (`Bodies`, which keeps what the reader revealed and the gallery they opened).
 Right-clicking a row offers the same by name, with copying its text and its link. A message by
 someone the reader blocked is not quoted, and one the deployment says is gone or not theirs leaves
-its list.
+its list. The feed's tabs go on in a second row where one has no room for them, as on a phone
+(`TabBar::wraps`).
 
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
@@ -2836,33 +2850,45 @@ desktop's; In a browser, below, says where the web build differs.
   sender's statistics. The portal answers over D-Bus, dispatched on a GLib main context the share's
   own thread makes and iterates. `ShareEvents` hears whether the user picked (`Started`), closed the
   picker (`Declined`), or the share failed or was stopped from the system's own control (`Ended`).
-  The portal gives no sound, so a share from Linux has none but a game's (below), and a share from
-  macOS has none, as the Electron app's on macOS has none: it takes the system's sound along only on
-  Windows (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture
-  helper, which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the
-  portal whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a
-  desktop whose portal offers neither, or has no portal, gets the `unsupported` failure rather than
-  a picker that never comes. A macOS before 14 has no such picker (`screen_picker_available`,
-  WebRTC's own check), so the app opens its own, `calls::source_picker` (the TypeScript client's
-  `SourcePickerDialog`), which `source_picker::choose` picks after the system's and before none:
-  `shareable_sources` lists the screens and windows through WebRTC's capturers that predate
-  ScreenCaptureKit (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its
-  thumbnail and from its display stream while it is shared, the share's thread turning the run loop
-  the stream reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame
-  scaled into 320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile
-  shares that source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows
-  no failure, as declining the system's picker does. The listing opens a capture of each, so it is
-  made only once a share is asked for, and on the background executor. On macOS closing the picker
-  is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
-  `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
-  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
-  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
-  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
-  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
-  screen, and nothing shared. `CallSources` forces the app's own picker with sources of the
-  driver's, on any desktop, and shares the pattern for the source picked: `--example calls` opens
-  it, requires the screens named by their place and the window by its name, declines it by Escape
-  with nothing shared, and then shares from it.
+  Until something is picked, in the system's picker or the app's own, the user is choosing
+  (`calls::live::Sharing`), which is not sharing: both share controls say so, busy and taking no
+  press, nothing is sent, and nothing reads as shared. WebRTC keeps the portal's request to itself
+  and a browser gives no way to close its picker, so the app offers no cancel of its own; closing
+  the picker is the cancel. Leaving the call closes the share's session with the portal and the
+  app's own picker, and whatever a picker left open answers afterwards is ignored. The portal gives
+  no sound, so a share from Linux has none but a game's (below), and a share from macOS has none, as
+  the Electron app's on macOS has none: it takes the system's sound along only on Windows
+  (`audio: "loopback"`), and on macOS only a game's comes with its picture, from the capture helper,
+  which the GPUI app does not ship there. Before the picker opens, `calls::live` asks the portal
+  whether it offers ScreenCast with monitors or windows among its sources (`ashpd`); a desktop whose
+  portal offers neither, or has no portal, gets the `unsupported` failure rather than a picker that
+  never comes. A macOS before 14 has no such picker (`screen_picker_available`, WebRTC's own check),
+  so the app opens its own, `calls::source_picker` (the TypeScript client's `SourcePickerDialog`),
+  which `source_picker::choose` picks after the system's and before none: `shareable_sources` lists
+  the screens and windows through WebRTC's capturers that predate ScreenCaptureKit
+  (`ScreenCapturerMac`, which reads a screen whole by CGDisplayCreateImage for its thumbnail and
+  from its display stream while it is shared, the share's thread turning the run loop the stream
+  reports on; `WindowCapturerMac`, over `CGWindowList`, for windows), each with a frame scaled into
+  320×180 and, for a window, its application's icon (`NSRunningApplication`); a tile shares that
+  source (`ScreenChoice::Source`), and Escape or the dialog's X shares nothing and shows no failure,
+  as declining the system's picker does. The listing opens a capture of each, so it is made only
+  once a share is asked for, and on the background executor. On macOS closing the picker is told by
+  ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for `Declined` only
+  while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for checks, which
+  never open a picker on the desktop they run on. WebRTC waits for the desktop portal's answer to an
+  open picker for as long as it takes, so the shim watches the portal's name on the session bus
+  until the share's first frame (`PortalWatch`): a portal gone before then ends the share as failed,
+  which the control says, offering it again. `webrtc/tests/portal.rs` asks on a private D-Bus bus
+  that starts no service (`webrtc/tests/support/private_bus.rs`), with no portal there and with one
+  of the test's own (`webrtc/tests/support/fake_portal.rs`) whose picker is closed, that fails, and
+  that crashes while its picker is open, and `--example share_portal` starts a share from a voice
+  channel's header in each case, and requires both controls choosing while the picker is open, what
+  is said of the share on the call bar and the channel's screen, and sharing offered again. It also
+  leaves the call with the picker open, and has a screen picked, whose picture a PipeWire of the
+  driver's own gives (`webrtc/tests/support/test_screen.rs`). `CallSources` forces the app's own
+  picker with sources of the driver's, on any desktop, and shares the pattern for the source picked:
+  `--example calls` opens it, requires the screens named by their place and the window by its name,
+  declines it by Escape with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
@@ -2948,9 +2974,10 @@ desktop's; In a browser, below, says where the web build differs.
     `calls::live::Unsent`), each until its own line is dismissed or the source is sent again. The
     TypeScript client keeps a microphone the voice server refused only in the call's `error`, which
     its call bar shows only once the call has failed, so it shows nothing of it. A voice channel's
-    header has Share screen (Stop sharing while the user shares) too, while the user is in its call
-    and may share (`ShareControl`'s `panel`), and why the screen is not sent shows at the top of the
-    channel's screen as well; a DM's call shares from the call bar alone;
+    header has Share screen (Choosing what to share… while its picker is open, and Stop sharing
+    while the user shares) too, while the user is in its call and may share (`ShareControl`'s
+    `panel`), and why the screen is not sent shows at the top of the channel's screen as well; on
+    one pane, where the header has no room for it, and in a DM's call, the call bar alone has both;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
@@ -3479,8 +3506,9 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   keyboard. The bars' icons follow the app's scheme rather than the system's
   (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
 - **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
-  its back gesture, with the gesture's progress; what is open over the page claims it (On a touch
-  screen), and when nothing does, Android's own back applies and the app goes to the background.
+  its back gesture, with the gesture's progress; what is open over the page claims it, and beneath
+  that the place come from (On a touch screen), and when nothing does, Android's own back applies
+  and the app goes to the background.
 - **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
   `accesskit_android`, on the activity's surface view.
 - **Suspending.** The surface is dropped when the app goes to the background and made again when it

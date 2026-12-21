@@ -235,6 +235,8 @@ pub(crate) struct DialogProps {
     /// window does not lighten between them.
     pub(crate) overlay_beneath: f32,
     keyboard: bool,
+    /// Aspen fork: see [`Dialog::closes_on_back`].
+    back: Option<bool>,
     entrance: DialogEntrance,
 }
 
@@ -248,6 +250,7 @@ impl Default for DialogProps {
             max_width: None,
             overlay: true,
             keyboard: true,
+            back: None,
             overlay_visible: false,
             overlay_beneath: 0.,
             close_button: true,
@@ -287,6 +290,10 @@ impl BaseDialogRoot {
     }
     fn close_on_escape(self, value: bool) -> Self {
         map_base_root!(self, close_on_escape(value))
+    }
+    /// Aspen fork
+    fn close_on_back(self, value: bool) -> Self {
+        map_base_root!(self, close_on_back(value))
     }
     fn close_on_backdrop_press(self, value: bool) -> Self {
         match self {
@@ -654,6 +661,13 @@ impl Dialog {
         self
     }
 
+    /// Aspen fork: whether the platform's back gesture closes it; by default, whether Escape does
+    /// ([`Self::keyboard`]). Over one it does not close, the gesture does nothing at all.
+    pub fn closes_on_back(mut self, closes: bool) -> Self {
+        self.props.back = Some(closes);
+        self
+    }
+
     /// Sets how the dialog enters, defaulting to [`DialogEntrance::Grow`].
     ///
     /// This controls the surface and backdrop together, and closing animates
@@ -754,6 +768,10 @@ impl Dialog {
             .accessibility_label(self.accessible_title.clone())
             .accessibility_description(self.accessible_description.clone())
             .close_on_escape(self.props.keyboard && !closing)
+            // Aspen fork
+            .when_some(self.props.back, |this, closes| {
+                this.close_on_back(closes && !closing)
+            })
             .close_on_backdrop_press(self.props.overlay_closable && !closing)
             .dismiss_below_y(TITLE_BAR_HEIGHT)
             .passes_secondary_press(self.props.beside.is_some())

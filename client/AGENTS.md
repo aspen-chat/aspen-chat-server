@@ -480,10 +480,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   checking what the deployment holds after each. `--example links -- <origin> <directory>` presses
   links in messages and hands the app `aspen://app` links, and saves where each leads, checking the
   address the web build's page would show at a message, a channel, and a thread.
-  `--example older -- <origin> <directory>` runs the app against a deployment built from an earlier
-  commit: it reads and writes a channel, and saves a role with a permission that deployment lacks,
-  checking that its refusal is shown and every edit is kept.
-  `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
+  `--example back -- <origin> <directory>` sends the platform's back gesture from place to place on
+  one pane, over the sign-in screen, and between two accounts, checking where each leads and that it
+  is left to the platform where they end. `--example older -- <origin> <directory>` runs the app
+  against a deployment built from an earlier commit: it reads and writes a channel, and saves a role
+  with a permission that deployment lacks, checking that its refusal is shown and every edit is
+  kept. `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
   manages a community's invites, reading their QR codes back from the screen.
   `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
   write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
@@ -609,12 +611,14 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example call_files -- <origin> <directory>` drives the files of a call against a deployment
   that relays transfers: receiving directly and through the relay, offering, withdrawing,
   cancelling, a blocked person's offer, and a failed receive, checking each received file's bytes.
-  `--example share_unsupported -- <origin> <directory>` shares from a voice channel's header with
-  the desktop's portal out of reach, on a private D-Bus bus (`dbus-daemon`), and checks the
-  `unsupported` failure. On Linux, `--example h264 -- <origin> <directory> <libopenh264 .so.bz2>`
-  drives H.264's question both ways, Settings' entry (a download refused, tried again, removed), and
-  the players it feeds, serving the copy of Cisco's release it is given from a listener of its own,
-  so it never downloads from Cisco.
+  `--example share_portal -- <origin> <directory>` shares from a voice channel's header on a private
+  D-Bus bus (`dbus-daemon`), with no portal there and with one of the driver's own whose picker is
+  closed, answered with a screen (which needs `pipewire`, `pw-link`, and GStreamer's
+  `pipewiresink`), left open as the call is left, that fails, and that crashes while its picker is
+  open, and checks what is said of each and that sharing is offered again. On Linux,
+  `--example h264 -- <origin> <directory> <libopenh264 .so.bz2>` drives H.264's question both ways,
+  Settings' entry (a download refused, tried again, removed), and the players it feeds, serving the
+  copy of Cisco's release it is given from a listener of its own, so it never downloads from Cisco.
 
 ## Verification before handing work back
 

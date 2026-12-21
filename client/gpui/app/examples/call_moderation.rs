@@ -8,8 +8,9 @@
 //! call here and whose row is marked, and unblocks them. From the member's menu they server-mute
 //! the member, whose engine must hear it, see the mute in community settings' Muted in calls and
 //! lift it there, and remove the member from the call. Then the owner server-mutes the app's
-//! user, which the call bar must say, and removes them, which must open the notice saying so;
-//! closing it lets the end go. Last the app's user joins muted from the channel's menu and
+//! user, which the call bar must say, and removes them while they choose what to share in the app's
+//! own picker, which must close it, sharing nothing, and open the notice saying so; closing that
+//! lets the end go. Last the app's user joins muted from the channel's menu and
 //! leaves from it. The app's call speaks a tone (`CallAudio`), so the machine's microphone,
 //! cameras, and screen are never opened. The deployment must allow registration without an
 //! invite. A development build only, since the address is plain HTTP at this machine, and one
@@ -26,9 +27,10 @@ use aspen_client_api::{ProblemCode, operations};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
-use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice};
+use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel};
 use aspen_gpui::calls::engine::CallEngine;
-use aspen_gpui::calls::live::{CallAudio, CallCamera, CallScreen};
+use aspen_gpui::calls::live::{CallAudio, CallCamera, CallSources};
+use aspen_gpui::calls::source_picker;
 use aspen_wire::{ChannelId, CommunityId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -38,8 +40,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click, click_community_tab, click_label, linger, no_close_only_buttons, press, save, settle,
-    sign_in,
+    click, click_community_tab, click_label, click_within, linger, no_close_only_buttons, press,
+    save, settle, sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, EndedReason};
@@ -222,7 +224,7 @@ fn main() {
             cues: Arc::new(|_| {}),
         }));
         cx.set_global(CallCamera(CameraChoice::Pattern));
-        cx.set_global(CallScreen(ScreenChoice::Pattern));
+        cx.set_global(CallSources(source_picker::fake_sources()));
     });
     let window = sign_in(&mut cx, &io, &origin, app_name);
     shows(&mut cx, window, "Lounge");
@@ -338,11 +340,14 @@ fn main() {
     shows(&mut cx, window, &tr::voice::microphone_options());
     save(&mut cx, window, &screens, "06-server-muted");
 
-    // Removed by the owner, the app's user is told why; closing the notice by its X lets the end
-    // go.
+    // Removed by the owner, the app's user is told why, over no picker of what to share in a call
+    // they are no longer in; closing the notice by its X lets the end go.
+    click_within(&mut cx, window, "call-bar", &tr::voice::share_screen());
+    shows(&mut cx, window, &tr::voice::pick_source_heading());
     block_on(owner.call(operations::kick_voice_participant(&channel, &app_id)))
         .expect("removing the app's user");
     shows(&mut cx, window, &tr::voice::kicked_heading());
+    gone(&mut cx, window, &tr::voice::pick_source_heading());
     gone(&mut cx, window, &tr::voice::call_bar_label());
     save(&mut cx, window, &screens, "07-removed");
     no_close_only_buttons(&mut cx, window);

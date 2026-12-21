@@ -1,8 +1,9 @@
 // Shared screens in a call between two people in two browsers: the picture and its sound reach the
 // other, and the one who shares sees what they share; it is drawn within its frame's rounded
 // corners and full screen, beside another's, until it is stopped here or with the browser's own
-// control. A picker that is declined says nothing, a capture that fails says so, and a browser that
-// captures no screen offers none.
+// control. While the browser's picker is open the control says the user is choosing, and nothing says
+// anything is shared. A picker that is declined says nothing, a capture that fails says so, and a
+// browser that captures no screen offers none.
 
 import assert from "node:assert/strict";
 import { audited } from "../audit.mjs";
@@ -46,6 +47,14 @@ const failing_with = (name) => `
     throw new DOMException("", ${JSON.stringify(name)});
   };
 `;
+
+/** As a browser whose picker stays open until `window.decline` closes it. */
+const picking = () => {
+  MediaDevices.prototype.getDisplayMedia = () =>
+    new Promise((_, reject) => {
+      window.decline = () => reject(new DOMException("", "NotAllowedError"));
+    });
+};
 
 /** As a phone's browser. */
 const without_capture = () => {
@@ -146,6 +155,20 @@ export default async function sharing({ signed_in, open, launch_own, directory, 
   assert.deepEqual([...owner.errors, ...guest.errors], []);
   await guest.close();
   await owner.close();
+
+  const undecided = await signed_in("/", { init: picking }, browser);
+  await join(undecided);
+  await undecided.click("Share screen", "Button");
+  const { aria } = await undecided.find("Choosing what to share…", "Button");
+  assert.deepEqual([aria.busy, aria.disabled, aria.toggled], [true, true, undefined]);
+  assert.deepEqual((await undecided.tree()).all("Stop sharing"), []);
+  assert.deepEqual((await undecided.tree()).all("Your screen"), []);
+  assert.deepEqual(await audited(undecided, "choosing"), []);
+  await undecided.page.evaluate(() => window.decline());
+  await undecided.find("Share screen", "Button");
+  await undecided.gone("Choosing what to share…", "Button");
+  assert.deepEqual(undecided.errors, []);
+  await undecided.close();
 
   for (const [failure, words] of [
     ["NotAllowedError", undefined],

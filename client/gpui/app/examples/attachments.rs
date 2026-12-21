@@ -40,7 +40,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_box, click_label, find_with_role, linger, save, settle, shows_box, within,
+    click, click_at, click_box, click_label, find_with_role, linger, save, settle, shows_box,
+    within,
 };
 use support::{picture, upload};
 
@@ -605,13 +606,6 @@ fn focused(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> 
             .collect()
     })
     .unwrap()
-}
-
-/// Clicks at `position`.
-fn click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
-    window.pointer_move(position, None, cx);
-    window.pointer_down(position, MouseButton::Left, cx);
-    window.pointer_up(position, MouseButton::Left, cx);
 }
 
 /// Runs the app until something labelled `label` is drawn.

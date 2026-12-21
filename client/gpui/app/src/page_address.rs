@@ -1,12 +1,19 @@
 //! The web build's page address, which follows what is shown as the TypeScript client's router has
 //! it: each move of the reader's own adds an entry to the browser's history, so its Back returns
 //! to where they were, and what the app settles by itself (the channel a community opens at, a
-//! linked message scrolled on from) takes the place of the entry it stands on.
+//! linked message scrolled on from) takes the place of the entry it stands on. Off the web there is
+//! no browser to keep the history, so [`History`] does, for the platform's back gesture.
+
+#[cfg(not(target_family = "wasm"))]
+mod history;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use history::History;
 
 use aspen_client_core::route::Destination;
 
 /// What the address is to become.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     Stay,
     /// In place of the entry the page is on.
@@ -40,8 +47,8 @@ impl PageAddress {
         if settles { Step::Replace } else { Step::Add }
     }
 
-    /// The browser moved to `path`, by its Back or Forward.
-    #[cfg(any(test, target_family = "wasm"))]
+    /// The page is at `path` already: the browser's Back or Forward, or the platform's back,
+    /// moved it there, or it was opened at it.
     pub(crate) fn moved(&mut self, path: String) {
         self.path = Some(path);
         self.shown = None;

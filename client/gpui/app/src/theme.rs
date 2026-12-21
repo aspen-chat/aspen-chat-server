@@ -322,6 +322,8 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) ->
     colors.accent_foreground = hex(tokens.ink);
     colors.popover = hex(tokens.surface_raised);
     colors.popover_foreground = hex(tokens.ink);
+    // What dims the page beneath a dialog, a sheet, or a drawer.
+    colors.overlay = Some("#00000066".into());
     colors.list = hex(tokens.surface_raised);
     colors.list_hover = hex(tokens.surface_hover);
     colors.list_active = hex(tokens.accent_soft);

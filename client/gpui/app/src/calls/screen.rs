@@ -247,12 +247,8 @@ pub fn screen(
                 Some(listener) => screen.on_key_down(listener),
                 None => screen,
             };
-            let share_problem = (in_this_call && !dm)
-                .then(|| super::bar::share_problem(calls, cx))
-                .flatten();
-            let notices: Vec<AnyElement> = share_problem
+            let notices: Vec<AnyElement> = unplayable(&video, community, sync, cx)
                 .into_iter()
-                .chain(unplayable(&video, community, sync, cx))
                 .collect();
             let action = actions(sync, calls, channel, &join, leave_in_bar, cx);
             screen
