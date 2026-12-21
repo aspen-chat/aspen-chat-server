@@ -88,6 +88,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
     as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
     place and an emoji drawn over its room lands beside it.
+  - A glyph is decorated (its colour, underline, strikethrough, and background) by the run its own
+    byte is in (`RunsByByte` in `text_system/line.rs`). Upstream walks the runs forward as it walks
+    the glyphs, which come in visual order, so in right-to-left and bidirectional text a run's
+    colour falls on other glyphs than its own.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
     Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
   - In the accessibility tree a frame writes (`Interactivity::write_a11y_info`): a control pressed
