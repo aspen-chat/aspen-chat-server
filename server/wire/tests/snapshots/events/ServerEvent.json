@@ -3306,6 +3306,200 @@
         "everyone"
       ]
     },
+    "Message": {
+      "description": "A message in a channel, thread, or DM.",
+      "type": "object",
+      "properties": {
+        "alteredBy": {
+          "description": "The ids of the plugins that rewrote its text as it was posted or last edited, in the\norder they ran, so every client can say it was changed and by what; an edit\nannounces the new set with its `update` event.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "attachments": {
+          "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "author": {
+          "description": "Who posted it.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "callSeconds": {
+          "description": "For a `call`, how long the DM's call lasted, in seconds; `null` for every other kind,\na `missedCall` included.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "card": {
+          "description": "For a message of a plugin's account, the card it shows beneath its text: fields and\nbuttons, drawn from the plugin's catalogue; `null` for none. Only the plugin changes\nit, announced by the message's `update` event.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Card"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channelId": {
+          "description": "The channel, thread, or DM it is in.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandBot": {
+          "description": "For a `command`, the bot it was sent to; `null` for every other kind, and once the\nbot is gone.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "content": {
+          "description": "Its text, in Markdown, counted as Unicode scalar values.",
+          "type": "string"
+        },
+        "echo": {
+          "description": "For a thread reply, its live `threadEcho` in the parent channel: set when the reply is\nposted with `echoToParent` or echoed later (`PUT /messages/{message}/echo`), and cleared\nwhen the echo is deleted, each later change announced by an `update` event. `null`\nwhile there is none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "echoOf": {
+          "description": "For a `threadEcho`, the thread reply it shows in the parent channel; the echo has no\ncontent of its own. `null` for every other kind.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "editedAt": {
+          "description": "When its text last changed; `null` until the first edit.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "growth": {
+          "description": "For a `communityGrew`, what changed as the community became large; `null` for every\nother kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommunityGrowth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "description": "The message's id, a UUIDv7, so ids order messages by when they were posted.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "description": "What kind of message it is: `standard` for anything a client posts; the poll kinds\nare created by `POST /channels/{channel}/polls` and when a poll closes, with `poll`\nnaming their poll.",
+          "$ref": "#/$defs/MessageKind"
+        },
+        "linkPreviews": {
+          "description": "Previews of the links in its text. Empty at creation; a background fetch fills it in\nafterwards and a content edit clears it, each announced by an `update` event carrying\nthe new set.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkPreview"
+          }
+        },
+        "linkedMessages": {
+          "description": "The messages of this deployment its text links to, in order, which clients show\nbeneath it; what each reader finds at each is read with `include=linked`. An edit\nthat changes the text links afresh, announced by an `update` event carrying the new\nset.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "mentions": {
+          "description": "Who it tags, as far as its author was allowed to; an edit that changes the text tags\nafresh, announced by an `update` event carrying the new set.",
+          "$ref": "#/$defs/Mentions"
+        },
+        "notifies": {
+          "description": "Whether the message may tell anyone of itself, by its kind alone, so it never\nchanges: a reader's own settings then decide whether it tells them. A record from a\ndeployment of a version without it leaves it out, and its reader judges by the kinds\nit knows.",
+          "type": "boolean",
+          "default": false
+        },
+        "poll": {
+          "description": "For a poll kind, the poll it shows; `null` for every other kind.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "replyTo": {
+          "description": "The message this one replies to, which clients show above it: one that was live and\nin the same channel when this was posted, threads being channels of their own; `null`\nfor none. It stays named once that message is deleted; what each reader finds there\nis read with `include=linked`, as for `linkedMessages`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "thread": {
+          "description": "The thread this message started, once someone replies to it in a thread; announced\nby an `update` event when the thread is made. `null` until then.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "description": "When it was posted.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "warning": {
+          "description": "For a `warning`, what it warns about: the person warned, and the message or the\nprofile as the reports found it; `null` for every other kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Warning"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "author",
+        "timestamp",
+        "linkPreviews",
+        "kind",
+        "mentions",
+        "linkedMessages",
+        "alteredBy",
+        "content",
+        "attachments",
+        "callSeconds",
+        "card",
+        "commandBot",
+        "echo",
+        "echoOf",
+        "editedAt",
+        "poll",
+        "replyTo",
+        "thread",
+        "warning"
+      ]
+    },
     "MessageAnnotation": {
       "description": "What a plugin says about a message: one of each kind per plugin and message, published\nin the message's channel, so whoever may read the message sees it and nobody else does.\nClients draw it from the plugin's catalogue (`GET /plugins`).",
       "type": "object",
@@ -3460,201 +3654,19 @@
       ]
     },
     "MessageCreated": {
-      "description": "A record as its `create` event announces it, with `included` beside its fields.",
-      "type": "object",
-      "properties": {
-        "alteredBy": {
-          "description": "The ids of the plugins that rewrote its text as it was posted or last edited, in the\norder they ran, so every client can say it was changed and by what; an edit\nannounces the new set with its `update` event.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+      "allOf": [
+        {
+          "$ref": "#/$defs/Message"
         },
-        "attachments": {
-          "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "author": {
-          "description": "Who posted it.",
-          "type": "string",
-          "format": "uuid"
-        },
-        "callSeconds": {
-          "description": "For a `call`, how long the DM's call lasted, in seconds; `null` for every other kind,\na `missedCall` included.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int32"
-        },
-        "card": {
-          "description": "For a message of a plugin's account, the card it shows beneath its text: fields and\nbuttons, drawn from the plugin's catalogue; `null` for none. Only the plugin changes\nit, announced by the message's `update` event.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Card"
-            },
-            {
-              "type": "null"
+        {
+          "type": "object",
+          "properties": {
+            "included": {
+              "description": "The records the new record names that its readers need to show it, keyed by record type as a REST read's `included` is. Absent from a deployment that predates it.",
+              "$ref": "#/$defs/MessageIncluded"
             }
-          ]
-        },
-        "channelId": {
-          "description": "The channel, thread, or DM it is in.",
-          "type": "string",
-          "format": "uuid"
-        },
-        "commandBot": {
-          "description": "For a `command`, the bot it was sent to; `null` for every other kind, and once the\nbot is gone.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "content": {
-          "description": "Its text, in Markdown, counted as Unicode scalar values.",
-          "type": "string"
-        },
-        "echo": {
-          "description": "For a thread reply, its live `threadEcho` in the parent channel: set when the reply is\nposted with `echoToParent` or echoed later (`PUT /messages/{message}/echo`), and cleared\nwhen the echo is deleted, each later change announced by an `update` event. `null`\nwhile there is none.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "echoOf": {
-          "description": "For a `threadEcho`, the thread reply it shows in the parent channel; the echo has no\ncontent of its own. `null` for every other kind.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "editedAt": {
-          "description": "When its text last changed; `null` until the first edit.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "growth": {
-          "description": "For a `communityGrew`, what changed as the community became large; `null` for every\nother kind.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CommunityGrowth"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "id": {
-          "description": "The message's id, a UUIDv7, so ids order messages by when they were posted.",
-          "type": "string",
-          "format": "uuid"
-        },
-        "included": {
-          "description": "The records the new record names that its readers need to show it, keyed by record type\nas a REST read's `included` is. Absent from a deployment that predates it.",
-          "$ref": "#/$defs/MessageIncluded"
-        },
-        "kind": {
-          "description": "What kind of message it is: `standard` for anything a client posts; the poll kinds\nare created by `POST /channels/{channel}/polls` and when a poll closes, with `poll`\nnaming their poll.",
-          "$ref": "#/$defs/MessageKind"
-        },
-        "linkPreviews": {
-          "description": "Previews of the links in its text. Empty at creation; a background fetch fills it in\nafterwards and a content edit clears it, each announced by an `update` event carrying\nthe new set.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LinkPreview"
           }
-        },
-        "linkedMessages": {
-          "description": "The messages of this deployment its text links to, in order, which clients show\nbeneath it; what each reader finds at each is read with `include=linked`. An edit\nthat changes the text links afresh, announced by an `update` event carrying the new\nset.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "mentions": {
-          "description": "Who it tags, as far as its author was allowed to; an edit that changes the text tags\nafresh, announced by an `update` event carrying the new set.",
-          "$ref": "#/$defs/Mentions"
-        },
-        "notifies": {
-          "description": "Whether the message may tell anyone of itself, by its kind alone, so it never\nchanges: a reader's own settings then decide whether it tells them. A record from a\ndeployment of a version without it leaves it out, and its reader judges by the kinds\nit knows.",
-          "type": "boolean",
-          "default": false
-        },
-        "poll": {
-          "description": "For a poll kind, the poll it shows; `null` for every other kind.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "replyTo": {
-          "description": "The message this one replies to, which clients show above it: one that was live and\nin the same channel when this was posted, threads being channels of their own; `null`\nfor none. It stays named once that message is deleted; what each reader finds there\nis read with `include=linked`, as for `linkedMessages`.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "thread": {
-          "description": "The thread this message started, once someone replies to it in a thread; announced\nby an `update` event when the thread is made. `null` until then.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uuid"
-        },
-        "timestamp": {
-          "description": "When it was posted.",
-          "type": "string",
-          "format": "date-time"
-        },
-        "warning": {
-          "description": "For a `warning`, what it warns about: the person warned, and the message or the\nprofile as the reports found it; `null` for every other kind.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Warning"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
-      },
-      "required": [
-        "id",
-        "channelId",
-        "author",
-        "timestamp",
-        "linkPreviews",
-        "kind",
-        "mentions",
-        "linkedMessages",
-        "alteredBy",
-        "content",
-        "attachments",
-        "callSeconds",
-        "card",
-        "commandBot",
-        "echo",
-        "echoOf",
-        "editedAt",
-        "poll",
-        "replyTo",
-        "thread",
-        "warning"
       ]
     },
     "MessageEvent": {

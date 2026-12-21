@@ -123,7 +123,8 @@ update request's and an `Update` event's fields stay optional, since absent ther
   show the new record, keyed as a REST read's `included` keys them, so a client shows it without a
   read of its own, which the event can outrun (it is published before the transaction commits). The
   event's payload is `aspen_wire::Created<Record, Included>`, which derefs to the record; its schema
-  is named `{Record}Created`. `Message` names `MessageIncluded`, its files. It refuses `no_events`
+  is `{Record}Created`, the record's own schema and `included` beside it (`allOf`), so generated
+  code keeps the record's type. `Message` names `MessageIncluded`, its files. It refuses `no_events`
   and `custom_event`, which have no `Create` event.
 
 Every request takes fields it does not know, since clients newer than the deployment send them; a

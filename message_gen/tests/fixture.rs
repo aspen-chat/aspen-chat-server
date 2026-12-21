@@ -246,10 +246,13 @@ fn create_included_is_empty_from_a_deployment_without_it() {
     };
     assert!(created.included.things.is_empty());
     let schema = serde_json::to_value(schemars::schema_for!(ServerEvent)).unwrap();
-    assert!(
-        schema["$defs"]["PostCreated"]["properties"]["included"].is_object(),
-        "the payload's schema is named for its record"
+    let created = &schema["$defs"]["PostCreated"]["allOf"];
+    assert_eq!(
+        created[0]["$ref"],
+        json!("#/$defs/Post"),
+        "the payload's schema is named for its record, which keeps its own"
     );
+    assert!(created[1]["properties"]["included"].is_object());
 }
 
 #[test]
