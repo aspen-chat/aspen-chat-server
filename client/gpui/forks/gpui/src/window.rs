@@ -1763,6 +1763,8 @@ pub struct Window {
     element_scale: ElementScale,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    /// Aspen fork: what [`Window::reveal_as_drawn`] asked of the frame being painted, and where.
+    pub(crate) reveals: Vec<(DispatchNodeId, crate::RevealFocus)>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -3060,6 +3062,7 @@ impl Window {
             element_opacity: 1.0,
             element_scale: ElementScale::NONE,
             requested_autoscroll: None,
+            reveals: Vec::new(), // Aspen fork
             last_text_input_configuration: None,
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -3994,6 +3997,13 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_shadows(&self) -> Vec<Shadow> {
         self.rendered_frame.scene.shadows.clone()
+    }
+
+    /// Aspen fork: the emoji and pictures in the most recently rendered frame's scene, which are
+    /// drawn in their own colours, as [`Self::painted_quads`] gives its quads.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_pictures(&self) -> Vec<PolychromeSprite> {
+        self.rendered_frame.scene.polychrome_sprites.clone()
     }
 
     /// Set the content size of the window.
@@ -4953,6 +4963,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
+        self.reveal_drawn(cx); // Aspen fork
         self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
@@ -8591,7 +8602,7 @@ impl Window {
             .unwrap_or_else(|| self.rendered_frame.dispatch_tree.root_node_id())
     }
 
-    fn dispatch_action_on_node(
+    pub(crate) fn dispatch_action_on_node(
         &mut self,
         node_id: DispatchNodeId,
         action: &dyn Action,
@@ -9264,6 +9275,7 @@ impl Window {
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)
                 {
                     self.focus(&handle, cx);
+                    handle.reveal(self, cx); // Aspen fork: as a browser does
                 }
             }
             accesskit::Action::Blur => {

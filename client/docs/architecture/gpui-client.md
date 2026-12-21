@@ -671,7 +671,21 @@ and holds the view by the row at its top and an offset into it. It does what the
   button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals,
   and its words are not read out until then. The list is a scroll view with a scroll bar; Page Up
   and Page Down, and assistive technology's scrolling, move it a screen at a time.
-- **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
+- **A blocked person's words are hidden everywhere.** `RecordStore::silenced` says whose: anyone the
+  reader blocked, on this deployment or another the account uses. Their messages are runs, as below,
+  and wherever else one would be shown it is "1 blocked message" with its author and time kept, and
+  no words, files, or cards: under a message linking to it (`conversation::linked`), in the line
+  over a reply to it (`replies::Original::Blocked`), in the pins, saved messages, and activity feed,
+  whose menu then offers no copying of its text (`listed`), and among a search's results
+  (`heard::Teller::quoted`). An answer they wrote in on a poll is "Blocked answer" on its card and
+  in its result, still counted and voted for (`core::polls::choices`); a poll that keeps its voters
+  secret does not say who wrote one, so it shows. The rows' names say the same, none of their
+  messages is read out arriving or notified of, and a channel open as a block is made or lifted
+  follows it. What is meant to be read whoever wrote it still is: a run or a thread's starter the
+  reader opens, and a report's messages before a moderator. The TypeScript client shows their words
+  in linked messages, replies, search results, and polls, and collapses only the messages of people
+  blocked on the deployment shown.
+- **Runs of messages by people the reader blocked** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
   beside it, and the rest are drawn as nothing, so the list keeps one item per message; open, a line
@@ -944,7 +958,8 @@ the same offer and download where there is none, and a button that removes Cisco
 since Cisco's licence asks that the reader can turn it off. The download shows its progress wherever
 the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
-again. A video handed to the browser for want of a library says, in a notice, where Settings
+again, brought into view where any of the entry is, since the reason takes room below the fold and
+no focus. A video handed to the browser for want of a library says, in a notice, where Settings
 downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
 it is there. A call joined without one does not accept H.264, so the voice server sends none of a
 video sent in it and marks the video's section `unplayable` with the codec
@@ -3337,11 +3352,21 @@ by construction where it can:
   Shift+Tab comes back to the tab. In a list alone on one pane the keys only move, since showing a
   section takes the list away, and Enter shows one, which takes the focus and says its name. A
   window too short for the list scrolls it to the tab the keys move to.
+- **What the keyboard reaches is in view.** When Tab, an arrow, Home, End, or a Page key moves the
+  focus, or assistive technology does, every `div` that scrolls around it scrolls the least that
+  shows it, inside out, wherever it is drawn and with nothing asked of the view (the `gpui` fork's
+  `RevealFocus`). A press moves nothing under the pointer, and focus the app moves itself stays the
+  app's to bring into view (`FocusHandle::reveal`). The conversation is a `List`, which keeps its
+  own place (see The message list). What appears without taking the focus and must be seen is
+  brought into view by the frame that draws it (`Window::reveal_as_drawn`): why the H.264 codec was
+  not downloaded or removed, with Try again. `--example settings` holds it for every stop of every
+  section, both ways, in a short window and in one zoomed for larger text.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
-  sample of how text will look is left out too. A control whose menu chooses a value is named by
-  both ("Language, English"). Words that are all a place holds, as that nobody is blocked, are a Tab
-  stop (`settings::stop`), or someone moving by Tab would pass them unheard.
+  sample of how text will look is left out too. A control whose menu chooses a value
+  (`named_menu::dropdown`) is named by what is chosen there and described by the choice made, before
+  its hint if it has one ("Language", "English"). Words that are all a place holds, as that nobody
+  is blocked, are a Tab stop (`settings::stop`), or someone moving by Tab would pass them unheard.
 - **A refused field is corrected in place**: every form that shows why a submission was refused
   clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
 - **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:

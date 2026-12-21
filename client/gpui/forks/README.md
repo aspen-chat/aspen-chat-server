@@ -91,7 +91,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     caret goes to), and the new `selection_bounds` (`WrappedLineLayout::selection_bounds` for each
     line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
     as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
-    place and an emoji drawn over its room lands beside it.
+    place and an emoji drawn over its room lands beside it. A point where two lines meet is the
+    lower one's, whose carets start there; upstream gives it to the upper one, past its last row, so
+    a word double-clicked and dragged from into the next line selected others.
   - `TextLayout::row_bounds` answers where a range is drawn, a box for each row it reaches, which
     the positions of its ends do not say of right-to-left and bidirectional text.
   - `TextLayout::set_selected` draws what of a text is selected, on a ground and in an ink of its
@@ -298,6 +300,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - An emoji in a run of no colour is not drawn (`paint_line` in `src/text_system/line.rs`), as the
+    run's other glyphs are not seen, so a hidden spoiler hides its emoji too;
+    `Window::painted_pictures` gives a test the emoji and pictures drawn. Upstream draws an emoji in
+    its own colours whatever its run's is.
   - A control answers a finger around it, however small it is drawn (`src/window/touch_area.rs`):
     where `Window::set_touch_area` gives a size, an element with a click listener, or marked
     `touch_control`, is pressed anywhere in a square that large about its middle, the nearer of two
@@ -330,6 +336,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::stop_touch_momentum` stops what a finger's pan goes on scrolling after it has lifted,
     for a listener that took the pan for itself, as a bottom sheet pulled down does: the rest of a
     throw otherwise scrolls whatever is then where the pan began.
+  - What the keyboard reaches is brought into view (`src/reveal.rs`): `FocusHandle::reveal`
+    dispatches `RevealFocus` from the focused element, whose bounds any element that tracks a focus
+    handle gives, and every `div` scrolling by its overflow answers it, inside out, moving the least
+    that shows it. A `List` does not, since it keeps its place by its items. Assistive technology's
+    Focus action asks it too. `Window::on_reveal` and `Window::aim_reveal_at` let an element of
+    another kind take part, `Interactivity::revealed_by_frame` leaves an element to the frame drawn
+    around it, and `Window::reveal_as_drawn` brings something that appears into view without the
+    focus. 0.3.0 scrolls nothing as the focus moves; gpui-base does, among its own controls and
+    scrollers (below).
   - `InteractiveElement::tab_stops_while_focused` holds back the Tab stops within an element but
     while focus is on the handle it is given or among them (`TabStopMap::begin_hold`), as the
     controls of a list's row are where the arrow keys move between rows; `ListState::keep_drawn` has
@@ -362,7 +377,7 @@ sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features 
   <gpui>/crates/gpui/Cargo.toml
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_ a11y \
-  finger touch long_press)
+  finger touch long_press reveal)
 ```
 
 ## `gpui_renderer_wgpu`
@@ -788,7 +803,11 @@ rm Cargo.lock
     graphemes the drag never crossed;
   - `TextSelectionRegistration::in_paint_order` and `TextSelectionHandle::projected_copy_text` are
     public, so a participant of the client's own is ordered by where it is painted and redraws when
-    what it adds to a copy changes, as the crate's own `SelectableText` does.
+    what it adds to a copy changes, as the crate's own `SelectableText` does;
+  - `TextSelectionRun::leaving_out` leaves some of a run's text out of every selection across it, as
+    a page leaves out what is `user-select: none`: a copy goes without it, and
+    `TextSelectionRun::selected` gives a participant the rest to draw selected. The client leaves
+    out what a hidden spoiler hides. Upstream selects the whole of a run.
 
   And in what a disabled control tells assistive technology: `A11yDisabledExt::a11y_disabled` takes
   back every action but focus (`src/a11y_disabled.rs`), since a control that only keeps a press from
@@ -878,8 +897,13 @@ rm Cargo.lock
   over every dialog the window ever opened, so after some ninety a dialog is drawn over the popups
   opened from it. A popover's trigger and a text field answer a finger near them (the `gpui` fork's
   `touch_control`), and a `Positioner` keeps its popup out from under what the system draws over the
-  window's edges, as a status bar; upstream keeps it within the window alone. A test's
-  `ElementSnapshot::focused_itself` tells focus on the element from focus on something within it.
+  window's edges, as a status bar; upstream keeps it within the window alone. What a navigation key
+  focuses is brought into view by the `gpui` fork's `RevealFocus` (above), whatever kind of element
+  it is and whatever scrolls around it (`src/reveal_tab_focus.rs`); upstream's request is its own,
+  which only its controls give their bounds to and only `ScrollBounce`, `VirtualList`, and a parent
+  bound to a `Scrollbar` answer, so a focusable `div` is never brought into view and a `div` that
+  scrolls never moves for one. A test's `ElementSnapshot::focused_itself` tells focus on the element
+  from focus on something within it.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -905,7 +929,7 @@ a menu arriving and leaving, and a popover leaving, in the app:
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: \
-  shield:: tabs::
+  shield:: tabs:: reveal_tab_focus:: text_selection::
 rm Cargo.lock
 ```
 

@@ -26,7 +26,11 @@ impl<E> A11yDisabled<E> {
         }
     }
 
-    fn in_frame(mut self) -> Self {
+    fn in_frame(mut self) -> Self
+    where
+        E: InteractiveElement,
+    {
+        self.inner.interactivity().revealed_by_frame = true;
         self.in_frame = true;
         self
     }

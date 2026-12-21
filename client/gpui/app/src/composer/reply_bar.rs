@@ -37,7 +37,7 @@ impl Bar<'_> {
         let store = self.store;
         let original = Original::of(self.reply.to, store);
         let author = match &original {
-            Original::Shown(message) => Some(message.author),
+            Original::Shown(message) | Original::Blocked(message) => Some(message.author),
             Original::Deleted | Original::Unavailable | Original::Loading => None,
         };
         let name = author
@@ -45,7 +45,9 @@ impl Bar<'_> {
             .unwrap_or_else(tr::unknown_user);
         let said = match original {
             Original::Deleted | Original::Unavailable => tr::replies::target_deleted(),
-            Original::Shown(_) | Original::Loading => tr::replies::replying_to_name(&name),
+            Original::Shown(_) | Original::Blocked(_) | Original::Loading => {
+                tr::replies::replying_to_name(&name)
+            }
         };
         let taggable =
             self.may_tag && author.is_some_and(|author| Some(author) != store.my_user_id());

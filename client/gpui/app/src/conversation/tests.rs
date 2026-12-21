@@ -11,6 +11,7 @@ use crate::threads::ThreadPanel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::deployments::{Deployments, DeploymentsOptions};
 use aspen_client_core::i18n::tr;
+use aspen_client_core::identity::identity_of;
 use aspen_client_core::net::stream::{Connector, Incoming};
 use aspen_client_core::net::{
     Client, ClientOptions, Enough, MediaRead, MediaReader, MemoryDeviceCredentialStore,
@@ -673,54 +674,89 @@ fn told_of_someone_blocked(request: &Request) -> Response {
     told_of_another(request)
 }
 
-/// A row's name says of a message by someone the reader blocked what the row shows of it: the run
-/// it is folded into tells nothing it said, and a message answering or linking to one draws that
-/// one whoever wrote it, but for what a spoiler covers, and so is named.
-#[gpui_kit::test]
-fn a_row_is_named_by_what_it_shows_of_someone_blocked(cx: &mut TestAppContext) {
-    let io = Io::new().unwrap();
-    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
-    // The names of the rows, and all the tree says beside them.
-    let read = |deployment, cx: &mut TestAppContext| {
-        let open = open_on(deployment, None, false, cx);
-        VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
-        assert!(open.draws(TOLD, cx), "the channel never loaded");
-        let heard = open.heard(cx);
-        let (rows, rest): (Vec<_>, Vec<_>) =
-            heard.iter().partition(|aria| aria["role"] == "Article");
-        let names: Vec<String> = rows
-            .iter()
+/// The names of the rows drawn, and all the tree says beside them.
+fn rows_and_rest(open: &Open, cx: &mut TestAppContext) -> (Vec<String>, String) {
+    let heard = open.heard(cx);
+    let (rows, rest): (Vec<_>, Vec<_>) = heard.iter().partition(|aria| aria["role"] == "Article");
+    (
+        rows.iter()
             .map(|aria| aria["label"].as_str().unwrap_or_default().to_owned())
-            .collect();
-        (
-            names,
-            rest.iter().map(|aria| aria.to_string()).collect::<String>(),
-        )
-    };
-    let answer = "me, Replying to rude, Did you see this? Quoting rude: A rude link with hidden \
-                  spoiler, Image hidden as a spoiler, ";
-    let (names, _) = read(told_of_another, cx);
+            .collect(),
+        rest.iter().map(|aria| aria.to_string()).collect(),
+    )
+}
+
+/// What [`told_of_another`]'s channel shows of [`RUDE`]'s messages while nobody is blocked.
+fn shows_their_words(open: &Open, cx: &mut TestAppContext) {
+    let (names, drawn) = rows_and_rest(open, cx);
     assert_eq!(names.len(), 3, "{names:?}");
     assert!(names[0].starts_with("rude, A rude remark, "), "{names:?}");
     assert!(names[1].contains("A rude reply"), "{names:?}");
-    assert!(names[2].starts_with(answer), "{names:?}");
+    assert!(
+        names[2].starts_with(
+            "me, Replying to rude, Did you see this? Quoting rude: A rude link with hidden \
+             spoiler, Image hidden as a spoiler, "
+        ),
+        "{names:?}"
+    );
+    for shown in ["A rude link with", "A rude remark"] {
+        assert!(drawn.contains(shown), "{shown:?} is not drawn: {drawn}");
+    }
+}
 
-    let (names, drawn) = read(told_of_someone_blocked, cx);
+/// What it shows once they are: their own messages fold into a run, and the message answering and
+/// linking to theirs says who wrote those and none of their words, drawn or named.
+fn shows_none_of_their_words(open: &Open, cx: &mut TestAppContext) {
+    let (names, drawn) = rows_and_rest(open, cx);
     assert_eq!(names.len(), 2, "{names:?}");
     assert_eq!(names[0], "2 blocked messages");
-    assert!(names[1].starts_with(answer), "{names:?}");
     assert!(
-        drawn.contains("A rude link with"),
-        "the frame shows its text: {drawn}"
+        names[1].starts_with(
+            "me, Replying to rude, Did you see this? Quoting rude: 1 blocked message, "
+        ),
+        "{names:?}"
     );
     assert!(
-        drawn.contains("A rude remark"),
-        "the reply's line quotes it: {drawn}"
+        drawn.contains("Replying to rude 1 blocked message"),
+        "the reply's line says it is blocked: {drawn}"
     );
     let all = format!("{}{drawn}", names.concat());
-    for unsaid in ["A rude reply", "a secret", "A rude picture"] {
+    for unsaid in ["A rude", "a secret"] {
         assert!(!all.contains(unsaid), "{unsaid:?} is said: {all}");
     }
+}
+
+fn open_told_of_another(deployment: fn(&Request) -> Response, cx: &mut TestAppContext) -> Open {
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    let open = open_on(deployment, None, false, cx);
+    VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+    assert!(open.draws(TOLD, cx), "the channel never loaded");
+    open
+}
+
+#[gpui_kit::test]
+fn the_words_of_someone_blocked_are_hidden_wherever_a_row_quotes_them(cx: &mut TestAppContext) {
+    let open = open_told_of_another(told_of_someone_blocked, cx);
+    shows_none_of_their_words(&open, cx);
+}
+
+/// A block made on another deployment the account uses hides them as one made here does, in a
+/// channel already open, and lifting it shows them again.
+#[gpui_kit::test]
+fn a_block_made_elsewhere_hides_their_words_while_the_channel_is_open(cx: &mut TestAppContext) {
+    let open = open_told_of_another(told_of_another, cx);
+    shows_their_words(&open, cx);
+    let domain = "chat.example.org";
+    let them = identity_of(id(RUDE), None, None, domain, None);
+    open.sync
+        .set_blocked_identities(domain, None, HashSet::from([them]));
+    open.settle(cx);
+    shows_none_of_their_words(&open, cx);
+    open.sync
+        .set_blocked_identities(domain, None, HashSet::new());
+    open.settle(cx);
+    shows_their_words(&open, cx);
 }
 
 #[gpui_kit::test]

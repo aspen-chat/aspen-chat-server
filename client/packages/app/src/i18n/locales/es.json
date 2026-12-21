@@ -984,6 +984,7 @@
   },
   "blocking": {
     "blockedMessages": "{count, plural, one {# mensaje bloqueado} other {# mensajes bloqueados}}",
+    "blockedAnswer": "Respuesta bloqueada",
     "show": "Mostrar",
     "hide": "Ocultar",
     "block": "Bloquear",

@@ -49,8 +49,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click_label, click_within, double_click, in_scope, linger, press, save, settle, settle_on,
-    show_section, shows_within, sign_in, sign_in_at, within,
+    chosen, click_label, click_within, double_click, in_scope, linger, press, save, settle,
+    settle_on, show_section, shows_within, sign_in, sign_in_at, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -482,8 +482,7 @@ fn main() {
     click_label(&mut cx, window, &tr::settings::title());
     show_section(&mut cx, window, Section::Audio);
     let speaker = tr::settings::speaker();
-    let chosen = format!("{speaker}, {}", tr::settings::system_default());
-    shows(&mut cx, window, &chosen);
+    chosen(&mut cx, window, &speaker, &tr::settings::system_default());
     shows(&mut cx, window, &tr::voice::output_volume());
     save(&mut cx, window, &screens, "04-audio-settings");
     press(&mut cx, window, "escape");

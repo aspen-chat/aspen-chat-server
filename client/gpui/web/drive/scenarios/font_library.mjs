@@ -67,21 +67,21 @@ export default async function font_library({ open, name }) {
   const [face] = (await kept(app)).faces;
   assert.deepEqual(face, ["Intel One Mono", "IntelOneMono[wght].ttf", [300, 700], "normal"]);
 
-  await app.click(/^Text, /, "Button");
+  await app.click("Text", "Button");
   await app.click("Intel One Mono", "MenuItem");
-  await app.find("Text, Intel One Mono", "Button");
+  await app.chosen("Text", "Intel One Mono");
   await app.shot("text-in-the-readers-font");
 
   await app.page.reload({ waitUntil: "load" });
   await app.find("Settings", "Button");
   assert.equal((await kept(app)).text, "Intel One Mono");
   await settings_at(app, "Add font files", "Button");
-  await app.find("Text, Intel One Mono", "Button");
+  await app.chosen("Text", "Intel One Mono");
   await app.shot("after-a-reload");
 
   await app.click("Remove Intel One Mono", "Button");
   await app.find("You haven't added any fonts.");
-  await app.find(/^Text, Inclusive Sans/, "Button");
+  await app.chosen("Text", /^Inclusive Sans/);
   assert.deepEqual(await kept(app), { faces: [], sizes: [], text: null });
   assert.deepEqual(app.errors, []);
 }

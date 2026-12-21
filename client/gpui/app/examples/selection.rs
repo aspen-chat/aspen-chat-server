@@ -7,8 +7,10 @@
 //! the selected text's box, and the ink is drawn on it. Before any of it is selected, a link and a
 //! tag amid Arabic are drawn in their colours, and nothing else is, their elements lie where they
 //! do, and the custom emoji between them is drawn there: a line's glyphs lie in the order they are
-//! seen, not in the order of its text. The deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! seen, not in the order of its text. Last, what a hidden spoiler hides ([`concealed`]) is not
+//! seen, however much around it is selected, nor copied, nor named by a tooltip. The deployment
+//! must allow registration without an invite. A development build only, since the address is plain
+//! HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -19,6 +21,7 @@ mod support;
 
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
+use aspen_gpui::forced_colors::{self, SystemColors};
 use aspen_gpui::theme::{self, Choices, ContrastChoice, Look, Palette, SchemeChoice, selection};
 use aspen_wire::MessageId;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
@@ -26,8 +29,8 @@ use gpui_kit::*;
 use image::RgbaImage;
 use std::path::PathBuf;
 use support::drive::{
-    click_box, find_with_role, input, message_box, message_row, newest_text, press, settle,
-    shows_box, sign_in,
+    click_at, click_box, find_with_role, input, message_box, message_row, newest_text, press, save,
+    settle, shows_box, sign_in,
 };
 
 fn main() {
@@ -106,6 +109,203 @@ fn main() {
         })
         .unwrap();
     check(&mut cx, window, &directory, "box", box_bounds);
+
+    // The first short enough to lie clear of the message's actions, shown over that line.
+    let hidden = [
+        "how it ends".to_owned(),
+        "\u{1f98a}\u{1f98a}".to_owned(),
+        format!("<:{}>", emoji.0),
+        "<https://a.example/ending>".to_owned(),
+        format!("<@{}>", member_id.0),
+        format!("<{origin}/communities/{}>", seeded.community.0),
+        "~~struck~~ and `code`".to_owned(),
+    ];
+    let spoilers = support::post(
+        &io,
+        &origin,
+        &owner_name,
+        &seeded.channel,
+        &hidden
+            .iter()
+            .enumerate()
+            .map(|(line, hidden)| format!("Line {line} ||{hidden}|| ends."))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    settle(&mut cx, window, |window| {
+        message_row(window, spoilers).is_some()
+    });
+    concealed(&mut cx, window, &directory, spoilers, hidden.len());
+}
+
+/// Fails unless each of the `count` spoilers of `message`, one to a line saying `Line <n> … ends.`,
+/// is a block of one colour, whatever it hides, while nothing is selected and while a drag
+/// selects the text around and within it, in both schemes and in the system's own colours; unless
+/// a copy of such a selection holds what is around them and nothing of what they hide; and unless
+/// a pointer resting on one is told nothing of it.
+fn concealed(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &std::path::Path,
+    message: MessageId,
+    count: usize,
+) {
+    cx.update(|cx| theme::apply(Choices::default(), WindowAppearance::Light, cx));
+    settle(cx, window, |_| true);
+    save(cx, window, directory, "spoilers");
+    let (row, blocks) = cx
+        .update_window(window, |_, window, _| {
+            let row = message_row(window, message).expect("the message").bounds();
+            let mut blocks: Vec<_> = window
+                .find_all_by_label(&tr::reveal_spoiler())
+                .iter()
+                .map(|spoiler| spoiler.bounds())
+                .filter(|block| row.contains(&block.center()))
+                .collect();
+            blocks.sort_by_key(|block| block.top());
+            (row, blocks)
+        })
+        .unwrap();
+    assert_eq!(blocks.len(), count, "a spoiler for each thing hidden");
+    let (first, last) = (blocks[0], blocks[count - 1]);
+    let line = |index: usize| format!("Line {index}  ends.");
+    // From the start of the text to its end, and from within the first block to within the last.
+    let whole = (
+        point(first.left() - px(49.), first.center().y),
+        point(last.right() + px(44.), last.center().y),
+    );
+    // The lines, without the bar a message that tags the reader has beside it.
+    let text = Bounds::from_corners(
+        point(whole.0.x, first.top()),
+        point(row.right(), last.bottom()),
+    );
+    let within = (first.center(), last.center());
+    let night_sky = SystemColors {
+        canvas: gpui_kit::rgb(0x000000),
+        canvas_text: gpui_kit::rgb(0xffffff),
+        highlight: gpui_kit::rgb(0xd6b4fd),
+        highlight_text: gpui_kit::rgb(0x2b2b2b),
+    };
+    let mut told = Vec::new();
+    for (look, scheme, forced) in [
+        ("light", SchemeChoice::Light, None),
+        ("dark", SchemeChoice::Dark, None),
+        ("forced", SchemeChoice::Dark, Some(night_sky)),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            let choices = Choices {
+                scheme,
+                ..Choices::default()
+            };
+            theme::apply(choices, WindowAppearance::Light, cx);
+            forced_colors::set(forced, window, cx);
+            cx.refresh_windows();
+        })
+        .unwrap();
+        for (selected, ends) in [
+            ("none", None),
+            ("whole", Some(whole)),
+            ("within", Some(within)),
+        ] {
+            // A press beside the text selects nothing, and ends what was selected.
+            let beside = point(row.right() - px(8.), last.center().y);
+            let (from, to) = ends.unwrap_or((beside, beside));
+            cx.update_window(window, |_, window, cx| {
+                window.pointer_down(from, MouseButton::Left, cx);
+                window.render_frame(cx);
+                window.pointer_move(to, Some(MouseButton::Left), cx);
+                window.render_frame(cx);
+                window.pointer_up(to, MouseButton::Left, cx);
+                // Off the message, whose look changes under the pointer.
+                window.pointer_move(point(px(4.), px(4.)), None, cx);
+            })
+            .unwrap();
+            settle(cx, window, |_| true);
+            save(
+                cx,
+                window,
+                directory,
+                &format!("spoilers-{look}-{selected}"),
+            );
+            let image = cx.capture_screenshot(window).unwrap();
+            let picked = selection(cx.update(|cx| cx.global::<Look>().tokens()));
+            let scale = image.width() as f32 / f32::from(window_width(cx, window));
+            let ground = counted(&image, window_width(cx, window), text, picked).0;
+            assert_eq!(
+                ground > 500,
+                ends.is_some(),
+                "the text around the spoilers in {look}, {selected} selected"
+            );
+            for (index, block) in blocks.iter().enumerate() {
+                // Its corners are rounded, and its edges may fall within a pixel.
+                let inner = block.inset(px(3.));
+                let mut colors: Vec<_> = image
+                    .enumerate_pixels()
+                    .filter(|(x, y, _)| {
+                        inner.contains(&point(px(*x as f32 / scale), px(*y as f32 / scale)))
+                    })
+                    .map(|(_, _, pixel)| pixel.0)
+                    .collect();
+                assert!(colors.len() > 100, "the block of line {index}: {block:?}");
+                colors.sort_unstable();
+                colors.dedup();
+                if colors.len() > 1 {
+                    told.push(format!(
+                        "{look}, {selected} selected: line {index} shows it"
+                    ));
+                }
+            }
+            if ends.is_none() {
+                continue;
+            }
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("nothing".into())));
+            press(cx, window, "ctrl-c");
+            let copied = cx
+                .update(|cx| cx.read_from_clipboard())
+                .and_then(|copied| copied.text())
+                .expect("the text copied");
+            let mut lines: Vec<_> = (0..count).map(line).collect();
+            if selected == "within" {
+                lines[0] = "ends.".to_owned();
+                lines[count - 1] = format!("Line {}", count - 1);
+            }
+            if copied != lines.join("\n") {
+                told.push(format!("{look}, {selected} selected: copies {copied:?}"));
+            }
+        }
+    }
+    cx.update_window(window, |_, window, cx| forced_colors::set(None, window, cx))
+        .unwrap();
+
+    // The row looks alike wherever the pointer is over it, so all that resting there changes is a
+    // tooltip.
+    let told_there = |block: &Bounds<Pixels>, cx: &mut HeadlessAppContext| {
+        for at in [point(px(4.), px(4.)), block.center()] {
+            cx.update_window(window, |_, window, cx| window.pointer_move(at, None, cx))
+                .unwrap();
+            settle(cx, window, |_| true);
+        }
+        let arrived = cx.capture_screenshot(window).unwrap();
+        // Longer than a tooltip waits, on the clock it waits on.
+        cx.advance_clock(std::time::Duration::from_secs(2));
+        settle(cx, window, |_| true);
+        cx.capture_screenshot(window).unwrap() != arrived
+    };
+    for (index, block) in blocks.iter().enumerate() {
+        if told_there(block, cx) {
+            told.push(format!("a pointer resting on line {index} is told it"));
+        }
+    }
+    assert!(told.is_empty(), "what a hidden spoiler hides: {told:#?}");
+    // Revealed, the custom emoji is named to the pointer, as any is.
+    let emoji = &blocks[2];
+    cx.update_window(window, |_, window, cx| {
+        click_at(window, emoji.center(), cx);
+    })
+    .unwrap();
+    assert!(told_there(emoji, cx), "no tooltip names a revealed emoji");
+    save(cx, window, directory, "spoilers-revealed");
+    println!("{count} spoilers show, copy, and tell nothing of what they hide");
 }
 
 /// Short enough that its line does not wrap.

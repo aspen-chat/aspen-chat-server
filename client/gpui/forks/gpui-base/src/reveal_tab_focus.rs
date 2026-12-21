@@ -2,13 +2,14 @@
 //! GPUI exposes a focus handle but not its layout bounds. The innermost
 //! control supplies those bounds, then scroll owners adjust them inside out.
 //! Keep this separate from prepaint autoscroll requests for selections/carets.
+//!
+//! Aspen fork: the request is the gpui fork's, [`gpui::RevealFocus`], which every focusable
+//! element and every `div` that scrolls hears too, not only the controls and scrollers here.
 
-use std::{any::TypeId, cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use crate::{ScrollbarAxis, ScrollbarHandle};
-use gpui::{
-    Action, App, Bounds, DispatchPhase, InteractiveElement, Pixels, Subscription, Window, px,
-};
+use gpui::{App, Bounds, InteractiveElement, Pixels, RevealFocus, Subscription, Window, point, px};
 
 /// Compare focus across one navigation key dispatch, including bindings,
 /// raw key handlers that stop propagation and Root's unfocused Tab fallback.
@@ -46,43 +47,14 @@ pub(crate) fn observe_navigation(window: &Window, cx: &mut App) -> Subscription 
                 && let Some(focus) = window.focused(cx)
                 && before.as_ref().is_none_or(|previous| previous != &focus)
             {
-                focus.dispatch_action(&RevealFocus::default(), window, cx);
+                focus.reveal(window, cx);
             }
         });
     })
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Target {
-    bounds: Bounds<Pixels>,
-    clip: Bounds<Pixels>,
-}
-
-// This message lives for one synchronous dispatch. Listeners and their
-// geometry live in GPUI's painted tree, including reused cached subtrees.
-#[derive(Action, Clone, Default, PartialEq)]
-#[action(no_json, no_register)]
-struct RevealFocus(Cell<Option<Target>>);
-
-fn on_reveal(window: &mut Window, f: impl Fn(&RevealFocus, &mut Window) + 'static) {
-    window.on_action(
-        TypeId::of::<RevealFocus>(),
-        move |action, phase, window, cx| {
-            if phase == DispatchPhase::Bubble {
-                f(action.downcast_ref().unwrap(), window);
-                cx.propagate();
-            }
-        },
-    );
-}
-
 pub(crate) fn control(bounds: Bounds<Pixels>, window: &mut Window) {
-    let clip = window.content_mask().bounds;
-    on_reveal(window, move |request, _| {
-        if request.0.get().is_none() {
-            request.0.set(Some(Target { bounds, clip }));
-        }
-    });
+    window.aim_reveal_at(bounds);
 }
 
 /// A native ScrollHandle can report overflow even along a locked axis.
@@ -105,8 +77,8 @@ pub(crate) fn scroll_axes(child: &mut gpui::AnyElement) -> Option<ScrollbarAxis>
 }
 
 pub(crate) fn viewport(window: &mut Window, handle: Rc<dyn ScrollbarHandle>, axis: ScrollbarAxis) {
-    on_reveal(window, move |request, window| {
-        request.scroll(handle.as_ref(), axis, window);
+    window.on_reveal(move |request, window| {
+        scroll(request, handle.as_ref(), axis, window);
     });
 }
 
@@ -120,83 +92,28 @@ impl crate::Scrollbar {
         axis: ScrollbarAxis,
     ) -> E {
         parent.on_action(move |request: &RevealFocus, window, cx| {
-            request.scroll(handle.as_ref(), axis, window);
+            scroll(request, handle.as_ref(), axis, window);
             cx.propagate();
         })
     }
 }
 
-impl RevealFocus {
-    fn scroll(&self, handle: &dyn ScrollbarHandle, axis: ScrollbarAxis, window: &mut Window) {
-        let Some(mut target) = self.0.get() else {
-            return;
-        };
-        let viewport = handle.viewport_bounds();
-        // Deferred popups keep the trigger's dispatch ancestors but escape
-        // their clipping. Don't move the page underneath such a popup.
-        if target.clip.intersect(&viewport) != target.clip {
-            return;
-        }
-        let bounds = target.bounds;
-        let offset = handle.offset();
-        let mut next = offset;
-        let content = handle.content_size();
-        if axis.has_horizontal() {
-            let dx = reveal_axis_shift(
-                bounds.left(),
-                bounds.right(),
-                viewport.left(),
-                viewport.right(),
-            );
-            next.x =
-                (offset.x + dx).clamp((viewport.size.width - content.width).min(px(0.)), px(0.));
-        }
-        if axis.has_vertical() {
-            let dy = reveal_axis_shift(
-                bounds.top(),
-                bounds.bottom(),
-                viewport.top(),
-                viewport.bottom(),
-            );
-            next.y =
-                (offset.y + dy).clamp((viewport.size.height - content.height).min(px(0.)), px(0.));
-        }
-        if next != offset {
-            handle.set_offset(next);
-            target.bounds.origin += next - offset;
-            window.refresh();
-        }
-        // An outer viewport only needs to reveal the portion visible inside
-        // this one, even when the control is larger than the inner viewport.
-        target.bounds = target.bounds.intersect(&viewport);
-        self.0.set(Some(target));
-    }
-}
-
-/// Computes the signed scroll-offset shift on one axis needed to bring
-/// `[part_start, part_end]` into `[viewport_start, viewport_end]`.
-///
-/// Parts already within the viewport return `0`. Parts larger than the
-/// viewport align their leading edge to `viewport_start`.
-fn reveal_axis_shift(
-    part_start: Pixels,
-    part_end: Pixels,
-    viewport_start: Pixels,
-    viewport_end: Pixels,
-) -> Pixels {
-    let viewport_len = viewport_end - viewport_start;
-    if viewport_len <= px(0.) {
-        return px(0.);
-    }
-    let before = viewport_start - part_start;
-    let after = part_end - viewport_end;
-    let part_len = part_end - part_start;
-    if before > px(0.) || part_len > viewport_len {
-        before
-    } else if after > px(0.) {
-        -after
-    } else {
-        px(0.)
+fn scroll(
+    request: &RevealFocus,
+    handle: &dyn ScrollbarHandle,
+    axis: ScrollbarAxis,
+    window: &mut Window,
+) {
+    let viewport = handle.viewport_bounds();
+    let content = handle.content_size();
+    let max = point(
+        (content.width - viewport.size.width).max(px(0.)),
+        (content.height - viewport.size.height).max(px(0.)),
+    );
+    let axes = point(axis.has_horizontal(), axis.has_vertical());
+    if let Some(next) = request.scroll(viewport, handle.offset(), max, axes) {
+        handle.set_offset(next);
+        window.refresh();
     }
 }
 
@@ -208,7 +125,7 @@ mod tests {
         AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
         Keystroke, ParentElement as _, Pixels, Render, ScrollHandle,
         StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext, Window,
-        canvas, div, point, px,
+        canvas, div, point, prelude::FluentBuilder as _, px,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -216,39 +133,6 @@ mod tests {
     const ROW_COUNT: usize = 12;
     const ROW_HEIGHT: f32 = 40.;
     const VIEWPORT_HEIGHT: f32 = 160.;
-
-    #[test]
-    fn axis_shift_reveals_only_when_needed() {
-        // Already inside [100, 260]: no movement.
-        assert_eq!(
-            reveal_axis_shift(px(120.), px(160.), px(100.), px(260.)),
-            px(0.)
-        );
-        // Below viewport: negative shift aligns trailing edges.
-        assert_eq!(
-            reveal_axis_shift(px(300.), px(340.), px(100.), px(260.)),
-            px(-80.)
-        );
-        // Above viewport: positive shift aligns leading edges.
-        assert_eq!(
-            reveal_axis_shift(px(40.), px(80.), px(100.), px(260.)),
-            px(60.)
-        );
-        // Taller than viewport: aligns leading edge.
-        assert_eq!(
-            reveal_axis_shift(px(80.), px(320.), px(100.), px(260.)),
-            px(20.)
-        );
-        assert_eq!(
-            reveal_axis_shift(px(100.), px(340.), px(100.), px(260.)),
-            px(0.)
-        );
-        // Degenerate viewport: no movement.
-        assert_eq!(
-            reveal_axis_shift(px(40.), px(80.), px(100.), px(100.)),
-            px(0.)
-        );
-    }
 
     struct ScrollListView {
         scroll: ScrollHandle,
@@ -1280,5 +1164,112 @@ mod tests {
         redraw(cx);
         cx.update(|window, cx| assert_eq!(window.focused(cx), Some(first)));
         assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    /// Aspen fork: rows that are plain `div`s in a plain `div` that scrolls, within another, with
+    /// something that may appear at the end.
+    struct Plain {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+        rows: Vec<FocusHandle>,
+        appears: bool,
+        hidden: bool,
+    }
+
+    impl Render for Plain {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |(ix, handle): (usize, &FocusHandle)| {
+                div().id(("row", ix)).h(px(40.)).track_focus(handle)
+            };
+            div()
+                .id("outer")
+                .w(px(200.))
+                .h(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.outer)
+                .child(div().h(px(60.)))
+                .child(
+                    div()
+                        .id("inner")
+                        .h(px(80.))
+                        .when(self.hidden, |inner| inner.overflow_hidden())
+                        .when(!self.hidden, |inner| inner.overflow_y_scroll())
+                        .track_scroll(&self.inner)
+                        .children(self.rows.iter().enumerate().map(row)),
+                )
+                .child(div().h(px(200.)))
+                .when(self.appears, |outer| {
+                    outer.child(
+                        canvas(
+                            |_, _, _| {},
+                            |bounds, _, window, _| window.reveal_as_drawn(bounds),
+                        )
+                        .h(px(30.)),
+                    )
+                })
+        }
+    }
+
+    fn plain(
+        cx: &mut TestAppContext,
+        hidden: bool,
+    ) -> (&mut VisualTestContext, gpui::Entity<Plain>) {
+        cx.update(crate::init);
+        let rows = cx.update(|cx| {
+            (0..6)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect::<Vec<_>>()
+        });
+        let view = cx.new(|_| Plain {
+            outer: ScrollHandle::new(),
+            inner: ScrollHandle::new(),
+            rows,
+            appears: false,
+            hidden,
+        });
+        let shown = view.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| Root::new(shown, window, cx));
+        cx.update(|window, _| window.activate_window());
+        redraw(cx);
+        (cx, view)
+    }
+
+    #[gpui::test]
+    fn plain_rows_are_revealed_through_every_scroller_by_the_least(cx: &mut TestAppContext) {
+        let (cx, view) = plain(cx, false);
+        let offsets = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| (view.outer.offset().y, view.inner.offset().y))
+        };
+        // The row at 60 to 100 shows already; the next ends 40 below what the outer shows.
+        for expected in [(0., 0.), (-40., 0.), (-40., -40.), (-40., -80.)] {
+            press_key(cx, "tab");
+            assert_eq!(offsets(cx), (px(expected.0), px(expected.1)));
+        }
+        // Back, the inner moves only once a row is above it.
+        for expected in [(-40., -80.), (-40., -40.), (-40., 0.)] {
+            press_key(cx, "shift-tab");
+            assert_eq!(offsets(cx), (px(expected.0), px(expected.1)));
+        }
+    }
+
+    #[gpui::test]
+    fn what_does_not_scroll_by_hand_is_not_scrolled(cx: &mut TestAppContext) {
+        let (cx, view) = plain(cx, true);
+        for _ in 0..4 {
+            press_key(cx, "tab");
+        }
+        view.read_with(cx, |view, _| assert_eq!(view.inner.offset().y, px(0.)));
+    }
+
+    #[gpui::test]
+    fn what_appears_is_revealed_as_it_is_drawn(cx: &mut TestAppContext) {
+        let (cx, view) = plain(cx, false);
+        view.update(cx, |view, cx| {
+            view.appears = true;
+            cx.notify();
+        });
+        redraw(cx);
+        // 60 above the inner, its 80, 200 below it, and the 30 that appeared, in a view of 100.
+        view.read_with(cx, |view, _| assert_eq!(view.outer.offset().y, px(-270.)));
     }
 }

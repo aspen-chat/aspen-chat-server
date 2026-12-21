@@ -144,16 +144,19 @@ pub struct Drawing<'a> {
 
 impl Drawing<'_> {
     /// `line`, which draws `text` as `layout` lays it out, as part of the window's selection where
-    /// the text can be selected.
+    /// the text can be selected, but for `hidden`, what of it a concealed spoiler hides.
     fn selectable(
         &self,
         id: ElementId,
         text: &SharedString,
         layout: &TextLayout,
+        hidden: Vec<Range<usize>>,
         line: AnyElement,
     ) -> AnyElement {
         if self.selectable {
-            SelectableLine::new(id, text.clone(), layout.clone(), line).into_any_element()
+            SelectableLine::new(id, text.clone(), layout.clone(), line)
+                .leaving_out(hidden)
+                .into_any_element()
         } else {
             line
         }
@@ -575,6 +578,7 @@ impl Drawer<'_, '_> {
             ElementId::NamedInteger("selectable-code".into(), index as u64),
             &code,
             &layout,
+            Vec::new(),
             styled.into_any_element(),
         );
         Sideways::new(("code", index))
@@ -886,7 +890,7 @@ impl Drawer<'_, '_> {
                     .unseen
                     .clone()
                     .filter(|_| matches!(run.piece, Piece::AfterText));
-                match (skeleton, unseen) {
+                match (skeleton.filter(|_| !hidden), unseen) {
                     (Some(skeleton), _) => runs.extend(skeleton_runs(style, skeleton, self.cx)),
                     (None, Some(room)) => {
                         runs.extend(unseen_runs(style, room.start - start..room.end - start))
@@ -1064,6 +1068,8 @@ impl Drawer<'_, '_> {
             };
             (room.clone(), name)
         }));
+        // What a concealed spoiler hides is not told of on hover either.
+        tips.retain(|(room, _)| !concealed_rooms.iter().any(|hidden| overlaps(hidden, room)));
         // A finger hovers nothing, and held on the text is the message's.
         let interactive = if tips.is_empty() || crate::layout::touch_only() {
             interactive
@@ -1075,7 +1081,7 @@ impl Drawer<'_, '_> {
         };
         let selectable = |text: AnyElement| {
             let id = ElementId::NamedInteger("selectable-text".into(), index as u64);
-            drawing.selectable(id, &written, &layout, text)
+            drawing.selectable(id, &written, &layout, concealed_rooms.clone(), text)
         };
         let plain = glyphs.is_empty() && parts.is_empty() && saved.is_none() && !unspoken;
         if plain && self.heading.is_none() && !right_to_left {
@@ -1479,9 +1485,10 @@ impl Drawer<'_, '_> {
         if in_spoiler {
             background = Some(theme.muted);
         }
-        // A concealed spoiler is a solid block: its text in the colour it is drawn on.
+        // A concealed spoiler is a solid block. Its text is in no colour, not the block's: an
+        // emoji is drawn in its own colours in a run of any other.
         if hidden {
-            color = theme.muted_foreground;
+            color = transparent_black();
             background = Some(theme.muted_foreground);
         }
         TextRun {
@@ -1658,12 +1665,15 @@ mod tests {
     use super::{Drawing, FontWeight, NO_MENTIONS, body, bolder};
     use crate::message_text::MessageText;
     use crate::selectable::tests::headless;
+    use aspen_client_core::i18n::tr;
     use aspen_client_core::store::RecordStore;
     use aspen_client_markup::{KnownHosts, parse};
     use aspen_wire::MessageId;
+    use gpui_kit::base::{TextSelection, TextSelectionLayer};
+    use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
     use gpui_kit::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
-        accesskit, div, px, size,
+        AppContext as _, Context, IntoElement, MouseButton, ParentElement as _, Render,
+        Styled as _, Window, accesskit, div, point, px, size,
     };
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
@@ -1689,9 +1699,12 @@ mod tests {
                 selectable: true,
                 links: true,
             };
-            div()
-                .size_full()
-                .child(body(&parse(self.0), self.0, &drawing, cx))
+            div().size_full().child(TextSelectionLayer).child(body(
+                &parse(self.0),
+                self.0,
+                &drawing,
+                cx,
+            ))
         }
     }
 
@@ -1755,6 +1768,47 @@ mod tests {
             "what a spoiler hides is not among it"
         );
         assert_eq!(read("no more than **words**"), ["Label no more than words"]);
+    }
+
+    /// The `selection` driver reads the same from the picture drawn.
+    #[::core::prelude::v1::test]
+    fn a_selection_takes_nothing_a_concealed_spoiler_hides() {
+        let mut cx = headless();
+        let source = "Ahead ||**words** \u{1f98a} and <https://example.com/>|| behind \u{1f98a}.";
+        let window = cx
+            .open_window(size(px(800.), px(100.)), move |_, cx| {
+                cx.new(|_| Message(source))
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+            let [spoiler] = &window.find_all_by_label(&tr::reveal_spoiler())[..] else {
+                panic!("one spoiler");
+            };
+            let block = spoiler.bounds();
+            for (from, to, copied) in [
+                (px(1.), px(799.), "Ahead  behind \u{1f98a}."),
+                (px(1.), block.center().x, "Ahead "),
+                (block.left() + px(4.), block.right() - px(4.), ""),
+            ] {
+                window.pointer_down(point(from, block.center().y), MouseButton::Left, cx);
+                window.pointer_move(point(to, block.center().y), Some(MouseButton::Left), cx);
+                let _ = window.draw(cx);
+                assert_eq!(TextSelection::selected_text(window, cx), copied);
+                let scale = window.scale_factor();
+                let emoji = window.painted_pictures();
+                assert!(!emoji.is_empty(), "the emoji after the spoiler");
+                for emoji in emoji {
+                    let left = emoji.bounds.origin.x.as_f32() / scale;
+                    assert!(
+                        left > block.right().as_f32(),
+                        "an emoji at {left} in {block:?}"
+                    );
+                }
+                window.pointer_up(point(to, block.center().y), MouseButton::Left, cx);
+            }
+        })
+        .unwrap();
     }
 
     #[::core::prelude::v1::test]

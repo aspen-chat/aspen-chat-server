@@ -2367,6 +2367,9 @@ pub struct Interactivity {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     /// Aspen fork: how far it scrolls each way, as its last prepaint had it.
     pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Aspen fork: whether an element around this one, which draws its frame, is what is brought
+    /// into view when this one has the focus ([`Window::aim_reveal_at`]).
+    pub revealed_by_frame: bool,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2885,6 +2888,12 @@ impl Interactivity {
                                         }
 
                                         self.paint_keyboard_listeners(window, cx);
+                                        // Aspen fork
+                                        if self.tracked_focus_handle.is_some()
+                                            && !self.revealed_by_frame
+                                        {
+                                            window.aim_reveal_at(bounds);
+                                        }
 
                                         if window.a11y.is_active() {
                                             if let Some(global_id) = global_id {
@@ -3714,6 +3723,19 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // Aspen fork: what the keyboard reaches is brought into view.
+            let axes = overflow.map(|overflow| overflow == Overflow::Scroll);
+            if axes.x || axes.y {
+                let (offset, max) = (scroll_offset.clone(), self.scroll_max.get());
+                let viewport = hitbox.bounds;
+                window.on_reveal(move |request, window| {
+                    let from = *offset.borrow();
+                    if let Some(next) = request.scroll(viewport, from, max, axes) {
+                        *offset.borrow_mut() = next;
+                        window.refresh();
+                    }
+                });
+            }
             // Aspen fork: what a finger carries near an edge scrolls, since the finger is not free
             // to scroll it.
             if overflow.y == Overflow::Scroll {
@@ -5202,6 +5224,79 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(clicks.get(), 1);
+    }
+
+    struct BelowFoldView {
+        scroll: ScrollHandle,
+        far: FocusHandle,
+    }
+
+    impl Render for BelowFoldView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("scroller")
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(300.)))
+                .child(
+                    div()
+                        .id("far")
+                        .role(accesskit::Role::Button)
+                        .aria_label("Far")
+                        .h(px(20.))
+                        .track_focus(&self.far),
+                )
+        }
+    }
+
+    /// Aspen fork: assistive technology's Focus brings what it focuses into view.
+    #[gpui::test]
+    fn test_aspen_a11y_focus_reveals_what_it_focuses(cx: &mut TestAppContext) {
+        let scroll = ScrollHandle::new();
+        let far = cx.update(|cx| cx.focus_handle());
+        let window = cx.add_window({
+            let (scroll, far) = (scroll.clone(), far.clone());
+            move |_, _| BelowFoldView { scroll, far }
+        });
+        let window = AnyWindowHandle::from(window);
+        let callbacks = Rc::new(RefCell::new(None));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        cx.update_window(window, |_, window, _| {
+            let (callbacks, updates) = (callbacks.clone(), updates.clone());
+            window.attach_a11y_adapter(move |given| {
+                *callbacks.borrow_mut() = Some(given);
+                Box::new(move |update| updates.borrow_mut().push(update))
+            })
+        })
+        .unwrap();
+        (callbacks.borrow().as_ref().unwrap().activation)();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let target_node = updates
+            .borrow()
+            .iter()
+            .flat_map(|update| update.nodes.iter())
+            .find(|(_, node)| node.label() == Some("Far"))
+            .map(|(id, _)| *id)
+            .expect("the element is in the tree");
+        assert_eq!(scroll.offset().y, px(0.));
+        (callbacks.borrow().as_ref().unwrap().action)(accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, _| assert!(far.is_focused(window)))
+            .unwrap();
+        assert_eq!(scroll.offset().y, px(-220.));
     }
 
     struct BesideFieldView {

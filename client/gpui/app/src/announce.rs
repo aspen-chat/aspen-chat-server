@@ -78,7 +78,7 @@ pub struct Arrivals {
 impl Arrivals {
     /// Reads out each message of `ids`, the conversation's on screen, that arrived lately, where
     /// the reader asked for it (`ANNOUNCE_MESSAGES`): who wrote it and what it says. The reader's
-    /// own messages, those of people they blocked, and history read in (which never arrived)
+    /// own messages, those of people they blocked anywhere, and history read in (which never arrived)
     /// are left unsaid.
     pub fn hear(
         &mut self,
@@ -110,7 +110,7 @@ impl Arrivals {
             ids.iter()
                 .filter(|id| store.arrived_within(**id, FRESH_MS) && self.heard.insert(**id))
                 .filter_map(|id| store.message(*id))
-                .filter(|message| Some(message.author) != me && !store.blocked(message.author))
+                .filter(|message| Some(message.author) != me && !store.silenced(message.author))
                 .map(|message| teller.heard(message).announced())
                 .collect()
         };

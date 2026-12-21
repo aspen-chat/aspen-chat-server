@@ -24,6 +24,9 @@ use std::rc::Rc;
 /// What is said of the message a reply answers.
 pub(crate) enum Original<'a> {
     Shown(&'a Message),
+    /// By someone the reader blocked, here or on another deployment: who wrote it may be said,
+    /// and none of what it says.
+    Blocked(&'a Message),
     Deleted,
     /// Gone where the reader cannot follow: its channel is no longer theirs to read.
     Unavailable,
@@ -41,6 +44,7 @@ impl<'a> Original<'a> {
             Some(LinkedState::Available) | None => {}
         }
         match store.message(id) {
+            Some(message) if store.silenced(message.author) => Original::Blocked(message),
             Some(message) => Original::Shown(message),
             None if store.missing(Missing::Message(id)) => Original::Deleted,
             None => Original::Loading,
@@ -67,7 +71,8 @@ pub(crate) fn person_name(
 pub type OnJump = Rc<dyn Fn(MessageId, &mut Window, &mut App)>;
 
 /// Above `reply`, the message it answers: its author's picture and name (with `@` before it when
-/// the reply tagged them), and a line of its text, which jumps to it when pressed. A bend from
+/// the reply tagged them), and a line of its text, or that it is a blocked message where the reader
+/// blocked its author, which jumps to it when pressed. A bend from
 /// the picture's column joins the two, as a thread drawn between them.
 pub fn line(
     reply: &Message,
@@ -117,7 +122,7 @@ pub fn line(
             .child(waiting::skeleton().size(px(20.)).flex_none().rounded_full())
             .child(waiting::skeleton().h_4().w(rems(12.)))
             .into_any_element(),
-        Original::Shown(original) => {
+        Original::Shown(original) | Original::Blocked(original) => {
             shown_original(reply, original, community, store, sync, on_jump, cx).into_any_element()
         }
     };
@@ -148,7 +153,12 @@ fn shown_original(
         .or_else(|| (!on_the_way(original.author, store)).then(tr::unknown_user));
     let tagged = reply.mentions.users.contains(&original.author);
     let color = crate::manage::colors::name_color(sync, original.author, community, cx);
-    let preview = preview(original, community, store);
+    let blocked = store.silenced(original.author);
+    let preview = if blocked {
+        tr::blocking::blocked_messages(1)
+    } else {
+        preview(original, community, store)
+    };
     let picture = avatar(
         name.as_deref().unwrap_or_default(),
         store.user(original.author).and_then(|author| author.icon),
@@ -209,7 +219,12 @@ fn shown_original(
                 .child(div().min_w_0().truncate().child(said))
                 .into_any_element()
         } else {
-            div().min_w_0().truncate().child(preview).into_any_element()
+            div()
+                .min_w_0()
+                .truncate()
+                .when(blocked, |line| line.italic())
+                .child(preview)
+                .into_any_element()
         })
 }
 
