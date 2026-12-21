@@ -2939,7 +2939,8 @@ desktop's; In a browser, below, says where the web build differs.
     its call bar shows only once the call has failed, so it shows nothing of it. A voice channel's
     header has Share screen (Stop sharing while the user shares) too, while the user is in its call
     and may share (`ShareControl`'s `panel`), and why the screen is not sent shows at the top of the
-    channel's screen as well; a DM's call shares from the call bar alone;
+    channel's screen as well; on one pane, where the header has no room for it, and in a DM's call,
+    the call bar alone has both;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
