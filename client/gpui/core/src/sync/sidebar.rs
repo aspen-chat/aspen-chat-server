@@ -329,9 +329,6 @@ impl Sync {
                     positions: group.to_vec(),
                 }))
                 .await?;
-            for position in group {
-                self.recount_tags(position.channel);
-            }
         }
         Ok(())
     }

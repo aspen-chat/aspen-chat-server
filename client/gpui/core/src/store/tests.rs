@@ -1439,3 +1439,65 @@ fn a_read_sent_before_a_call_ended_does_not_bring_it_back() {
     assert!(voice.session.is_none());
     assert!(voice.participants.is_empty());
 }
+
+#[test]
+fn a_message_created_holds_the_files_it_carries() {
+    let (mut store, _) = store();
+    let file = |n: usize| -> Attachment {
+        record(
+            "attachment",
+            json!({"id": attachment_id(n), "fileName": format!("f{n}.txt")}),
+        )
+    };
+    let mut event = record_json(
+        "message",
+        json!({"id": message_id(1), "channelId": channel_id(1),
+               "attachments": [attachment_id(2), attachment_id(1)]}),
+    );
+    merge(
+        &mut event,
+        json!({"serverEvent": "message", "type": "create",
+               "included": {"attachments": [file(2), file(1)]}}),
+    );
+    store.apply_event(parse(event));
+    for n in [1, 2] {
+        let id: AttachmentId = parse(json!(attachment_id(n)));
+        assert_eq!(
+            store.attachment(id).map(|held| held.file_name.clone()),
+            Some(format!("f{n}.txt")),
+            "held without a read of its own"
+        );
+    }
+}
+
+#[test]
+fn a_read_elsewhere_brings_the_tags_it_left() {
+    let (mut store, _) = store();
+    let state = |last_read: usize, mentions: u32| -> ReadState {
+        parse(
+            json!({"channel": channel_id(1), "lastRead": message_id(last_read),
+                     "lastMessage": message_id(9), "mentions": mentions}),
+        )
+    };
+    store.put_read_state(state(1, 3));
+    let read = |last_read: usize, mentions: Option<u32>| -> ServerEvent {
+        parse(
+            json!({"serverEvent": "channelRead", "channel": channel_id(1),
+                     "lastRead": message_id(last_read), "mentions": mentions}),
+        )
+    };
+    store.apply_event(read(4, Some(2)));
+    let held = store.read_state(cid(1)).unwrap();
+    assert_eq!((held.last_read, held.mentions), (mid(4), 2));
+    // This device read to there itself first: the count is still the one past it.
+    store.apply_event(read(4, Some(1)));
+    assert_eq!(store.mentions(cid(1)), 1);
+    // A read behind the position counts tags this device has read past.
+    store.apply_event(read(2, Some(3)));
+    let held = store.read_state(cid(1)).unwrap();
+    assert_eq!((held.last_read, held.mentions), (mid(4), 1));
+    // A deployment that predates the count moves the position alone.
+    store.apply_event(read(6, None));
+    let held = store.read_state(cid(1)).unwrap();
+    assert_eq!((held.last_read, held.mentions), (mid(6), 1));
+}
