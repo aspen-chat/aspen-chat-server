@@ -13,8 +13,8 @@ use std::rc::Rc;
 use wrap_width::{MeasuredWrap, WidthRange};
 
 use gpui::{
-    App, Bounds, ContentMask, Font, FontStyle, FontWeight, LineFragment, Pixels, Point, ShapedLine,
-    Size, TextAlign, Window, point, px, size,
+    App, Bounds, ContentMask, Font, FontStyle, FontWeight, Hsla, LineFragment, Pixels, Point,
+    ShapedLine, Size, TextAlign, Window, point, px, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -2086,6 +2086,44 @@ impl LineLayout {
                 window,
                 cx,
             );
+        }
+    }
+
+    /// Aspen fork: this line's rows drawn again, the bytes of `selected` (in the line's own
+    /// indices) in `ink`, from the same shaped glyphs [`Self::paint`] draws, so the copy lies
+    /// exactly over them. The caller clips it to the selection's ground.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_selected(
+        &self,
+        pos: Point<Pixels>,
+        line_height: Pixels,
+        content_width: Pixels,
+        selected: &[Range<usize>],
+        ink: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut start = 0;
+        for (ix, line) in self.wrapped_lines.iter().enumerate() {
+            let end = start + line.len;
+            let within: SmallVec<[Range<usize>; 2]> = selected
+                .iter()
+                .map(|range| {
+                    range.start.clamp(start, end) - start..range.end.clamp(start, end) - start
+                })
+                .filter(|range| !range.is_empty())
+                .collect();
+            line.paint_selected(
+                pos + point(self.row_x(ix, content_width), ix * line_height),
+                line_height,
+                TextAlign::Left,
+                None,
+                &within,
+                ink,
+                window,
+                cx,
+            );
+            start = end;
         }
     }
 

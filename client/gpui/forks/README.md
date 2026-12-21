@@ -88,6 +88,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
     as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
     place and an emoji drawn over its room lands beside it.
+  - `TextLayout::set_selected` draws what of a text is selected, on a ground and in an ink of its
+    own, as Chromium draws `::selection`: over the lines, the grounds, and over those each line
+    again with its selected runs in the ink (`WrappedLine::paint_selected`,
+    `ShapedLine::paint_selected`), from the same shaped glyphs and clipped to each ground it
+    reaches. Upstream draws text in one ink per run, selected or not.
   - A glyph is decorated (its colour, underline, strikethrough, and background) by the run its own
     byte is in (`RunsByByte` in `text_system/line.rs`). Upstream walks the runs forward as it walks
     the glyphs, which come in visual order, so in right-to-left and bidirectional text a run's
@@ -699,6 +704,9 @@ rm Cargo.lock
     one outline (`outlines`), and a selected newline's cell at the paragraph's end, the left of a
     right-to-left one. Upstream draws a row's selection from its start's caret to its end's, which
     in bidirectional text covers graphemes that are not selected and leaves out some that are;
+  - selected text is drawn in the theme's `selection_foreground` where its glyphs lie on the
+    selection (`InputLine::paint_selected`), as GPUI's `TextLayout::set_selected` draws it. Upstream
+    keeps the text's own colours;
   - an input that grows with its text leaves the rounding of its measured height to layout, which
     rounds it up to a device pixel. Upstream rounds it up first as well, so at some fractional
     scales it is laid out a device pixel taller than its rows;
@@ -1123,6 +1131,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - The theme's `selection_foreground` (`selection.foreground` in a theme's file) is what an input's
+    selected text is drawn in; transparent, its default, leaves the text its own colours, as 1.0.0
+    does.
   - A text field's menu is worded by `set_text_menu_words`, the touch edit menu and the menu over a
     selection too, which the client calls beside `set_close_label`; it is named by the misspelled
     word it was opened on or by its field (`NativeMenu::accessibility_label`), and Shift+F10 and the

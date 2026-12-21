@@ -250,9 +250,10 @@ fn hex(color: Rgba) -> Option<SharedString> {
 /// and its ink are the system's `Highlight` and `HighlightText` (`forced_colors`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selection {
-    /// What the selection is drawn on, over a run's own background and beneath the glyphs.
+    /// What the selection is drawn on, over a run's own background.
     pub ground: Rgba,
-    /// What the selected glyphs, underlines, and strikethroughs are drawn in.
+    /// What the selected glyphs, underlines, and strikethroughs are drawn in where they lie on
+    /// the ground. What of a glyph reaches past it keeps the text's own colour.
     pub ink: Rgba,
 }
 

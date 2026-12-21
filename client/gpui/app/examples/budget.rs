@@ -2,13 +2,16 @@
 //! build, which is what people run:
 //! `cargo run --release -p aspen_gpui --features loopback-http --example budget --
 //! http://127.0.0.1:19500 <directory>`, the feature letting an optimised build speak to a
-//! deployment without TLS on this machine. Fails when input ever waited longer than [`INPUT_DELAY`] (from its arrival to the end of the
-//! frame that handles it) while a channel opens, its pages land as it is read back and down again,
-//! the line saying a page is on its way comes and goes, or focus moves from row to row: through
-//! short lines, and through long Markdown, tables, and pictures, each with and without assistive
-//! technology reading the window. Fails too when 300 short messages hold more memory than
-//! [`ROWS_MEMORY`] over a channel holding none. Saves a screen in the directory of where a wait
-//! stuck. The deployment must allow registration without an invite.
+//! deployment without TLS on this machine. Fails when input ever waited longer than [`INPUT_DELAY`]
+//! (from its arrival to the end of the frame that handles it) while a channel opens, its pages land
+//! as it is read back and down again, the line saying a page is on its way comes and goes, or focus
+//! moves from row to row: through short lines, and through long Markdown, tables, and pictures,
+//! each with and without assistive technology reading the window; and while the rich messages in
+//! view are selected, which draws their selected lines twice, as the wheel turns, and while a long
+//! draft is selected a held key at a time, each beside the same without a selection. Fails too when
+//! 300 short messages hold more memory than [`ROWS_MEMORY`] over a channel holding none. Saves a
+//! screen in the directory of where a wait stuck. The deployment must allow registration without an
+//! invite.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -51,6 +54,9 @@ const WINDOW: usize = 300;
 const EVERY: Duration = Duration::from_millis(8);
 /// What one turn of the wheel moves the list by.
 const NOTCH: f32 = 160.;
+/// A line of a long draft, as written.
+const DRAFT: &str =
+    "A draft long enough to wrap across the box, its words selected a key at a time; ";
 
 fn main() {
     if cfg!(debug_assertions) {
@@ -123,6 +129,43 @@ fn main() {
             open_channel(&mut cx, window, empty);
             linger(&mut cx, window, Duration::from_millis(300));
         }
+    }
+    // Selected text is drawn, its ground over it, and drawn again in the selection's ink within
+    // the ground: the rich messages in view selected as the wheel turns, and a long draft
+    // selected a key at a time, each beside the same with nothing selected.
+    for selected in [false, true] {
+        let what = if selected {
+            "selected"
+        } else {
+            "nothing selected"
+        };
+        let mut meter = Meter::new(&mut cx, window);
+        meter.open(&rich);
+        if selected {
+            meter.select_shown();
+        }
+        meter.turn_wheel(60);
+        failures.extend(meter.judged(&format!("rich messages, {what}: turning the wheel")));
+        open_channel(&mut cx, window, empty);
+        linger(&mut cx, window, Duration::from_millis(300));
+    }
+    open_channel(&mut cx, window, lines.channel);
+    settle(&mut cx, window, |window| {
+        support::drive::shows_box(window, "lines")
+    });
+    support::drive::click_box(&mut cx, window, "lines");
+    support::drive::paste(&mut cx, window, &DRAFT.repeat(12));
+    for selected in [false, true] {
+        let what = if selected {
+            "selected"
+        } else {
+            "nothing selected"
+        };
+        let key = if selected { "shift-left" } else { "left" };
+        let mut meter = Meter::new(&mut cx, window);
+        meter.hold(key, 400);
+        failures.extend(meter.judged(&format!("a long draft, {what}: a held {key}")));
+        press(&mut cx, window, "end");
     }
     if !failures.is_empty() {
         eprintln!("over budget:\n{}", failures.join("\n"));
@@ -414,6 +457,78 @@ impl<'a> Meter<'a> {
         );
     }
 
+    /// Selects the text of every message in view, by a press at the top of the list and a drag to
+    /// its foot.
+    fn select_shown(&mut self) {
+        let list = self.seen(|window| window.find("messages").bounds());
+        let from = point(list.left() + px(80.), list.top() + px(8.));
+        let to = point(list.right() - px(40.), list.bottom() - px(8.));
+        let button = MouseButton::Left;
+        self.turn(
+            MouseMoveEvent {
+                position: from,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        self.turn(
+            MouseDownEvent {
+                button,
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        for step in 1..=20 {
+            let position = from + (to - from) * (step as f32 / 20.);
+            self.turn(
+                MouseMoveEvent {
+                    position,
+                    pressed_button: Some(button),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+            );
+        }
+        self.turn(
+            MouseUpEvent {
+                button,
+                position: to,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        // The drag is not what is measured.
+        self.waits.clear();
+        self.frame = Duration::ZERO;
+    }
+
+    /// Turns the wheel `notches` times up and as many down.
+    fn turn_wheel(&mut self, notches: usize) {
+        for step in [NOTCH, -NOTCH] {
+            for _ in 0..notches {
+                let wheel = self.seen(|window| wheel(window, step));
+                self.turn(wheel);
+            }
+        }
+    }
+
+    /// Holds `key` for `presses` presses where the focus is.
+    fn hold(&mut self, key: &'static str, presses: usize) {
+        for _ in 0..presses {
+            self.turn(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse(key).unwrap(),
+                    is_held: true,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+            );
+        }
+    }
+
     /// Moves focus up a hundred rows and down again, a held key's, from the message box.
     fn move_focus(&mut self) {
         let mut presses = 0;
@@ -462,6 +577,12 @@ impl<'a> Meter<'a> {
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.;
         let at = |of: f64| ms(waits[((waits.len() - 1) as f64 * of) as usize].whole);
         let worst = waits.last().expect("input arrived");
+        let mut frames: Vec<Duration> = waits.iter().map(|wait| wait.turn.frame).collect();
+        frames.sort();
+        println!(
+            "{what}: frames drawn in {:.2} ms at the median",
+            ms(frames[frames.len() / 2])
+        );
         println!(
             "{what}: {} inputs, {loadings} pages announced; waited {:.1} ms at the median, {:.1} \
              at the 99th of a hundred, {:.1} at worst (the frame before {:.1}, tasks {:.1}, \

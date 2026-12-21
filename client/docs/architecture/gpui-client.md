@@ -98,8 +98,8 @@ the other's files or both run the same vectors.
   document requires that one still read leaves out. An option of a union that holds fields of its
   own is named in the baseline as the build script names the schema it writes for it
   (`PasskeyCeremonyOutcomePasskeyAdded`), so its properties are held the same way. Where an absent
-  property has a meaning, one function says it for every reader: `net::limits_of` holds a
-  deployment whose profile predates `limits` to this build's own (`aspen_wire`'s `LIMITS`), and
+  property has a meaning, one function says it for every reader: `net::limits_of` holds a deployment
+  whose profile predates `limits` to this build's own (`aspen_wire`'s `LIMITS`), and
   `ReviewedMessage::removed` reads an absent `removedAttachments` as none. `aspen_wire`'s records
   are the server's to mark (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
@@ -446,15 +446,31 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   `docs/development/ci.md`); `node client/gpui/scripts/text_pixels.mjs <directory>` writes both
   pictures of every case there, and a difference picture of each pair over the threshold. Each case
   is drawn plain and selected a second time (`<case>.chosen`) with Intel One Mono registered as a
-  family the reader chose, so a chosen family's selection is held to Chromium's too.
+  family the reader chose, so a chosen family's selection is held to Chromium's too. A selected pair
+  is scored by its text alone: where each picture drew its ground (found in the pixels, as Chromium
+  runs it past a wrapped line's end), the ground and the selection's ink are taken back to the paper
+  and the text's ink, so the grounds' extents, which differ by design, are not scored. Each selected
+  case is drawn again with its selection in colours no case uses, and fails where a selected
+  grapheme's box shows the paper, where anything off the ground is drawn otherwise than with nothing
+  selected, or where a selected glyph on the ground is left in the text's ink (the selected bytes
+  drawn alone say which glyphs are selected). The run fails unless some selected glyph reaches past
+  its ground, so clipping the ink to it is tried.
 
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
   box per run of selected clusters (`TextLayout::selection_bounds`), and copies the logical text
   between a drag's two carets. The message box (gpui-base's input, forked) draws its selection the
-  same way, and its arrow keys follow the paragraph's direction as Chromium's do. What a selection
-  is drawn on is `theme::selection`: the palette's soft accent, taken toward the surface until every
-  ink keeps 4.5:1 on it.
+  same way, and its arrow keys follow the paragraph's direction as Chromium's do. A selection is
+  drawn as a native text field draws it, on the palette's full accent in the ink accent buttons take
+  (`theme::selection`; `Highlight` and `HighlightText` under forced colours), which the theme's test
+  holds to 4.5:1 on the ground, the ground to 3:1 against every surface. As Chromium draws it, the
+  glyphs are drawn first, then the grounds, then each line again with its selected runs in the ink,
+  clipped to each ground it reaches: from the same shaped glyphs, never shaped a second time, so the
+  copy lies exactly over the first. A glyph reaching past its ground (a mark stacked above, a swash)
+  keeps the text's colour there, and the marks a line beside it reaches into the ground with are
+  drawn again over it, in the ink where they are selected. Each glyph takes the colour of the run
+  its own byte is in, whatever order right-to-left and bidirectional text draws glyphs in.
+  `--example budget` measures the cost.
 
 - **Han by language.** One Han character is drawn differently in Simplified, Traditional, and Hong
   Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the
@@ -1163,11 +1179,11 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   logical spacing (`LogicalStyledExt`).
 - **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest (the
   typing line, and the form around an empty box of one line beside its buttons), so the rules over
-  them meet in one line at every zoom, message text size and spacing, and system text size; both
-  are drawn from `app::foot`'s dimensions, which it adds up as layout rounds each to the window's
-  device pixels. A reply, a file, the schedule bar, or a second line makes the composer alone
-  taller, its rule rising above the user bar's, as in the TypeScript client. `app/examples/foot.rs`
-  measures both tops at every setting and checks that each of those raises the composer's alone.
+  them meet in one line at every zoom, message text size and spacing, and system text size; both are
+  drawn from `app::foot`'s dimensions, which it adds up as layout rounds each to the window's device
+  pixels. A reply, a file, the schedule bar, or a second line makes the composer alone taller, its
+  rule rising above the user bar's, as in the TypeScript client. `app/examples/foot.rs` measures
+  both tops at every setting and checks that each of those raises the composer's alone.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the

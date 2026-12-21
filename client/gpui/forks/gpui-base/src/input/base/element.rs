@@ -1890,6 +1890,38 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .collect()
     }
 
+    /// Aspen fork: the selection drawn as a browser draws `::selection` with a `color`, where
+    /// the theme gives a selection ink: the text is drawn, the selection's ground over it, and
+    /// the selected text again in the ink, clipped to each row's ground, so what of a glyph
+    /// reaches past the ground keeps the text's own colour. `None` while no selection is drawn.
+    fn layout_selected_ink(
+        &self,
+        last_layout: &LastLayout,
+        bounds: &Bounds<Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<SelectedInk> {
+        let ink = self.state.read(cx).editor_style.selection_foreground;
+        if ink.a <= 0. || !window.is_window_active() {
+            return None;
+        }
+        let ranges = self.drawn_selections(&last_layout.visible_range_offset, window, cx);
+        let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
+        let grounds: Vec<Bounds<Pixels>> = ranges
+            .iter()
+            .filter_map(|range| Self::layout_range_corners(range, last_layout))
+            .flatten()
+            .map(|corners| {
+                Bounds::from_corners(origin + corners.top_left, origin + corners.bottom_right)
+            })
+            .collect();
+        (!grounds.is_empty()).then_some(SelectedInk {
+            ranges,
+            grounds,
+            ink,
+        })
+    }
+
     /// The ranges of the display text drawn selected within `visible`: each selection's, less
     /// an IME composition's and the tokens', which show their own selected state.
     fn drawn_selections(
@@ -3854,6 +3886,14 @@ struct CursorRenderInfo {
     is_active: bool,
 }
 
+/// Aspen fork: the selected display ranges, the ground each selected row is drawn on, in window
+/// coordinates, and the ink the selected text is drawn in on it.
+pub(super) struct SelectedInk {
+    ranges: Vec<Range<usize>>,
+    grounds: Vec<Bounds<Pixels>>,
+    ink: Hsla,
+}
+
 pub(super) struct PrepaintState {
     /// The lines of entire lines.
     last_layout: LastLayout,
@@ -3873,6 +3913,9 @@ pub(super) struct PrepaintState {
     current_row: Option<usize>,
     active_row: Option<usize>,
     selection_paths: Vec<Path>,
+    /// Aspen fork: what of the selection is drawn again in the theme's selection ink, where it
+    /// gives one ([`TextElement::layout_selected_ink`]).
+    selected_ink: Option<SelectedInk>,
     hover_highlight_path: Option<Path>,
     search_match_paths: Vec<(Path, bool)>,
     document_color_paths: Vec<(Path, Hsla)>,
@@ -4408,25 +4451,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.masked,
         );
 
-        // Aspen fork: selected text is drawn in the selection's ink where the theme gives one,
-        // as `::selection`'s `color` draws it, and only while the selection is painted.
-        let selection_ink = state.editor_style.selection_foreground;
-        let highlight_styles = if selection_ink.a > 0. && window.is_window_active() {
-            let visible = last_layout.visible_range_offset.clone();
-            let selected = self.drawn_selections(&visible, window, cx);
-            let ink = HighlightStyle {
-                color: Some(selection_ink),
-                ..HighlightStyle::default()
-            };
-            compose_decorations(
-                highlight_styles.unwrap_or_default(),
-                selected.into_iter().map(|range| (range, ink)),
-                visible,
-            )
-        } else {
-            highlight_styles
-        };
-
         let runs = if let (false, Some(highlight_styles)) = (is_empty, highlight_styles) {
             let mut runs = Vec::with_capacity(highlight_styles.len() + 2);
 
@@ -4777,6 +4801,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         let search_match_paths = self.layout_search_matches(&last_layout, &mut bounds, cx);
         let selection_paths = self.layout_selections(&last_layout, &mut bounds, window, cx);
+        let selected_ink = self.layout_selected_ink(&last_layout, &bounds, window, cx);
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
             self.layout_document_colors(&document_colors, &last_layout, &bounds, cx);
@@ -4973,6 +4998,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             current_row,
             active_row,
             selection_paths,
+            selected_ink,
             search_match_paths,
             hover_highlight_path,
             hover_definition_hitbox,
@@ -5184,8 +5210,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     }
                 }
 
-                for path in prepaint.selection_paths.drain(..) {
-                    window.paint_path(path, editor_style.selection);
+                // With a selection ink the ground is drawn over the text instead, below.
+                if prepaint.selected_ink.is_none() {
+                    for path in prepaint.selection_paths.drain(..) {
+                        window.paint_path(path, editor_style.selection);
+                    }
                 }
 
                 // Paint hover highlight
@@ -5258,6 +5287,54 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                             cx,
                         );
                         ghost_y += line_height;
+                    }
+                }
+            }
+
+            if let Some(selected) = prepaint.selected_ink.take() {
+                for path in prepaint.selection_paths.drain(..) {
+                    window.paint_path(path, editor_style.selection);
+                }
+                let text_x = origin.x + prepaint.last_layout.text_origin_x + scroll_offset;
+                for ((line, &line_offset), (top, height)) in prepaint
+                    .last_layout
+                    .lines
+                    .iter()
+                    .zip(prepaint.last_layout.visible_line_byte_offsets.iter())
+                    .zip(prepaint.last_layout.row_extents())
+                {
+                    let line_y = origin.y + top;
+                    let end = line_offset + line.len();
+                    let within: SmallVec<[Range<usize>; 2]> = selected
+                        .ranges
+                        .iter()
+                        .map(|range| {
+                            range.start.clamp(line_offset, end) - line_offset
+                                ..range.end.clamp(line_offset, end) - line_offset
+                        })
+                        .filter(|range| !range.is_empty())
+                        .collect();
+                    // A neighbouring row's ground covers the ink of marks this line stacks into
+                    // it, so the line is drawn again within every ground a line either way of it
+                    // reaches, not only its own.
+                    let (reach_top, reach_bottom) =
+                        (line_y - line_height, line_y + height + line_height);
+                    for ground in selected
+                        .grounds
+                        .iter()
+                        .filter(|ground| ground.top() < reach_bottom && reach_top < ground.bottom())
+                    {
+                        window.with_content_mask(Some(ContentMask { bounds: *ground }), |window| {
+                            line.paint_selected(
+                                point(text_x, line_y),
+                                line_height,
+                                prepaint.last_layout.content_width,
+                                &within,
+                                selected.ink,
+                                window,
+                                cx,
+                            );
+                        });
                     }
                 }
             }

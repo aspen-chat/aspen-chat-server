@@ -1,9 +1,9 @@
 use crate::{
-    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextAlign,
-    TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    ActiveTooltip, AnyView, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size,
+    TextAlign, TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window,
+    WrappedLine, WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -597,9 +597,9 @@ enum TextPaintPass {
 pub struct SelectedText {
     /// The byte ranges selected, in the text's indices.
     pub ranges: Vec<Range<usize>>,
-    /// What the selection is drawn on, over the runs' own backgrounds and beneath the glyphs.
+    /// What the selection is drawn on, over the runs' own backgrounds and the glyphs.
     pub ground: Hsla,
-    /// What the selected glyphs, underlines, and strikethroughs are drawn in.
+    /// What the selected glyphs, underlines, and strikethroughs are drawn in, within the ground.
     pub ink: Hsla,
 }
 
@@ -933,9 +933,11 @@ impl TextLayout {
         let line_height = element_state.line_height;
         let text_style = window.text_style();
         let selected = element_state.selected.as_ref();
-        // Aspen fork: every row's backgrounds, then the selection over them, then the glyphs,
-        // so the selection's ground covers no glyph and a run's background covers no selection,
-        // as a browser draws `::selection`.
+        // Aspen fork: every row's backgrounds, then the glyphs, then the selection as a browser
+        // draws `::selection`: its ground over the glyphs, and the glyphs again, clipped to the
+        // ground, in its ink. What of a selected glyph reaches past the ground keeps the text's
+        // own colour, so no part of a glyph is drawn in the ink on the surface, where the ink can
+        // be the surface's own colour.
         if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
             let mut line_origin = bounds.origin;
             for line in &element_state.lines {
@@ -950,52 +952,86 @@ impl TextLayout {
                 .log_err();
                 line_origin.y += line.size(line_height).height;
             }
-            if let Some(selected) = selected {
-                for range in &selected.ranges {
-                    for ground in self.selection_bounds(range.clone(), window) {
-                        window.paint_quad(crate::fill(ground, selected.ground));
-                    }
-                }
-            }
         }
         if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
             let mut line_origin = bounds.origin;
-            let mut line_start = 0;
+            let mut origins = Vec::with_capacity(element_state.lines.len());
             for line in &element_state.lines {
+                origins.push(line_origin);
+                line.paint(
+                    line_origin,
+                    line_height,
+                    text_style.text_align,
+                    Some(bounds),
+                    window,
+                    cx,
+                )
+                .log_err();
+                line_origin.y += line.size(line_height).height;
+            }
+            let Some(selected) = selected else {
+                return Ok(());
+            };
+            let grounds: Vec<Bounds<Pixels>> = selected
+                .ranges
+                .iter()
+                .flat_map(|range| self.selection_bounds(range.clone(), window))
+                .collect();
+            for ground in &grounds {
+                window.paint_quad(crate::fill(*ground, selected.ground));
+            }
+            let mut line_start = 0;
+            let lines = element_state
+                .lines
+                .iter()
+                .zip(&origins)
+                .map(|(line, origin)| {
+                    let start = line_start;
+                    line_start += line.len() + 1;
+                    (line, *origin, start)
+                });
+            for (line, origin, line_start) in lines {
                 let line_end = line_start + line.len();
                 let within: Vec<Range<usize>> = selected
-                    .into_iter()
-                    .flat_map(|selected| &selected.ranges)
+                    .ranges
+                    .iter()
                     .map(|range| {
                         range.start.clamp(line_start, line_end) - line_start
                             ..range.end.clamp(line_start, line_end) - line_start
                     })
                     .filter(|range| !range.is_empty())
                     .collect();
-                match selected {
-                    Some(selected) if !within.is_empty() => line.paint_selected(
-                        line_origin,
-                        line_height,
-                        text_style.text_align,
-                        Some(bounds),
-                        &within,
-                        selected.ink,
-                        window,
-                        cx,
+                // A ground of a line beside this one covers the ink of marks this line stacks
+                // into it, so the line is drawn again within every ground its box, a line taller
+                // either way, reaches, and not only within its own.
+                let reach = Bounds {
+                    origin: origin - crate::point(Pixels::ZERO, line_height),
+                    size: crate::size(
+                        bounds.size.width.max(line.width()),
+                        line.size(line_height).height + line_height * 2.,
                     ),
-                    _ => line.paint(
-                        line_origin,
-                        line_height,
-                        text_style.text_align,
-                        Some(bounds),
-                        window,
-                        cx,
-                    ),
+                };
+                for ground in grounds
+                    .iter()
+                    .filter(|ground| ground.top() < reach.bottom() && reach.top() < ground.bottom())
+                {
+                    // The glyphs drawn again are the line's own shaped glyphs, drawn from the same
+                    // layout, never shaped a second time, so the inked copy lies exactly over the
+                    // first.
+                    window.with_content_mask(Some(ContentMask { bounds: *ground }), |window| {
+                        line.paint_selected(
+                            origin,
+                            line_height,
+                            text_style.text_align,
+                            Some(bounds),
+                            &within,
+                            selected.ink,
+                            window,
+                            cx,
+                        )
+                        .log_err();
+                    });
                 }
-                .log_err();
-                line_origin.y += line.size(line_height).height;
-                // The newline between two lines.
-                line_start = line_end + 1;
             }
         }
         Ok(())

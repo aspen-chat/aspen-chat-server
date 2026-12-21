@@ -244,6 +244,34 @@ impl ShapedLine {
         )
     }
 
+    /// Aspen fork: [`Self::paint`], with the bytes of `selected` drawn in `ink`
+    /// ([`selected_runs`]). The glyphs are this line's shaped glyphs, as [`Self::paint`] draws
+    /// them, so a copy drawn over the line lies exactly on it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_selected(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        align_width: Option<Pixels>,
+        selected: &[Range<usize>],
+        ink: Hsla,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<()> {
+        paint_line(
+            origin,
+            &self.layout,
+            line_height,
+            align,
+            align_width,
+            &selected_runs(&self.decoration_runs, selected, ink),
+            &[],
+            window,
+            &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
+        )
+    }
+
     /// Paint the background of the line to the window.
     pub fn paint_background(
         &self,
@@ -587,7 +615,8 @@ impl WrappedLine {
 
     /// Aspen fork: [`Self::paint`], with the bytes of `selected` (in the line's own indices)
     /// drawn in `ink`, as a browser draws selected text in `::selection`'s colour: their glyphs,
-    /// underlines, and strikethroughs.
+    /// underlines, and strikethroughs. The glyphs are this line's shaped glyphs, as
+    /// [`Self::paint`] draws them, so a copy drawn over the line lies exactly on it.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_selected(
         &self,
