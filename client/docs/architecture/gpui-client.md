@@ -1230,11 +1230,18 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   over ICU4X's collator, as `localeCompare` sorts). A row shows the person's picture and status,
   their name in their colour (plain while offline, the row dimmed), Bot for a bot, what they are up
   to, and a mark when the reader blocked them, here or on another deployment the account uses
-  (`RecordStore::silenced`); it opens their card and their menu. On a large window
-  (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
-  below that, the button opens it as a drawer at the inline end, and a finger draws it out and puts
-  it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
-  sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
+  (`RecordStore::silenced`); it opens their card and their menu. Where the channel keeps
+  `CHANNEL_ROOM`, 360 px, with the channel list, an open thread's panel, and the member list at the
+  widths kept for them (`home::room`), it is a pane beside the channel, shown and hidden by the
+  members button; elsewhere the button opens it as a drawer at the inline end, and a finger draws it
+  out and puts it away (Touch). Nothing of where it stands is stored: it is worked out on each draw,
+  the member list counted whether it is shown or not, so it does not flicker at the edge, and from
+  the kept widths, so it moves only once a dragged edge is let go. The reader's choice of the pane
+  is kept through it: the drawer leaves it as it is, a thread opened without room moves the list
+  aside and closing it brings the list back, room coming back puts the drawer away, and a list the
+  reader hid stays hidden (`app/examples/panes.rs`). A pane's default width is wider under a coarse
+  pointer, as `ResizablePane`'s is. A change to a role shown apart, or a role shown apart given or
+  taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`). A line of text is laid out in the direction its first strong
   letter reads in, which is right for what a person wrote. The app's own words follow the interface

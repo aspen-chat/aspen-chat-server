@@ -60,13 +60,28 @@ impl Pane {
         }
     }
 
-    /// The width the pane is drawn at, in pixels.
+    /// The width the pane is drawn at, in pixels: as dragged during a drag.
     pub fn width(&self, sync: &Sync) -> f32 {
-        self.sizing.clamp(self.dragging.unwrap_or_else(|| {
-            self.sizing
-                .kept(&sync.preferences())
-                .unwrap_or(self.sizing.fallback)
-        }))
+        self.dragging
+            .map(|width| self.sizing.clamp(width))
+            .unwrap_or_else(|| self.kept_width(sync))
+    }
+
+    /// The width kept for the pane, or its default, whatever a drag under way makes of it: what
+    /// the panes share the window by ([`super::room`]).
+    pub fn kept_width(&self, sync: &Sync) -> f32 {
+        self.sizing
+            .kept(&sync.preferences())
+            .unwrap_or_else(|| self.fallback())
+    }
+
+    /// The default width: wider under a coarse pointer, whose larger targets may need more room
+    /// (`ResizablePane`'s `coarseFallback`).
+    fn fallback(&self) -> f32 {
+        match crate::layout::touch_only() {
+            true => self.sizing.coarse_fallback,
+            false => self.sizing.fallback,
+        }
     }
 
     fn keep(&mut self, width: f32, sync: &Sync) {
@@ -118,7 +133,7 @@ impl Pane {
             ("left", true) | ("right", false) => width - step,
             ("home", _) => self.sizing.min,
             ("end", _) => self.sizing.max,
-            ("enter", _) => self.sizing.fallback,
+            ("enter", _) => self.fallback(),
             _ => return false,
         };
         self.keep(next, sync);
@@ -177,7 +192,7 @@ impl Pane {
                     let pane = on_down(view);
                     if event.click_count == 2 {
                         pane.grabbed = None;
-                        pane.keep(pane.sizing.fallback, &down_sync);
+                        pane.keep(pane.fallback(), &down_sync);
                         cx.notify();
                     } else {
                         pane.grabbed = Some((event.position.x, pane.width(&down_sync)));

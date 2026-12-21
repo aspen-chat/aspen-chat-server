@@ -23,6 +23,7 @@ pub(crate) mod marks;
 mod members;
 mod pane;
 mod rail;
+mod room;
 pub(crate) mod rows;
 mod telling;
 mod user_bar;
@@ -218,7 +219,8 @@ pub struct Home {
     thread: Option<Entity<ThreadPanel>>,
     /// The thread panel's width.
     thread_pane: Pane,
-    /// The member list's pane, drawn on a large window while `members_open`, and its width.
+    /// The member list's pane, drawn while `members_open` where it stands beside the channel
+    /// ([`room`]), and its width.
     members: Option<Entity<crate::members::MemberList>>,
     members_open: bool,
     members_pane: Pane,
