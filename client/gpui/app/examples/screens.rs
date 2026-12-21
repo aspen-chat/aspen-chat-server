@@ -14,7 +14,7 @@ mod support;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage};
 use aspen_client_io::{Io, Profile};
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::rc::Rc;

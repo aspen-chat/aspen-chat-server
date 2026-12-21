@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::drive::{
-    Elsewhere, click, click_label, linger, open_dms, press, save, settle, settle_on, sign_in,
+    Elsewhere, click_label, linger, open_dms, press, save, settle, settle_on, sign_in,
     turn_on_notifications,
 };
 use voice_client::sounds::SoundCue;
