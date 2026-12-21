@@ -461,23 +461,24 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   must allow registration without an invite: a development deployment of your own, on ports of its
   own (`http://127.0.0.1:<port>`). `--example register -- <origin>` seeds the same and prints both
   accounts' names, the owner's first, for a driver outside Rust (the web build in a browser) to sign
-  in with. `--example composer -- <origin> <directory>` drives the message box the same way, as a
-  member who does not own the community, with the owner typing from a session of its own, and checks
-  what the deployment holds after each send. `--example composer2 -- <origin> <directory>` drives
-  its emoji (colon completion, the emoji keyboard, and the picker in a popover) and scheduling,
-  checking the emoji sent and what the deployment holds scheduled.
-  `--example editor -- <origin> <directory>` drives editing a message (its tags and custom emoji
-  read back, emoticons, the emoji keyboard, the length limit), the box's name and placeholder, the
-  suggestion list's active descendant, Reply's focus, tags drawn as chips only where they count, a
-  message held for a file the app closed on taken back into the box, the draft kept as the app
-  quits, and the community settings' Emoji tab, checking what the deployment holds after each.
-  Drivers find a message box through `support::drive::message_box` and its helpers, by the
-  conversation it belongs to, never by its placeholder; `app/tests/drivers.rs` refuses such a
-  lookup. `--example moderation -- <origin> <directory>` drives managing a community (channels,
-  settings, roles, bans) as its owner, and what a member is and is not offered, reporting a message
-  among it, checking what the deployment holds after each. `--example links -- <origin> <directory>`
-  presses links in messages and hands the app `aspen://app` links, and saves where each leads,
-  checking the address the web build's page would show at a message, a channel, and a thread.
+  in with, and `--example crowd -- <origin> <count>` registers a community of so many.
+  `--example composer -- <origin> <directory>` drives the message box the same way, as a member who
+  does not own the community, with the owner typing from a session of its own, and checks what the
+  deployment holds after each send. `--example composer2 -- <origin> <directory>` drives its emoji
+  (colon completion, the emoji keyboard, and the picker in a popover) and scheduling, checking the
+  emoji sent and what the deployment holds scheduled. `--example editor -- <origin> <directory>`
+  drives editing a message (its tags and custom emoji read back, emoticons, the emoji keyboard, the
+  length limit), the box's name and placeholder, the suggestion list's active descendant, Reply's
+  focus, tags drawn as chips only where they count, a message held for a file the app closed on
+  taken back into the box, the draft kept as the app quits, and the community settings' Emoji tab,
+  checking what the deployment holds after each. Drivers find a message box through
+  `support::drive::message_box` and its helpers, by the conversation it belongs to, never by its
+  placeholder; `app/tests/drivers.rs` refuses such a lookup.
+  `--example moderation -- <origin> <directory>` drives managing a community (channels, settings,
+  roles, bans) as its owner, and what a member is and is not offered, reporting a message among it,
+  checking what the deployment holds after each. `--example links -- <origin> <directory>` presses
+  links in messages and hands the app `aspen://app` links, and saves where each leads, checking the
+  address the web build's page would show at a message, a channel, and a thread.
   `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
   manages a community's invites, reading their QR codes back from the screen.
   `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
@@ -566,11 +567,14 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   held and carried to a new place, and one dragged by the mouse; the member drawer drawn out and
   away; and the gallery's pictures swiped and zoomed. `paging` joins a phone's page and a computer's
   in one call and holds the phone's call bar to two rows, its files to a dialog the bar opens, and
-  its call to pages a finger swipes between, each person's marks on their tile. `going_back` goes
-  back and forward by the browser through the places a phone shows one at a time, and beside the
-  sidebar. `plugin_view` and part of `auditing` and `fitting` need the operator command, as
-  `ASPEN_OPERATOR`, and the first the `wasm32-wasip2` target, since it builds `plugins/calendar`. A
-  change to `web/`, to `accesskit_dom`, or to what the app does only on the web, runs it.
+  its call to pages a finger swipes between, each person's marks on their tile. `crowding` fills a
+  phone's call with more people than a page holds, and than are drawn (`crowd.mjs`, who have no app
+  but a peer connection each), and turns their pages every way there is, right to left too, and
+  holds a group DM's to whom it rings. `going_back` goes back and forward by the browser through the
+  places a phone shows one at a time, and beside the sidebar. `plugin_view` and part of `auditing`
+  and `fitting` need the operator command, as `ASPEN_OPERATOR`, and the first the `wasm32-wasip2`
+  target, since it builds `plugins/calendar`. A change to `web/`, to `accesskit_dom`, or to what the
+  app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

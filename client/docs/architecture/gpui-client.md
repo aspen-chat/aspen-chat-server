@@ -2916,9 +2916,12 @@ desktop's; In a browser, below, says where the web build differs.
     the nearest (`core::touch::swipe_lands`), easing there at the reader's motion speed; a swipe is
     theirs only toward a page that is there, so past the last one a swipe toward the inline start
     draws out the member drawer. The arrow keys, Home and End, and a sideways wheel or trackpad (a
-    page a gesture) turn them too. Only the page shown and its neighbours are drawn. Under them, how
-    many more are in the call, and a dot for each page, the one shown filled, with a status reading
-    `callPage`. A transfer's line is drawn over the first page of people.
+    page a gesture, one gesture ending where the wheel rested, judged by when it turned rather than
+    when it was heard behind a slow frame) turn them too. Right to left, the next page, the next
+    person of a row, and the next dot are each to the left. Whoever leaves takes a page only they
+    were on with them, and the last one left is shown. Only the page shown and its neighbours are
+    drawn. Under them, how many more are in the call, and a dot for each page, the one shown filled,
+    with a status reading `callPage`. A transfer's line is drawn over the first page of people.
 
     While the user is in the call, its files follow the tiles (`calls::files`, the TypeScript
     client's `FilesPanel` as the desktop shows it), but where the call bar holds them: Offer a file,

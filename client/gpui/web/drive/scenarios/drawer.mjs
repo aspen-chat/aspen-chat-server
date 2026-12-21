@@ -86,14 +86,17 @@ async function follows(app, mirrored) {
   // Thrown, it comes out too.
   await finger.throw(at(350), at(280), 64);
   await settles(WIDTH, "thrown out");
-  // A second finger breaks the swipe off, and it stays as it was.
+  // A second finger breaks the swipe off, and it stays as it was; lifted, it presses nothing,
+  // though it was on a member.
   await finger.down(at(200));
   await finger.move(at(380));
   await near(WIDTH - 180, "under the first finger");
-  await finger.down(at(200, 700), 1);
+  await finger.down(at(200, 85), 1);
   await settles(WIDTH, "a second finger");
   await finger.up(0);
   await finger.up();
+  await app.page.waitForTimeout(500);
+  assert.equal((await app.tree()).all(/./, "Dialog").length, 1, "a finger beside another's swipe");
   // A tap on what it darkens puts it away.
   await finger.tap(at(20, 700));
   await settles(0, "tapped beside");

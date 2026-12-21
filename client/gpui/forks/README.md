@@ -274,12 +274,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     that stops something coasting waits out the slop too, so a stop moves nothing. 0.3.0 scrolls by
     the slop at once.
   - An element may take a touch: raw `TouchEvent`s go to `Window::on_mouse_event`'s listeners, and
-    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it. 0.3.0
-    keeps raw touches to its recognizer. `Window::touch_time` is when the touch being heard
-    happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
-    by when it hears, so a throw behind a slow frame has the wrong speed. Both go by the executor's
-    clock, which a test advances, and `VisualTestContext::simulate_input_delay` has what a test
-    sends be heard late. `VisualTestContext::simulate_insets` has the system cover a window's edges.
+    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it, and a
+    finger that joins it before it lifts taps and scrolls nothing. 0.3.0 keeps raw touches to its
+    recognizer. `Window::touch_time` is when the touch being heard happened, which
+    `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes by when it hears,
+    so a throw behind a slow frame has the wrong speed. Both go by the executor's clock, which a
+    test advances, and `VisualTestContext::simulate_input_delay` has what a test sends be heard
+    late. `Window::scroll_time` is the same of the scroll being heard, so what tells one gesture of
+    a wheel from the next by its rest between them is not fooled by a slow frame.
+    `VisualTestContext::simulate_insets` has the system cover a window's edges.
   - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
     sideways over a box that scrolls only sideways, as it turns a wheel.
   - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the
@@ -1373,9 +1376,9 @@ it was.
     (`refresh_active_status_soon`). The browser says so as it moves the focus, which may be while
     the application handles the key that moved it; 0.3.0 tells the application then, which cannot
     hear it, so the window is taken to be as it was.
-  - Each move of a finger is passed on with how long it waited to be heard
-    (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into one
-    are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
+  - Each move of a finger, and each scroll of a wheel, is passed on with how long it waited to be
+    heard (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into
+    one are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
     alone, as though it had just happened, and a finger in full flight seems to have stopped.
   - `WindowInsets::ime` is what a touch screen's keyboard hides of the canvas, at its foot and,
     where WebKit scrolls the page to show the field typed in, at its top. 0.3.0 tells it only

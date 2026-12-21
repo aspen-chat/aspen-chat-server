@@ -11,7 +11,7 @@
 use super::devices::{self, Kind};
 use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
 use crate::icons::Icon;
-use crate::layout::touch_only;
+use crate::layout::{in_grid, touch_only};
 #[cfg(native_media)]
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -19,6 +19,7 @@ use crate::tip::Tip as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::ChannelId;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 #[cfg(native_media)]
@@ -331,6 +332,7 @@ fn problem(
 ) -> AnyElement {
     let tokens = cx.tokens();
     h_flex()
+        .flex_row_dir(cx)
         .id(id)
         .test_support()
         .role(Role::Status)
@@ -508,7 +510,7 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right_0()
+                    .inset_e(px(0.), cx)
                     .flex()
                     .items_center()
                     .child(devices::arrow(kind, sync, calls))
@@ -530,6 +532,7 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
     let end = with_arrow(leave, None);
     if !touch_only() || crate::layout::medium_width_window(window) {
         return h_flex()
+            .flex_row_dir(cx)
             .gap_2()
             .children(top)
             .children(bottom)
@@ -537,7 +540,13 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
             .into_any_element();
     }
     // Each row is four columns, so a cell is as wide in a row of three as in one of four.
-    let row = |cells: Vec<AnyElement>| div().grid().grid_cols(4).gap_2().children(cells);
+    let row = |cells: Vec<AnyElement>| {
+        div()
+            .grid()
+            .grid_cols(4)
+            .gap_2()
+            .children(in_grid(cells, 4))
+    };
     v_flex()
         .gap_2()
         .child(row(top.into_iter().chain([end]).collect()))

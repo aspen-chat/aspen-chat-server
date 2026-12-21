@@ -12,6 +12,7 @@ use crate::motion::{self, Motion, Token};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::touch::{self, Landing, rubber_band};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use web_time::{Duration, Instant};
@@ -208,7 +209,8 @@ impl Paging {
         if delta.x.abs() <= delta.y.abs() {
             return false;
         }
-        let now = cx.background_executor().now();
+        // Heard late, behind a frame, the scrolls of one gesture still came one upon the other.
+        let now = window.scroll_time();
         let width = self.width();
         let wheel = &mut self.wheel;
         if wheel
@@ -306,6 +308,7 @@ impl RenderOnce for Pages {
                     .left(relative(along as f32))
                     .p_3()
                     .child(contents)
+                    .test_support()
             });
         let measuring = state.clone();
         let fingers = state.clone();
@@ -398,6 +401,7 @@ impl RenderOnce for Pages {
             .test_support();
         let dots = (count > 1).then(|| {
             h_flex()
+                .flex_row_dir(cx)
                 .id("voice-page-dots")
                 .justify_center()
                 .gap(px(6.))
@@ -426,5 +430,103 @@ impl RenderOnce for Pages {
             .child(pages)
             .children(self.below)
             .children(dots)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pages;
+    use crate::theme::{self, Choices};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        Context, Empty, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render,
+        ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase,
+        VisualTestContext, Window, WindowAppearance, div, point, px, size,
+    };
+    use std::time::Duration;
+
+    const PAGES: usize = 6;
+    const MIDDLE: Point<Pixels> = point(px(200.), px(400.));
+
+    struct Paged;
+
+    impl Render for Paged {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pages = (0..PAGES).map(|_| Empty.into_any_element()).collect();
+            div().size_full().flex().child(Pages::new(pages, None))
+        }
+    }
+
+    fn paged(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Paged);
+        cx.simulate_resize(size(px(400.), px(800.)));
+        cx.run_until_parked();
+        cx
+    }
+
+    /// A trackpad moved sideways toward the next page, `waited` before it is heard.
+    fn wheel(by: f32, waited: Duration, cx: &VisualTestContext) {
+        cx.simulate_input_delay(waited);
+        let mut cx = cx.clone();
+        cx.simulate_event(ScrollEvent {
+            position: MIDDLE,
+            delta: ScrollDelta::Pixels(point(px(-by), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+    }
+
+    /// The page shown, from 0.
+    fn shown(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            (0..PAGES)
+                .find(|page| {
+                    window
+                        .try_find(("voice-page", *page))
+                        .is_some_and(|page| page.bounds().contains(&MIDDLE))
+                })
+                .expect("a page in its place")
+        })
+    }
+
+    /// One gesture turns one page however long the app was kept from hearing part of it, and one
+    /// made after the wheel rested turns another though the two are heard at once.
+    #[gpui_kit::test]
+    fn a_wheel_is_judged_by_when_it_turned(cx: &mut TestAppContext) {
+        const APART: Duration = Duration::from_millis(16);
+        let cx = paged(cx);
+        assert_eq!(shown(cx), 0);
+        for _ in 0..4 {
+            cx.executor().advance_clock(APART);
+            wheel(60., Duration::ZERO, cx);
+        }
+        assert_eq!(shown(cx), 1);
+        // The gesture goes on, all of it heard half a second after the last.
+        cx.executor().advance_clock(APART * 31);
+        for late in (0..=30).rev() {
+            wheel(60., APART * late, cx);
+        }
+        assert_eq!(shown(cx), 1, "one gesture turned more than a page");
+
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wheel(120., Duration::from_millis(400), cx);
+        assert_eq!(shown(cx), 2);
+        wheel(120., Duration::ZERO, cx);
+        assert_eq!(shown(cx), 3, "two gestures heard at once turned one page");
+
+        // Too little to turn a page before the wait, enough with what is heard after it.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wheel(60., Duration::ZERO, cx);
+        assert_eq!(shown(cx), 3);
+        cx.executor().advance_clock(Duration::from_millis(400));
+        wheel(60., Duration::from_millis(384), cx);
+        assert_eq!(shown(cx), 4);
     }
 }

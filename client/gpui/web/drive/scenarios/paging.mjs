@@ -215,7 +215,7 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   await phone.page.mouse.wheel(-60, 0);
   await rests();
   assert.equal(await page(phone), "Page 2 of 2", "a wheel that went less than a quarter page");
-  // Sent together, so a busy machine puts no rest between them.
+  // Sent together: waiting for a busy page to answer the first would be a rest between them.
   await Promise.all([phone.page.mouse.wheel(-60, 0), phone.page.mouse.wheel(-60, 0)]);
   await shows(phone, "Page 1 of 2");
 
@@ -223,7 +223,11 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   await phone.page.emulateMedia({ reducedMotion: "no-preference" });
   await finger.throw({ x: 200, y }, { x: 100, y });
   await shows(phone, "Page 2 of 2");
-  near((await finger.resting(other, "ListItem")).x, theirs.x + theirs.width / 2, "a page at rest");
+  // Its place itself, since a slide that a busy machine draws no frame of looks at rest.
+  await phone.until(async () => {
+    const tile = (await phone.tree()).all(other, "ListItem")[0];
+    return tile && Math.abs(tile.middle.x - (theirs.x + theirs.width / 2)) <= 1;
+  }, "the page to be in its place");
   assert.deepEqual(phone.errors, []);
   assert.deepEqual(guest.errors, []);
 }

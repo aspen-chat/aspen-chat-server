@@ -531,6 +531,10 @@ pub(crate) struct TouchGestureRecognizer {
     state: TouchGestureState,
     momentum: Option<Momentum>,
     last_tap: Option<CompletedTap>,
+    /// Aspen fork: the fingers still down that elements took for gestures of
+    /// their own. One that joins them is part of the hand making that gesture,
+    /// so it taps and scrolls nothing.
+    taken: SmallVec<[TouchId; 2]>,
 }
 
 /// A semantic event recognized from raw touches, ready to dispatch through
@@ -620,6 +624,7 @@ impl TouchGestureRecognizer {
             state: TouchGestureState::Idle,
             momentum: None,
             last_tap: None,
+            taken: SmallVec::new(),
         }
     }
 
@@ -648,7 +653,7 @@ impl TouchGestureRecognizer {
                 } else {
                     false
                 };
-                if matches!(self.state, TouchGestureState::Idle) {
+                if matches!(self.state, TouchGestureState::Idle) && self.taken.is_empty() {
                     let mut velocity_tracker = VelocityTracker::default();
                     velocity_tracker.push(now, event.position);
                     let touch = ActiveTouch {
@@ -977,6 +982,7 @@ impl TouchGestureRecognizer {
             | TouchGestureState::LongPressing(touch)
             | TouchGestureState::TouchDragging(touch) => (touch.id, touch.last_position),
         };
+        self.take_touch(id);
         self.handle_event(&TouchEvent {
             id,
             phase: TouchPhase::Cancelled,
@@ -986,6 +992,18 @@ impl TouchGestureRecognizer {
         })
         .pop()
         .or(momentum)
+    }
+
+    /// Aspen fork: an element has taken the finger `id` for a gesture of its own.
+    pub(crate) fn take_touch(&mut self, id: TouchId) {
+        if !self.taken.contains(&id) {
+            self.taken.push(id);
+        }
+    }
+
+    /// Aspen fork: the finger `id` is no longer down, whoever its touch was.
+    pub(crate) fn touch_ended(&mut self, id: TouchId) {
+        self.taken.retain(|taken| *taken != id);
     }
 
     pub(crate) fn pending_long_press(&self, now: Instant) -> Option<(TouchId, Duration)> {
@@ -1502,6 +1520,29 @@ mod tests {
         );
         assert!(rest.is_empty(), "{rest:?}");
         assert!(!recognizer.has_momentum());
+    }
+
+    #[test]
+    fn a_finger_beside_one_an_element_took_taps_nothing() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        let tap = |id, recognizer: &mut TouchGestureRecognizer| {
+            let mut recognized = SmallVec::<[RecognizedTouchGesture; 2]>::new();
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                recognized
+                    .extend(recognizer.handle_event_at(&touch_event(id, phase, 200., 200.), now));
+            }
+            recognizer.touch_ended(id);
+            recognized.len()
+        };
+        recognizer.handle_event_at(
+            &touch_event(TouchId(1), TouchPhase::Started, 100., 100.),
+            now,
+        );
+        recognizer.give_up_touch();
+        assert_eq!(tap(TouchId(2), &mut recognizer), 0);
+        recognizer.touch_ended(TouchId(1));
+        assert_eq!(tap(TouchId(3), &mut recognizer), 1);
     }
 
     #[test]

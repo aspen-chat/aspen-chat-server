@@ -26,6 +26,7 @@ use super::participants::{mark, ringed};
 use super::video::Picture;
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
+use crate::layout::in_grid;
 use crate::motion;
 use crate::person_chip::name_in;
 use crate::theme::ActiveTokens as _;
@@ -35,7 +36,6 @@ use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_client_core::voice_list::{CALL_TILES_LIMIT, tiled_participants};
 use aspen_wire::{ChannelId, CommunityId, UserId};
-#[cfg(calls)]
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -313,7 +313,7 @@ pub fn screen(
         .child(if tiles.is_empty() && rung.is_empty() {
             nobody_here(cx)
         } else {
-            let row = h_flex();
+            let row = h_flex().flex_row_dir(cx);
             #[cfg(calls)]
             let row = row.on_children_prepainted(measured.measure(tiled));
             #[cfg(not(calls))]
@@ -456,7 +456,7 @@ fn people_grid(row: Div, shown: Vec<AnyElement>) -> impl IntoElement {
         .grid_rows(rows)
         .gap(px(TILE_GAP))
         .size_full()
-        .children(shown)
+        .children(in_grid(shown, columns))
         .test_support()
 }
 
@@ -623,7 +623,10 @@ fn screens(
     let tokens = cx.tokens();
     let focused = video.large()?;
     let thumbnails = (video.screens.len() > 1).then(|| {
-        let row = h_flex().id("voice-screen-thumbnails").gap_2();
+        let row = h_flex()
+            .flex_row_dir(cx)
+            .id("voice-screen-thumbnails")
+            .gap_2();
         #[expect(
             clippy::disallowed_methods,
             reason = "a row of buttons, each a stop of its own"
@@ -1223,6 +1226,7 @@ fn marks(
     };
     let muted_for_me = !me && sync.preferences().device(&user_muted(user));
     h_flex()
+        .flex_row_dir(cx)
         .id(ElementId::Name(format!("voice-marks-{}", user.0).into()))
         .gap_1()
         .items_center()
