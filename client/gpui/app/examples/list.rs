@@ -350,7 +350,14 @@ fn main() {
             assert!(presses < 20, "Shift+Tab never went back to a row");
         }
     };
-    wheel(&mut cx, window, 3000.);
+    // Only just out of view: scrolled far, the store's window would read an older page and let
+    // the row go, and focus would come back to a row in view instead.
+    for _ in 0..20 {
+        if row_bounds_in_view(&mut cx, window, stop).is_none() {
+            break;
+        }
+        wheel(&mut cx, window, 200.);
+    }
     linger(&mut cx, window, Duration::from_millis(300));
     assert_eq!(
         row_bounds_in_view(&mut cx, window, stop),
