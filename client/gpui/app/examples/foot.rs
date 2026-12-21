@@ -1,8 +1,8 @@
 //! Measures a channel's foot beside the user bar headlessly against a running deployment: at rest
 //! the top of the typing line over the message box and the top of the user bar at the sidebar's
 //! foot are one line, at every zoom, message text size, and spacing the settings offer and at a
-//! larger system text size; and with a reply, a file, or a second line above or in the box, the
-//! composer alone grows, the user bar keeping its height, as the TypeScript client's
+//! larger system text size; and with a reply, a file, the bar of a time to send at, or a second
+//! line above or in the box, the composer alone grows, the user bar keeping its height, as the TypeScript client's
 //! (`composer-foot-height`) does.
 //! `cargo run -p aspen_gpui --example foot -- http://127.0.0.1:18760 <directory>`. The deployment
 //! must allow registration without an invite. A development build only, since the address is
@@ -29,8 +29,8 @@ use gpui_kit::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click_label, hover_newest, input, linger, message_row, paste, press, save, settle, shows_box,
-    sign_in_at,
+    click, click_label, find_with_role, hover_newest, input, linger, message_row, paste, press,
+    save, settle, shows_box, sign_in_at,
 };
 
 /// The system text sizes tried beside every setting: none, and a larger one, as GNOME's Large
@@ -208,6 +208,24 @@ fn main() {
     grown(&mut cx, "a second line");
     press(&mut cx, window, "ctrl-a");
     press(&mut cx, window, "backspace");
+
+    click_label(&mut cx, window, &tr::scheduled::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::scheduled::when()).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let set = find_with_role(window, &tr::scheduled::set_time(), Role::Button);
+        click(window, &set, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::scheduled::cancel()).is_some()
+    });
+    grown(&mut cx, "the schedule bar");
+    click_label(&mut cx, window, &tr::scheduled::cancel());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::scheduled::cancel()).is_none()
+    });
 
     // Pasted past the limit, text is attached as a file, which waits in the tray above the box.
     paste(&mut cx, window, &"a".repeat(MESSAGE_CHARS + 1));

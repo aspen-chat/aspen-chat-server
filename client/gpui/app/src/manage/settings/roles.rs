@@ -655,7 +655,8 @@ impl Roles {
                         .role(gpui_kit::Role::Status)
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child(tr::roles::unsaved()),
+                        .child(tr::roles::unsaved())
+                        .test_support(),
                 )
             })
     }
