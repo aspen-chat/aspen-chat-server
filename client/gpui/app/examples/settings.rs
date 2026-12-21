@@ -11,8 +11,10 @@
 //! section, Settings opens again where it was, and closing it gives the focus back to what opened
 //! it. What a section was in the middle of is kept while another is shown. In a narrow window the
 //! list comes first, the section picked takes its place and the focus, and the way back returns to
-//! the section's tab. The same screens right to left. The deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! the section's tab. The same screens right to left, at more contrast, and in forced colours; and
+//! a window too short for the list scrolls it to the section the keys move to. The deployment must
+//! allow registration without an invite. A development build only, since the address is plain HTTP
+//! at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -23,7 +25,9 @@ mod support;
 
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_io::Io;
+use aspen_gpui::forced_colors::{self, SystemColors};
 use aspen_gpui::settings::Section;
+use aspen_gpui::theme::{self, Choices, ContrastChoice, SchemeChoice};
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -35,6 +39,8 @@ use support::drive::{
 const WIDE: Size<Pixels> = size(px(1180.), px(820.));
 /// Narrower than the layout's breakpoint, as a small window on a desktop is.
 const NARROW: Size<Pixels> = size(px(420.), px(820.));
+/// Too short for every section's row.
+const SHORT: Size<Pixels> = size(px(1180.), px(420.));
 
 /// The most Tab stops a section may have, however it grows: a section past this is one to split,
 /// or to give a composite control of its own.
@@ -480,6 +486,71 @@ fn one_pane(drive: &mut Drive, language: &str) {
     });
 }
 
+/// Settings in the dark at more contrast and in a contrast theme of the system's, and in a window
+/// too short for the list, which scrolls the section the keys move to into view.
+fn looks(drive: &mut Drive) {
+    drive.open();
+    show_section(&mut drive.cx, drive.window, Section::Accessibility);
+    let dark = Choices {
+        scheme: SchemeChoice::Dark,
+        contrast: ContrastChoice::More,
+        ..Choices::default()
+    };
+    let look = |choices: Choices, drive: &mut Drive| {
+        drive.cx.update(|cx| {
+            theme::apply(choices, WindowAppearance::Light, cx);
+            cx.refresh_windows();
+        })
+    };
+    look(dark, drive);
+    drive.save("wide-more-contrast");
+    // Windows' Night sky.
+    let forced = SystemColors {
+        canvas: rgb(0x000000),
+        canvas_text: rgb(0xffffff),
+        highlight: rgb(0xd6b4fd),
+        highlight_text: rgb(0x2b2b2b),
+    };
+    let force = |colors: Option<SystemColors>, drive: &mut Drive| {
+        drive
+            .cx
+            .update_window(drive.window, |_, window, cx| {
+                forced_colors::set(colors, window, cx)
+            })
+            .unwrap()
+    };
+    force(Some(forced), drive);
+    drive.save("wide-forced-colours");
+    force(None, drive);
+    look(Choices::default(), drive);
+
+    drive.cx.simulate_window_resize(drive.window, SHORT);
+    let listed = drive.listed();
+    for (key, section) in [("end", *listed.last().unwrap()), ("home", listed[0])] {
+        drive.press(key);
+        drive.at(section, "in a short window");
+        drive.save(&format!("short-{key}"));
+        drive.read(|window| {
+            // The list has the room beneath the search, as far down as the section beside it goes.
+            let tab = window.find(section.tab_id()).bounds();
+            let top = window
+                .find_by_label(&tr::setting_search::label())
+                .bounds()
+                .bottom();
+            let bottom = window.find("settings").bounds().bottom();
+            assert!(
+                tab.top() >= top && tab.bottom() <= bottom,
+                "{key}: {tab:?} is out of view between {top:?} and {bottom:?}"
+            );
+        });
+    }
+    drive.press("escape");
+    drive.cx.simulate_window_resize(drive.window, WIDE);
+    drive.settle("Settings closed", |window| {
+        window.try_find("settings").is_none()
+    });
+}
+
 fn click_id(drive: &mut Drive, id: &'static str) {
     drive
         .cx
@@ -557,6 +628,7 @@ fn main() {
     hints(&mut drive);
     coming_and_going(&mut drive);
     kept(&mut drive);
+    looks(&mut drive);
     one_pane(&mut drive, "en");
     mirrored(&mut drive);
     one_pane(&mut drive, "rtl");

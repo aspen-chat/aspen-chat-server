@@ -101,6 +101,8 @@ pub fn open(
             audio,
             search,
             scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
+            list_at: None,
             surface: Surface::default(),
             email_policy: None,
             sliders: Sliders::new(window, cx),
@@ -201,6 +203,9 @@ pub struct Settings {
     /// The scroller of the section shown, which a setting the search picked is scrolled to the
     /// middle of.
     scroll: ScrollHandle,
+    /// The scroller of the list of sections, and which of them had the focus when it was last drawn.
+    list_scroll: ScrollHandle,
+    list_at: Option<usize>,
     surface: Surface,
     /// What the deployment does with email, read as Settings opens; `None` until it answers.
     email_policy: Option<EmailPolicy>,

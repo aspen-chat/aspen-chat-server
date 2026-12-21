@@ -3298,7 +3298,8 @@ by construction where it can:
   naming the panel beside it. Up, Down, Home, End, and a letter move through it and show each
   section as they go (the fork's `Tabs::activates_on_focus`), Tab goes on into the section, and
   Shift+Tab comes back to the tab. In a list alone on one pane the keys only move, since showing a
-  section takes the list away, and Enter shows one, which takes the focus and says its name.
+  section takes the list away, and Enter shows one, which takes the focus and says its name. A
+  window too short for the list scrolls it to the tab the keys move to.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
   sample of how text will look is left out too. A control whose menu chooses a value is named by

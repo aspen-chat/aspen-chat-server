@@ -200,11 +200,21 @@ impl Settings {
 
     /// The list of sections, each a tab that `chosen` marks as the one shown.
     fn list(
-        &self,
+        &mut self,
         offered: &[Section],
         chosen: Option<Section>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // In a window too short for them all, the tab the keys move to is brought into view.
+        let focused = offered
+            .iter()
+            .position(|section| self.focus_of(*section).is_focused(window));
+        if std::mem::replace(&mut self.list_at, focused) != focused
+            && let Some(at) = focused
+        {
+            self.list_scroll.scroll_to_item(at);
+        }
         let tabs: Vec<AnyElement> = offered
             .iter()
             .enumerate()
@@ -221,6 +231,7 @@ impl Settings {
                         settings.choose(section, window, cx)
                     }));
                 rail::row(tab, current, cx)
+                    .flex_none()
                     .w_full()
                     .justify_flex_start()
                     // A tab's lines are otherwise as close as its letters are tall.
@@ -236,7 +247,11 @@ impl Settings {
             .aria_label(tr::settings::title())
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
             .children(tabs)
             .into_any_element()
     }
@@ -320,19 +335,21 @@ impl Settings {
                     .child(self.panel(shown, window, cx)),
             );
         }
-        let list = found.unwrap_or_else(|| self.list(&offered, beside.then_some(shown), cx));
+        let list = match found {
+            Some(found) => div()
+                .id("settings-found")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(found)
+                .into_any_element(),
+            None => self.list(&offered, beside.then_some(shown), window, cx),
+        };
         let list = v_flex()
             .min_h_0()
             .gap_3()
             .child(crate::settings_search::field(&self.search))
-            .child(
-                div()
-                    .id("settings-list-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(list),
-            );
+            .child(list);
         let panes = if beside {
             div()
                 .flex()
