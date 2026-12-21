@@ -470,7 +470,9 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   keeps the text's colour there, and the marks a line beside it reaches into the ground with are
   drawn again over it, in the ink where they are selected. Each glyph takes the colour of the run
   its own byte is in, whatever order right-to-left and bidirectional text draws glyphs in.
-  `--example budget` measures the cost.
+  `--example selection` checks it in every palette, and a link, a tag, and a custom emoji amid
+  Arabic before anything is selected: each drawn in its own colours, where its element lies, and
+  nothing beside it in them. `--example budget` measures the cost.
 
 - **Han by language.** One Han character is drawn differently in Simplified, Traditional, and Hong
   Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the
@@ -3086,10 +3088,11 @@ by construction where it can:
 - **A message's text** is read in its order (`markdown.rs`, `custom_emoji::EmojiText`): headings,
   lists and their items, quotes, tables, code, and the rules between as what they are, and a line
   with a link, a concealed spoiler, or someone's tag in it as a paragraph of its words and those
-  controls where they stand. Each of them is a stop of the Tab key, and Enter opens a link. A line
-  that reads right to left says so. What the line is drawn as is kept from the tree
-  (`Window::unsaid`), since it holds a concealed spoiler's words. The language a message is written
-  in is nobody's to say: the app is told none.
+  controls where they stand, each placed by the rows its text is drawn in
+  (`TextLayout::row_bounds`), whichever way the text reads. Each of them is a stop of the Tab key,
+  and Enter opens a link. A line that reads right to left says so. What the line is drawn as is kept
+  from the tree (`Window::unsaid`), since it holds a concealed spoiler's words. The language a
+  message is written in is nobody's to say: the app is told none.
 - **The places in the sidebar** (communities, channels, DMs) are links, the one open selected, as
   the TypeScript client's are: each holds buttons of its own (its menu, its drag handle), which a
   list box's option may not. A list one is chosen from whose rows hold buttons, as the roles do, is

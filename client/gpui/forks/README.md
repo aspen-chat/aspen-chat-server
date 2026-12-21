@@ -88,6 +88,8 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
     as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
     place and an emoji drawn over its room lands beside it.
+  - `TextLayout::row_bounds` answers where a range is drawn, a box for each row it reaches, which
+    the positions of its ends do not say of right-to-left and bidirectional text.
   - `TextLayout::set_selected` draws what of a text is selected, on a ground and in an ink of its
     own, as Chromium draws `::selection`: over the lines, the grounds, and over those each line
     again with its selected runs in the ink (`WrappedLine::paint_selected`,
@@ -97,6 +99,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     byte is in (`RunsByByte` in `text_system/line.rs`). Upstream walks the runs forward as it walks
     the glyphs, which come in visual order, so in right-to-left and bidirectional text a run's
     colour falls on other glyphs than its own.
+  - An underline, strikethrough, or background that crosses rows, or reaches a line's end, is placed
+    from where each row starts as aligned. Upstream places it from the text's left edge, so under
+    centred or right-aligned text it covers other glyphs than its own.
   - `Window::laid_out_stroke` and `Window::laid_out_measure` answer what layout makes of a border's
     width and of a measured length at the window's scale, as `Window::pixel_snap` does for an
     authored length, so a height that must equal a sum of laid out lengths can add them up.

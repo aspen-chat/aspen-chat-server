@@ -1135,6 +1135,37 @@ impl TextLayout {
     /// is drawn and as tall as its line box and its glyphs' ink
     /// ([`WrappedLineLayout::selection_bounds`]). The newline between two lines is not drawn.
     pub fn selection_bounds(&self, range: Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+        let text_system = window.text_system();
+        self.boxes(range, |line, range, line_height| {
+            line.selection_bounds_in(range, line_height, text_system)
+        })
+    }
+
+    /// Aspen fork: where `range` is drawn, in window coordinates: for each row it reaches, from
+    /// the first, a box as tall as the row from the leftmost of it drawn there to the rightmost.
+    /// The ends of `range` do not say as much on their own: right to left the first byte is
+    /// drawn at the right, and in bidirectional text neither need be at an edge.
+    pub fn row_bounds(&self, range: Range<usize>) -> SmallVec<[Bounds<Pixels>; 1]> {
+        let mut rows: SmallVec<[Bounds<Pixels>; 1]> = SmallVec::new();
+        for drawn in self.boxes(range, |line, range, line_height| {
+            line.layout
+                .selection_bounds(range, line_height, |_, _, _| Bounds::default())
+        }) {
+            match rows.last_mut() {
+                Some(row) if row.origin.y == drawn.origin.y => *row = row.union(&drawn),
+                _ => rows.push(drawn),
+            }
+        }
+        rows
+    }
+
+    /// What `boxes_in` gives for the part of `range` in each line, from the line's origin, moved
+    /// to where its row is drawn in the window.
+    fn boxes(
+        &self,
+        range: Range<usize>,
+        boxes_in: impl Fn(&WrappedLine, Range<usize>, Pixels) -> Vec<Bounds<Pixels>>,
+    ) -> Vec<Bounds<Pixels>> {
         let element_state = self.0.borrow();
         let Some(element_state) = element_state.as_ref() else {
             return Vec::new();
@@ -1143,8 +1174,7 @@ impl TextLayout {
             return Vec::new();
         };
         let line_height = element_state.line_height;
-        let text_system = window.text_system();
-        let mut selected = Vec::new();
+        let mut boxes = Vec::new();
         let mut line_origin = bounds.origin;
         let mut line_start = 0;
         for line in &element_state.lines {
@@ -1154,7 +1184,7 @@ impl TextLayout {
                 .min(line_start + line.len())
                 .saturating_sub(line_start);
             if start < end {
-                for rect in line.selection_bounds_in(start..end, line_height, text_system) {
+                for rect in boxes_in(line, start..end, line_height) {
                     // A box reaches past its row's line box only by the ink of marks stacked
                     // on it, less than a line either way, so its middle is in its row.
                     let middle = rect.origin.y + rect.size.height / 2.;
@@ -1163,7 +1193,7 @@ impl TextLayout {
                     let offset =
                         line.layout
                             .row_offset(row, element_state.align, bounds.size.width);
-                    selected.push(Bounds {
+                    boxes.push(Bounds {
                         origin: line_origin + rect.origin + crate::point(offset, Pixels::ZERO),
                         size: rect.size,
                     });
@@ -1172,7 +1202,7 @@ impl TextLayout {
             line_origin.y += line.size(line_height).height;
             line_start += line.len() + 1;
         }
-        selected
+        boxes
     }
 
     /// Retrieve the layout for the line containing the given byte index.

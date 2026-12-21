@@ -294,21 +294,21 @@ impl Element for EmojiText {
         let side = font_size * TEXT_BOX * crate::fonts::emoji_scale();
         for ((room, glyph), placed) in self.glyphs.iter_mut().zip(&mut self.placed) {
             *placed = false;
-            let (Some(start), Some(end), Some(line)) = (
-                self.layout.position_for_index(room.start),
-                self.layout.position_for_index(room.end),
+            // A room is never broken across lines: its spaces keep together.
+            let rows = self.layout.row_bounds(room.clone());
+            let ([row], Some(line)) = (
+                rows.as_slice(),
                 self.layout.line_layout_for_index(room.start),
             ) else {
                 continue;
             };
-            // A room is never broken across lines: its spaces keep together.
-            if start.y != end.y || end.x <= start.x {
+            if row.size.width <= Pixels::ZERO {
                 continue;
             }
             let line = &line.unwrapped_layout;
             let picture = picture(
-                start.x..end.x,
-                start.y + text_foot(line_height, line.ascent, line.descent),
+                row.left()..row.right(),
+                row.top() + text_foot(line_height, line.ascent, line.descent),
                 side,
             );
             glyph.prepaint_as_root(
@@ -336,34 +336,30 @@ impl Element for EmojiText {
             })
             .into_iter();
         for (range, part) in parts {
-            let (Some(start), Some(end)) = (
-                self.layout.position_for_index(range.start),
-                self.layout.position_for_index(range.end),
-            ) else {
+            let rows = self.layout.row_bounds(range.clone());
+            // Words nothing is drawn for are still heard, from where they would be.
+            let Some(first) = rows.first().copied().or_else(|| {
+                let at = self.layout.position_for_index(range.start)?;
+                Some(Bounds::new(at, size(Pixels::ZERO, line_height)))
+            }) else {
                 continue;
             };
-            let wraps = end.y != start.y;
-            let right = if wraps { bounds.right() } else { end.x };
             match part {
                 Part::Words(words) => {
-                    let left = if wraps { bounds.left() } else { start.x };
-                    let drawn = Bounds::from_corners(
-                        point(left, start.y),
-                        point(right.max(left), end.y + line_height),
-                    );
+                    let drawn = rows.iter().skip(1).fold(first, |all, row| all.union(row));
                     window.say_part(&words, drawn);
                 }
                 Part::Key(make) => {
                     let Some(focus) = handles.next() else {
                         continue;
                     };
-                    if right <= start.x {
+                    if first.size.width <= Pixels::ZERO {
                         continue;
                     }
                     let mut key = make(focus);
                     key.prepaint_as_root(
-                        start,
-                        size(right - start.x, line_height).map(AvailableSpace::Definite),
+                        first.origin,
+                        first.size.map(AvailableSpace::Definite),
                         window,
                         cx,
                     );

@@ -787,15 +787,11 @@ fn paint_line(
         let mut anchor_x = glyph_origin.x;
         let mut anchor_position = px(0.);
         let mut max_glyph_size = size(px(0.), px(0.));
-        let mut first_glyph_x = origin.x;
         for (run_ix, run) in layout.runs.iter().enumerate() {
             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
 
             for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
                 glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
-                if glyph_ix == 0 && run_ix == 0 {
-                    first_glyph_x = glyph_origin.x;
-                }
 
                 if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
                     wraps.next();
@@ -813,7 +809,6 @@ fn paint_line(
                             window,
                         );
                         if runs_by_byte.index_at(glyph.index) == current_run {
-                            underline_origin.x = origin.x;
                             underline_origin.y += line_height;
                         } else {
                             current_underline = None;
@@ -831,7 +826,6 @@ fn paint_line(
                             strikethrough_style,
                         );
                         if runs_by_byte.index_at(glyph.index) == current_run {
-                            strikethrough_origin.x = origin.x;
                             strikethrough_origin.y += line_height;
                         } else {
                             current_strikethrough = None;
@@ -853,6 +847,13 @@ fn paint_line(
                     anchor_x = glyph_origin.x;
                     anchor_position = row_start;
                     glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
+                    // Aspen fork: a line carried on starts where the row does, as aligned.
+                    if let Some((underline_origin, _, _)) = current_underline.as_mut() {
+                        underline_origin.x = anchor_x;
+                    }
+                    if let Some((strikethrough_origin, _)) = current_strikethrough.as_mut() {
+                        strikethrough_origin.x = anchor_x;
+                    }
                 }
 
                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
@@ -967,11 +968,8 @@ fn paint_line(
             }
         }
 
-        let mut last_line_end_x = first_glyph_x + layout.width;
-        if let Some(boundary) = wrap_boundaries.last() {
-            // Aspen fork: from the last row's start, not its first glyph.
-            last_line_end_x -= layout.pen_at(*boundary);
-        }
+        // Aspen fork: from the last row's start, as aligned.
+        let last_line_end_x = anchor_x + (layout.width - anchor_position);
 
         if let Some((mut underline_start, underline_style, underline_range)) =
             current_underline.take()
@@ -1100,7 +1098,6 @@ fn paint_line_background(
                             *background_color,
                         ));
                         if runs_by_byte.index_at(glyph.index) == current_run {
-                            background_origin.x = origin.x;
                             background_origin.y += line_height;
                         } else {
                             current_background = None;
@@ -1122,6 +1119,10 @@ fn paint_line_background(
                     anchor_x = glyph_origin.x;
                     anchor_position = row_start;
                     glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
+                    // Aspen fork: a background carried on starts where the row does, as aligned.
+                    if let Some((background_origin, _)) = current_background.as_mut() {
+                        background_origin.x = anchor_x;
+                    }
                 }
 
                 let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
@@ -1161,11 +1162,8 @@ fn paint_line_background(
             }
         }
 
-        let mut last_line_end_x = origin.x + layout.width;
-        if let Some(boundary) = wrap_boundaries.last() {
-            // Aspen fork: from the last row's start, not its first glyph.
-            last_line_end_x -= layout.pen_at(*boundary);
-        }
+        // Aspen fork: from the last row's start, as aligned.
+        let last_line_end_x = anchor_x + (layout.width - anchor_position);
 
         if let Some((mut background_origin, background_color)) = current_background.take() {
             if last_line_end_x == background_origin.x {
@@ -1928,6 +1926,85 @@ mod tests {
             )
             .unwrap();
             assert_eq!(drawn, vec![(2..4, px(0.), px(16.))]);
+        });
+    }
+
+    /// What a line is decorated with lies under its own glyphs in every row it crosses, wherever
+    /// the row's alignment places them.
+    #[gpui::test]
+    fn test_decorations_follow_aligned_rows(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, _| {
+            let plain = DecorationRun {
+                len: 2,
+                color: black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let decorated = DecorationRun {
+                len: 6,
+                background_color: Some(black()),
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(black()),
+                    wavy: false,
+                }),
+                ..plain.clone()
+            };
+            // Eight glyphs, eight pixels each, the last six decorated.
+            let line = underline_test_line("abcdefgh", &[plain, decorated], false, window);
+            let halfway = [WrapBoundary {
+                run_ix: 0,
+                glyph_ix: 4,
+            }];
+            let one_row: (&[WrapBoundary], _) = (&[], vec![(px(52.), px(0.), px(48.))]);
+            let two_rows: (&[WrapBoundary], _) = (
+                &halfway,
+                vec![(px(84.), px(0.), px(16.)), (px(68.), px(20.), px(32.))],
+            );
+            for (wraps, expected) in [one_row, two_rows] {
+                let mut lines = Vec::new();
+                paint_line(
+                    Point::default(),
+                    &line.layout,
+                    px(20.),
+                    TextAlign::Right,
+                    Some(px(100.)),
+                    &line.decoration_runs,
+                    wraps,
+                    window,
+                    &mut |_, start, width, _, _| lines.push((start, width)),
+                )
+                .unwrap();
+                let top = lines[0].0.y;
+                let lines: Vec<_> = lines
+                    .into_iter()
+                    .map(|(start, width)| (start.x, (start.y - top).round(), width))
+                    .collect();
+                assert_eq!(lines, expected);
+
+                let painted = window.next_frame.scene.quads.len();
+                paint_line_background(
+                    Point::default(),
+                    &line.layout,
+                    px(20.),
+                    TextAlign::Right,
+                    Some(px(100.)),
+                    &line.decoration_runs,
+                    wraps,
+                    window,
+                )
+                .unwrap();
+                let scale = window.scale_factor();
+                let grounds: Vec<_> = window.next_frame.scene.quads[painted..]
+                    .iter()
+                    .map(|quad| {
+                        let bounds = quad.bounds.map(|length| px(length.0 / scale));
+                        (bounds.origin.x, bounds.origin.y, bounds.size.width)
+                    })
+                    .collect();
+                assert_eq!(grounds, expected);
+            }
         });
     }
 
