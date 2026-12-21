@@ -16,9 +16,7 @@ use aspen_client_core::sync::can_send_held_again;
 use aspen_wire::held::{HeldKind, HeldWaiting};
 use aspen_wire::{CommunityId, HeldMessageId};
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -150,8 +148,8 @@ impl Composer {
             None => {
                 let for_mana = entry.message.waiting == HeldWaiting::Mana;
                 base.child(
-                    Glyph::new(Icon::CircleNotch)
-                        .small()
+                    Icon::CircleNotch
+                        .sized(16.)
                         .text_color(theme.muted_foreground)
                         .with_animation(
                             key("held-waiting", id),
@@ -196,11 +194,7 @@ impl Composer {
                 .into_any_element()
             }
             Some(failure) => base
-                .child(
-                    Glyph::new(Icon::WarningCircle)
-                        .small()
-                        .text_color(theme.danger),
-                )
+                .child(Icon::WarningCircle.sized(16.).text_color(theme.danger))
                 .child(text)
                 .child(
                     div()

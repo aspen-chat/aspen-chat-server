@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::drive::{
     BoxOf, click, find_with_role, message_box, press, save, settle, settle_on, shows_box, sign_in,
-    sign_in_at,
+    sign_in_at, status_choice,
 };
 
 /// How far something travels as it appears (`motion::DISTANCE`), and a panel
@@ -477,11 +477,12 @@ fn a_closed_submenu_fades_out(
     directory: &Path,
 ) {
     let hour = duration_name(DURATIONS[0]);
-    // The row of the status menu named `name`, which the menu's opener and the member list do
-    // not share: it lies within the first menu drawn.
+    // The row of the status menu named `name`: it lies within that menu, as the menu's opener and
+    // the member list, which name the same status, do not. The menu is known by its own name,
+    // since the submenu may open above it.
     let row = |cx: &mut HeadlessAppContext, name: &str| {
-        let menu = menu_bounds(cx, window).expect("the status menu is open");
         cx.update_window(window, |_, window, _| {
+            let menu = find_with_role(window, &tr::presence::menu(), Role::Menu).bounds();
             let mut rows: Vec<_> = window
                 .find_all_by_label(name)
                 .into_iter()
@@ -507,7 +508,7 @@ fn a_closed_submenu_fades_out(
         &tr::presence::change(status_name(UserOnlineStatus::Online)),
     );
     settled(cx, window);
-    let away = row(cx, &status_name(UserOnlineStatus::Away)).center();
+    let away = row(cx, &status_choice(UserOnlineStatus::Away)).center();
     cx.update_window(window, |_, window, cx| window.pointer_move(away, None, cx))
         .unwrap();
     settled(cx, window);

@@ -35,7 +35,7 @@ use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::input::{
     Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, TextareaState,
 };
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, h_flex};
+use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -472,9 +472,11 @@ pub fn length_note(note: LengthNote, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The smiley that opens the emoji keyboard or puts it away, `size` across.
+/// The smiley, `side` pixels across, that opens the emoji keyboard or puts it away, in a button
+/// `size` across.
 pub fn smiley<H: Writes>(
     field: &Field,
+    side: f32,
     size: Pixels,
     cx: &mut Context<H>,
 ) -> impl IntoElement + use<H> {
@@ -485,7 +487,7 @@ pub fn smiley<H: Writes>(
         .ghost()
         .size(size)
         .flex_none()
-        .icon(Glyph::new(Icon::Smiley))
+        .icon(Icon::Smiley.sized(side))
         .accessibility_label(tr::emoji::insert())
         .aria_expanded(open)
         .selected(open)

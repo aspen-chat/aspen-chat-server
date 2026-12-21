@@ -12,6 +12,7 @@
 use super::live::Calls;
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::person_menu;
 use crate::profile_card::Place;
@@ -24,7 +25,6 @@ use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, UserId};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -92,15 +92,14 @@ pub fn menu_button(
         .accessibility_label(label.clone())
         .tooltip(label.clone());
     let button = match dots {
-        Dots::Plain => button.xsmall().icon(Icon::DotsThreeVertical),
-        Dots::OnPicture => button.small().icon(
-            KitIcon::new(Icon::DotsThreeVertical)
-                .small()
-                .text_color(white()),
+        Dots::Plain => button.around(Icon::DotsThreeVertical, 16., 2.),
+        Dots::OnPicture => button.around(
+            KitIcon::new(Icon::DotsThreeVertical).text_color(white()),
+            16.,
+            2.,
         ),
         Dots::OnHover(group) => button
-            .xsmall()
-            .icon(Icon::DotsThreeVertical)
+            .around(Icon::DotsThreeVertical, 16., 2.)
             .when(!crate::layout::touch_only(), |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
             .focus_visible(|style| style.opacity(1.)),

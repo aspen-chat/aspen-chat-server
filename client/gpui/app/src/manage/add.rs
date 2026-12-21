@@ -11,6 +11,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::invites::InviteManager;
+use crate::layout::IconButton as _;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::spoken;
 use aspen_client_core::community_settings::{Preset, explain, preset_overrides};
@@ -22,9 +23,7 @@ use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use indexmap::IndexSet;
 use std::rc::Rc;
@@ -231,7 +230,7 @@ impl CreateChannel {
         let menu = Button::new("create-channel-category")
             .outline()
             .label(shown)
-            .icon(KitIcon::new(Icon::CaretDown).small())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(tr::category_label())
             .named_menu(tr::category_label(), move |menu, _, _| {
                 let menu = menu.item(PopupMenuItem::new(tr::no_category()).on_click(choose(None)));
@@ -543,8 +542,7 @@ impl Render for AddView {
                         .child(
                             Button::new("add-back")
                                 .ghost()
-                                .small()
-                                .icon(Icon::ArrowLeft.along_text())
+                                .around(Icon::ArrowLeft.along_text(), 18., 4.)
                                 .accessibility_label(tr::back())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.step = Step::Choose;

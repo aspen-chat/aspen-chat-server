@@ -248,6 +248,8 @@ fn hex(color: Rgba) -> Option<SharedString> {
 /// palette's full accent, in the ink accent buttons are drawn in, as a native text field draws
 /// it. Links, tags, and code in a selection take that ink too. Under forced colours the accent
 /// and its ink are the system's `Highlight` and `HighlightText` (`forced_colors`).
+/// A row or a cell chosen in a list is not selected text: it is drawn on `accent_soft`, the kit
+/// theme's `list_active`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selection {
     /// What the selection is drawn on, over a run's own background.

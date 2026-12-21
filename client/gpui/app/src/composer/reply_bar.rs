@@ -2,6 +2,7 @@
 //! (`ReplyBar.tsx`).
 
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::replies::{Original, person_name};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
@@ -66,7 +67,7 @@ impl Bar<'_> {
                     Button::new("reply-tag")
                         .ghost()
                         .xsmall()
-                        .icon(Icon::At)
+                        .icon(Icon::At.sized(14.))
                         .label(if tag {
                             tr::replies::tag_on()
                         } else {
@@ -81,8 +82,7 @@ impl Bar<'_> {
             .child(
                 Button::new("reply-cancel")
                     .ghost()
-                    .xsmall()
-                    .icon(Icon::X)
+                    .around(Icon::X, 14., 4.)
                     .accessibility_label(tr::replies::cancel())
                     .tooltip(tr::replies::cancel())
                     .on_click(move |_, window, cx| on_cancel(window, cx)),

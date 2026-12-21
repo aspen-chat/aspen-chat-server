@@ -374,7 +374,7 @@ impl Users {
             Button::new(SharedString::from(format!("admin-user-roles-{}", entry.id)))
                 .outline()
                 .xsmall()
-                .icon(Icon::PencilSimple)
+                .icon(Icon::PencilSimple.sized(12.))
                 .tooltip(label.clone())
                 .accessibility_label(label.clone())
                 .named_menu(label, move |menu, _, _| {

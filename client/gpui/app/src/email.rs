@@ -36,7 +36,7 @@ use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeSet;
@@ -583,11 +583,7 @@ impl EmailPanel {
                     .flex_wrap()
                     .items_center()
                     .text_sm()
-                    .child(
-                        KitIcon::new(Icon::EnvelopeSimple)
-                            .small()
-                            .text_color(tokens.ink_muted),
-                    )
+                    .child(Icon::EnvelopeSimple.sized(16.).text_color(tokens.ink_muted))
                     .child(
                         div()
                             .min_w_0()

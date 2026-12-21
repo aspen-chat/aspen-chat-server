@@ -17,6 +17,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::foot::CONTROL;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::polls::create::open_create_poll;
 use crate::schedule_form::ScheduleForm;
@@ -34,7 +35,7 @@ use aspen_wire::permissions::Permissions;
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -97,7 +98,7 @@ impl Composer {
                     .ghost()
                     .size(CONTROL)
                     .flex_none()
-                    .icon(Glyph::new(tool.icon))
+                    .icon(tool.icon.sized(20.))
                     .accessibility_label(tool.label.clone())
                     .tooltip(tool.label)
                     .on_click(cx.listener(move |composer, _, window, cx| run(composer, window, cx)))
@@ -113,7 +114,7 @@ impl Composer {
             .ghost()
             .size(CONTROL)
             .flex_none()
-            .icon(Glyph::new(Icon::Plus))
+            .icon(Icon::Plus.sized(20.))
             .accessibility_label(tr::composer_more())
             .tooltip(tr::composer_more())
             .named_menu(tr::composer_more(), move |popup, _, cx| {
@@ -202,7 +203,7 @@ impl Composer {
                 .bg(theme.muted)
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(Glyph::new(Icon::Clock).small())
+                .child(Icon::Clock.sized(16.))
                 .child(
                     said(
                         "schedule-bar-time",
@@ -216,8 +217,7 @@ impl Composer {
                 .child(
                     Button::new("schedule-cancel")
                         .ghost()
-                        .xsmall()
-                        .icon(Glyph::new(Icon::X))
+                        .around(Icon::X, 14., 4.)
                         .accessibility_label(tr::scheduled::cancel())
                         .tooltip(tr::scheduled::cancel())
                         .on_click(cx.listener(|composer, _, window, cx| {

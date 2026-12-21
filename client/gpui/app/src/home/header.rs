@@ -8,7 +8,7 @@ use super::Home;
 use crate::icons::Icon;
 use crate::joining::bootstrapped;
 use crate::joining::invites::{offers_invites, open_invites};
-use crate::layout::BarButton as _;
+use crate::layout::IconButton as _;
 use crate::manage::settings::open_settings;
 use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
@@ -17,9 +17,8 @@ use aspen_client_core::channel_list::{GlyphKind, glyph_kind};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::plugins::channel_mark;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -84,10 +83,9 @@ impl Home {
         };
         Button::new("pane-back")
             .ghost()
-            .in_a_bar()
+            .in_a_bar(Icon::ArrowLeft.along_text(), 18., 4.)
             .accessibility_label(label.clone())
             .tooltip(label)
-            .child(Icon::ArrowLeft.along_text().size(px(18.)))
             .on_click(cx.listener(|home, _, window, cx| {
                 home.open(None, window, cx);
                 cx.notify();
@@ -153,8 +151,8 @@ impl Home {
                 .focus_visible(|name| name.border_1().border_color(tokens.accent))
                 .child(div().min_w_0().truncate().child(name.clone()))
                 .child(
-                    KitIcon::new(Icon::CaretDown)
-                        .xsmall()
+                    Icon::CaretDown
+                        .sized(14.)
                         .flex_none()
                         .text_color(tokens.ink_faint),
                 )
@@ -170,8 +168,7 @@ impl Home {
                 let sync = self.sync.clone();
                 Button::new("community-invite")
                     .ghost()
-                    .in_a_bar()
-                    .icon(Icon::UserPlus)
+                    .in_a_bar(Icon::UserPlus, 18., 6.)
                     .accessibility_label(tr::invite_people())
                     .tooltip(tr::invite_people())
                     .on_click(move |_, window, cx| open_invites(&sync, community, window, cx))
@@ -181,8 +178,7 @@ impl Home {
             let (sync, io) = (self.sync.clone(), self.io.clone());
             Button::new("community-settings")
                 .ghost()
-                .in_a_bar()
-                .icon(Icon::Wrench)
+                .in_a_bar(Icon::Wrench, 18., 6.)
                 .accessibility_label(tr::community_settings::open())
                 .tooltip(tr::community_settings::open())
                 .on_click(move |_, window, cx| open_settings(&sync, &io, community, window, cx))
@@ -248,10 +244,10 @@ impl Home {
         let one_pane = !crate::layout::medium_window(window);
         let members = self.members_button(window, cx);
         let glyph = match kind {
-            GlyphKind::Text => Icon::Hash,
-            GlyphKind::Voice => Icon::SpeakerHigh,
-            GlyphKind::Plugin => glyph(mark),
-            GlyphKind::Other => Icon::CircleDashed,
+            GlyphKind::Text => Icon::Hash.sized(18.),
+            GlyphKind::Voice => Icon::SpeakerHigh.sized(16.),
+            GlyphKind::Plugin => glyph(mark).sized(18.),
+            GlyphKind::Other => Icon::CircleDashed.sized(16.),
         };
         Some(
             div()
@@ -276,12 +272,7 @@ impl Home {
                         .items_center()
                         .gap(px(6.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(
-                            KitIcon::new(glyph)
-                                .size(px(18.))
-                                .flex_none()
-                                .text_color(tokens.ink_faint),
-                        )
+                        .child(glyph.flex_none().text_color(tokens.ink_faint))
                         .child(div().min_w_0().truncate().child(name.clone())),
                 )
                 .children(online.map(|count| {

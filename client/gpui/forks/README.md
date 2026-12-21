@@ -1187,7 +1187,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - A menu item marked `keeps_menu_open` leaves the menu open when chosen, so a list of toggles (a
     member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
     highlight, so its ticks follow what changed. A submenu may show a detail beside its label
-    (`submenu_with_detail`), read after the label, as the level in force beside Notifications.
+    (`submenu_with_detail`), read after the label, as the level in force beside Notifications, or
+    draw its whole row (`PopupMenuItem::drawn`), its label and detail then only read, and be ticked,
+    as each status in the status menu is with its mark and what it does. 1.0.0's submenu is a label
+    alone and is never the choice in force.
   - `Dialog::beside` shows a dialog as a popover over what opened it, below it at its start or above
     where there is no room below, leaving the window undimmed; it closes on a press outside and
     keeps the focus as any dialog does, so a person's card opens by their name or at the point their
@@ -1266,6 +1269,9 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     the next's, and a text field's frame answers one near it. 1.0.0 draws them as beside a mouse.
   - A dialog is centred in, and no larger than, what the system leaves of the window, and a context
     menu and a submenu keep out from under what it draws over the edges. 1.0.0 goes by the window.
+  - An icon given a size of its own keeps it in a button (`ButtonIconVariant::with_size`), and a
+    menu item's icon given none is drawn 14 pixels across, as tall as the item's text. 1.0.0 draws a
+    button's icon at the button's size whatever it was given, and a menu item's at 12.
   - Under forced colours (`App::forced_highlight` above) the track of a slider and of a progress bar
     is the theme's text colour, so it shows apart from its ground and from the part filled in.
 

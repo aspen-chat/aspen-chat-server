@@ -5,7 +5,7 @@
 
 use super::Home;
 use crate::icons::Icon;
-use crate::layout::BarButton as _;
+use crate::layout::IconButton as _;
 use crate::members::MemberList;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -163,18 +163,20 @@ impl Home {
         } else {
             tr::show_members()
         };
-        let button = Button::new("members-toggle")
+        Button::new("members-toggle")
             .ghost()
-            .in_a_bar()
+            .in_a_bar(
+                match shown {
+                    true => Icon::ArrowSquareRight.along_text(),
+                    false => Icon::User.into(),
+                },
+                20.,
+                4.,
+            )
             .accessibility_label(label.clone())
             .tooltip(label)
-            .on_click(cx.listener(|home, _, window, cx| home.toggle_members(window, cx)));
-        if shown {
-            button.child(Icon::ArrowSquareRight.along_text().size(px(20.)))
-        } else {
-            button.icon(Icon::User)
-        }
-        .into_any_element()
+            .on_click(cx.listener(|home, _, window, cx| home.toggle_members(window, cx)))
+            .into_any_element()
     }
 
     fn toggle_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -38,9 +38,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{
-    Disableable as _, Icon as KitIcon, Selectable as _, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -121,7 +119,7 @@ impl RenderOnce for CopyField {
                 Button::new(SharedString::from(format!("{}-copy", self.id)))
                     .outline()
                     .small()
-                    .icon(Icon::Copy)
+                    .icon(Icon::Copy.sized(14.))
                     .label(if copied {
                         tr::bots::copied()
                     } else {
@@ -696,7 +694,7 @@ impl BotsDialog {
             .child(
                 Button::new("bot-make")
                     .primary()
-                    .icon(Icon::Plus)
+                    .icon(Icon::Plus.sized(14.))
                     .label(if self.making {
                         tr::bots::making()
                     } else {
@@ -902,11 +900,13 @@ impl BotsDialog {
                             Button::new("bot-link-permissions")
                                 .ghost()
                                 .small()
-                                .icon(KitIcon::new(if self.editor.permissions_open {
-                                    Icon::CaretDown
-                                } else {
-                                    Icon::CaretRight
-                                }))
+                                .icon(
+                                    match self.editor.permissions_open {
+                                        true => Icon::CaretDown,
+                                        false => Icon::CaretRight,
+                                    }
+                                    .sized(12.),
+                                )
                                 .label(tr::bots::add_link_hint())
                                 .aria_expanded(self.editor.permissions_open)
                                 .on_click(cx.listener(|view, _, _, cx| {

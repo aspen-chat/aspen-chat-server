@@ -4,9 +4,9 @@
 //! a moment that it copied; a menu's entry says nothing, its menu having closed.
 
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -139,8 +139,7 @@ impl RenderOnce for CopyIdButton {
         let value = self.value;
         Button::new(self.id)
             .ghost()
-            .small()
-            .icon(icon)
+            .around(icon, 16., 4.)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
                 state.update(cx, |state, cx| {

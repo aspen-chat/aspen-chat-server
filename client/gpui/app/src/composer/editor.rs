@@ -25,7 +25,7 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v
 use gpui_kit::*;
 
 /// The smiley's size beside the editor's Cancel and Save.
-const SMILEY: Pixels = px(22.);
+const SMILEY: Pixels = px(26.);
 
 /// The editor has closed: saved, unchanged, or cancelled.
 pub struct Done;
@@ -151,7 +151,7 @@ impl Render for MessageEditor {
         let empty = self.field.written().text.trim().is_empty();
         let text = MessageText::current(cx);
         let frame = self.field.frame("message-editor-field", cx);
-        let smiley = field::smiley(&self.field, SMILEY, cx);
+        let smiley = field::smiley(&self.field, 18., SMILEY, cx);
         let theme = cx.theme();
         v_flex()
             .id("message-editor")

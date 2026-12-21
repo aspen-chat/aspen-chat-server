@@ -7,6 +7,7 @@ use super::parts::{read_failed, section};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::manage::{failed, hint, labelled};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -365,8 +366,7 @@ impl ReportCategories {
                 if up { "up" } else { "down" }
             )))
             .ghost()
-            .small()
-            .icon(if up { Icon::ArrowUp } else { Icon::ArrowDown })
+            .around(if up { Icon::ArrowUp } else { Icon::ArrowDown }, 14., 4.)
             .tooltip(label.clone())
             .accessibility_label(label)
             .disabled(at_end)

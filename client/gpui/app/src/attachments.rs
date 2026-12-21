@@ -554,7 +554,7 @@ fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
     let chip = Button::new(SharedString::from(format!("file-{}", file.id.0)))
         .outline()
         .compact()
-        .icon(Icon::Paperclip)
+        .icon(Icon::Paperclip.sized(16.))
         .label(file.file_name.clone())
         .tooltip(file.file_name.clone())
         .when_some(file.description.clone(), |chip, description| {

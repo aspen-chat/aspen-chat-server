@@ -13,6 +13,7 @@ use super::Composer;
 use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::schedule_form::ScheduleForm;
 use crate::spoken::said;
 use aspen_client_core::i18n::{self, LocalTime, tr};
@@ -24,9 +25,7 @@ use aspen_client_markup::reply_preview::{decode_custom_emoji, decode_tags};
 use aspen_wire::held::{ScheduledMessage, ScheduledStatus};
 use aspen_wire::{ChannelId, CommunityId, HeldMessageId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -110,7 +109,7 @@ impl Composer {
             .hover(|strip| strip.bg(theme.accent))
             .focus_visible(|strip| strip.bg(theme.accent))
             .on_click(cx.listener(|composer, _, window, cx| composer.open_scheduled(window, cx)))
-            .child(Glyph::new(Icon::Clock).small())
+            .child(Icon::Clock.sized(16.))
             .child(
                 h_flex()
                     .flex_1()
@@ -128,7 +127,7 @@ impl Composer {
                                 .items_center()
                                 .gap_1()
                                 .text_color(theme.danger)
-                                .child(Glyph::new(Icon::WarningCircle).small())
+                                .child(Icon::WarningCircle.sized(16.))
                                 .child(tr::scheduled::failed_count(failed)),
                         )
                     }),
@@ -178,8 +177,7 @@ impl Composer {
                 let list = list.clone();
                 Button::new("scheduled-back")
                     .ghost()
-                    .small()
-                    .icon(Icon::ArrowLeft.along_text())
+                    .around(Icon::ArrowLeft.along_text(), 18., 4.)
                     .accessibility_label(tr::back())
                     .tooltip(tr::back())
                     .on_click(move |_, _, cx| {
@@ -330,7 +328,7 @@ impl ScheduledList {
                 .items_start()
                 .gap_1p5()
                 .text_color(theme.danger)
-                .child(Glyph::new(Icon::WarningCircle).small())
+                .child(Icon::WarningCircle.sized(16.))
                 .child(
                     said(
                         key("scheduled-state"),
@@ -342,7 +340,7 @@ impl ScheduledList {
                 .items_start()
                 .gap_1p5()
                 .text_color(theme.muted_foreground)
-                .child(Glyph::new(Icon::Clock).small())
+                .child(Icon::Clock.sized(16.))
                 .child(
                     v_flex()
                         .min_w_0()
@@ -365,7 +363,7 @@ impl ScheduledList {
                 .items_start()
                 .gap_1p5()
                 .text_color(theme.muted_foreground)
-                .child(Glyph::new(Icon::Clock).small())
+                .child(Icon::Clock.sized(16.))
                 .child(
                     said(key("scheduled-state"), tr::scheduled::sends_at(&time))
                         .font_weight(FontWeight::MEDIUM)

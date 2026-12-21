@@ -34,7 +34,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -287,7 +287,7 @@ impl Members {
                 .outline()
                 .small()
                 .label(tr::members::edit_roles())
-                .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                .icon(Icon::CaretDown.sized(12.))
                 .accessibility_label(tr::members::roles_of(&name))
                 .disabled(pending)
                 .named_menu(tr::members::roles_of(&name), move |menu, _, _| {
@@ -430,7 +430,7 @@ impl Members {
                                 .items_center()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(KitIcon::new(Icon::CrownSimple).xsmall())
+                                .child(Icon::CrownSimple.sized(14.))
                                 .child(tr::members::owner())
                         }))
                         .child(h_flex().flex_wrap().gap_1().children(tags))

@@ -16,7 +16,7 @@ use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::home::{Source, Sources};
 use crate::icons::Icon;
-use crate::layout::BarButton as _;
+use crate::layout::IconButton as _;
 use crate::listed;
 use crate::manage::picker::MemberPicker;
 use crate::navigate::Navigate;
@@ -87,8 +87,7 @@ pub fn button(
         (sync.clone(), sources.clone(), io.clone(), navigate.clone());
     Button::new("search-open")
         .ghost()
-        .in_a_bar()
-        .icon(Icon::MagnifyingGlass)
+        .in_a_bar(Icon::MagnifyingGlass, 20., 4.)
         .accessibility_label(label.clone())
         .tooltip(label)
         .on_click(move |_, window, cx| {

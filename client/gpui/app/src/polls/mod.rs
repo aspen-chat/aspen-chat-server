@@ -17,6 +17,7 @@ use crate::copy_id::{CopyIdButton, IdThing};
 use crate::dialogs::{self, Enter};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::{Icon, Weight};
+use crate::layout::IconButton as _;
 use crate::person_chip::name_in;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -409,9 +410,8 @@ impl PollCard {
                 row.child(
                     Button::new(("poll-voters", index as usize))
                         .ghost()
-                        .small()
                         .flex_none()
-                        .icon(Icon::Users)
+                        .around(Icon::Users, 16., 6.)
                         .accessibility_label(see.clone())
                         .tooltip(see)
                         .on_click(move |_, window, cx| {
@@ -439,9 +439,8 @@ impl PollCard {
                 row.child(
                     Button::new(("poll-remove", index as usize))
                         .ghost()
-                        .small()
                         .flex_none()
-                        .icon(Icon::X)
+                        .around(Icon::X, 16., 6.)
                         .accessibility_label(remove.clone())
                         .tooltip(remove)
                         .on_click(move |_, window, cx| {

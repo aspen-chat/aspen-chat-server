@@ -29,9 +29,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -481,7 +479,7 @@ impl Overview {
                     Button::new("default-channel")
                         .outline()
                         .label(shown)
-                        .icon(KitIcon::new(crate::icons::Icon::CaretDown).small())
+                        .icon(crate::icons::Icon::CaretDown.sized(14.))
                         .accessibility_label(tr::community_settings::default_channel_label())
                         .named_menu(
                             tr::community_settings::default_channel_label(),

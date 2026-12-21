@@ -489,13 +489,13 @@ fn actions(
         }
         Button::new("voice-leave")
             .danger()
-            .icon(Icon::PhoneDisconnect)
+            .icon(Icon::PhoneDisconnect.sized(18.))
             .label(tr::voice::leave_call_button())
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
     } else if super::may_join(sync, channel) {
         Button::new("voice-join")
             .primary()
-            .icon(Icon::Phone)
+            .icon(Icon::Phone.sized(18.))
             .label(join.to_owned())
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
     } else {
@@ -1185,13 +1185,13 @@ fn expand_button(
     calls: &Entity<super::live::Calls>,
     expanded: super::live::Expanded,
 ) -> AnyElement {
+    use crate::layout::IconButton as _;
+    use gpui_kit::component::Icon as KitIcon;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
-    use gpui_kit::component::{Icon as KitIcon, Sizable as _};
     let calls = calls.clone();
     Button::new(ElementId::Name(id.into()))
         .ghost()
-        .small()
-        .icon(KitIcon::new(Icon::CornersOut).small().text_color(white()))
+        .around(KitIcon::new(Icon::CornersOut).text_color(white()), 18., 6.)
         .accessibility_label(tr::voice::full_screen())
         .tooltip(tr::voice::full_screen())
         .on_click(move |_, _, cx| {

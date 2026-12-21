@@ -26,7 +26,6 @@ use aspen_wire::CommunityId;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::permissions::Permissions;
 use futures::FutureExt as _;
-use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -326,7 +325,7 @@ impl Invites {
                         Button::new("invite-community")
                             .outline()
                             .label(chosen)
-                            .icon(KitIcon::new(Icon::CaretDown).small())
+                            .icon(Icon::CaretDown.sized(14.))
                             .named_menu(tr::qr::dual_community(), move |menu, _, _| {
                                 let choices = std::iter::once((None, tr::qr::dual_no_community()))
                                     .chain(
@@ -483,7 +482,7 @@ impl Invites {
                         Button::new(("invite-copy", at))
                             .ghost()
                             .small()
-                            .icon(KitIcon::new(Icon::Copy))
+                            .icon(Icon::Copy.sized(14.))
                             .label(if copied {
                                 tr::admin::copied()
                             } else {
@@ -498,7 +497,7 @@ impl Invites {
                         Button::new(("invite-qr", at))
                             .ghost()
                             .small()
-                            .icon(KitIcon::new(Icon::QrCode))
+                            .icon(Icon::QrCode.sized(14.))
                             .label(tr::qr::qr_code())
                             .accessibility_label(tr::qr::invite_label(&code))
                             .disabled(self.share.is_none())

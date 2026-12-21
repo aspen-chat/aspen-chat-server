@@ -27,9 +27,7 @@ use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -212,7 +210,7 @@ impl Render for GameDialog {
                 let picker = Button::new("game-audio")
                     .outline()
                     .label(shown)
-                    .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                    .icon(Icon::CaretDown.sized(14.))
                     .accessibility_label(tr::voice::share_game_audio_label())
                     .named_menu(tr::voice::share_game_audio_label(), move |menu, _, _| {
                         options.iter().fold(menu, |menu, (key, name)| {

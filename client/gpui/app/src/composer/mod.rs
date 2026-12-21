@@ -69,9 +69,7 @@ use field::{Field, Writes};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -627,8 +625,8 @@ impl Composer {
     /// Schedule, with a clock.
     fn send_button(&self, can_send: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, label) = match self.scheduled_for {
-            None => (Icon::PaperPlaneRight.along_text(), tr::send()),
-            Some(_) => (Glyph::new(Icon::Clock), tr::scheduled::schedule()),
+            None => (Icon::PaperPlaneRight.along_text().size(px(20.)), tr::send()),
+            Some(_) => (Icon::Clock.sized(20.), tr::scheduled::schedule()),
         };
         Button::new("send")
             .primary()
@@ -794,7 +792,7 @@ impl Render for Composer {
         let tray = self.tray(cx);
         let paste = self.this.clone();
         let frame = self.field.frame("message-box", cx);
-        let smiley = field::smiley(&self.field, CONTROL, cx);
+        let smiley = field::smiley(&self.field, 20., CONTROL, cx);
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
