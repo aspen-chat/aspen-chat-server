@@ -146,6 +146,7 @@ mod tests {
     use crate::background::{Leaving, ask_before_leaving};
     use crate::layout::testing::TouchOnly;
     use crate::manage::report::{ReportTarget, open_report};
+    use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
     use aspen_client_core::i18n::tr;
     use aspen_client_core::net::{
         Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage,
@@ -157,11 +158,11 @@ mod tests {
     };
     use gpui_kit::base::LayoutDirection;
     use gpui_kit::component::button::Button;
-    use gpui_kit::component::menu::{
-        ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
-    };
+    use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
     use gpui_kit::component::{Root, WindowExt as _, v_flex};
-    use gpui_kit::test::{TestQueryExt as _, TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::test::{
+        TestEventExt as _, TestQueryExt as _, TestSupportExt as _, TestWindowExt as _,
+    };
     use gpui_kit::{
         AppContext as _, Bounds, Context, Empty, FocusHandle, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Point, Render, Role, Size, StatefulInteractiveElement as _,
@@ -285,14 +286,14 @@ mod tests {
                 .child(
                     Button::new("more")
                         .label("More")
-                        .dropdown_menu(move |menu, _, _| asks(menu)),
+                        .named_menu("More", move |menu, _, _| asks(menu)),
                 )
                 .child(
                     div()
                         .id("row")
                         .track_focus(&self.0)
                         .size_4()
-                        .context_menu(move |menu, _, _| asks(menu)),
+                        .named_context_menu("Row", move |menu, _, _| asks(menu)),
                 )
         }
     }
