@@ -384,7 +384,7 @@ pub mod incoming {
         clippy::too_many_arguments,
         reason = "the ring, where it rings, how its answer is told, and the window"
     )]
-    fn open(
+    pub(crate) fn open(
         sync: &Sync,
         key: RingKey,
         ring: VoiceRing,
@@ -444,6 +444,8 @@ pub mod incoming {
                 .close_button(false)
                 .overlay_closable(false)
                 .w(px(320.))
+                // Back would decline by accident, where the ring can wait.
+                .closes_on_back(false)
                 // Escape declines, as the TypeScript client's overlay does.
                 .on_cancel(move |_, window, cx| {
                     cancelled(false, window, cx);

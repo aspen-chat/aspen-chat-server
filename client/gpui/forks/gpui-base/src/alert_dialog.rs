@@ -287,6 +287,11 @@ impl AlertDialog {
         self.0 = self.0.close_on_escape(value);
         self
     }
+    /// Aspen fork: see [`Dialog::close_on_back`].
+    pub fn close_on_back(mut self, value: bool) -> Self {
+        self.0 = self.0.close_on_back(value);
+        self
+    }
     pub fn dismiss_below_y(mut self, value: Pixels) -> Self {
         self.0 = self.0.dismiss_below_y(value);
         self

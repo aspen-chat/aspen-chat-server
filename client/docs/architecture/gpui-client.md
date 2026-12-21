@@ -1652,9 +1652,15 @@ client does there ([Layout and touch](layout.md#touch)).
   member drawer, a dialog, a sheet, a popover, or a menu (each in the kit's forks), the gallery, a
   picture or a video made full screen (`Filling`), the emoji keyboard, and the message box's
   suggestions. Each draws gpui-base's `claims_back` first within itself, so of several the one drawn
-  last, in front, has the gesture. A dialog Escape does not close keeps it from what is beneath, and
-  with nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send
-  the gesture to each, alone and over one another.
+  last, in front, has the gesture. A dialog says whether it closes on it (`Dialog::closes_on_back`),
+  by default as it does on Escape; over one that does not, the gesture does nothing at all. So it
+  does over the recovery codes, which are shown once and would be lost, and over an incoming call,
+  which Escape declines but which a gesture made by accident would decline too: the call rings on.
+  (The TypeScript app goes back beneath either, and the codes go with the page that holds them.)
+
+  With nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send the
+  gesture to each, alone and over one another.
+
 - **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
   in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
   finger goes down, when it was sent, and everything the right-click menu offers, from the one list

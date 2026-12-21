@@ -788,11 +788,11 @@ rm Cargo.lock
 
   And in what the platform's back gesture does (`src/back.rs`): `claims_back`, drawn first within
   something open over the page, claims the gesture while it is drawn and puts the thing away once it
-  is committed, the one drawn last, in front, before any other; `withholds_back` keeps it from what
-  is beneath and leaves it the platform's. `Popover` and a modal `Sheet` claim it, and so does the
-  topmost `Dialog`, which is closed as by Escape, or withholds it where Escape does not close it.
-  Upstream's claim nothing, so on Android back leaves the app with a dialog open. The app's `back::`
-  tests hold it.
+  is committed, the one drawn last, in front, before any other. `Popover` and a modal `Sheet` claim
+  it, and so does the topmost `Dialog`, which it closes as Escape does. `Dialog::close_on_back`
+  (`gpui-component`'s `Dialog::closes_on_back`) says otherwise than Escape does; over a dialog it
+  does not close, it does nothing, there or beneath. Upstream's claim nothing, so on Android back
+  leaves the app with a dialog open. The app's `back::` tests hold it.
 
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
