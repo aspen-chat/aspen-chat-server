@@ -481,7 +481,7 @@ impl AccessView {
         let role_menu = Button::new("access-role")
             .outline()
             .label(shown)
-            .icon(KitIcon::new(Icon::CaretDown).small())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(tr::access::role_label())
             .named_menu(tr::access::role_label(), move |menu, _, _| {
                 roles.iter().fold(menu, |menu, (role, name)| {

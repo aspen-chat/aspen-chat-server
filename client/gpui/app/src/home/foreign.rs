@@ -14,7 +14,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, v_flex};
+use gpui_kit::component::{Icon as KitIcon, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -142,7 +142,7 @@ impl Render for ForeignScope {
                 .label(label)
                 .on_click(cx.listener(|screen, _, _, cx| screen.join(cx)));
             match icon {
-                Some(icon) => button.icon(KitIcon::new(icon).small()),
+                Some(icon) => button.icon(icon.sized(16.)),
                 None => button,
             }
             .into_any_element()

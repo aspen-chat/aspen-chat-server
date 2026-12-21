@@ -3,6 +3,7 @@
 //! opens over a dialog, keeps the focus in it, and gives it back as it goes.
 
 use crate::dialogs::{self, Enter};
+use crate::message_actions::ACTION_ICON;
 use crate::theme::ActiveTokens as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::dialog::{Dialog, DialogId};
@@ -97,7 +98,12 @@ impl RenderOnce for Choice {
             .px_4()
             .py_3()
             .text_color(ink)
-            .child(self.icon.flex_none().size(px(20.)).text_color(icon_ink))
+            .child(
+                self.icon
+                    .flex_none()
+                    .size(px(ACTION_ICON))
+                    .text_color(icon_ink),
+            )
             .child(div().flex_1().min_w_0().text_start(cx).child(self.label))
             .focus_visible(|row| row.bg(tokens.surface_hover))
             .active(|row| row.bg(tokens.surface_hover))

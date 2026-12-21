@@ -463,7 +463,7 @@ pub mod incoming {
                                     Button::new("incoming-decline")
                                         .danger()
                                         .flex_1()
-                                        .icon(Icon::PhoneX)
+                                        .icon(Icon::PhoneX.sized(18.))
                                         .label(tr::voice::decline())
                                         .on_click(move |_, window, cx| {
                                             window.close_dialog(cx);
@@ -474,7 +474,7 @@ pub mod incoming {
                                     Button::new("incoming-accept")
                                         .primary()
                                         .flex_1()
-                                        .icon(Icon::Phone)
+                                        .icon(Icon::Phone.sized(18.))
                                         .label(tr::voice::accept())
                                         .on_click(move |_, window, cx| {
                                             window.close_dialog(cx);

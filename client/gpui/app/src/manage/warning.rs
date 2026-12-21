@@ -15,7 +15,7 @@ use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Message;
 use aspen_wire::report::{ProfileAspect, ProfileSnapshot, Warning};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// The most a warning is drawn across (`max-w-xl`).
@@ -29,7 +29,7 @@ pub fn framed(message: &Message, sync: &Sync, body: AnyElement, cx: &App) -> Any
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.danger)
-        .child(KitIcon::new(Icon::ShieldWarning).small())
+        .child(Icon::ShieldWarning.sized(16.))
         .child(tr::reports::warning_label());
     let about = message
         .warning

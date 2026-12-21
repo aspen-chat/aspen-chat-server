@@ -9,6 +9,7 @@ use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::emoji_picker::{self, Clearing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::polls::keep_line_within;
@@ -288,7 +289,7 @@ impl PollForm {
                         Button::new(("poll-option-remove", key))
                             .ghost()
                             .flex_none()
-                            .icon(Icon::X)
+                            .around(Icon::X, 16., 6.)
                             .accessibility_label(remove.clone())
                             .tooltip(remove)
                             .disabled(!removable)
@@ -375,7 +376,7 @@ impl Render for PollForm {
                             Button::new("poll-add-option")
                                 .outline()
                                 .small()
-                                .icon(Icon::Plus)
+                                .icon(Icon::Plus.sized(14.))
                                 .label(tr::poll::add_option())
                                 .disabled(!addable)
                                 .on_click(cx.listener(|form, _, window, cx| {

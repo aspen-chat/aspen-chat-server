@@ -21,8 +21,9 @@ use crate::failure::{failure_text, say_failure};
 use crate::fonts;
 use crate::hold::{self, Hold};
 use crate::icons::Icon;
-use crate::layout::{FINGER_BUTTON, medium_window, touch_only};
+use crate::layout::{FINGER_BUTTON, IconButton as _, medium_window, touch_only};
 use crate::manage::colors::name_color;
+use crate::message_actions::ACTION_ICON;
 use crate::message_text::MessageText;
 use crate::motion::Pops;
 use crate::person_chip::on_the_way;
@@ -127,7 +128,8 @@ impl Chips<'_> {
                     .outline()
                     .compact()
                     .rounded(px(999.))
-                    .icon(Icon::Smiley)
+                    .h(self.chip_height())
+                    .icon(gpui_kit::component::Icon::new(Icon::Smiley).size(self.emoji_side()))
                     .accessibility_label(tr::add_reaction())
                     .tooltip(tr::add_reaction())
                     .on_click(move |_, window, cx| {
@@ -150,6 +152,15 @@ impl Chips<'_> {
                     .map(|(at, chip)| spoken::item(at, chip)),
             )
             .into_any_element()
+    }
+
+    /// How large a chip's emoji is drawn, and the icon of the chip that adds one.
+    fn emoji_side(&self) -> Rems {
+        self.text.sized(rems(CHIP_TEXT * CHIP_EMOJI))
+    }
+
+    fn chip_height(&self) -> Rems {
+        rems(CHIP_HEIGHT.max(self.emoji_side().0 * EMOJI_EXTENT + CHIP_ROOM))
     }
 
     fn chip(
@@ -176,7 +187,7 @@ impl Chips<'_> {
         // is `text_sm` as the message's size scales it: a glyph as text, which is scaled as the
         // count is, set solid, and a custom emoji's picture in a box as tall as that comes to.
         let size = rems(CHIP_TEXT * CHIP_EMOJI);
-        let tall = self.text.sized(size);
+        let tall = self.emoji_side();
         let shown = match &glyph {
             None => div()
                 .font(fonts::emoji_unscaled(cx))
@@ -231,7 +242,7 @@ impl Chips<'_> {
         let chip = Button::new(("reaction", at))
             .outline()
             .compact()
-            .h(rems(CHIP_HEIGHT.max(tall.0 * EMOJI_EXTENT + CHIP_ROOM)))
+            .h(self.chip_height())
             .rounded(px(999.))
             .border_color(if mine { tokens.ink_faint } else { tokens.line })
             .toggled(mine)
@@ -454,7 +465,7 @@ pub fn quick_row(
             Button::new("quick-add-reaction")
                 .ghost()
                 .small()
-                .icon(Icon::Smiley)
+                .icon(Icon::Smiley.sized(18.))
                 .accessibility_label(tr::add_reaction())
                 .tooltip(tr::add_reaction())
                 .on_click(move |_, window, cx| {
@@ -499,7 +510,7 @@ pub fn finger_quick_row(
         ))
         .child(
             finger_button("quick-add-reaction", cx)
-                .icon(Icon::Smiley)
+                .icon(Icon::Smiley.sized(ACTION_ICON))
                 .accessibility_label(tr::add_reaction())
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
@@ -852,9 +863,8 @@ impl Render for ReactionsDialog {
                         row.child(
                             Button::new(("remove-reactor", at))
                                 .ghost()
-                                .xsmall()
                                 .when(touch_only(), |button| button.size(FINGER_BUTTON))
-                                .icon(Icon::X)
+                                .around(Icon::X, 14., 4.)
                                 .accessibility_label(label.clone())
                                 .tooltip(label)
                                 .on_click(cx.listener(move |dialog, _, window, cx| {

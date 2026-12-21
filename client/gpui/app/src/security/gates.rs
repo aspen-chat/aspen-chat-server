@@ -51,7 +51,7 @@ fn page(
                         Button::new(SharedString::from(format!("{id}-sign-out")))
                             .outline()
                             .danger()
-                            .icon(Icon::SignOut)
+                            .icon(Icon::SignOut.sized(16.))
                             .label(tr::sign_out())
                             .on_click(move |_, _, cx| {
                                 let client = client.clone();

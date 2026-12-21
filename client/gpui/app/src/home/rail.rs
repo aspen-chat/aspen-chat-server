@@ -28,6 +28,7 @@ use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::joining::invites::{offers_invites, open_invites};
 use crate::joining::{AddStep, open_add_community};
+use crate::layout::IconButton as _;
 use crate::manage::menus::{self, LevelOf};
 use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
@@ -60,9 +61,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{
-    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Icon as KitIcon, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -897,6 +896,7 @@ impl Home {
             .child(drag_handle(
                 ElementId::Name(format!("drag-{key}").into()),
                 drag_label.clone().into(),
+                12.,
                 None,
                 false,
                 {
@@ -1106,8 +1106,7 @@ impl Home {
             format!("folder-options-{}", folder.id).into(),
         ))
         .ghost()
-        .xsmall()
-        .icon(Icon::DotsThree)
+        .around(Icon::DotsThree, 12., 2.)
         .accessibility_label(options.clone())
         .tooltip(options.clone())
         .rounded_full()

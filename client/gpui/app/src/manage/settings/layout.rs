@@ -9,7 +9,7 @@ use crate::failure::failure_text;
 use crate::home::CarriedRow as _;
 use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
 use crate::icons::Icon;
-use crate::layout::{FINGER_BUTTON, touch_only};
+use crate::layout::{FINGER_BUTTON, IconButton as _, touch_only};
 use crate::manage::add::CreateCategory;
 use crate::manage::{failed, hint, open, open_confirm, open_name_form};
 use crate::motion::Glides;
@@ -24,7 +24,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CategoryId, ChannelId, CommunityId};
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -356,9 +356,8 @@ fn row_button(
 ) -> AnyElement {
     Button::new(SharedString::from(id))
         .ghost()
-        .xsmall()
+        .around(icon, 14., 4.)
         .when(touch_only(), |button| button.size(FINGER_BUTTON))
-        .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
         .on_click(move |_, window, cx| on_click(window, cx))
@@ -436,6 +435,7 @@ impl Render for Layout {
                             line.child(drag_handle(
                                 SharedString::from(format!("drag-{key}")),
                                 drag_label.clone(),
+                                14.,
                                 None,
                                 true,
                                 move |window, cx| {
@@ -447,12 +447,12 @@ impl Render for Layout {
                         }
                         // Keeps the names in line with those of rows that move.
                         false => line.child(
-                            KitIcon::new(Icon::DotsSixVertical)
-                                .small()
+                            Icon::DotsSixVertical
+                                .sized(18.)
                                 .text_color(gpui_kit::transparent_black()),
                         ),
                     })
-                    .children(glyph.map(|glyph| KitIcon::new(glyph).small()))
+                    .children(glyph.map(|glyph| glyph.sized(16.)))
                     .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
                     .when(movable, |line| line.children(self.row_buttons(s)))
                     .when(movable, |line| {
@@ -524,7 +524,7 @@ impl Render for Layout {
                     h_flex().child(
                         Button::new("layout-new-category")
                             .outline()
-                            .icon(Icon::Plus)
+                            .icon(Icon::Plus.sized(14.))
                             .label(tr::new_category())
                             .on_click(move |_, window, cx| {
                                 let form = cx.new(|cx| {

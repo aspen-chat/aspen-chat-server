@@ -350,7 +350,7 @@ impl Conversation {
                 .gap_1()
                 .text_sm()
                 .text_color(theme.danger)
-                .child(Glyph::new(Icon::WarningCircle).small().mt_0p5())
+                .child(Icon::WarningCircle.sized(16.).mt_0p5())
                 .child(v_flex().flex_1().min_w_0().child(said).children(reason))
                 .into_any_element()
         });
@@ -634,7 +634,7 @@ impl Conversation {
                                     .items_center()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(Glyph::new(Icon::Check).xsmall())
+                                    .child(Icon::Check.sized(12.))
                                     .child(tr::pending::uploaded()),
                             ),
                     )

@@ -8,7 +8,7 @@
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::list_and_pick;
+use crate::layout::{IconButton as _, list_and_pick};
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
 use crate::spoken;
@@ -348,8 +348,7 @@ impl Roles {
                             row.child(
                                 Button::new(SharedString::from(format!("role-up-{}", id.0)))
                                     .ghost()
-                                    .xsmall()
-                                    .icon(Icon::ArrowUp)
+                                    .around(Icon::ArrowUp, 14., 4.)
                                     .accessibility_label(tr::roles::move_up(&name))
                                     .disabled(index + 1 == movable.len())
                                     .on_click(cx.listener(move |roles, _, window, cx| {
@@ -359,8 +358,7 @@ impl Roles {
                             .child(
                                 Button::new(SharedString::from(format!("role-down-{}", id.0)))
                                     .ghost()
-                                    .xsmall()
-                                    .icon(Icon::ArrowDown)
+                                    .around(Icon::ArrowDown, 14., 4.)
                                     .accessibility_label(tr::roles::move_down(&name))
                                     .disabled(index == 0)
                                     .on_click(cx.listener(move |roles, _, window, cx| {
@@ -388,7 +386,7 @@ impl Roles {
                     Button::new("role-create")
                         .outline()
                         .small()
-                        .icon(Icon::Plus)
+                        .icon(Icon::Plus.sized(14.))
                         .label(tr::roles::create())
                         .on_click(cx.listener(|roles, _, window, cx| roles.create(window, cx))),
                 )

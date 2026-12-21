@@ -665,7 +665,7 @@ impl Controls {
         };
         let key = self.key;
         Button::new(SharedString::from(format!("play-{}", self.id)))
-            .icon(icon)
+            .icon(icon.sized(16.))
             .accessibility_label(label.clone())
             .tooltip(label)
             .on_click(move |_, _, cx| Players::press_play(key, cx))
@@ -686,7 +686,7 @@ impl Controls {
         Button::new(SharedString::from(format!("mute-{}", self.id)))
             .ghost()
             .compact()
-            .icon(icon)
+            .icon(icon.sized(16.))
             .accessibility_label(label.clone())
             .tooltip(label)
             .on_click(move |_, _, cx| Players::press_mute(key, cx))
@@ -860,7 +860,7 @@ impl RenderOnce for SoundPlayer {
             .compact()
             .min_w_0()
             .flex_shrink(1.)
-            .icon(Icon::Paperclip)
+            .icon(Icon::Paperclip.sized(14.))
             .label(file.file_name.clone())
             .tooltip(file.file_name.clone())
             .text_color(theme.link)
@@ -877,7 +877,12 @@ impl RenderOnce for SoundPlayer {
                     .gap_1()
                     .child(name_link)
                     .child(div().flex_1())
-                    .child(controls.mute_button().text_color(tokens.ink_muted))
+                    .child(
+                        controls
+                            .mute_button()
+                            .size(px(24.))
+                            .text_color(tokens.ink_muted),
+                    )
                     .children(controls.volume_slider(None)),
             )
             .child(

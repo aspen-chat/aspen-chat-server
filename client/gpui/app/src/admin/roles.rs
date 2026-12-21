@@ -9,7 +9,7 @@ use crate::copy_id::{CopyIdButton, IdThing};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::list_and_pick;
+use crate::layout::{IconButton as _, list_and_pick};
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
 use crate::spoken;
@@ -370,8 +370,7 @@ impl DeploymentRoles {
                                     id.0
                                 )))
                                 .ghost()
-                                .xsmall()
-                                .icon(Icon::ArrowUp)
+                                .around(Icon::ArrowUp, 14., 4.)
                                 .accessibility_label(tr::roles::move_up(&name))
                                 .tooltip(tr::roles::move_up(&name))
                                 .disabled(index + 1 == movable.len())
@@ -383,8 +382,7 @@ impl DeploymentRoles {
                                     id.0
                                 )))
                                 .ghost()
-                                .xsmall()
-                                .icon(Icon::ArrowDown)
+                                .around(Icon::ArrowDown, 14., 4.)
                                 .accessibility_label(tr::roles::move_down(&name))
                                 .tooltip(tr::roles::move_down(&name))
                                 .disabled(index == 0)
@@ -422,7 +420,7 @@ impl DeploymentRoles {
                     Button::new("deployment-role-create")
                         .outline()
                         .small()
-                        .icon(Icon::Plus)
+                        .icon(Icon::Plus.sized(14.))
                         .label(tr::roles::create())
                         .on_click(cx.listener(|view, _, _, cx| view.create(cx))),
                 )

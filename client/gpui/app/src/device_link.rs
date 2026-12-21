@@ -66,7 +66,7 @@ pub fn other_device_buttons(client: &Client, io: &Io) -> Div {
         .child(
             Button::new("device-link-show")
                 .outline()
-                .icon(Icon::DeviceMobile)
+                .icon(Icon::DeviceMobile.sized(18.))
                 .label(label.clone())
                 .on_click(move |_, window, cx| {
                     open_code(&shown.0, &shown.1, label.clone(), window, cx)
@@ -75,7 +75,7 @@ pub fn other_device_buttons(client: &Client, io: &Io) -> Div {
         .child(
             Button::new("device-link-type")
                 .outline()
-                .icon(Icon::Keyboard)
+                .icon(Icon::Keyboard.sized(18.))
                 .label(tr::device_link::type_instead())
                 .on_click(move |_, window, cx| open_typing(&typed.0, &typed.1, window, cx)),
         )
@@ -493,7 +493,7 @@ impl CodeShown {
     fn new_code_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("device-link-new-code")
             .primary()
-            .icon(Icon::ArrowClockwise)
+            .icon(Icon::ArrowClockwise.sized(16.))
             .label(tr::device_link::new_code())
             .on_click(cx.listener(|shown, _, window, cx| shown.make(window, cx)))
     }
@@ -552,11 +552,7 @@ pub(crate) fn caution(id: &'static str, text: String, cx: &App) -> impl IntoElem
         .px_3()
         .py_2()
         .text_sm()
-        .child(
-            gpui_kit::component::Icon::new(Icon::Warning)
-                .text_color(tokens.away)
-                .flex_none(),
-        )
+        .child(Icon::Warning.sized(18.).text_color(tokens.away).flex_none())
         .child(div().flex_1().min_w_0().child(text))
         .test_support()
 }

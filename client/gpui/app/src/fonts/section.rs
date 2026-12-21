@@ -17,7 +17,7 @@ use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Storage;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -184,7 +184,7 @@ impl FontsSection {
                     Button::new(id)
                         .outline()
                         .child(div().font(shown_font).child(shown.clone()))
-                        .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                        .icon(Icon::CaretDown.sized(14.))
                         .accessibility_label(format!("{label}, {shown}"))
                         .named_menu(label, move |menu, _, _| {
                             options.iter().fold(menu, |menu, (family, name, font)| {
@@ -303,7 +303,7 @@ impl Render for FontsSection {
                 h_flex().child(
                     Button::new("settings-font-add")
                         .outline()
-                        .icon(Icon::Plus)
+                        .icon(Icon::Plus.sized(16.))
                         .label(tr::fonts::add())
                         .on_click(move |_, _, cx| {
                             let _ =

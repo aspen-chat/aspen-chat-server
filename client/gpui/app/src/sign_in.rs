@@ -382,7 +382,7 @@ impl SignIn {
                 step.child(
                     Button::new("sign-in-passkey")
                         .outline()
-                        .icon(Icon::Key)
+                        .icon(Icon::Key.sized(18.))
                         .label(match self.passkeys {
                             Some(passkeys) if self.pending == Pending::Passkey => {
                                 passkeys.waiting()
@@ -398,7 +398,7 @@ impl SignIn {
                 let waiting = self.pending == Pending::Provider(id);
                 Button::new(("sign-in-provider", at))
                     .outline()
-                    .icon(Icon::SignIn)
+                    .icon(Icon::SignIn.sized(18.))
                     .label(if waiting {
                         handoff::provider_waiting(&provider.name)
                     } else {
@@ -483,7 +483,7 @@ impl SignIn {
                 step.child(
                     Button::new("verify-passkey")
                         .outline()
-                        .icon(Icon::Key)
+                        .icon(Icon::Key.sized(18.))
                         .label(if self.pending == Pending::Passkey {
                             passkeys.waiting()
                         } else {

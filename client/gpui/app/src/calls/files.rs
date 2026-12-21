@@ -147,7 +147,7 @@ pub fn panel(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement>
         let calls = calls.clone();
         Button::new("files-offer")
             .outline()
-            .icon(Icon::FileArrowUp)
+            .icon(Icon::FileArrowUp.sized(16.))
             .label(tr::files::offer())
             .on_click(move |_, window, cx| open_offer(&calls, relay_mbps, window, cx))
     });
@@ -659,7 +659,7 @@ impl Render for OfferForm {
             Button::new("offer-validity")
                 .outline()
                 .label(validity_name(self.validity))
-                .icon(KitIcon::new(Icon::CaretDown).small())
+                .icon(Icon::CaretDown.sized(14.))
                 .accessibility_label(tr::files::valid_for())
                 .named_menu(tr::files::valid_for(), move |menu, _, _| {
                     VALIDITY_CHOICES.iter().fold(menu, |menu, seconds| {

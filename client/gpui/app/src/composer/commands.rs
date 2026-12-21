@@ -34,7 +34,7 @@ use aspen_client_core::net::Error;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::{Sent, Sync};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, UserId};
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -493,8 +493,8 @@ impl Field {
                     Leading::Picture { name, icon } => {
                         avatar(name, *icon, AvatarSize::Xs, &self.sync, cx)
                     }
-                    Leading::Icon(icon) => Glyph::new(*icon)
-                        .small()
+                    Leading::Icon(icon) => icon
+                        .sized(18.)
                         .text_color(theme.muted_foreground)
                         .into_any_element(),
                 };

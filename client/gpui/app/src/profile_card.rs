@@ -17,7 +17,8 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::home::Home;
-use crate::icons::Icon;
+use crate::icons::{Icon, Weight};
+use crate::layout::IconButton as _;
 use crate::manage::bans::open_ban;
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::report::{ReportTarget, open_report};
@@ -42,9 +43,7 @@ use aspen_wire::{ChannelId, CommunityId, IconId, RoleId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{
-    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -494,8 +493,7 @@ impl ProfileCard {
         let label = tr::user_menu::label(name);
         Button::new("card-menu")
             .ghost()
-            .small()
-            .icon(Icon::DotsThree)
+            .around(Icon::DotsThree, 18., 4.)
             .accessibility_label(label.clone())
             .tooltip(label.clone())
             .named_menu(label, move |menu, window, cx| {
@@ -614,8 +612,7 @@ impl ProfileCard {
                         chip.child(
                             Button::new(("card-take-role", at))
                                 .ghost()
-                                .xsmall()
-                                .icon(KitIcon::new(Icon::X).xsmall())
+                                .around(Icon::X.weight(Weight::Bold), 10., 3.)
                                 .accessibility_label(tr::profile::remove_role(&role_name, name))
                                 .tooltip(tr::profile::remove_role(&role_name, name))
                                 .disabled(pending)
@@ -629,8 +626,7 @@ impl ProfileCard {
         let add = (!addable.is_empty()).then(|| {
             Button::new("card-give-role")
                 .outline()
-                .xsmall()
-                .icon(KitIcon::new(Icon::Plus).xsmall())
+                .around(Icon::Plus, 12., 6.)
                 .accessibility_label(tr::profile::add_role(name))
                 .tooltip(tr::profile::add_role(name))
                 .disabled(pending)
@@ -819,7 +815,7 @@ impl Render for ProfileCard {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.ink_faint)
-                                .child(KitIcon::new(Icon::Prohibit).xsmall())
+                                .child(Icon::Prohibit.sized(12.))
                                 .child(tr::blocking::blocked())
                                 .test_support(),
                         )
@@ -871,7 +867,7 @@ impl Render for ProfileCard {
                         .hover(|style| style.underline())
                         .focus_visible(|style| style.underline())
                         .on_click(move |_, _, cx| cx.open_url(&address))
-                        .child(KitIcon::new(Icon::EnvelopeSimple).xsmall())
+                        .child(Icon::EnvelopeSimple.sized(14.))
                         .child(email),
                 )
             })
@@ -914,7 +910,7 @@ impl Render for ProfileCard {
                                     Button::new("card-message")
                                         .primary()
                                         .flex_1()
-                                        .icon(Icon::ChatCircle)
+                                        .icon(Icon::ChatCircle.sized(16.))
                                         .label(tr::profile::message())
                                         .disabled(self.messaging.pending)
                                         .on_click(cx.listener(|card, _, window, cx| {
@@ -927,7 +923,7 @@ impl Render for ProfileCard {
                                 row.child(
                                     Button::new("card-call")
                                         .outline()
-                                        .icon(Icon::Phone)
+                                        .icon(Icon::Phone.sized(16.))
                                         .accessibility_label(label.clone())
                                         .tooltip(label)
                                         .disabled(self.messaging.pending)
@@ -961,7 +957,7 @@ impl Render for ProfileCard {
                         .when(confirming, |button| button.danger())
                         .when(!confirming, |button| button.outline())
                         .w_full()
-                        .icon(Icon::Prohibit)
+                        .icon(Icon::Prohibit.sized(16.))
                         .label(if blocked {
                             tr::blocking::unblock()
                         } else {
@@ -976,7 +972,7 @@ impl Render for ProfileCard {
                     Button::new("card-report-profile")
                         .outline()
                         .w_full()
-                        .icon(Icon::Flag)
+                        .icon(Icon::Flag.sized(16.))
                         .label(tr::reports::report_profile())
                         .accessibility_label(tr::reports::report_profile_label(&reported))
                         .on_click(move |_, window, cx| {
@@ -999,7 +995,7 @@ impl Render for ProfileCard {
                             Button::new("card-report-nickname")
                                 .outline()
                                 .w_full()
-                                .icon(Icon::Flag)
+                                .icon(Icon::Flag.sized(16.))
                                 .label(tr::reports::report_nickname())
                                 .on_click(move |_, window, cx| {
                                     open_report(
@@ -1044,7 +1040,7 @@ impl Render for ProfileCard {
                                 .outline()
                                 .w_full()
                                 .text_color(tokens.danger)
-                                .icon(Icon::Gavel)
+                                .icon(Icon::Gavel.sized(16.))
                                 .label(tr::user_menu::ban())
                                 .accessibility_label(tr::members::ban_heading(&named))
                                 .on_click(move |_, window, cx| {

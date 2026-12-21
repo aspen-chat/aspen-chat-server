@@ -7,9 +7,9 @@
 
 use crate::announce::announce;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::reorder::Step;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -150,21 +150,21 @@ impl Rows {
     }
 }
 
-/// The handle, named `label`, that screen reader users drag a row with, as the TypeScript client's
+/// The handle, named `label` and its dots `side` pixels across, that screen reader users drag a row with, as the TypeScript client's
 /// `slot="drag"` button is: pressing it calls `pick_up`, which picks the row up (`Rows::pick_up`).
 /// It is no Tab stop, the row being one, and shows while the pointer is over the row's `group`,
 /// when there is one, or while `shown`.
 pub fn drag_handle(
     id: impl Into<ElementId>,
     label: SharedString,
+    side: f32,
     group: Option<SharedString>,
     shown: bool,
     pick_up: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Button {
     Button::new(id)
         .ghost()
-        .xsmall()
-        .icon(Icon::DotsSixVertical)
+        .around(Icon::DotsSixVertical, side, 2.)
         .tooltip(label)
         .tab_stop(false)
         .when(!shown, |button| button.opacity(0.).not_by_touch())

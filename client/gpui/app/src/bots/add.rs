@@ -27,7 +27,7 @@ use aspen_wire::{CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// What the deployment says of the bot the link names.
@@ -255,7 +255,7 @@ impl BotAddScreen {
                             Button::new("bot-add-community")
                                 .outline()
                                 .label(chosen_name)
-                                .icon(KitIcon::new(Icon::CaretDown).small())
+                                .icon(Icon::CaretDown.sized(14.))
                                 .named_menu(tr::bots::add_community(), move |menu, _, _| {
                                     places.iter().fold(menu, |menu, (id, name)| {
                                         let (view, id) = (view.clone(), *id);

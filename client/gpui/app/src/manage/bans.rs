@@ -10,6 +10,7 @@ use crate::date_field::{DateField, DateFieldEvent};
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::replies::person_name;
 use crate::schedule_form::offset_of;
@@ -40,7 +41,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -179,7 +180,7 @@ impl BanFields {
         let button = Button::new(id)
             .outline()
             .label(name(current))
-            .icon(KitIcon::new(Icon::CaretDown).small())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(label.clone())
             .named_menu(label.clone(), move |menu, _, _| {
                 all.iter().fold(menu, |menu, choice| {
@@ -719,8 +720,7 @@ impl BulkBanDialog {
         let picked = self.picked(preview);
         let back = Button::new("bulk-ban-back")
             .ghost()
-            .small()
-            .icon(Icon::ArrowLeft.along_text())
+            .around(Icon::ArrowLeft.along_text(), 18., 4.)
             .accessibility_label(tr::back())
             .on_click(cx.listener(|dialog, _, _, cx| {
                 dialog.step = Step::Window;

@@ -9,7 +9,6 @@ use crate::named_menu::NamedDropdownMenu as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::qr::{MARK_SVG, QrDrawing};
 use aspen_client_io::Io;
-use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
@@ -169,7 +168,7 @@ pub fn invite_qr(
     let download = Button::new(ElementId::NamedChild(Arc::new(id.clone()), "save".into()))
         .outline()
         .small()
-        .icon(KitIcon::new(Icon::DownloadSimple))
+        .icon(Icon::DownloadSimple.sized(14.))
         .label(tr::qr::download())
         .named_menu(tr::qr::download(), move |menu, _, _| {
             [(tr::qr::png(), true), (tr::qr::svg(), false)]

@@ -18,6 +18,7 @@ use super::describe::Describe;
 use crate::dialogs::Enter;
 use crate::gallery::Gallery;
 use crate::icons::{Icon, Weight};
+use crate::layout::{IconButton as _, touch_only};
 use crate::media::{Fit, Media, Seen};
 use crate::motion::Appear;
 use crate::tip::Tip as _;
@@ -925,8 +926,7 @@ impl Composer {
         let control = |what: &str, glyph: Glyph, label: String| {
             Button::new(key(what))
                 .ghost()
-                .xsmall()
-                .icon(glyph)
+                .around(glyph, 14., if touch_only() { 6. } else { 2. })
                 .accessibility_label(label.clone())
                 .tooltip(label)
         };

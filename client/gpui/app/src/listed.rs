@@ -13,6 +13,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::embed::{self, BrowserView};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
@@ -40,7 +41,7 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -464,8 +465,7 @@ impl RowAction {
         let run = self.run.clone();
         Button::new(self.id.clone())
             .ghost()
-            .xsmall()
-            .icon(self.icon)
+            .around(self.icon, 16., 2.)
             .accessibility_label(self.label.clone())
             .tooltip(self.label.clone())
             .on_click(move |_, window, cx| run(window, cx))

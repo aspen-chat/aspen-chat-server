@@ -4,8 +4,8 @@
 use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::layout::medium_screen;
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::Icon as Glyph;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, IntoElement, Length, ParentElement as _, Pixels, Styled as _, Window, div, px,
@@ -32,19 +32,34 @@ pub fn medium_window(window: &Window) -> bool {
 /// middle of one to the next's is [`TOUCH_AREA`].
 pub const FINGER_BUTTON: Pixels = px(36.);
 
-/// How large a button of a bar is drawn: small beside a mouse, and under a finger large enough that
-/// its neighbours leave it [`TOUCH_AREA`].
-pub trait BarButton: Sizable {
-    fn in_a_bar(self) -> Self {
-        if touch_only() {
-            self.with_size(Size::Medium)
+/// The least a button of a bar is drawn under a finger, where its neighbours leave it
+/// [`TOUCH_AREA`].
+const BAR_FINGER_BUTTON: f32 = 32.;
+
+/// A button that is only an icon, `side` pixels across with `pad` pixels around it, as the
+/// TypeScript client makes one of an icon's size and the button's padding.
+pub trait IconButton {
+    fn around(self, icon: impl Into<Glyph>, side: f32, pad: f32) -> Self;
+
+    /// As [`IconButton::around`], one of a bar, which a finger gets larger.
+    fn in_a_bar(self, icon: impl Into<Glyph>, side: f32, pad: f32) -> Self;
+}
+
+impl IconButton for Button {
+    fn around(self, icon: impl Into<Glyph>, side: f32, pad: f32) -> Self {
+        self.icon(icon.into().size(px(side)))
+            .size(px(side + 2. * pad))
+    }
+
+    fn in_a_bar(self, icon: impl Into<Glyph>, side: f32, pad: f32) -> Self {
+        let button = self.around(icon, side, pad);
+        if touch_only() && side + 2. * pad < BAR_FINGER_BUTTON {
+            button.size(px(BAR_FINGER_BUTTON))
         } else {
-            self.small()
+            button
         }
     }
 }
-
-impl BarButton for Button {}
 
 /// 1 where the inline end is the right, -1 where it is the left, by which a distance across the
 /// window becomes one along the way text runs.

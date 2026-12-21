@@ -6,11 +6,12 @@
 
 use super::live::{Calls, Expanded};
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::person_chip::name_in;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
+use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -188,8 +189,7 @@ impl FullScreen {
                         .child(
                             Button::new("call-exit-full-screen")
                                 .ghost()
-                                .small()
-                                .icon(KitIcon::new(Icon::CornersIn).small().text_color(white()))
+                                .around(KitIcon::new(Icon::CornersIn).text_color(white()), 18., 6.)
                                 .accessibility_label(tr::voice::exit_full_screen())
                                 .tooltip(tr::voice::exit_full_screen())
                                 .accessibility_description(tr::voice::exit_full_screen_hint())

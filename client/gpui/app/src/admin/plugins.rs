@@ -11,7 +11,7 @@ use super::held;
 use super::parts::{Read, note, read_failed, section};
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::medium_window;
+use crate::layout::{IconButton as _, medium_window};
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::settings_form::{OnSave, SettingsForm};
@@ -27,7 +27,7 @@ use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -281,8 +281,7 @@ impl Plugins {
                 if up { "up" } else { "down" }
             )))
             .ghost()
-            .small()
-            .icon(if up { Icon::ArrowUp } else { Icon::ArrowDown })
+            .around(if up { Icon::ArrowUp } else { Icon::ArrowDown }, 16., 4.)
             .tooltip(label.clone())
             .accessibility_label(label)
             .on_click(
@@ -390,7 +389,7 @@ impl Plugins {
                     Button::new(SharedString::from(format!("admin-plugin-mode-{id}")))
                         .outline()
                         .label(shown.clone())
-                        .icon(KitIcon::new(Icon::CaretDown).small())
+                        .icon(Icon::CaretDown.sized(14.))
                         .accessibility_label(label.clone())
                         .accessibility_description(shown)
                         .disabled(pending)

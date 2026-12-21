@@ -10,7 +10,7 @@
 
 use super::live::{Calls, chosen};
 use crate::device_choice::{self, Choice, Listed, notification_defaults, system_default};
-use crate::icons::Icon;
+use crate::icons::{Icon, Weight};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -23,7 +23,7 @@ use aspen_client_webrtc::Device;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// A volume slider's step, in percent.
@@ -247,8 +247,9 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
     let (sync, calls) = (sync.clone(), calls.clone());
     Button::new(SharedString::from(format!("call-{}-options", kind.id())))
         .ghost()
-        .xsmall()
-        .icon(KitIcon::new(Icon::CaretUp).xsmall())
+        .icon(Icon::CaretUp.weight(Weight::Bold).sized(12.))
+        .w(px(14.))
+        .h(px(24.))
         .accessibility_label(label.clone())
         .tooltip(label.clone())
         .named_menu(label.clone(), move |menu, window, cx| {
