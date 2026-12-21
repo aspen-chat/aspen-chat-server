@@ -21,6 +21,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage as _};
 use aspen_client_core::presence::{CHOICES, duration_name, status_name};
 use aspen_client_io::{Io, Profile};
+use aspen_gpui::settings::Section;
 use aspen_wire::user::UserOnlineStatus;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -29,7 +30,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
     Kept, answer_yes, click, click_label, linger, open_at, reveal, reveal_in_settings, save,
-    settle, type_into,
+    settle, show_section, type_into,
 };
 
 /// The desktop app's attributions, as its build script lists them for this machine.
@@ -260,29 +261,12 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
         .capture_screenshot(window)
         .expect("a picture of the window");
     click_label(cx, window, &tr::settings::title());
-    settle(cx, window, |window| {
-        window
-            .try_find_by_label(&tr::settings::title_bar())
-            .is_some()
-    });
+    show_section(cx, window, Section::Appearance);
     linger(cx, window, Duration::from_millis(300));
     let after = cx
         .capture_screenshot(window)
         .expect("a picture of the window");
     save(cx, window, directory, "title-strip-dialog");
-    // Its sections stand in columns in a window this wide (`plane_columns`).
-    let lefts: std::collections::BTreeSet<i32> = cx
-        .update_window(window, |_, window, _| {
-            (0..)
-                .map_while(|at| window.try_find(SharedString::from(format!("plane-{at}"))))
-                .map(|plane| f32::from(plane.bounds().left()).round() as i32)
-                .collect()
-        })
-        .unwrap();
-    assert!(
-        lefts.len() > 1,
-        "Settings' sections in one column: {lefts:?}"
-    );
     let scale = cx
         .update_window(window, |_, window, _| window.scale_factor())
         .unwrap();
@@ -310,7 +294,7 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
     );
 
     // Keeping the desktop's title bar, which the desktop draws.
-    reveal_in_settings(cx, window, &tr::settings::title_bar());
+    reveal_in_settings(cx, window, Section::Appearance, &tr::settings::title_bar());
     click_label(cx, window, &tr::settings::title_bar());
     settle(cx, window, |window| {
         window.find_by_label(&tr::settings::title_bar()).checked() == Some(false)
@@ -320,7 +304,7 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
     // A desktop that draws none leaves the window the strip.
     decorated_by_app(cx, window, true);
     save(cx, window, directory, "title-strip-desktop-draws-none");
-    reveal_in_settings(cx, window, &tr::settings::title_bar());
+    reveal_in_settings(cx, window, Section::Appearance, &tr::settings::title_bar());
     click_label(cx, window, &tr::settings::title_bar());
     settle(cx, window, |window| {
         window.find_by_label(&tr::settings::title_bar()).checked() == Some(true)
@@ -612,22 +596,24 @@ fn main() {
     // The zoom, chosen in Settings, beside the choice of title bar where there is one.
     click_label(&mut cx, window, &tr::back_home());
     click_label(&mut cx, window, &tr::settings::title());
-    settle(&mut cx, window, |window| {
-        window.try_find_by_label(&tr::settings::zoom()).is_some()
-    });
     // The zoom's slider steps through `zoom::STEPS` by its keys, from its start (50%) to 125%.
-    reveal_in_settings(&mut cx, window, &tr::settings::zoom());
+    reveal_in_settings(&mut cx, window, Section::Appearance, &tr::settings::zoom());
     click_label(&mut cx, window, &tr::settings::zoom());
     support::drive::press(&mut cx, window, "home");
     for _ in 0..7 {
         support::drive::press(&mut cx, window, "right");
     }
     settle(&mut cx, window, |window| window.zoom() == 1.25);
-    reveal_in_settings(&mut cx, window, &tr::settings::zoom());
+    reveal_in_settings(&mut cx, window, Section::Appearance, &tr::settings::zoom());
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "settings-zoomed");
     if aspen_gpui::title_bar::CHOOSABLE {
-        reveal_in_settings(&mut cx, window, &tr::settings::title_bar());
+        reveal_in_settings(
+            &mut cx,
+            window,
+            Section::Appearance,
+            &tr::settings::title_bar(),
+        );
         linger(&mut cx, window, Duration::from_millis(300));
         save(&mut cx, window, &directory, "settings-title-bar");
     }

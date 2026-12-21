@@ -276,6 +276,29 @@ export class App {
     await this.page.keyboard.type(text);
   }
 
+  /** Shows the list of Settings' sections, with what stands under it, in Settings that are open:
+   *  the way back to it where one pane shows a section in its place. */
+  async settings_list() {
+    const back = "Back to all settings";
+    const shown = await this.until(async () => {
+      const tree = await this.tree();
+      return (
+        (tree.all(back, "Button")[0] && back) || (tree.all("Settings", "TabList")[0] && "list")
+      );
+    }, "Settings");
+    if (shown === back) {
+      await this.press(back, "Button");
+      await this.find("Settings", "TabList");
+    }
+  }
+
+  /** Shows Settings' section `name`, in Settings that are open. */
+  async section(name) {
+    await this.settings_list();
+    await this.press(name, "Tab");
+    await this.find(name, "TabPanel");
+  }
+
   /** Saves the page as a person sees it. */
   async shot(name) {
     const path = join(this.directory, `${String(this.shots++).padStart(2, "0")}-${name}.png`);

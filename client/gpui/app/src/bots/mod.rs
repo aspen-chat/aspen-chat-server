@@ -35,6 +35,7 @@ use aspen_wire::message_enum::request::UserUpdateRequest;
 use aspen_wire::permissions::Permissions;
 use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -882,7 +883,7 @@ impl BotsDialog {
                                 view.set_public(id, *checked, cx)
                             })),
                     )
-                    .child(hint(tr::bots::public_hint(), cx).pl(px(24.))),
+                    .child(hint(tr::bots::public_hint(), cx).ps(px(24.), cx)),
             )
             .child(
                 v_flex()

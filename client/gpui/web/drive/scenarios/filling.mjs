@@ -50,13 +50,19 @@ export default async function filling({ signed_in }) {
 
   await opened("Settings", pressed("Settings"));
   // Bots are a developer's.
+  await app.section("Developer");
   await app.press("Developer mode", "CheckBox");
-  for (const dialog of ["Sign-in and security", "Your bots", "About Aspen"]) {
-    await opened(dialog, reached(dialog));
-    await put_away(app, dialog);
-  }
+  await opened("Your bots", reached("Your bots"));
+  await put_away(app, "Your bots");
+  await app.settings_list();
+  await opened("About Aspen", reached("About Aspen"));
+  await put_away(app, "About Aspen");
+  await app.section("Account");
+  await opened("Sign-in and security", reached("Sign-in and security"));
+  await put_away(app, "Sign-in and security");
   await opened("Your profile", reached("Edit profile"), { writes: "Display name" });
   await put_away(app, "Your profile");
+  await app.section("Developer");
   await app.press("Developer mode", "CheckBox");
   await put_away(app, "Settings");
   await opened(/ settings$/, pressed("Community settings"));

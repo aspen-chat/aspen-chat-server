@@ -28,13 +28,16 @@ const elements_alone = () => {
   delete AudioContext.prototype.setSinkId;
 };
 
-const CHOICE = "Notification sounds";
+/** The choice's button, which says what is chosen after its name. */
+const CHOICE = /^Notification sounds, /;
 
 /** Opens Settings at the choice of speaker. */
 async function at_the_choice(app) {
   await app.click("Settings", "Button");
   await app.fill("Search settings", "notification sounds");
-  await app.click(`${CHOICE}, Audio and video`, "Button");
+  const found = "Notification sounds, Audio and video";
+  await app.click(found, "Button");
+  await app.gone(found, "Button");
   return app.find(CHOICE, "Button");
 }
 

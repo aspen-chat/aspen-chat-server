@@ -34,10 +34,11 @@ function kept(app) {
   });
 }
 
-/** Opens Settings and brings `name` into view. */
+/** Opens Settings' Fonts and brings `name` into view. */
 async function settings_at(app, name, role) {
   await app.click("Settings", "Button");
-  const { x, y } = (await app.find("Settings", "Dialog")).middle;
+  await app.section("Fonts");
+  const { x, y } = (await app.find("Fonts", "TabPanel")).middle;
   await app.page.mouse.move(x, y);
   await app.until(async () => {
     const [node] = (await app.tree()).all(name, role);

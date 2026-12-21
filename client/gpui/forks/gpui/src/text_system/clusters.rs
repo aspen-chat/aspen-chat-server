@@ -74,7 +74,9 @@ pub(crate) struct Row {
     /// Its clusters from left to right, each with where its pen starts from the row's start and
     /// its level once the row is reordered.
     placed: Vec<Placed>,
-    /// The width of all its clusters, spaces at its end among them.
+    /// The width of its clusters. The spaces a left-to-right row breaks at hang past it, as in a
+    /// browser, so that centred and right-aligned rows line up by their words; a right-to-left
+    /// row's, which are drawn at its left, are counted.
     pub width: Pixels,
 }
 
@@ -301,6 +303,13 @@ impl Clusters {
                 placed
             })
             .collect();
+        if range.end < self.clusters.len() && !self.is_rtl() {
+            x = self.clusters[range.clone()]
+                .iter()
+                .rev()
+                .take_while(|cluster| cluster.kind == Kind::Whitespace)
+                .fold(x, |x, cluster| x - cluster.width);
+        }
         let bytes = match (self.clusters.get(range.start), range.end.checked_sub(1)) {
             (Some(first), Some(last)) if range.end > range.start => {
                 first.range.start..self.clusters[last].range.end

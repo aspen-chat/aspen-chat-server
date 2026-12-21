@@ -30,6 +30,7 @@ use aspen_client_core::preferences::{
 };
 use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_gpui::theme::{ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_wire::message_enum::User;
 use aspen_wire::notification_setting::NotificationLevel;
@@ -43,8 +44,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, click, click_community_tab, community_tab, is_message_box, linger, reveal_in, save,
-    settings_scroller, shows_box, sign_in, status_choice, type_into, within,
+    BoxOf, choose_in_settings, choose_language, click, click_community_tab, community_tab,
+    is_message_box, linger, reveal_in, reveal_in_settings, save, show_section, shows_box, sign_in,
+    status_choice, type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -174,7 +176,7 @@ fn slide_in_settings(
     steps: usize,
     lands_at: f64,
 ) {
-    press_in_settings(cx, window, label);
+    press_in_settings(cx, window, Section::Appearance, label);
     let focused = cx
         .update_window(window, |_, window, _| window.find_by_label(label).focused())
         .unwrap();
@@ -208,9 +210,14 @@ fn retype(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, tex
     type_into(cx, window, label, text);
 }
 
-/// Scrolls `label` into view in Settings, then clicks it.
-fn press_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    reveal_in(cx, window, label, settings_scroller);
+/// Shows `section` of Settings and scrolls `label` into view in it, then clicks it.
+fn press_in_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    section: Section,
+    label: &str,
+) {
+    reveal_in_settings(cx, window, section, label);
     press_label(cx, window, label);
 }
 
@@ -954,7 +961,7 @@ fn presence(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
 /// install shows of its own.
 fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, directory: &Path) {
     press_label(cx, window, &tr::settings::title());
-    wait_for(cx, window, &tr::settings::language_label());
+    show_section(cx, window, Section::Language);
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "settings");
 
@@ -968,8 +975,7 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
             ACCENTED => tr::settings::pseudo_accented(),
             _ => tr::settings::pseudo_mirrored(),
         };
-        press_in_settings(cx, window, &tr::settings::language_label());
-        press_label(cx, window, &name);
+        choose_language(cx, window, &name);
         until_held(
             cx,
             window,
@@ -977,12 +983,10 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
             || me.preference(&LANGUAGE.key),
             |held| held.as_ref() == Some(&json!(choice)),
         );
-        wait_for(cx, window, &tr::settings::language_label());
         linger(cx, window, Duration::from_millis(300));
         save(cx, window, directory, screen);
     }
-    press_in_settings(cx, window, &tr::settings::language_label());
-    press_label(cx, window, "English");
+    choose_language(cx, window, "English");
     until_held(
         cx,
         window,
@@ -992,20 +996,30 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
     );
 
     let look = |cx: &mut HeadlessAppContext| cx.update(|cx| cx.global::<Look>().choices);
-    press_in_settings(cx, window, &tr::palette_label());
-    press_label(cx, window, &tr::palettes::dusk());
+    choose_in_settings(
+        cx,
+        window,
+        Section::Appearance,
+        "settings-palette",
+        &tr::palettes::dusk(),
+    );
     settle(cx, window, "Dusk", |_| true);
     assert_eq!(look(cx).palette, Palette::Dusk);
-    press_in_settings(cx, window, &tr::theme_modes::light());
+    press_in_settings(cx, window, Section::Appearance, &tr::theme_modes::light());
     settle(cx, window, "light", |_| true);
     assert_eq!(look(cx).scheme, SchemeChoice::Light);
-    press_in_settings(cx, window, &tr::contrast_modes::more());
+    press_in_settings(cx, window, Section::Appearance, &tr::contrast_modes::more());
     settle(cx, window, "more contrast", |_| true);
     assert_eq!(look(cx).contrast, ContrastChoice::More);
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "settings-more-contrast");
-    press_in_settings(cx, window, &tr::contrast_modes::standard());
-    press_in_settings(cx, window, &tr::theme_modes::dark());
+    press_in_settings(
+        cx,
+        window,
+        Section::Appearance,
+        &tr::contrast_modes::standard(),
+    );
+    press_in_settings(cx, window, Section::Appearance, &tr::theme_modes::dark());
     settle(cx, window, "dark", |_| true);
     assert_eq!(look(cx).contrast, ContrastChoice::Standard);
 
@@ -1052,12 +1066,12 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
     save(cx, window, directory, "settings-appearance");
 
     // The device's own: shown as changed, kept on this install.
-    for label in [
-        tr::notifications::desktop(),
-        tr::notifications::sounds(),
-        tr::settings::name_colors(),
+    for (section, label) in [
+        (Section::Notifications, tr::notifications::desktop()),
+        (Section::Notifications, tr::notifications::sounds()),
+        (Section::Appearance, tr::settings::name_colors()),
     ] {
-        reveal_in(cx, window, &label, settings_scroller);
+        reveal_in_settings(cx, window, section, &label);
         let before = cx
             .update_window(window, |_, window, _| {
                 window.find_by_label(&label).checked()
@@ -1069,25 +1083,33 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
         });
     }
 
-    // The account's own, on or off by default, turned the other way.
-    for (label, key, was) in [
-        (tr::settings::emoticon_emoji(), &EMOTICON_EMOJI.key, true),
-        (tr::settings::typing_notices(), &TYPING_NOTICES.key, true),
+    // The account's own, on by default, turned off.
+    for (section, label, key) in [
+        (
+            Section::Messages,
+            tr::settings::emoticon_emoji(),
+            &EMOTICON_EMOJI.key,
+        ),
+        (
+            Section::Privacy,
+            tr::settings::typing_notices(),
+            &TYPING_NOTICES.key,
+        ),
     ] {
-        press_in_settings(cx, window, &label);
+        press_in_settings(cx, window, section, &label);
         until_held(
             cx,
             window,
             &label,
             || me.preference(key),
-            |held| held.as_ref() == Some(&json!(!was)),
+            |held| held.as_ref() == Some(&json!(false)),
         );
     }
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "settings-changed");
     press(cx, window, "escape");
     settle(cx, window, "Settings closed", |window| {
-        !shows(window, &tr::settings::language_label())
+        window.try_find("settings").is_none()
     });
 }
 
@@ -1102,7 +1124,7 @@ fn blocked_users(
     block_on(me.client.call(operations::block_user(&pal.id))).expect("blocking");
     press_label(cx, window, &tr::settings::title());
     let show = tr::blocking::show_blocked(1);
-    press_in_settings(cx, window, &show);
+    press_in_settings(cx, window, Section::Privacy, &show);
     let listed = |window: &Window| {
         window
             .find_all_by_label(&pal.name)
@@ -1136,7 +1158,7 @@ fn blocked_users(
     press(cx, window, "escape");
     press(cx, window, "escape");
     settle(cx, window, "Settings closed", |window| {
-        !shows(window, &tr::settings::language_label())
+        window.try_find("settings").is_none()
     });
 }
 

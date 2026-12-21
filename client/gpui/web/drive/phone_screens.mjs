@@ -162,11 +162,18 @@ export async function screens({ signed_in, operator, name }, at, context = {}) {
   await escape(/./, "Dialog");
 
   await app.press("Settings", "Button");
-  await shown("Settings", "Dialog", "settings");
+  await shown("Settings", "TabList", "settings");
+  const { nodes } = await app.tree();
+  for (const { name } of nodes.filter((node) => node.role === "Tab")) {
+    await app.section(name);
+    await at(app, `settings-${name}`);
+  }
+  await app.section("Account");
   await app.press("Sign-in and security", "Button");
   await shown("Type a code instead", undefined, "security");
   await escape("Type a code instead");
   // Bots are a developer's.
+  await app.section("Developer");
   const developer = async () => (await app.find("Developer mode", "CheckBox")).aria.toggled;
   if ((await developer()) !== "True") {
     await app.press("Developer mode", "CheckBox");
@@ -176,6 +183,7 @@ export async function screens({ signed_in, operator, name }, at, context = {}) {
   await shown("Make bot", "Button", "bots");
   await escape("Make bot", "Button");
   await app.press("Developer mode", "CheckBox");
+  await app.settings_list();
   await app.press("About Aspen", "Button");
   await shown("Open source attributions", "Link", "about");
   await app.press("Open source attributions", "Link");

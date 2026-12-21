@@ -1,5 +1,6 @@
 //! The icons the app draws: Phosphor's (MIT, `client/gpui/icons/LICENSE`), the set and release the
-//! TypeScript client draws, and the one that client draws itself from Phosphor's geometry. Their
+//! TypeScript client draws, with the few only this one draws (`OWN` in `icons.py`), and the one that
+//! client draws itself from Phosphor's geometry. Their
 //! SVGs are built into every build (`client/gpui/icons/`, fetched by `icons.py`; `build/icons.rs`
 //! makes `Icon` from its manifest), since the web build has no files to read.
 //!
@@ -328,7 +329,11 @@ mod tests {
             .collect();
         same(
             "Phosphor's icons",
-            names(Icon::ALL.into_iter().filter(|icon| !icon.drawn())),
+            names(
+                Icon::ALL
+                    .into_iter()
+                    .filter(|icon| !icon.drawn() && !Icon::OWN.contains(icon)),
+            ),
             phosphor,
         );
         same(

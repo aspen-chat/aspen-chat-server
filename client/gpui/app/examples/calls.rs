@@ -41,6 +41,7 @@ use aspen_gpui::calls::live::{
     CallAudio, CallCamera, CallDevices, CallScreen, CallSources, Devices,
 };
 use aspen_gpui::calls::source_picker;
+use aspen_gpui::settings::Section;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -49,7 +50,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
     click_label, click_within, double_click, in_scope, linger, press, save, settle, settle_on,
-    shows_within, sign_in, sign_in_at, within,
+    show_section, shows_within, sign_in, sign_in_at, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -479,7 +480,10 @@ fn main() {
     click_label(&mut cx, window, &tr::settings::system_default());
     gone(&mut cx, window, &tr::voice::input_volume());
     click_label(&mut cx, window, &tr::settings::title());
-    shows(&mut cx, window, &tr::settings::speaker());
+    show_section(&mut cx, window, Section::Audio);
+    let speaker = tr::settings::speaker();
+    let chosen = format!("{speaker}, {}", tr::settings::system_default());
+    shows(&mut cx, window, &chosen);
     shows(&mut cx, window, &tr::voice::output_volume());
     save(&mut cx, window, &screens, "04-audio-settings");
     press(&mut cx, window, "escape");

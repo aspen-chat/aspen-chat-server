@@ -195,6 +195,83 @@ fn text_reads_the_way_its_first_strong_character_does() {
     assert!(!reads_right_to_left("(53) 👍"));
 }
 
+/// The app's own words are laid out the way the interface reads, whatever word they begin with:
+/// each line's first strong letter, which text is laid out by, reads that way or is a mark that
+/// does, and a line that already reads that way is given none.
+#[test]
+fn the_apps_words_read_the_way_the_interface_does() {
+    let zoom = key_at("settings.hints.zoomKeys").unwrap();
+    let speaking = key_at("voice.speaking").unwrap();
+    show(resolve(MIRRORED, &[]));
+    assert!(format(zoom, &[("key", Value::text("Ctrl"))]).starts_with("\u{200F}Ctrl"));
+    ENGLISH_TEMPLATES.with(|templates| {
+        for key in templates.keys().copied() {
+            if GIVEN_AS_NAMES.contains(&key) {
+                continue;
+            }
+            let written = format(Key(key), &[]);
+            for line in written.split('\n') {
+                assert_ne!(
+                    unicode_bidi::get_base_direction(line),
+                    unicode_bidi::Direction::Ltr,
+                    "{key} runs left to right: {line:?}"
+                );
+            }
+        }
+    });
+    show(resolve(ENGLISH, &[]));
+    let said = |name: &str| format(speaking, &[("name", Value::text(name))]);
+    assert_eq!(said("Kate"), "Kate is speaking");
+    assert_eq!(said("محمد"), "\u{200E}محمد is speaking");
+    assert_eq!(
+        parts(speaking, &[("name", Value::Slot)]),
+        [Part::Slot("name".into()), Part::Text(" is speaking".into())]
+    );
+}
+
+/// A string given a mark leaves it behind where it is put into another, and one kept as a name
+/// never had one.
+#[test]
+fn a_mark_stays_out_of_what_a_string_becomes_part_of() {
+    let zoom = key_at("settings.hints.zoomKeys").unwrap();
+    let speaking = key_at("voice.speaking").unwrap();
+    let is_mark = |c: char| matches!(c, '\u{200E}' | '\u{200F}');
+    for (language, word) in [(MIRRORED, "Ctrl"), (ENGLISH, "محمد")] {
+        show(resolve(language, &[]));
+        let marked = format(zoom, &[("key", Value::text(word))]);
+        assert!(marked.starts_with(is_mark), "{marked:?}");
+        let whole = format(speaking, &[("name", Value::text(marked.clone()))]);
+        assert!(whole.starts_with(is_mark));
+        assert!(!whole[3..].contains(is_mark), "{whole:?}");
+        assert_eq!(inside(marked.clone()), marked[3..]);
+        // One a person wrote in their own name is theirs.
+        for own in ["\u{200F}محمد", "\u{200E}Kate", "Kate"] {
+            assert_eq!(inside(own.to_owned()), own);
+        }
+        for key in GIVEN_AS_NAMES {
+            let key = key_at(key).unwrap_or_else(|| panic!("English has no {key}"));
+            let name = format(
+                key,
+                &[("app", Value::text("Aspen")), ("system", Value::text(word))],
+            );
+            assert!(!name.contains(is_mark), "{name:?}");
+        }
+    }
+    show(resolve(ENGLISH, &[]));
+    let file_name = regex::Regex::new(r"^[\w-]+\.[a-z]{2,4}$").unwrap();
+    ENGLISH_TEMPLATES.with(|templates| {
+        for (key, _) in templates
+            .iter()
+            .filter(|(_, text)| file_name.is_match(text))
+        {
+            assert!(
+                GIVEN_AS_NAMES.contains(key),
+                "{key} is a file's name, which GIVEN_AS_NAMES does not list"
+            );
+        }
+    });
+}
+
 #[test]
 fn times_are_written_as_the_shown_locale_writes_them() {
     // 2026-12-14T23:05:00Z, read five hours behind UTC.

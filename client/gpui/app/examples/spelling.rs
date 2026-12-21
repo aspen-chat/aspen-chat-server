@@ -37,6 +37,7 @@ mod linux {
     use aspen_client_core::preferences::{PreferenceStore, SPELL_CHECKER};
     use aspen_client_core::spelling::{Chosen, language_name};
     use aspen_client_io::{Io, Profile};
+    use aspen_gpui::settings::Section;
     use aspen_gpui::spelling::{self, Setup};
     use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt};
     use gpui_kit::*;
@@ -366,7 +367,7 @@ mod linux {
     fn open_card(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
         shows(cx, window, &tr::settings::title());
         click_label(cx, window, &tr::settings::title());
-        reveal_in_settings(cx, window, &tr::spelling::look_again());
+        reveal_in_settings(cx, window, Section::Language, &tr::spelling::look_again());
     }
 
     fn close_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -438,7 +439,7 @@ mod linux {
         path: &Path,
         folder: bool,
     ) {
-        reveal_in_settings(cx, window, button);
+        reveal_in_settings(cx, window, Section::Language, button);
         click_label(cx, window, button);
         cx.run_until_parked();
         assert!(cx.did_prompt_for_paths(), "{button} opens a file dialog");
@@ -450,7 +451,7 @@ mod linux {
             Some(vec![path.to_owned()])
         });
         // The refusal and the buttons may move the rest of the entry.
-        reveal_in_settings(cx, window, &tr::spelling::look_again());
+        reveal_in_settings(cx, window, Section::Language, &tr::spelling::look_again());
     }
 
     fn holds(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {

@@ -1,6 +1,7 @@
 //! Makes `icons::Icon` from `client/gpui/icons/manifest.json`, which `icons/icons.py` writes: a
-//! variant for each of Phosphor's icons the TypeScript client imports and each it draws itself, a
-//! table of each one's file in each weight, and the SVGs themselves, built into the binary.
+//! variant for each of Phosphor's icons the TypeScript client imports or this one draws alone, and
+//! each that client draws itself, a table of each one's file in each weight, and the SVGs
+//! themselves, built into the binary.
 //!
 //! A missing file, or a weight directory that is not one of `WEIGHTS`, fails the build, since
 //! either means the files on disk are not the set the manifest names.
@@ -61,12 +62,18 @@ pub fn rust(icons: &Path) -> Result<String, String> {
     }
     all.sort();
     let mirrored = names("mirroredInRtl")?;
+    let own = names("own")?;
 
     let mut out = String::new();
     writeln!(
         out,
         "/// An icon the app draws: each of Phosphor's the TypeScript client imports, by its name \
-         there less `Icon`, and each that client draws itself ({}).",
+         there less `Icon`, each this client draws alone ({}), and each that client draws itself \
+         ({}).",
+        own.iter()
+            .map(|name| format!("`{}`", pascal(name)))
+            .collect::<Vec<_>>()
+            .join(", "),
         all.iter()
             .filter(|(_, _, directory)| *directory == "drawn")
             .map(|(variant, _, _)| format!("`{variant}`"))
@@ -127,7 +134,17 @@ pub fn rust(icons: &Path) -> Result<String, String> {
         )
         .unwrap();
     }
-    out.push_str("        }\n    }\n}\n\n");
+    out.push_str("        }\n    }\n\n");
+    writeln!(
+        out,
+        "    /// Phosphor's icons that the TypeScript client does not import.\n\
+         \x20   #[cfg(test)]\n    const OWN: &[Icon] = &[{}];\n}}\n",
+        own.iter()
+            .map(|name| format!("Icon::{}", pascal(name)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+    .unwrap();
 
     writeln!(
         out,

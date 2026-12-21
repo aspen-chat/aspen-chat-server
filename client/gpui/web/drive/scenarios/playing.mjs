@@ -439,7 +439,8 @@ async function routed({ signed_in, launch_own }) {
   await app.click("Settings", "Button");
   await app.fill("Search settings", "speaker");
   await app.click("Speaker, Audio and video", "Button");
-  await app.click("Speaker", "Button");
+  await app.gone("Speaker, Audio and video", "Button");
+  await app.click(/^Speaker, /, "Button");
   await app.click(/^Fake Audio Output/, "MenuItem");
   await app.goto("/");
   await app.click("random", "Link");

@@ -9,6 +9,7 @@
 pub mod figures;
 pub mod icu;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -561,6 +562,7 @@ impl Shown {
         own: bool,
         out: &mut Vec<Part>,
     ) -> Result<(), &'static str> {
+        let direction = self.resolved.direction;
         let push_text = |out: &mut Vec<Part>, text: &str| match out.last_mut() {
             Some(Part::Text(last)) => last.push_str(text),
             _ => out.push(Part::Text(text.to_owned())),
@@ -574,7 +576,7 @@ impl Shown {
                     None => push_text(out, "#"),
                 },
                 Element::Argument(name) => match value(name) {
-                    Some(Value::Text(text)) => push_text(out, text),
+                    Some(Value::Text(text)) => push_text(out, &without_mark(direction, text)),
                     Some(Value::Number(number)) => push_text(out, &self.number(*number)),
                     Some(Value::Slot) => out.push(Part::Slot(name.clone())),
                     // A placeholder given no value is left as written.
@@ -582,7 +584,7 @@ impl Shown {
                 },
                 Element::Number(name) => match value(name) {
                     Some(Value::Number(number)) => push_text(out, &self.number(*number)),
-                    Some(Value::Text(text)) => push_text(out, text),
+                    Some(Value::Text(text)) => push_text(out, &without_mark(direction, text)),
                     Some(Value::Slot) => out.push(Part::Slot(name.clone())),
                     None => return Err("a number was given no value"),
                 },
@@ -643,12 +645,104 @@ impl Shown {
         };
         let mut out = Vec::new();
         match self.write(&parsed.elements, values, None, own, &mut out) {
-            Ok(()) => out,
+            Ok(()) => {}
             Err(reason) => {
                 log::error!("Could not format {template:?} ({}): {reason}", key.0);
-                vec![Part::Text(template.to_owned())]
+                out = vec![Part::Text(template.to_owned())];
             }
         }
+        if GIVEN_AS_NAMES.contains(&key.0) {
+            return out;
+        }
+        let direction = self.resolved.direction;
+        out.into_iter()
+            .map(|part| match part {
+                Part::Text(text) => Part::Text(read_in(direction, text)),
+                slot @ Part::Slot(_) => slot,
+            })
+            .collect()
+    }
+}
+
+/// The strings the app gives a file, a role, or a device as its name, which a deployment, a disk, or
+/// another device keeps: never given a mark ([`read_in`]), which would be kept with them.
+const GIVEN_AS_NAMES: [&str; 4] = [
+    "deviceLink.deviceName",
+    "pastedTextFileName",
+    "roles.newName",
+    "security.downloadName",
+];
+
+/// The mark (U+200E or U+200F) that has `line`, which begins with none, read in `direction`, if it
+/// would read the other way without one.
+fn mark_for(direction: Direction, line: &str) -> Option<char> {
+    use unicode_bidi::Direction as Base;
+    match (direction, unicode_bidi::get_base_direction(line)) {
+        (Direction::LeftToRight, Base::Rtl) => Some('\u{200E}'),
+        (Direction::RightToLeft, Base::Ltr) => Some('\u{200F}'),
+        // `Mixed` is a line of no strong letter, which reads the same either way.
+        (Direction::LeftToRight, Base::Ltr | Base::Mixed)
+        | (Direction::RightToLeft, Base::Rtl | Base::Mixed) => None,
+    }
+}
+
+/// `text` with a mark, which nothing draws, before each of its lines that would read against
+/// `direction`.
+///
+/// A line is laid out in the direction its first strong letter reads in (GPUI's, and the system's in
+/// a notification or a tray's menu), which is right for what a person wrote and wrong for the app's
+/// own words: an Arabic sentence that begins with "Aspen", or an English one that begins with an
+/// Arabic name, would have its words drawn from the wrong side. A browser takes the direction from
+/// the page's `dir` instead, as the TypeScript client sets it.
+///
+/// The mark is part of the string, so what the string is put into takes it out again: another string
+/// of the catalogue ([`without_mark`]), a message's text ([`inside`]), and what compares it. A string
+/// kept as data is given none ([`GIVEN_AS_NAMES`]).
+fn read_in(direction: Direction, text: String) -> String {
+    if text
+        .split('\n')
+        .all(|line| mark_for(direction, line).is_none())
+    {
+        return text;
+    }
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            mark_for(direction, line)
+                .into_iter()
+                .chain(line.chars())
+                .collect()
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// `text` without the marks [`read_in`] gave its lines. A mark `read_in` would not have given (a
+/// name that holds one of its own) stays.
+fn without_mark(direction: Direction, text: &str) -> Cow<'_, str> {
+    let unmarked = |line: &str| {
+        let mut rest = line.chars();
+        let mark = rest.next()?;
+        (mark_for(direction, rest.as_str()) == Some(mark))
+            .then_some(line.len() - rest.as_str().len())
+    };
+    if text.split('\n').all(|line| unmarked(line).is_none()) {
+        return Cow::Borrowed(text);
+    }
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| &line[unmarked(line).unwrap_or(0)..])
+        .collect();
+    Cow::Owned(lines.join("\n"))
+}
+
+/// One of the catalogue's strings as it stands inside text that is not the catalogue's (a name in a
+/// message, which can be copied): without the mark that has it read as the interface does when it
+/// stands alone.
+pub fn inside(text: String) -> String {
+    match without_mark(current().resolved.direction, &text) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(unmarked) => unmarked,
     }
 }
 

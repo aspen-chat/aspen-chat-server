@@ -12,6 +12,7 @@
 //! chosen, not the value kept before it.
 
 use crate::theme::ActiveTokens as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::v_flex;
@@ -166,13 +167,16 @@ impl StepSlider {
     }
 
     /// The slider at `kept` (a position for [`StepSlider::steps`]), under `label` and beside what
-    /// the value shown is called. The caller adds what goes beneath (a preview, a hint).
+    /// the value shown is called, which assistive technology says with `description` after them. The
+    /// caller adds what goes beneath: a preview, and `description` drawn (`manage::drawn_hint`).
+    #[expect(clippy::too_many_arguments, reason = "each is a part of one control")]
     pub fn element(
         &self,
         id: &'static str,
         label: String,
         kept: f32,
         value: Value,
+        description: String,
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
@@ -186,6 +190,7 @@ impl StepSlider {
             .gap_1()
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .justify_between()
                     .gap_2()
                     .child(
@@ -205,7 +210,8 @@ impl StepSlider {
             .child(
                 Slider::new(&self.state)
                     .accessibility_label(label)
-                    .accessibility_value_text(read_out.unwrap_or(words)),
+                    .accessibility_value_text(read_out.unwrap_or(words))
+                    .accessibility_description(description),
             )
     }
 }

@@ -35,6 +35,8 @@ pub struct Tab {
     accessibility_label: Option<SharedString>,
     position_in_set: Option<usize>,
     size_of_set: Option<usize>,
+    /// Aspen fork: see [`Tab::focus_handle`].
+    focus_handle: Option<FocusHandle>,
 }
 
 impl Tab {
@@ -51,7 +53,16 @@ impl Tab {
             accessibility_label: None,
             position_in_set: None,
             size_of_set: None,
+            focus_handle: None, // Aspen fork
         }
+    }
+
+    /// Aspen fork: the focus of a tab in a [`Tabs`] list, held by the caller so that it can move
+    /// focus to the tab; the list still decides whether the tab is its tab stop. The one given as
+    /// the tab is first drawn is kept.
+    pub fn focus_handle(mut self, focus_handle: FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle);
+        self
     }
 
     /// Updates the element identity used when the tab is rendered.
@@ -160,8 +171,11 @@ impl RenderOnce for Tab {
         let registry = TabListScope::current();
         let standalone_size = self.size_of_set.filter(|_| registry.is_none());
         let focus_handle = registry.map(|registry| {
+            let given = self.focus_handle;
             let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
-                cx.focus_handle().tab_stop(false)
+                given
+                    .unwrap_or_else(|| cx.focus_handle())
+                    .tab_stop(false)
             });
             let handle = state.read(cx).clone();
             registry.borrow_mut().push(TabEntry {
@@ -170,6 +184,8 @@ impl RenderOnce for Tab {
                 selected: self.selected,
                 disabled,
                 size_of_set: self.size_of_set,
+                name: self.accessibility_label.clone(),
+                on_click: self.on_click.clone(),
             });
             handle
         });
@@ -238,7 +254,8 @@ impl RenderOnce for Tab {
 /// - Disabled tabs are skipped and never take focus from the keyboard.
 ///
 /// Moving focus does not select: selection follows activation, so a
-/// controlled list never changes behind the application's back.
+/// controlled list never changes behind the application's back, unless
+/// [`Tabs::activates_on_focus`] asks for it.
 #[derive(IntoElement)]
 pub struct Tabs {
     id: ElementId,
@@ -247,6 +264,7 @@ pub struct Tabs {
     axis: Axis,
     synthetic_children: Option<Box<dyn FnOnce(&mut gpui::A11ySubtreeBuilder)>>,
     tab_stop: bool,
+    activates_on_focus: bool,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -259,6 +277,7 @@ impl Tabs {
             axis: Axis::Horizontal,
             synthetic_children: None,
             tab_stop: true,
+            activates_on_focus: false, // Aspen fork
             children: SmallVec::new(),
             id,
         }
@@ -279,6 +298,13 @@ impl Tabs {
         self.tab_stop = tab_stop;
         self
     }
+
+    /// Aspen fork: whether a key that moves focus to a tab activates it too, as in the ARIA tabs
+    /// pattern with automatic activation, default is false. For tabs whose panels show at once.
+    pub fn activates_on_focus(mut self, activates: bool) -> Self {
+        self.activates_on_focus = activates;
+        self
+    }
 }
 
 /// A tab registered with its list during the list's layout, in tree order.
@@ -290,6 +316,10 @@ struct TabEntry {
     selected: bool,
     disabled: bool,
     size_of_set: Option<usize>,
+    /// Aspen fork: what a letter finds the tab by.
+    name: Option<SharedString>,
+    /// Aspen fork: run as focus moves to the tab where the list activates on focus.
+    on_click: Option<ClickHandler>,
 }
 
 type TabRegistry = Rc<RefCell<Vec<TabEntry>>>;
@@ -410,11 +440,35 @@ enum Step {
     Previous,
     First,
     Last,
+    /// Aspen fork: the next tab after the focused one whose name begins with this, in lowercase.
+    Beginning(String),
+}
+
+/// Aspen fork: the letter or figure a key types, which a list moves to the next name beginning
+/// with.
+fn typed(event: &KeyDownEvent) -> Option<String> {
+    let typed = event
+        .keystroke
+        .key_char
+        .as_ref()
+        .unwrap_or(&event.keystroke.key);
+    let mut characters = typed.chars();
+    let one = characters.next().filter(|_| characters.next().is_none())?;
+    one.is_alphanumeric().then(|| typed.to_lowercase())
+}
+
+/// Aspen fork: whether the first letter or figure of `name` is `typed`, in lowercase: what comes
+/// before it, such as a mark of the direction the name reads in, is no key someone would type.
+fn begins_with(name: &str, typed: &str) -> bool {
+    name.trim_start_matches(|character: char| !character.is_alphanumeric())
+        .to_lowercase()
+        .starts_with(typed)
 }
 
 fn handle_key_down(
     axis: Axis,
     tab_stop: bool,
+    activates_on_focus: bool,
     registry: &TabRegistry,
     event: &KeyDownEvent,
     window: &mut Window,
@@ -434,10 +488,13 @@ fn handle_key_down(
         (Axis::Vertical, "down") => Step::Next,
         (_, "home") => Step::First,
         (_, "end") => Step::Last,
-        _ => return,
+        _ => match typed(event) {
+            Some(typed) => Step::Beginning(typed),
+            None => return,
+        },
     };
 
-    let target = {
+    let (target, on_click) = {
         let entries = registry.borrow();
         let Some(current) = entries
             .iter()
@@ -465,8 +522,26 @@ fn handle_key_down(
                 .copied()
                 .find(|&ix| ix < current)
                 .unwrap_or(last),
+            Step::Beginning(typed) => {
+                let begins = |ix: &usize| {
+                    entries[*ix]
+                        .name
+                        .as_ref()
+                        .is_some_and(|name| begins_with(name, &typed))
+                };
+                let (before, after): (Vec<usize>, Vec<usize>) =
+                    enabled.iter().partition(|&&ix| ix <= current);
+                match after.into_iter().chain(before).find(begins) {
+                    Some(found) => found,
+                    None => return,
+                }
+            }
         };
-        entries[target].focus_handle.clone()
+        let entry = &entries[target];
+        let on_click = (activates_on_focus && !entry.selected)
+            .then(|| entry.on_click.clone())
+            .flatten();
+        (entry.focus_handle.clone(), on_click)
     };
 
     window.focus(&target, cx);
@@ -474,6 +549,14 @@ fn handle_key_down(
         window.refresh();
     }
     cx.stop_propagation();
+    // Run once the registry's borrow ends, since it usually rerenders the list.
+    if let Some(on_click) = on_click {
+        on_click(
+            &ClickEvent::Keyboard(gpui::KeyboardClickEvent::default()),
+            window,
+            cx,
+        );
+    }
 }
 
 impl Styled for Tabs {
@@ -513,6 +596,7 @@ impl RenderOnce for Tabs {
             axis,
             synthetic_children,
             tab_stop,
+            activates_on_focus,
             children,
         } = self;
 
@@ -525,7 +609,15 @@ impl RenderOnce for Tabs {
         let key_handler = {
             let registry = registry.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                handle_key_down(axis, tab_stop, &registry, event, window, cx);
+                handle_key_down(
+                    axis,
+                    tab_stop,
+                    activates_on_focus,
+                    &registry,
+                    event,
+                    window,
+                    cx,
+                );
             }
         };
 
@@ -975,6 +1067,80 @@ mod tests {
             assert_eq!(f.focused_tab(), Some(1), "the next tab sits to the left");
             f.cx.simulate_keystrokes("right");
             assert_eq!(f.focused_tab(), Some(0));
+        }
+
+        /// Aspen fork: a vertical list that activates on focus, its tabs' focus held here.
+        struct Sections {
+            selected: usize,
+            activated: Vec<usize>,
+            focus: Vec<FocusHandle>,
+        }
+
+        // One led by a mark of the direction it reads in, which its letter is found past.
+        const NAMES: [&str; 4] = ["Account", "accessibility", "\u{200F}Messages", "Privacy"];
+
+        impl Render for Sections {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let tabs: Vec<_> = NAMES
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, name)| {
+                        Tab::new(("section", ix))
+                            .focus_handle(self.focus[ix].clone())
+                            .accessibility_label(*name)
+                            .selected(ix == self.selected)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected = ix;
+                                this.activated.push(ix);
+                                cx.notify();
+                            }))
+                            .size(px(10.))
+                    })
+                    .collect();
+                Tabs::new("sections")
+                    .axis(Axis::Vertical)
+                    .activates_on_focus(true)
+                    .children(tabs)
+            }
+        }
+
+        /// Aspen fork.
+        #[gpui::test]
+        fn a_list_that_activates_on_focus_selects_as_the_keys_move(cx: &mut TestAppContext) {
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let focus: Vec<_> = NAMES.iter().map(|_| cx.focus_handle()).collect();
+                focus[0].focus(window, cx);
+                Sections {
+                    selected: 0,
+                    activated: Vec::new(),
+                    focus,
+                }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // "a" goes to the next name beginning with it, whatever its case, and round again;
+            // a letter none begins with, and one with a modifier held, go nowhere.
+            for (key, activated, focused) in [
+                ("down", Some(1), 1),
+                ("end", Some(3), 3),
+                ("down", Some(0), 0),
+                ("home", None, 0),
+                ("a", Some(1), 1),
+                ("a", Some(0), 0),
+                ("m", Some(2), 2),
+                ("m", None, 2),
+                ("z", None, 2),
+                ("ctrl-p", None, 2),
+                ("up", Some(1), 1),
+            ] {
+                view.update(cx, |this, _| this.activated.clear());
+                cx.simulate_keystrokes(key);
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                view.update_in(cx, |this, window, _| {
+                    assert_eq!(this.activated.first().copied(), activated, "{key}");
+                    assert!(this.activated.len() <= 1, "{key}");
+                    assert!(this.focus[focused].is_focused(window), "{key}");
+                });
+            }
         }
 
         #[gpui::test]

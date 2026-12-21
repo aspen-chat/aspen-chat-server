@@ -19,7 +19,7 @@ use crate::selectable::SelectableLine;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
-use aspen_client_core::i18n::{reads_right_to_left, tr};
+use aspen_client_core::i18n::{self, reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::route::{link_dm, link_names};
 use aspen_client_core::safe_url::message_link_url;
@@ -369,7 +369,10 @@ fn tag_shown(
             .and_then(|role| store.role(role))
             .map(|role| role.name.clone()),
     };
-    named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
+    named.map_or_else(
+        || text.to_owned(),
+        |name| format!("@{}", i18n::inside(name)),
+    )
 }
 
 /// What `user` is called in `community`: their nickname there, else the name they show; `None`

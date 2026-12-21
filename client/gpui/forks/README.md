@@ -102,6 +102,14 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - An underline, strikethrough, or background that crosses rows, or reaches a line's end, is placed
     from where each row starts as aligned. Upstream places it from the text's left edge, so under
     centred or right-aligned text it covers other glyphs than its own.
+  - The spaces a left-to-right row breaks at hang past the row's width (`Clusters::row_of`), as a
+    browser's do. 0.3.0 counts them, so in a centred or right-aligned paragraph every row but the
+    last stands off its line by a space.
+  - What is drawn over the window (`deferred`: a dialog, a menu, a popover) is painted in the text
+    style it was laid out in (`Window::paint_deferred_draws`). 0.3.0 lays it out in the style of the
+    element that deferred it but paints it in none, and text is aligned as it is painted, so in a
+    right-to-left interface a dialog's text keeps to the left, its title under its Close button. The
+    app's `dialogs::` tests hold it.
   - `Window::laid_out_stroke` and `Window::laid_out_measure` answer what layout makes of a border's
     width and of a measured length at the window's scale, as `Window::pixel_snap` does for an
     authored length, so a height that must equal a sum of laid out lengths can add them up.
@@ -118,6 +126,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     keyboard does (`press_click_listeners_from_a11y`). 0.3.0 presses the pointer at the element's
     centre, which lands on nothing, or on something else, when the element is scrolled out of its
     view or covered, so a screen reader cannot press a check box below the fold of a dialog.
+  - The focused element that Enter presses, one with click listeners and no key context of its own,
+    is in the key context `PRESSED_BY_ENTER` (`Interactivity::paint_mouse_listeners`), but for a
+    field, a check box, a radio button, and a switch, whose Enter is their form's. A binding is
+    matched before any element hears the key, so 0.3.0 leaves an Enter bound around a button no way
+    to give way to it.
   - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
     column heading sorts its table, written into the node as AccessKit's sort direction and into the
     debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
@@ -794,6 +807,11 @@ rm Cargo.lock
   does not close, it does nothing, there or beneath. Upstream's claim nothing, so on Android back
   leaves the app with a dialog open. The app's `back::` tests hold it.
 
+  And in what Enter does in a `Dialog`: it presses the button that has the focus (the `gpui` fork's
+  `PRESSED_BY_ENTER`), as in a page, and confirms the dialog from anywhere else. Upstream's confirms
+  it from a button too, so Enter on Cancel does what the dialog asks about. The app's `dialogs::`
+  tests hold it.
+
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
     menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
@@ -810,7 +828,12 @@ rm Cargo.lock
   client does; upstream reads the setting into `reduce_motion` alone, which stops every animation. A
   `Slider` says its value to assistive technology in words where the number would mislead
   (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
-  upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
+  upstream gives only the number, which reads out the position, and it takes a description, said
+  after them (`Slider::accessibility_description`). A `Tabs` list whose panels show at once can
+  select as the keys move (`Tabs::activates_on_focus`, the ARIA tabs pattern's automatic
+  activation), a letter moves to the next tab whose name's first letter it is, and a tab can be
+  given the focus it holds (`Tab::focus_handle`), so the application can move focus to it;
+  upstream's list only moves focus, by the arrows, Home, and End. A press on a focusable `Slider`'s
   thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
   keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused. An
   element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
@@ -868,7 +891,7 @@ a menu arriving and leaving, and a popover leaving, in the app:
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: \
-  shield::
+  shield:: tabs::
 rm Cargo.lock
 ```
 
@@ -1572,8 +1595,12 @@ The client's `a11y` driver checks that what leaves and comes back is live to lib
     captured, before a tooltip or text selection inside the trigger can take it as it bubbles. 1.0.0
     opens every context menu on a long press away from text a press may select, which on a touch
     screen is the application's to answer, and after whatever inside it took the press.
-  - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
-    a press on its thumb focuses it (gpui-base's change above).
+  - `Slider::accessibility_value_text` and `Slider::accessibility_description` pass through to
+    gpui-base's (above), and a test holds that a press on its thumb focuses it (gpui-base's change
+    above).
+  - A `RadioGroup` is named and described to assistive technology itself
+    (`RadioGroup::accessibility_label`, `RadioGroup::accessibility_description`), rather than by a
+    second group drawn around it.
   - A `Skeleton` stands still wherever motion is reduced: where `App::reduce_motion` is set, and
     where the system asks for less motion (gpui-base's `SystemReducedMotion`, above) though the
     application keeps the flag for its own setting, as the web client's skeletons stop under

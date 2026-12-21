@@ -406,7 +406,11 @@ pub fn link_names(target: &SelfLinkTarget, store: &RecordStore, home: &str) -> V
         (None, SelfRoute::Deployment) => (Some(home.to_owned()), Vec::new()),
         (None, route) => (None, named(route, store)),
     };
-    prefix.into_iter().chain(names).collect()
+    prefix
+        .into_iter()
+        .chain(names)
+        .map(crate::i18n::inside)
+        .collect()
 }
 
 /// The DM a link to `target` names, whose title its name reads: a DM the store lacks is read on

@@ -35,6 +35,7 @@ use aspen_client_core::net::{
 };
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::handoff::BrowserStandIn;
+use aspen_gpui::settings::Section;
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -195,9 +196,7 @@ fn main() {
 
     // Sign-in and security, from Settings.
     tap(&mut cx, first, &tr::settings::title());
-    wait(&mut cx, first, |window| {
-        window.try_find_by_label(&tr::security::open()).is_some()
-    });
+    support::drive::show_section(&mut cx, first, Section::Account);
     tap(&mut cx, first, &tr::security::open());
     wait(&mut cx, first, |window| {
         window

@@ -39,6 +39,7 @@ mod drive {
     use aspen_client_core::i18n::tr;
     use aspen_client_core::net::{MemoryStorage, Storage};
     use aspen_client_io::{Io, Profile};
+    use aspen_gpui::settings::Section;
     use aspen_gpui::{fonts, system_text_size};
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -125,7 +126,7 @@ mod drive {
             FontRole::Code => tr::fonts::code(),
         };
         let select = format!("{label}, {now}");
-        reveal_in_settings(cx, window, &select);
+        reveal_in_settings(cx, window, Section::Fonts, &select);
         press_role(cx, window, &select, Role::Button);
         settle(cx, window, "the family in the menu", |window| {
             window
@@ -182,22 +183,12 @@ mod drive {
         .unwrap()
     }
 
-    /// Settings' own width, which the system's text size leaves alone.
-    fn settings_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Pixels {
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.find("settings").bounds().size.width
-        })
-        .unwrap()
-    }
-
-    /// Text in rems grows with the system's text size; widths set in pixels stay.
+    /// Text grows with the system's text size.
     fn system_size(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
         // A line of the section, sized in rems as all text is.
         let line = tr::fonts::files(2);
-        reveal_in_settings(cx, window, &line);
+        reveal_in_settings(cx, window, Section::Fonts, &line);
         let before = bounds_of(cx, window, &line, Role::Label).size.height;
-        let width = settings_width(cx, window);
         cx.update(|cx| system_text_size::set(2., cx));
         settle(cx, window, "text drawn larger", |window| {
             support::drive::find_with_role(window, &line, Role::Label)
@@ -206,8 +197,7 @@ mod drive {
                 .height
                 > before * 1.8
         });
-        assert_eq!(settings_width(cx, window), width);
-        reveal_in_settings(cx, window, &line);
+        reveal_in_settings(cx, window, Section::Fonts, &line);
         save(cx, window, directory, "system-size-double");
         cx.update(|cx| system_text_size::set(1., cx));
         settle(cx, window, "text drawn at its size", |window| {
@@ -240,7 +230,7 @@ mod drive {
         cx.update_window(window, |_, window, _| window.activate_window())
             .unwrap();
         press_role(&mut cx, window, &tr::settings::title(), Role::Button);
-        reveal_in_settings(&mut cx, window, &tr::fonts::add());
+        reveal_in_settings(&mut cx, window, Section::Fonts, &tr::fonts::add());
         shows(&mut cx, window, &tr::fonts::no_fonts());
         save(&mut cx, window, &directory, "empty");
 
@@ -262,7 +252,7 @@ mod drive {
         shows(&mut cx, window, &tr::fonts::files(1));
         shows(&mut cx, window, &tr::fonts::woff2("Packed.woff2"));
         shows(&mut cx, window, &tr::fonts::unrecognized("notes.txt"));
-        reveal_in_settings(&mut cx, window, &tr::fonts::add());
+        reveal_in_settings(&mut cx, window, Section::Fonts, &tr::fonts::add());
         save(&mut cx, window, &directory, "added");
         choose(
             &mut cx,
@@ -288,13 +278,13 @@ mod drive {
             storage.get(FontRole::Code.storage_key()).as_deref(),
             Some("Inclusive Sans")
         );
-        reveal_in_settings(&mut cx, window, &tr::fonts::add());
+        reveal_in_settings(&mut cx, window, Section::Fonts, &tr::fonts::add());
         save(&mut cx, window, &directory, "chosen");
 
         system_size(&mut cx, window, &directory);
 
         let remove = tr::fonts::remove_family("Intel One Mono");
-        reveal_in_settings(&mut cx, window, &remove);
+        reveal_in_settings(&mut cx, window, Section::Fonts, &remove);
         press_role(&mut cx, window, &remove, Role::Button);
         shows(
             &mut cx,
@@ -314,7 +304,7 @@ mod drive {
             2,
             "Intel One Mono's file is deleted and Inclusive Sans's two are kept"
         );
-        reveal_in_settings(&mut cx, window, &tr::fonts::add());
+        reveal_in_settings(&mut cx, window, Section::Fonts, &tr::fonts::add());
         save(&mut cx, window, &directory, "removed");
         drop(cx);
 
