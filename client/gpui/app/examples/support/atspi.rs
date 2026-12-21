@@ -77,6 +77,26 @@ pub struct Auditor {
     pub violations: Vec<String>,
 }
 
+/// A control the keyboard is to reach.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Stop {
+    /// Its own for as long as it is in the tree, where names repeat.
+    pub path: String,
+    pub role: String,
+    pub name: String,
+}
+
+impl Stop {
+    fn of(node: &Value) -> Stop {
+        let text = |field: &str| node[field].as_str().unwrap_or_default().to_owned();
+        Stop {
+            path: text("path"),
+            role: text("role"),
+            name: text("name"),
+        }
+    }
+}
+
 impl Auditor {
     /// Starts the auditor, which starts the session's AT-SPI bus and turns accessibility on.
     pub fn start() -> Auditor {
@@ -198,6 +218,18 @@ impl Auditor {
             })
         }
         within(&self.dump()).cloned()
+    }
+
+    /// What the keyboard ought to reach in the window and the one of them focus is on, `None` while
+    /// it is on none of them.
+    pub fn stops(&mut self) -> (Vec<Stop>, Option<Stop>) {
+        let answer = self.ask(json!({ "cmd": "stops" }));
+        let stops = answer["stops"].as_array().unwrap().iter().map(Stop::of);
+        let focused = &answer["focused"];
+        (
+            stops.collect(),
+            (!focused.is_null()).then(|| Stop::of(focused)),
+        )
     }
 
     /// Sets the contrast the stand-in desktop portal asks for, telling whoever listens.

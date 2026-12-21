@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::drive::{
-    Elsewhere, click, click_label, linger, press, save, settle, settle_on, sign_in,
+    Elsewhere, click_label, linger, open_dms, press, save, settle, settle_on, sign_in,
     turn_on_notifications,
 };
 use voice_client::sounds::SoundCue;
@@ -129,29 +129,6 @@ fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str, wanted:
             .is_some()
             == wanted
     });
-}
-
-/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
-fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    settle(cx, window, |window| {
-        window.find_all_by_role(Role::Link).into_iter().any(|link| {
-            link.label()
-                .is_some_and(|label| label.starts_with(&tr::dms::label()))
-        })
-    });
-    cx.update_window(window, |_, window, cx| {
-        let entry = window
-            .find_all_by_role(Role::Link)
-            .into_iter()
-            .find(|link| {
-                link.label()
-                    .is_some_and(|label| label.starts_with(&tr::dms::label()))
-            })
-            .expect("the rail's DMs entry");
-        click(window, &entry, cx);
-    })
-    .unwrap();
-    shows(cx, window, &tr::dms::new_message());
 }
 
 /// The system notifications still showing that tell of `caller_name`'s ring.

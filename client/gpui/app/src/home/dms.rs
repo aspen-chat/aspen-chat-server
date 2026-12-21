@@ -506,10 +506,6 @@ impl Home {
         let placed = Rc::new(Cell::new(Bounds::default()));
         let anchor = placed.clone();
         let card_sync = dm.sync.clone();
-        let label = match card {
-            Some(_) => tr::profile::show(accessible_name),
-            None => accessible_name.clone(),
-        };
         let row = div()
             .flex_row_dir(cx)
             .id(ElementId::Name(format!("channel-{key}").into()))
@@ -545,7 +541,10 @@ impl Home {
             .group(row_group)
             .track_focus(focus)
             .role(Role::Link)
-            .aria_label(label)
+            .aria_label(accessible_name.clone())
+            .when(card.is_some(), |row| {
+                row.aria_description(tr::profile::show(&dm.title))
+            })
             .aria_selected(dm.current)
             .aria_position_in_set(at)
             .aria_size_of_set(count)

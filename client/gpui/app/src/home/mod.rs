@@ -1072,9 +1072,18 @@ impl Home {
                 cx,
             )
         });
-        self._thread_events = Some(cx.subscribe(&thread, |home, _, _: &CloseThread, cx| {
-            home.close_thread(cx)
-        }));
+        self._thread_events = Some(cx.subscribe_in(
+            &thread,
+            window,
+            move |home, _, _: &CloseThread, window, cx| {
+                home.close_thread(cx);
+                if let Some(conversation) = home.conversation.clone() {
+                    conversation.update(cx, |conversation, cx| {
+                        conversation.come_back_to(starter, window, cx)
+                    });
+                }
+            },
+        ));
         self.thread = Some(thread);
         cx.notify();
     }
