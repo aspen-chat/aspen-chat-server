@@ -19,6 +19,12 @@ pub fn medium_screen(width: f32, height: f32, fine_pointer: bool) -> bool {
     width >= MEDIUM_MIN_WIDTH_REM && (height >= MEDIUM_MIN_HEIGHT_REM || fine_pointer)
 }
 
+/// Whether a window `width` rems wide is as wide as a medium one, however short it is
+/// (`MEDIUM_WIDTH`): a phone held upright is narrower, and held sideways is not.
+pub fn medium_width(width: f32) -> bool {
+    width >= MEDIUM_MIN_WIDTH_REM
+}
+
 /// Whether a window `width` by `height` rems, under a fine pointer or a coarse one, is large.
 pub fn large_screen(width: f32, height: f32, fine_pointer: bool) -> bool {
     width >= LARGE_MIN_WIDTH_REM && (height >= MEDIUM_MIN_HEIGHT_REM || fine_pointer)
@@ -39,6 +45,18 @@ mod tests {
             source.lines().any(|line| line == declaration),
             "useMediaQuery.ts no longer declares {declaration}"
         );
+    }
+
+    #[test]
+    fn the_medium_width_is_the_typescript_clients() {
+        let source = include_str!("../../../packages/app/src/features/layout/useMediaQuery.ts");
+        let declaration =
+            format!("export const MEDIUM_WIDTH = \"(min-width: {MEDIUM_MIN_WIDTH_REM}rem)\";");
+        assert!(
+            source.lines().any(|line| line == declaration),
+            "useMediaQuery.ts no longer declares {declaration}"
+        );
+        assert!(medium_width(48.) && !medium_width(47.9));
     }
 
     #[test]

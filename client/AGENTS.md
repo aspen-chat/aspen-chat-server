@@ -564,11 +564,13 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   way, each control answering a finger over 44px and nothing beneath a notch or off the sides; the
   messages under a finger, dragged, thrown, and stopped; a community, a channel, and a row of Layout
   held and carried to a new place, and one dragged by the mouse; the member drawer drawn out and
-  away; and the gallery's pictures swiped and zoomed. `going_back` goes back and forward by the
-  browser through the places a phone shows one at a time, and beside the sidebar. `plugin_view` and
-  part of `auditing` and `fitting` need the operator command, as `ASPEN_OPERATOR`, and the first the
-  `wasm32-wasip2` target, since it builds `plugins/calendar`. A change to `web/`, to
-  `accesskit_dom`, or to what the app does only on the web, runs it.
+  away; and the gallery's pictures swiped and zoomed. `paging` joins a phone's page and a computer's
+  in one call and holds the phone's call bar to two rows, its files to a dialog the bar opens, and
+  its call to pages a finger swipes between, each person's marks on their tile. `going_back` goes
+  back and forward by the browser through the places a phone shows one at a time, and beside the
+  sidebar. `plugin_view` and part of `auditing` and `fitting` need the operator command, as
+  `ASPEN_OPERATOR`, and the first the `wasm32-wasip2` target, since it builds `plugins/calendar`. A
+  change to `web/`, to `accesskit_dom`, or to what the app does only on the web, runs it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

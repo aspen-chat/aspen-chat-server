@@ -2,7 +2,7 @@
 //! (`core::layout::medium_screen`).
 
 use aspen_client_core::i18n::{self, Direction};
-use aspen_client_core::layout::medium_screen;
+use aspen_client_core::layout::{medium_screen, medium_width};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Sizable, Size};
@@ -26,6 +26,12 @@ pub fn medium_window(window: &Window) -> bool {
         f32::from(viewport.height) / rem,
         fine_pointer,
     )
+}
+
+/// Whether the window is as wide as a medium one, however short it is
+/// (`useMediaQuery(MEDIUM_WIDTH)`): a phone held upright is narrower, and held sideways is not.
+pub fn medium_width_window(window: &Window) -> bool {
+    medium_width(f32::from(window.viewport_size().width) / f32::from(window.rem_size()))
 }
 
 /// How large a small button is drawn under a finger where 8px lie between it and the next: from the

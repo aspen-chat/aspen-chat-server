@@ -1,8 +1,9 @@
 //! The call the user is in, above their user bar (`CallBar.tsx`): where it stands and where it
 //! is, which opens its channel, and its buttons: mute, deafen, the camera and share while the
 //! call lets the user send them (share a menu of the screen or a game where the capture helper
-//! can capture one), and leave, filled in the danger colour, which also puts a failed join away.
-//! A build that draws no video offers no camera (`Capabilities::video`).
+//! can capture one), the call's files where the call's screen does not show them
+//! (`files::button`), and leave, filled in the danger colour, which also puts a failed join
+//! away. A build that draws no video offers no camera (`Capabilities::video`).
 //! Mute is a mark instead while a moderator has muted the user, or while the call lets them only
 //! listen. Under the buttons, a mute or deafen the voice server refused, and why the microphone,
 //! the camera, or the screen is not sent, each until it is dismissed.
@@ -10,6 +11,7 @@
 use super::devices::{self, Kind};
 use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
 use crate::icons::Icon;
+use crate::layout::touch_only;
 #[cfg(native_media)]
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -31,7 +33,13 @@ use voice_client::state::{CallStatus, ErrorKind};
 pub type OpenChannel = Rc<dyn Fn(ChannelId, &mut Window, &mut App)>;
 
 /// The call bar, or `None` while the user is in no call and no join has failed.
-pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> Option<AnyElement> {
+pub fn bar(
+    calls: &Entity<Calls>,
+    sync: &Sync,
+    open: OpenChannel,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
     let tokens = cx.tokens();
     let held = calls.read(cx);
     let state = held.state();
@@ -199,7 +207,7 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             .border_t_1()
             .border_color(tokens.line)
             .child(place)
-            .child(controls(calls, sync, cx))
+            .child(controls(calls, sync, window, cx))
             .children(refused.map(|refusal| {
                 let text = match refusal.retry_after_seconds {
                     Some(wait) => tr::voice::state_refused_wait(i18n::seconds(wait)),
@@ -344,10 +352,14 @@ fn problem(
         .into_any_element()
 }
 
-/// Mute, deafen, the camera, share, and leave, each an equal share of the row; mute, deafen,
-/// and the camera each with an arrow at their end choosing their device (`devices::arrow`),
-/// mute's only while it is a button.
-fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
+/// Mute, deafen, the camera, share, the files, and leave, each an equal share of its row; mute,
+/// deafen, and the camera each with an arrow at their end choosing their device
+/// (`devices::arrow`), mute's only while it is a button. A control that does not apply is left
+/// out and the next takes its place. On a phone or tablet held upright, too narrow for them all
+/// in one row with their arrows, they are two rows of four columns (`CallControls`): what is
+/// reached for during the call (mute, deafen, leave) above the rest (the camera, share, the
+/// files).
+fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> AnyElement {
     let tokens = cx.tokens();
     let held = calls.read(cx);
     let state = held.state();
@@ -482,9 +494,13 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
             .into_any_element()
     };
+    let files = (connected && super::files::on_the_bar(window))
+        .then(|| super::files::button(sync, calls, cx))
+        .flatten();
     let with_arrow = |control: AnyElement, kind: Option<Kind>| {
         div()
             .flex_1()
+            .min_w_0()
             .relative()
             .child(control)
             .children(kind.map(|kind| {
@@ -497,16 +513,35 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
                     .items_center()
                     .child(devices::arrow(kind, sync, calls))
             }))
+            .into_any_element()
     };
-    h_flex()
+    // The microphone's choice and volume stay offered while the server mutes the user or they
+    // listen only: the choice is theirs, and holds once they may speak.
+    let top = [
+        with_arrow(mute, Some(Kind::Microphone)),
+        with_arrow(deafen, Some(Kind::Speaker)),
+    ];
+    let bottom: Vec<AnyElement> = camera
+        .map(|camera| with_arrow(camera, Some(Kind::Camera)))
+        .into_iter()
+        .chain(share.map(|share| with_arrow(share, None)))
+        .chain(files.map(|files| with_arrow(files, None)))
+        .collect();
+    let end = with_arrow(leave, None);
+    if !touch_only() || crate::layout::medium_width_window(window) {
+        return h_flex()
+            .gap_2()
+            .children(top)
+            .children(bottom)
+            .child(end)
+            .into_any_element();
+    }
+    // Each row is four columns, so a cell is as wide in a row of three as in one of four.
+    let row = |cells: Vec<AnyElement>| div().grid().grid_cols(4).gap_2().children(cells);
+    v_flex()
         .gap_2()
-        // The microphone's choice and volume stay offered while the server mutes the user or they
-        // listen only: the choice is theirs, and holds once they may speak.
-        .child(with_arrow(mute, Some(Kind::Microphone)))
-        .child(with_arrow(deafen, Some(Kind::Speaker)))
-        .children(camera.map(|camera| with_arrow(camera, Some(Kind::Camera))))
-        .children(share.map(|share| with_arrow(share, None)))
-        .child(with_arrow(leave, None))
+        .child(row(top.into_iter().chain([end]).collect()))
+        .when(!bottom.is_empty(), |rows| rows.child(row(bottom)))
         .into_any_element()
 }
 
