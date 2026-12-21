@@ -516,6 +516,21 @@ fn card_from_a_message(
     press_label(cx, window, &tr::blocking::block());
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "card-block-confirm");
+    // What asks again is brought into view as it appears, below the fold of a card this tall.
+    let (confirming, card) = cx
+        .update_window(window, |_, window, _| {
+            (
+                window.find_by_label(&tr::blocking::block()).bounds(),
+                support::drive::dialog_surface(window)
+                    .expect("the card")
+                    .bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        confirming.top() >= card.top() && confirming.bottom() <= card.bottom(),
+        "Block's confirmation {confirming:?} lies outside the card {card:?}"
+    );
     press_label(cx, window, &tr::blocking::block());
     until_held(
         cx,

@@ -46,7 +46,9 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Where a card was opened: the community it names people as they are known in, and the channel
 /// it was opened in, inside which a DM's other person is not offered a way to message them.
@@ -155,6 +157,21 @@ pub fn at_click(event: &ClickEvent) -> Bounds<Pixels> {
             Bounds::new(event.position(), Size::default())
         }
     }
+}
+
+/// Laid over what appears as `appeared` is set, brings it into view in the frame it is first drawn
+/// in: it takes room the card did not have and no focus, so it may land below the card's fold.
+fn brought_into_view(appeared: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if appeared.take() {
+                window.reveal_as_drawn(bounds);
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// What `user` is called where the card was opened: their nickname in its community, else
@@ -328,6 +345,8 @@ pub struct ProfileCard {
     place: Place,
     /// Block asks once more, saying what it does, before it is done; Unblock does not.
     confirming_block: bool,
+    /// Set as Block begins to ask, until what it asks is drawn and brought into view.
+    asks_to_block: Rc<Cell<bool>>,
     blocking: Work,
     messaging: Work,
     /// Whether the person is a member of the card's community, once a read of their
@@ -373,6 +392,7 @@ impl ProfileCard {
             user,
             place,
             confirming_block: false,
+            asks_to_block: Rc::default(),
             blocking: Work::default(),
             messaging: Work::default(),
             member: None,
@@ -448,6 +468,7 @@ impl ProfileCard {
         let blocked = self.sync.store().blocked(self.user);
         if !blocked && !self.confirming_block {
             self.confirming_block = true;
+            self.asks_to_block.set(true);
             cx.notify();
             return;
         }
@@ -941,32 +962,41 @@ impl Render for ProfileCard {
                     self.messaging.error.clone(),
                     cx,
                 ))
-                .when(confirming, |actions| {
-                    actions.child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tr::blocking::block_title(&name)),
-                            )
-                            .child(hint(tr::blocking::block_explained(), cx)),
-                    )
-                })
                 .child(
-                    Button::new("card-block")
-                        .when(confirming, |button| button.danger())
-                        .when(!confirming, |button| button.outline())
-                        .w_full()
-                        .icon(Icon::Prohibit.sized(16.))
-                        .label(if blocked {
-                            tr::blocking::unblock()
-                        } else {
-                            tr::blocking::block()
+                    v_flex()
+                        .relative()
+                        .gap_2()
+                        .when(confirming, |asked| {
+                            asked
+                                .child(brought_into_view(self.asks_to_block.clone()))
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(tr::blocking::block_title(&name)),
+                                        )
+                                        .child(hint(tr::blocking::block_explained(), cx)),
+                                )
                         })
-                        .disabled(self.blocking.pending)
-                        .on_click(cx.listener(|card, _, window, cx| card.block(window, cx))),
+                        .child(
+                            Button::new("card-block")
+                                .when(confirming, |button| button.danger())
+                                .when(!confirming, |button| button.outline())
+                                .w_full()
+                                .icon(Icon::Prohibit.sized(16.))
+                                .label(if blocked {
+                                    tr::blocking::unblock()
+                                } else {
+                                    tr::blocking::block()
+                                })
+                                .disabled(self.blocking.pending)
+                                .on_click(
+                                    cx.listener(|card, _, window, cx| card.block(window, cx)),
+                                ),
+                        ),
                 )
                 .children(failed("card-block-failed", self.blocking.error.clone(), cx))
                 .child({
