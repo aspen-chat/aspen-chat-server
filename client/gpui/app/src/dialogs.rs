@@ -146,6 +146,7 @@ mod tests {
     use crate::background::{Leaving, ask_before_leaving};
     use crate::layout::testing::TouchOnly;
     use crate::manage::report::{ReportTarget, open_report};
+    use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
     use aspen_client_core::i18n::tr;
     use aspen_client_core::net::{
         Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage,
@@ -157,8 +158,11 @@ mod tests {
     };
     use gpui_kit::base::LayoutDirection;
     use gpui_kit::component::button::Button;
+    use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
     use gpui_kit::component::{Root, WindowExt as _, v_flex};
-    use gpui_kit::test::{TestQueryExt as _, TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::test::{
+        TestEventExt as _, TestQueryExt as _, TestSupportExt as _, TestWindowExt as _,
+    };
     use gpui_kit::{
         AppContext as _, Bounds, Context, Empty, FocusHandle, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Point, Render, Role, Size, StatefulInteractiveElement as _,
@@ -266,6 +270,80 @@ mod tests {
         }
     }
 
+    /// A button with a menu, whose one item opens a dialog, and a context menu with the same.
+    struct Menus(FocusHandle);
+
+    impl Render for Menus {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let asks = |menu: PopupMenu| {
+                menu.item(PopupMenuItem::new("Ask").on_click(|_, window, cx| {
+                    open(window, cx, Enter::Nothing, |dialog, _, _| {
+                        dialog.title("A question")
+                    });
+                }))
+            };
+            v_flex()
+                .child(
+                    Button::new("more")
+                        .label("More")
+                        .named_menu("More", move |menu, _, _| asks(menu)),
+                )
+                .child(
+                    div()
+                        .id("row")
+                        .track_focus(&self.0)
+                        .size_4()
+                        .named_context_menu("Row", move |menu, _, _| asks(menu)),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_dialog_opened_from_a_menu_gives_focus_back_to_what_had_it_before_the_menu(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let row = cx.update(|cx| cx.focus_handle());
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let menus = cx.new(|_| Menus(row.clone()));
+            Root::new(menus, window, cx)
+        });
+        let settle = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            for _ in 0..2 {
+                cx.update(|window, cx| window.render_frame(cx));
+            }
+        };
+        let press = |cx: &mut VisualTestContext, key: &str| {
+            cx.update(|window, cx| {
+                window.key_down(key, false, cx);
+                window.key_up(key, cx);
+            });
+            settle(cx);
+        };
+        let asked =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
+        settle(cx);
+        press(cx, "tab");
+        let button = cx.update(|window, cx| window.focused(cx).expect("the button is a stop"));
+        for (focus, key) in [(&button, "enter"), (&row, "shift-f10")] {
+            cx.update(|window, cx| focus.focus(window, cx));
+            settle(cx);
+            press(cx, key);
+            press(cx, "enter");
+            assert!(asked(cx), "the item of the menu {key} opens asks");
+            press(cx, "escape");
+            assert!(!asked(cx));
+            assert!(
+                cx.update(|window, _| focus.is_focused(window)),
+                "focus is back where {key} was pressed"
+            );
+        }
+    }
+
     /// A dialog's text starts at the right in a right-to-left interface, as the window's does.
     #[gpui_kit::test]
     fn a_dialogs_text_starts_where_the_windows_does(cx: &mut TestAppContext) {
@@ -304,18 +382,19 @@ mod tests {
     fn enter_presses_what_has_the_focus(cx: &mut TestAppContext) {
         let cx = phone(cx);
         let heard = Rc::new(RefCell::new(Vec::new()));
-        let focus: [FocusHandle; 3] =
+        let focus: [FocusHandle; 4] =
             std::array::from_fn(|_| cx.update(|_, cx| cx.focus_handle().tab_stop(true)));
         let hears = |what: &'static str| {
             let heard = heard.clone();
             move || heard.borrow_mut().push(what)
         };
         let (submits, button, row) = (hears("submitted"), hears("button"), hears("row"));
+        let check_box = hears("check box");
         let handles = focus.clone();
         cx.update(|window, cx| {
             let enter = Enter::Submits(Rc::new(move |_, _| submits()));
             open(window, cx, enter, move |dialog, _, _| {
-                let (button, row) = (button.clone(), row.clone());
+                let (button, row, check_box) = (button.clone(), row.clone(), check_box.clone());
                 dialog
                     .title("A dialog")
                     .child(div().id("field").size_4().track_focus(&handles[0]))
@@ -332,9 +411,20 @@ mod tests {
                             .track_focus(&handles[2])
                             .on_click(move |_, _, _| row()),
                     )
+                    .child(
+                        div()
+                            .id("check-box")
+                            .role(Role::CheckBox)
+                            .size_4()
+                            .track_focus(&handles[3])
+                            .on_click(move |_, _, _| check_box()),
+                    )
             })
         });
-        for (at, expected) in ["submitted", "button", "row"].into_iter().enumerate() {
+        for (at, expected) in ["submitted", "button", "row", "submitted"]
+            .into_iter()
+            .enumerate()
+        {
             cx.update(|window, cx| window.focus(&focus[at], cx));
             cx.run_until_parked();
             cx.update(|window, cx| {

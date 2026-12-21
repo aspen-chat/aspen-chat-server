@@ -206,6 +206,8 @@ struct StateInner {
     /// Aspen fork: how far layouts have moved the view down the content to keep its bottom edge
     /// since `ListState::take_bottom_edge_kept` last asked.
     bottom_edge_kept: Pixels,
+    /// Aspen fork: the focus handle of the item drawn wherever it is (`ListState::keep_drawn`).
+    kept_drawn: Option<FocusHandle>,
     /// Aspen fork: the finger last put on the list, under which nothing in view moves but by it:
     /// a list pinned to its end stays where it is while that finger is down, whatever grows or is
     /// added below, and goes to its end once it has lifted.
@@ -579,6 +581,7 @@ impl ListState {
             drawn_stretch: px(0.),
             resizing: None,
             bottom_edge_kept: px(0.),
+            kept_drawn: None,
             finger: None,
             held: false,
             sent_to_end: false,
@@ -770,6 +773,13 @@ impl ListState {
     /// by `count` new items that must be recalculated.
     pub fn splice(&self, old_range: Range<usize>, count: usize) {
         self.splice_focusable(old_range, (0..count).map(|_| None))
+    }
+
+    /// Aspen fork: has the item given `focus_handle` drawn though it is out of view, as the item
+    /// focus is in is, so Tab can reach it from outside the list. The item focus is in is drawn
+    /// rather than it where both are out of view.
+    pub fn keep_drawn(&self, focus_handle: Option<FocusHandle>) {
+        self.0.borrow_mut().kept_drawn = focus_handle;
     }
 
     /// Register with the list state that the items in `old_range` have been replaced
@@ -1756,24 +1766,34 @@ impl StateInner {
         // If none of the visible items are focused, check if an off-screen item is focused
         // and include it to be rendered after the visible items so keyboard interaction continues
         // to work for it.
+        //
+        // Aspen fork: or else the item kept drawn, if it is off-screen.
         if !rendered_focused_item {
             let mut cursor = self
                 .items
                 .filter::<_, Count>((), |summary| summary.has_focus_handles);
             cursor.next();
+            let mut off_screen = None;
             while let Some(item) = cursor.item() {
                 if item.contains_focused(window, cx) {
-                    let item_index = cursor.start().0;
-                    let mut element = render_item(cursor.start().0, window, cx);
-                    let size = element.layout_as_root(available_item_space, window, cx);
-                    item_layouts.push_back(ItemLayout {
-                        index: item_index,
-                        element,
-                        size,
-                    });
+                    off_screen = Some(cursor.start().0);
                     break;
                 }
+                if self.kept_drawn.is_some() && item.focus_handle() == self.kept_drawn {
+                    let kept = cursor.start().0;
+                    off_screen =
+                        Some(kept).filter(|kept| item_layouts.iter().all(|drawn| drawn.index != *kept));
+                }
                 cursor.next();
+            }
+            if let Some(item_index) = off_screen {
+                let mut element = render_item(item_index, window, cx);
+                let size = element.layout_as_root(available_item_space, window, cx);
+                item_layouts.push_back(ItemLayout {
+                    index: item_index,
+                    element,
+                    size,
+                });
             }
         }
 
@@ -5060,6 +5080,71 @@ mod test {
                     .size_full(),
                 )
         }
+    }
+
+    /// Aspen fork: the item kept drawn is reached by Tab wherever it is, but for
+    /// the item focus is in, which is drawn in its place.
+    #[gpui::test]
+    fn test_aspen_the_item_kept_drawn_is_a_tab_stop_out_of_view(cx: &mut TestAppContext) {
+        struct Stops {
+            state: ListState,
+            focus: Vec<FocusHandle>,
+            drawn: Rc<RefCell<Vec<usize>>>,
+        }
+        impl Render for Stops {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.drawn.borrow_mut().clear();
+                let (focus, drawn) = (self.focus.clone(), self.drawn.clone());
+                list(self.state.clone(), move |at, _, _| {
+                    drawn.borrow_mut().push(at);
+                    div()
+                        .h(px(50.))
+                        .w_full()
+                        .track_focus(&focus[at].clone().tab_stop(true))
+                        .into_any()
+                })
+                .size_full()
+            }
+        }
+        let state = ListState::new(0, crate::ListAlignment::Top, px(0.));
+        let drawn = Rc::<RefCell<Vec<usize>>>::default();
+        let window = cx.open_window(size(px(100.), px(100.)), |_, cx| Stops {
+            state: state.clone(),
+            focus: (0..20).map(|_| cx.focus_handle()).collect(),
+            drawn: drawn.clone(),
+        });
+        let focus = window.update(cx, |view, _, _| view.focus.clone()).unwrap();
+        state.splice_focusable(0..0, focus.iter().cloned().map(Some));
+        state.scroll_to(list_offset(0, 0.));
+        let redrawn = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.refresh();
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            drawn.borrow().clone()
+        };
+        assert_eq!(redrawn(cx), [0, 1]);
+        state.keep_drawn(Some(focus[1].clone()));
+        assert_eq!(redrawn(cx), [0, 1]);
+        state.keep_drawn(Some(focus[15].clone()));
+        assert_eq!(redrawn(cx), [0, 1, 15]);
+        window
+            .update(cx, |_, window, cx| {
+                window.focus(&focus[1], cx);
+                window.focus_next(cx);
+                assert!(focus[15].is_focused(window));
+                window.focus(&focus[0], cx);
+            })
+            .unwrap();
+        // Focus in an item out of view has that one drawn.
+        state.keep_drawn(Some(focus[10].clone()));
+        window
+            .update(cx, |_, window, cx| window.focus(&focus[15], cx))
+            .unwrap();
+        assert_eq!(redrawn(cx), [0, 1, 15]);
     }
 
     /// Aspen fork: assistive technology finds every item of a list in order, drawn or not, as one

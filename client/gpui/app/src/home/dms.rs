@@ -937,7 +937,7 @@ pub(super) fn round_entry(
         .w(px(56.))
         .py_1()
         .cursor_pointer()
-        .track_focus(&focus)
+        .track_focus(&focus.tab_stop(true))
         .test_support()
         .role(Role::Link)
         .aria_selected(current);

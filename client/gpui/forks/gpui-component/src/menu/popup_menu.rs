@@ -1093,6 +1093,9 @@ impl PopupMenu {
                     }) => {
                         let keeps_open = *keeps_open;
                         if let Some(handler) = handler {
+                            if !keeps_open {
+                                self.give_focus_back(window, cx);
+                            }
                             handler(event, window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1106,6 +1109,7 @@ impl PopupMenu {
                         handler, action, ..
                     }) => {
                         if let Some(handler) = handler {
+                            self.give_focus_back(window, cx);
                             handler(event, window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1121,6 +1125,15 @@ impl PopupMenu {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Aspen fork: gives focus back to what had it before the menu, ahead of the item chosen: a
+    /// dialog the item opens then remembers that as where to give focus back in turn, where it would
+    /// remember the menu, which is gone by then.
+    fn give_focus_back(&self, window: &mut Window, cx: &mut App) {
+        if let Some(previous) = &self.previous_focus_handle {
+            window.focus(previous, cx);
         }
     }
 

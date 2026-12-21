@@ -183,8 +183,12 @@ enum StandingPhase {
         index: PrepaintStateIndex,
         a11y: Option<A11yCheckpoint>,
     },
-    /// What was painted since is left, its layers and tab groups closed.
-    Paint { layers: usize, tab_groups: usize },
+    /// What was painted since is left, its layers, tab groups, and holds on tab stops closed.
+    Paint {
+        layers: usize,
+        tab_groups: usize,
+        tab_holds: usize,
+    },
 }
 
 impl Window {
@@ -263,6 +267,7 @@ impl Window {
                 StandingPhase::Paint {
                     layers: self.next_frame.scene.layer_depth(),
                     tab_groups: self.next_frame.tab_stops.group_depth(),
+                    tab_holds: self.next_frame.tab_stops.hold_depth(),
                 }
             } else {
                 StandingPhase::Prepaint {
@@ -311,12 +316,19 @@ impl Window {
         self.next_frame.dispatch_tree.reactivate(active_node);
         match phase {
             StandingPhase::Prepaint { index, a11y } => self.take_back_prepaint(index, a11y),
-            StandingPhase::Paint { layers, tab_groups } => {
+            StandingPhase::Paint {
+                layers,
+                tab_groups,
+                tab_holds,
+            } => {
                 while self.next_frame.scene.layer_depth() > layers {
                     self.next_frame.scene.pop_layer();
                 }
                 while self.next_frame.tab_stops.group_depth() > tab_groups {
                     self.next_frame.tab_stops.end_group();
+                }
+                while self.next_frame.tab_stops.hold_depth() > tab_holds {
+                    self.next_frame.tab_stops.end_hold();
                 }
             }
         }
@@ -424,7 +436,7 @@ mod tests {
     }
 
     impl Render for Route {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             assert!(self.at != At::Render, "this render fails");
             let failing = Failing(self.at);
             let within = div()
@@ -433,6 +445,7 @@ mod tests {
                 .debug_selector(|| "route".into())
                 .size_full()
                 .overflow_scroll()
+                .tab_stops_while_focused(&cx.focus_handle())
                 .opacity(0.5)
                 .text_color(crate::red())
                 .key_context("Route");
@@ -489,6 +502,7 @@ mod tests {
             div().flex().size_full().child(place).child(
                 div()
                     .id("beside")
+                    .tab_index(0)
                     .role(Role::Button)
                     .aria_label("Beside")
                     .debug_selector(|| "beside".into())
@@ -574,6 +588,25 @@ mod tests {
             assert_eq!(cx.debug_bounds("error"), Some(place), "{at:?}");
             assert_eq!(cx.debug_bounds("route"), None, "{at:?}");
         }
+    }
+
+    /// Aspen fork: Tab stops drawn after an element that failed as it was painted, holding its own
+    /// back, are not held with them.
+    #[gpui::test]
+    fn test_aspen_a_failure_to_paint_ends_the_holds_on_tab_stops(cx: &mut TestAppContext) {
+        let route = cx.new(|_| Route { at: At::Paint });
+        let (_, cx) = cx.add_window_view(|_, _| Shell {
+            route,
+            failed: Rc::default(),
+            remembers: false,
+            gave_up: false,
+            pressed: 0,
+        });
+        cx.update(|window, cx| {
+            assert!(window.focused(cx).is_none());
+            window.focus_next(cx);
+            assert!(window.focused(cx).is_some());
+        });
     }
 
     /// What is dragged and what its handle tells by the pointer, which fail to draw at `at`.
