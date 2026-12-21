@@ -1850,6 +1850,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+    /// Aspen fork: what assistive technology has asked for that no task has come to yet.
+    a11y_requests: Option<async_channel::Receiver<accesskit::ActionRequest>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2317,6 +2319,7 @@ impl Window {
         // (`accesskit_dom`); 0.3.0 leaves a browser's window without one. The channels are
         // unbounded, so `try_send` fails only once the window has gone, as `send_blocking` would,
         // which a browser's thread cannot call.
+        let mut a11y_requests = None; // Aspen fork
         if !accessibility_force_disabled {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
             if let Some(title) = &initial_window_title {
@@ -2332,6 +2335,7 @@ impl Window {
             let (deactivation_sender, deactivation_receiver) = async_channel::unbounded::<()>();
             let (action_sender, action_receiver) =
                 async_channel::unbounded::<accesskit::ActionRequest>();
+            a11y_requests = Some(action_receiver.clone()); // Aspen fork
 
             platform_window.a11y_init(crate::A11yCallbacks {
                 activation: {
@@ -3135,6 +3139,7 @@ impl Window {
                 accessibility_force_disabled,
                 initial_window_title,
             ),
+            a11y_requests,
         })
     }
 
@@ -7457,6 +7462,18 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        // Aspen fork: a key goes to what assistive technology moved focus to before it was pressed.
+        // Requests wait for a task's turn, which keys do not, so on a busy thread one would
+        // otherwise go to what had the focus until then, or to nothing.
+        if matches!(event, PlatformInput::KeyDown(_)) {
+            while let Some(request) = self
+                .a11y_requests
+                .as_ref()
+                .and_then(|requests| requests.try_recv().ok())
+            {
+                self.handle_a11y_action(request, cx);
+            }
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation

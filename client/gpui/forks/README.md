@@ -345,6 +345,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     around it, and `Window::reveal_as_drawn` brings something that appears into view without the
     focus. 0.3.0 scrolls nothing as the focus moves; gpui-base does, among its own controls and
     scrollers (below).
+  - A key goes to what assistive technology asked for Focus on before it was pressed:
+    `Window::dispatch_event` carries out the requests waiting before it. In 0.3.0 they wait for a
+    task's turn, which keys do not, so on a busy thread a key goes to what had the focus until then.
   - `InteractiveElement::tab_stops_while_focused` holds back the Tab stops within an element but
     while focus is on the handle it is given or among them (`TabStopMap::begin_hold`), as the
     controls of a list's row are where the arrow keys move between rows; `ListState::keep_drawn` has

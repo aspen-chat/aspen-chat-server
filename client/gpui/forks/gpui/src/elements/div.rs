@@ -5226,13 +5226,17 @@ mod tests {
         assert_eq!(clicks.get(), 1);
     }
 
+    #[derive(Clone)]
     struct BelowFoldView {
         scroll: ScrollHandle,
         far: FocusHandle,
+        /// The keys the element below the fold has heard.
+        keys: Rc<Cell<usize>>,
     }
 
     impl Render for BelowFoldView {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let keys = self.keys.clone();
             div()
                 .id("scroller")
                 .size(px(100.))
@@ -5245,22 +5249,25 @@ mod tests {
                         .role(accesskit::Role::Button)
                         .aria_label("Far")
                         .h(px(20.))
-                        .track_focus(&self.far),
+                        .track_focus(&self.far)
+                        .on_key_down(move |_, _, _| keys.set(keys.get() + 1)),
                 )
         }
     }
 
-    /// Aspen fork: assistive technology's Focus brings what it focuses into view.
-    #[gpui::test]
-    fn test_aspen_a11y_focus_reveals_what_it_focuses(cx: &mut TestAppContext) {
-        let scroll = ScrollHandle::new();
-        let far = cx.update(|cx| cx.focus_handle());
-        let window = cx.add_window({
-            let (scroll, far) = (scroll.clone(), far.clone());
-            move |_, _| BelowFoldView { scroll, far }
-        });
-        let window = AnyWindowHandle::from(window);
-        let callbacks = Rc::new(RefCell::new(None));
+    /// A window of a [`BelowFoldView`] with an adapter attached, and what has the adapter ask for
+    /// Focus on the element below the fold.
+    fn below_the_fold(
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, BelowFoldView, impl Fn() + use<>) {
+        let view = BelowFoldView {
+            scroll: ScrollHandle::new(),
+            far: cx.update(|cx| cx.focus_handle()),
+            keys: Rc::default(),
+        };
+        let shown = view.clone();
+        let window = AnyWindowHandle::from(cx.add_window(move |_, _| shown));
+        let callbacks = Rc::new(RefCell::new(None::<crate::A11yCallbacks>));
         let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
         cx.update_window(window, |_, window, _| {
             let (callbacks, updates) = (callbacks.clone(), updates.clone());
@@ -5278,7 +5285,6 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
-
         let target_node = updates
             .borrow()
             .iter()
@@ -5286,17 +5292,47 @@ mod tests {
             .find(|(_, node)| node.label() == Some("Far"))
             .map(|(id, _)| *id)
             .expect("the element is in the tree");
-        assert_eq!(scroll.offset().y, px(0.));
-        (callbacks.borrow().as_ref().unwrap().action)(accesskit::ActionRequest {
-            action: accesskit::Action::Focus,
-            target_tree: accesskit::TreeId::ROOT,
-            target_node,
-            data: None,
-        });
+        let ask = move || {
+            (callbacks.borrow().as_ref().unwrap().action)(accesskit::ActionRequest {
+                action: accesskit::Action::Focus,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node,
+                data: None,
+            })
+        };
+        (window, view, ask)
+    }
+
+    /// Aspen fork: assistive technology's Focus brings what it focuses into view.
+    #[gpui::test]
+    fn test_aspen_a11y_focus_reveals_what_it_focuses(cx: &mut TestAppContext) {
+        let (window, view, ask) = below_the_fold(cx);
+        assert_eq!(view.scroll.offset().y, px(0.));
+        ask();
         cx.run_until_parked();
-        cx.update_window(window, |_, window, _| assert!(far.is_focused(window)))
+        cx.update_window(window, |_, window, _| assert!(view.far.is_focused(window)))
             .unwrap();
-        assert_eq!(scroll.offset().y, px(-220.));
+        assert_eq!(view.scroll.offset().y, px(-220.));
+    }
+
+    /// Aspen fork: a key pressed after assistive technology asked for Focus goes to what it asked
+    /// for it on, though no task has had a turn between the two.
+    #[gpui::test]
+    fn test_aspen_a11y_focus_comes_before_a_key_pressed_after_it(cx: &mut TestAppContext) {
+        let (window, view, ask) = below_the_fold(cx);
+        cx.update_window(window, |_, window, cx| {
+            ask();
+            window.dispatch_event(
+                crate::PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("end").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(view.keys.get(), 1);
     }
 
     struct BesideFieldView {
