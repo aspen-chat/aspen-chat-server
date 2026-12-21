@@ -122,7 +122,7 @@ pub fn open_dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 
 /// The dashboard's open tab, which scrolls: the largest scroller inside it, since a tab may
 /// scroll parts of itself too.
-pub fn content_scroller(window: &Window) -> Option<ElementSnapshot> {
+pub fn content_scroller(window: &mut Window) -> Option<ElementSnapshot> {
     window
         .find_all_by_role(Role::ScrollView)
         .into_iter()

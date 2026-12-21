@@ -8,6 +8,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
+use crate::layout::BesideLarge as _;
 use crate::manage::{failed, hint, labelled};
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
@@ -28,7 +29,7 @@ use aspen_client_core::qr::QrDrawing;
 use aspen_client_io::Io;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -59,12 +60,14 @@ pub fn other_device_buttons(client: &Client, io: &Io) -> Div {
     } else {
         tr::device_link::request()
     };
+    // Beside the sign-in form's own button these are as large as it.
+    let sized = |button: Button| if signed_in { button } else { button.large() };
     let (shown, typed) = ((client.clone(), io.clone()), (client.clone(), io.clone()));
     h_flex()
         .gap_2()
         .flex_wrap()
         .child(
-            Button::new("device-link-show")
+            sized(Button::new("device-link-show"))
                 .outline()
                 .icon(Icon::DeviceMobile.sized(18.))
                 .label(label.clone())
@@ -73,7 +76,7 @@ pub fn other_device_buttons(client: &Client, io: &Io) -> Div {
                 }),
         )
         .child(
-            Button::new("device-link-type")
+            sized(Button::new("device-link-type"))
                 .outline()
                 .icon(Icon::Keyboard.sized(18.))
                 .label(tr::device_link::type_instead())
@@ -493,6 +496,7 @@ impl CodeShown {
     fn new_code_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("device-link-new-code")
             .primary()
+            .large()
             .icon(Icon::ArrowClockwise.sized(16.))
             .label(tr::device_link::new_code())
             .on_click(cx.listener(|shown, _, window, cx| shown.make(window, cx)))
@@ -625,12 +629,14 @@ impl Render for CodeShown {
                         .child(
                             Button::new("device-link-decline")
                                 .outline()
+                                .beside_large()
                                 .label(tr::device_link::decline())
                                 .on_click(cx.listener(|shown, _, _, cx| shown.decline(cx))),
                         )
                         .child(
                             Button::new("device-link-approve")
                                 .primary()
+                                .large()
                                 .label(tr::device_link::approve())
                                 .on_click(
                                     cx.listener(|shown, _, window, cx| shown.approve(window, cx)),
@@ -659,12 +665,14 @@ impl Render for CodeShown {
                         .child(
                             Button::new("device-link-decline")
                                 .outline()
+                                .beside_large()
                                 .label(tr::device_link::decline())
                                 .on_click(cx.listener(|shown, _, _, cx| shown.decline(cx))),
                         )
                         .child(
                             Button::new("device-link-accept-account")
                                 .primary()
+                                .large()
                                 .label(tr::device_link::accept_account())
                                 .on_click(cx.listener(|shown, _, _, cx| shown.accept_account(cx))),
                         ),
@@ -924,6 +932,7 @@ impl Render for Typing {
                 h_flex().justify_end().child(
                     Button::new("device-link-type-submit")
                         .primary()
+                        .large()
                         .label(tr::device_link::type_submit())
                         .disabled(self.pending)
                         .on_click(cx.listener(|typing, _, window, cx| typing.submit(window, cx))),
@@ -1129,7 +1138,7 @@ impl Taking {
     ) -> Button {
         let button = Button::new(id).label(label);
         let button = if primary {
-            button.primary()
+            button.primary().large()
         } else {
             button.outline()
         };
@@ -1162,16 +1171,20 @@ impl Render for Taking {
                     h_flex()
                         .gap_2()
                         .justify_end()
-                        .child(self.leave_button(
-                            "device-link-decline",
-                            tr::device_link::decline(),
-                            false,
-                            true,
-                            cx,
-                        ))
+                        .child(
+                            self.leave_button(
+                                "device-link-decline",
+                                tr::device_link::decline(),
+                                false,
+                                true,
+                                cx,
+                            )
+                            .beside_large(),
+                        )
                         .child(
                             Button::new("device-link-approve")
                                 .primary()
+                                .large()
                                 .label(tr::device_link::approve())
                                 .on_click(
                                     cx.listener(|taking, _, window, cx| taking.approve(window, cx)),

@@ -8,6 +8,7 @@ use super::{failed, hint};
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::BesideLarge as _;
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use aspen_client_core::community_settings::{
     Layer, PermissionGroup, Preset, Reason, current_preset, explain, permission_name, preset_plan,
@@ -442,6 +443,7 @@ impl AccessView {
                 h_flex().child(
                     Button::new("access-apply")
                         .primary()
+                        .large()
                         .label(if self.applying {
                             tr::access::applying()
                         } else {
@@ -569,6 +571,7 @@ impl AccessView {
                     .child(
                         Button::new("access-save")
                             .primary()
+                            .large()
                             .label(tr::access::save_override())
                             .disabled(!self.advanced_changed() || self.saving)
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -579,6 +582,7 @@ impl AccessView {
                         row.child(
                             Button::new("access-clear")
                                 .outline()
+                                .beside_large()
                                 .label(tr::access::clear_override())
                                 .disabled(self.saving)
                                 .on_click(cx.listener(|view, _, window, cx| {

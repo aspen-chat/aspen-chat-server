@@ -402,7 +402,6 @@ impl Conversation {
                 row.child(
                     Button::new(key("unsent-retry", id.0))
                         .outline()
-                        .xsmall()
                         .label(tr::pending::retry())
                         .disabled(busy)
                         .on_click(move |_, _, _| {
@@ -416,7 +415,6 @@ impl Conversation {
                 row.child(
                     Button::new(key("unsent-edit", id.0))
                         .outline()
-                        .xsmall()
                         .label(tr::pending::edit())
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
@@ -430,7 +428,6 @@ impl Conversation {
             .child(
                 Button::new(key("unsent-delete", id.0))
                     .outline()
-                    .xsmall()
                     .label(tr::pending::delete())
                     .disabled(busy)
                     .on_click(move |_, _, cx| {

@@ -363,6 +363,7 @@ impl InviteManager {
                     .child(
                         Button::new("invite-create")
                             .primary()
+                            .large()
                             .label(if self.creating {
                                 tr::creating_invite()
                             } else {
@@ -486,7 +487,6 @@ impl InviteManager {
             let code = owned.clone();
             Button::new(("invite-change", at))
                 .outline()
-                .small()
                 .label(tr::change_expiry())
                 .accessibility_label(tr::change_invite_expiry(code.clone()))
                 .named_menu(tr::change_invite_expiry(code.clone()), move |menu, _, _| {
@@ -506,7 +506,6 @@ impl InviteManager {
             let code = owned.clone();
             Button::new(("invite-copy", at))
                 .outline()
-                .small()
                 .icon(KitIcon::new(Icon::Copy))
                 .label(if self.copied.as_deref() == Some(code.as_str()) {
                     tr::copied()
@@ -520,7 +519,6 @@ impl InviteManager {
             let code = owned.clone();
             Button::new(("invite-qr", at))
                 .outline()
-                .small()
                 .icon(Icon::QrCode.sized(16.))
                 .accessibility_label(tr::qr::show())
                 .tooltip(tr::qr::show())
@@ -536,7 +534,6 @@ impl InviteManager {
             let code = owned.clone();
             Button::new(("invite-revoke", at))
                 .outline()
-                .small()
                 .danger()
                 .label(tr::revoke())
                 .disabled(busy)
@@ -672,7 +669,6 @@ impl Render for InviteManager {
         let show_more = (more && self.load_error.is_none()).then(|| {
             Button::new("invites-more")
                 .outline()
-                .small()
                 .label(tr::show_more())
                 .loading(self.loading_more)
                 .disabled(self.loading_more)

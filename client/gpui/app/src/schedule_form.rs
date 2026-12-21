@@ -21,7 +21,7 @@ use aspen_client_io::Io;
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -280,6 +280,7 @@ impl Render for ScheduleForm {
                 h_flex().justify_end().child(
                     Button::new("schedule-submit")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             self.pending_label.clone()
                         } else {

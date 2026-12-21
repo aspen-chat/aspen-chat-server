@@ -1154,6 +1154,7 @@ impl Home {
             .when(failed, |line| {
                 line.child(
                     Button::new("sync-retry")
+                        .outline()
                         .compact()
                         .label(tr::saved_sign_ins::try_again())
                         .on_click(cx.listener(|home, _, _, cx| {

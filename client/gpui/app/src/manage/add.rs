@@ -23,7 +23,9 @@ use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use indexmap::IndexSet;
 use std::rc::Rc;
@@ -320,6 +322,7 @@ impl Render for CreateChannel {
                 h_flex().justify_end().child(
                     Button::new("create-channel-submit")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::creating()
                         } else {
@@ -411,6 +414,7 @@ impl Render for CreateCategory {
                 h_flex().justify_end().child(
                     Button::new("create-category-submit")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::creating()
                         } else {

@@ -29,7 +29,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -608,6 +608,7 @@ impl Render for Overview {
                     h_flex().child(
                         Button::new("community-rename")
                             .primary()
+                            .large()
                             .label(if self.renaming.pending {
                                 tr::community_settings::saving()
                             } else {
@@ -737,7 +738,7 @@ impl Render for Overview {
                                 if self.confirming_leave {
                                     button.danger()
                                 } else {
-                                    button.outline()
+                                    button.outline().danger()
                                 }
                             })
                             .label(tr::community_settings::leave())

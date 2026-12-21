@@ -362,7 +362,6 @@ impl Render for Profile {
                     .child(
                         Button::new("deployment-icon-choose")
                             .outline()
-                            .small()
                             .label(if icon.is_none() {
                                 tr::admin::add_deployment_icon()
                             } else {
@@ -376,7 +375,6 @@ impl Render for Profile {
                     .children(icon.is_some().then(|| {
                         Button::new("deployment-icon-remove")
                             .outline()
-                            .small()
                             .label(tr::admin::remove_deployment_icon())
                             .disabled(self.picturing)
                             .on_click(cx.listener(|view, _, _, cx| view.set_icon(None, cx)))
@@ -411,7 +409,7 @@ impl Render for Profile {
                     .child(
                         Button::new("deployment-name-save")
                             .primary()
-                            .small()
+                            .large()
                             .label(if self.saving {
                                 tr::admin::saving_display_name()
                             } else {
@@ -652,7 +650,7 @@ impl Render for Documents {
                                     .child(
                                         Button::new(SharedString::from(format!("{id}-publish")))
                                             .primary()
-                                            .small()
+                                            .large()
                                             .label(tr::admin::publish_document())
                                             .disabled(editor.busy || !editor.publishable(cx))
                                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -662,7 +660,6 @@ impl Render for Documents {
                                     .children(saved.is_some().then(|| {
                                         Button::new(SharedString::from(format!("{id}-withdraw")))
                                             .outline()
-                                            .small()
                                             .label(tr::admin::withdraw_document())
                                             .disabled(editor.busy)
                                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -1358,7 +1355,7 @@ impl Render for Policies {
                     .child(
                         Button::new("policies-save")
                             .primary()
-                            .small()
+                            .large()
                             .label(if self.saving {
                                 tr::admin::saving_settings()
                             } else {

@@ -32,6 +32,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     each font size in rems by a factor, and its line height by that and a further one, leaving sizes
     in pixels, spacing, and pictures as they are. The message list draws messages at the reader's
     message text size and spacing with it.
+  - Text stands in a line of 1.5 times its size, and each step of the text scale (`text_xs` to
+    `text_3xl`) sets the line height Tailwind gives it with its size, so rows are as tall as the
+    TypeScript client's. 0.3.0 has the golden ratio throughout, and a step sets its size alone.
   - In `elements/list.rs`, what the message list needs to hold the view still.
     `ListState::scroll_to_center_item` holds an item in the middle of the view through every layout,
     whatever changes around or inside it, until a scroll lets it go (a message jumped to).
@@ -345,6 +348,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     around it, and `Window::reveal_as_drawn` brings something that appears into view without the
     focus. 0.3.0 scrolls nothing as the focus moves; gpui-base does, among its own controls and
     scrollers (below).
+  - A key goes to what assistive technology asked for Focus on before it was pressed:
+    `Window::dispatch_event` carries out the requests waiting before it. In 0.3.0 they wait for a
+    task's turn, which keys do not, so on a busy thread a key goes to what had the focus until then.
   - `InteractiveElement::tab_stops_while_focused` holds back the Tab stops within an element but
     while focus is on the handle it is given or among them (`TabStopMap::begin_hold`), as the
     controls of a list's row are where the arrow keys move between rows; `ListState::keep_drawn` has
@@ -1386,6 +1392,19 @@ The client's `a11y` driver checks that what leaves and comes back is live to lib
     button's icon at the button's size whatever it was given, and a menu item's at 12.
   - Under forced colours (`App::forced_highlight` above) the track of a slider and of a progress bar
     is the theme's text colour, so it shows apart from its ground and from the part filled in.
+  - A button is drawn as the TypeScript client's kinds of button are. A ghost button of an icon
+    alone is in the muted ink, in the full ink on the hover ground while pointed at, and in the
+    accent with no ground while on. An outlined button, one that would delete among them, stands on
+    the ground it is on, and one chosen of several takes the accent for its border and ink on the
+    chosen row's ground. A filled button's label is medium in weight, as any large one's is, and a
+    filled danger button fades while pointed at. A disabled button keeps its colours and fades
+    whole. The ground of inputs is a colour of the theme's own (`input.background`). 1.0.0 draws
+    icon buttons in the full ink, fills an outlined button and tints a danger one, tints what is
+    disabled, and mixes the ground of inputs from their border or takes the window's.
+  - A button with a label is as tall as the line it is set in and 2, 4, 6, or 8 pixels above and
+    below it at its four sizes, an extra small one's text 12 pixels and a large one's 16, with its
+    border, where it has one, outside that; a medium one of no variant, a select's, has 8. 1.0.0's
+    are 20, 24, 32, and 32 pixels tall, border and all.
 
   Its manifest has a `[workspace]` table, marked.
 

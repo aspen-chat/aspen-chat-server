@@ -26,7 +26,9 @@ use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -247,6 +249,7 @@ impl Render for GameDialog {
                 .child(
                     Button::new("game-share")
                         .primary()
+                        .large()
                         .label(tr::voice::share_game_choose_window())
                         .loading(self.starting)
                         .disabled(self.starting)

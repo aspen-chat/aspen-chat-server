@@ -296,7 +296,7 @@ impl Plugins {
                 .when(at + 1 < count, |line| line.child(arrow(false, cx)))
                 .child(
                     Button::new(SharedString::from(format!("admin-plugin-toggle-{id}")))
-                        .small()
+                        .large()
                         .map(|button| {
                             if on {
                                 button.outline()

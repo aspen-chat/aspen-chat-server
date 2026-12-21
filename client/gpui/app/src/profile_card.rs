@@ -18,7 +18,7 @@ use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::home::Home;
 use crate::icons::{Icon, Weight};
-use crate::layout::IconButton as _;
+use crate::layout::{IconButton as _, touch_only};
 use crate::manage::bans::open_ban;
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::report::{ReportTarget, open_report};
@@ -655,6 +655,8 @@ impl ProfileCard {
                         .flex_wrap()
                         .items_center()
                         .gap_1()
+                        // A finger on a chip's X is kept clear of the button after it.
+                        .when(touch_only(), |row| row.gap_3())
                         .children(chips)
                         .when(none, |row| row.child(hint(tr::profile::no_roles(), cx)))
                         .children(add),
@@ -1039,7 +1041,7 @@ impl Render for ProfileCard {
                             Button::new("card-ban")
                                 .outline()
                                 .w_full()
-                                .text_color(tokens.danger)
+                                .danger()
                                 .icon(Icon::Gavel.sized(16.))
                                 .label(tr::user_menu::ban())
                                 .accessibility_label(tr::members::ban_heading(&named))

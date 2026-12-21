@@ -12,7 +12,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// Shows `codes` over what is open.
@@ -142,6 +142,7 @@ impl Render for RecoveryCodes {
                     .child(
                         Button::new("recovery-codes-saved")
                             .primary()
+                            .large()
                             .label(tr::security::saved_them())
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),

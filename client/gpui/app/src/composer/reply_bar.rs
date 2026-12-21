@@ -69,6 +69,8 @@ impl Bar<'_> {
                     Button::new("reply-tag")
                         .ghost()
                         .xsmall()
+                        .h_6()
+                        .px_1p5()
                         .icon(Icon::At.sized(14.))
                         .label(if tag {
                             tr::replies::tag_on()

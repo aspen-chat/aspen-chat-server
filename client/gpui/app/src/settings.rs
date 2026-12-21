@@ -48,9 +48,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Serialize;
@@ -1486,7 +1484,6 @@ impl Settings {
                         } else {
                             row.child(
                                 Button::new(ElementId::Name(format!("switch-account-{id}").into()))
-                                    .small()
                                     .outline()
                                     .label(tr::accounts::switch_to())
                                     .accessibility_label(tr::accounts::switch_to_named(&name))
@@ -1501,12 +1498,11 @@ impl Settings {
                         let label = tr::accounts::sign_out_named(&name);
                         row.child(
                             Button::new(ElementId::Name(format!("sign-out-account-{id}").into()))
-                                .small()
                                 .map(|button| {
                                     if confirming {
                                         button.danger()
                                     } else {
-                                        button.outline()
+                                        button.outline().danger()
                                     }
                                 })
                                 .label(if confirming {
@@ -1715,6 +1711,7 @@ impl Render for Settings {
             )
             .child(
                 Button::new("sign-out")
+                    .outline()
                     .danger()
                     .icon(Icon::SignOut.sized(16.))
                     .label(tr::sign_out())
@@ -1839,7 +1836,6 @@ impl BlockedUsers {
             .child(
                 Button::new(("unblock", at))
                     .outline()
-                    .small()
                     .label(tr::blocking::unblock())
                     .disabled(self.pending.contains(&user))
                     .on_click(

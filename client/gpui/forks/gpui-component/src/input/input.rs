@@ -1011,12 +1011,13 @@ impl RenderOnce for Input {
             })
             .flex_row_dir(cx)
             .size_full()
-            .line_height(LINE_HEIGHT)
             .when(!is_multi_line, |this| {
                 this.input_px(self.size).input_py(self.size)
             })
             .input_h(self.size)
+            // Aspen fork: after the text size, which sets a line height of its own.
             .input_text_size(self.size)
+            .line_height(LINE_HEIGHT)
             .items_center()
             .when(presentation.is_multi_line(), |this| {
                 this.h_auto()

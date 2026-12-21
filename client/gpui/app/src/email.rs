@@ -13,6 +13,7 @@
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::BesideLarge as _;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::security::reauth::with_reauth;
@@ -656,6 +657,7 @@ impl EmailPanel {
                             .child(
                                 Button::new("email-save")
                                     .primary()
+                                    .large()
                                     .label(if editing.pending {
                                         tr::email::saving()
                                     } else {
@@ -669,6 +671,7 @@ impl EmailPanel {
                             .child(
                                 Button::new("email-cancel")
                                     .outline()
+                                    .beside_large()
                                     .label(tr::email::cancel())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.editing = None;
@@ -701,6 +704,7 @@ impl EmailPanel {
                     .child(
                         Button::new("email-verify")
                             .primary()
+                            .large()
                             .label(if self.verifying {
                                 tr::email::verifying()
                             } else {
