@@ -922,7 +922,8 @@ the same offer and download where there is none, and a button that removes Cisco
 since Cisco's licence asks that the reader can turn it off. The download shows its progress wherever
 the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
-again. A video handed to the browser for want of a library says, in a notice, where Settings
+again, brought into view where any of the entry is, since the reason takes room below the fold and
+no focus. A video handed to the browser for want of a library says, in a notice, where Settings
 downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
 it is there. A call joined without one does not accept H.264, so the voice server sends none of a
 video sent in it and marks the video's section `unplayable` with the codec
@@ -3312,6 +3313,15 @@ by construction where it can:
   Shift+Tab comes back to the tab. In a list alone on one pane the keys only move, since showing a
   section takes the list away, and Enter shows one, which takes the focus and says its name. A
   window too short for the list scrolls it to the tab the keys move to.
+- **What the keyboard reaches is in view.** When Tab, an arrow, Home, End, or a Page key moves the
+  focus, or assistive technology does, every `div` that scrolls around it scrolls the least that
+  shows it, inside out, wherever it is drawn and with nothing asked of the view (the `gpui` fork's
+  `RevealFocus`). A press moves nothing under the pointer, and focus the app moves itself stays the
+  app's to bring into view (`FocusHandle::reveal`). The conversation is a `List`, which keeps its
+  own place (see The message list). What appears without taking the focus and must be seen is
+  brought into view by the frame that draws it (`Window::reveal_as_drawn`): why the H.264 codec was
+  not downloaded or removed, with Try again. `--example settings` holds it for every stop of every
+  section, both ways, in a short window and in one zoomed for larger text.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
   sample of how text will look is left out too. A control whose menu chooses a value is named by
