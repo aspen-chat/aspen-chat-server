@@ -412,7 +412,7 @@ impl Bus {
 
     async fn emit_cache_signal<B>(&self, signal_name: &str, body: &B) -> Result<()>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::zvariant::Type,
     {
         map_or_ignoring_recoverable_error(
             self.conn
@@ -421,7 +421,7 @@ impl Bus {
                     cache_path(),
                     InterfaceName::from_str_unchecked("org.a11y.atspi.Cache"),
                     MemberName::from_str_unchecked(signal_name),
-                    body,
+                    &one_argument(body),
                 )
                 .await,
             (),
@@ -452,6 +452,14 @@ impl Bus {
     }
 }
 
+/// Aspen fork: a signal's body holding `argument` as its one argument. zbus takes a body that is a
+/// struct for the list of the signal's arguments, so an item sent as the body itself arrives as ten
+/// arguments. libatspi refuses that, and keeps an object it was told is defunct defunct for good,
+/// though the application has added it again under the same path.
+fn one_argument<T>(argument: &T) -> (&T,) {
+    (argument,)
+}
+
 pub(crate) fn zbus_error_is_unrecoverable(error: &zbus::Error) -> bool {
     matches!(
         error,
@@ -471,5 +479,33 @@ where
         Ok(result) => Ok(f(result)),
         Err(error) if zbus_error_is_unrecoverable(&error) => Err(error),
         Err(_) => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod aspen_tests {
+    use super::one_argument;
+    use atspi::{CacheItem, ObjectRefOwned};
+    use zbus::{Message, zvariant::Type};
+
+    fn signature<T: serde::Serialize + Type>(argument: &T) -> String {
+        Message::signal("/org/a11y/atspi/cache", "org.a11y.atspi.Cache", "Any")
+            .unwrap()
+            .build(&one_argument(argument))
+            .unwrap()
+            .header()
+            .signature()
+            .to_string()
+    }
+
+    /// The signatures libatspi's `handle_add_accessible` and `handle_remove_accessible` compare
+    /// with; anything else it drops with a warning.
+    #[test]
+    fn cache_signals_carry_one_struct() {
+        assert_eq!(
+            signature(&CacheItem::default()),
+            "((so)(so)(so)iiassusau)"
+        );
+        assert_eq!(signature(&ObjectRefOwned::default()), "(so)");
     }
 }

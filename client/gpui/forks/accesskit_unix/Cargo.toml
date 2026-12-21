@@ -33,6 +33,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/AccessKit/accesskit"
 resolver = "2"
 
+# Aspen fork: a workspace of its own, as every fork in `client/gpui/forks` is, reading the fork of
+# the layer beneath it as the client does.
+[workspace]
+
+[patch.crates-io]
+accesskit_atspi_common = { path = "../accesskit_atspi_common" }
+
 [features]
 async-io = [
     "dep:async-channel",
