@@ -50,8 +50,10 @@ export default async function paging({ signed_in, open, launch_own, directory, o
   await guest.click("lobby", "Link");
   await guest.find("Voice connected", "Status");
 
-  // The bar: mute, deafen, and leave above the camera, share, and the files, a column each. Share
-  // is in the channel's header too.
+  // The header leaves its room to the channel's name: sharing is the call bar's alone.
+  assert.equal((await phone.tree()).all("Share screen", "Button").length, 1);
+
+  // The bar: mute, deafen, and leave above the camera, share, and the files, a column each.
   const bar = (await phone.find("Your call", "Region")).bounds;
   const button = (name) =>
     phone.until(

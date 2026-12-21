@@ -8,6 +8,8 @@ use crate::contained::{Boundary, Kept};
 use crate::documents::DocumentPage;
 use crate::handoff;
 use crate::home::Home;
+#[cfg(not(target_family = "wasm"))]
+use crate::page_address::History;
 use crate::page_address::{PageAddress, Step};
 use crate::pages::{self, Page};
 use crate::saved::Saved;
@@ -29,6 +31,8 @@ use aspen_client_markup::links::{PageRoute, SelfLinkTarget, SelfRoute, page_rout
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::base::LogicalStyledExt as _;
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::base::claims_back;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -72,6 +76,9 @@ pub struct Root {
     _moves: Task<()>,
     /// The web build's page address, which follows what the account in front shows.
     address: PageAddress,
+    /// Where the platform's back gesture leads.
+    #[cfg(not(target_family = "wasm"))]
+    history: History,
     /// The window's title as last set, which the system shows and assistive technology reads.
     title: String,
     /// A page shown in place of the screen, which stays open beneath it.
@@ -251,11 +258,13 @@ impl Root {
             #[cfg(target_family = "wasm")]
             _moves: Self::follow_moves(window, cx),
             address: PageAddress::default(),
+            #[cfg(not(target_family = "wasm"))]
+            history: History::default(),
             title: String::new(),
             page: None,
             boundary: Boundary::default(),
         };
-        root.hold_page_address();
+        root.hold_page(root.page_address());
         match root.io.ask_age() {
             None => root.pass_gate(AgeSignal::None, window, cx),
             Some(asking) => {
@@ -440,7 +449,7 @@ impl Root {
                 root.signed_in_as(&account, client.clone(), window, cx);
                 // Signing in may have left the page's address where the app is to open, as the
                 // return from an identity provider does.
-                root.hold_page_address();
+                root.hold_page(root.page_address());
                 root.open_links(window, cx);
                 cx.notify();
             },
@@ -464,11 +473,14 @@ impl Root {
         self.open_links(window, cx);
     }
 
-    /// Holds the route the web build's page address names, for the app to open; nothing off the
-    /// web, and nothing for the home screen's own address.
-    fn hold_page_address(&mut self) {
-        let Some(route) = handoff::page_address(&self.io).and_then(|address| page_route(&address))
-        else {
+    /// The route the web build's page address names; `None` off the web.
+    fn page_address(&self) -> Option<PageRoute> {
+        handoff::page_address(&self.io).and_then(|address| page_route(&address))
+    }
+
+    /// Holds `route`, of a page, for the app to open; nothing for the home screen's own.
+    fn hold_page(&mut self, route: Option<PageRoute>) {
+        let Some(route) = route else {
             return;
         };
         let home = PageRoute::Route(SelfLinkTarget {
@@ -636,14 +648,18 @@ impl Root {
         self.signed_in_home()?.read(cx).shown_path(cx)
     }
 
-    /// Puts what is shown in the web build's page address: as an entry of the browser's history
-    /// after the one it is at where the reader went there, and else in its place.
+    /// Puts what is shown in the web build's page address, or, off the web, in the history the
+    /// app keeps itself: as an entry after the one it is at where the reader went there, and else
+    /// in its place.
     fn follow_address(&mut self, cx: &App) {
         let (path, shown, settled) = match (&self.page, self.signed_in_home()) {
             (Some(page), _) => {
                 let Some(path) = page.path(cx) else {
                     return;
                 };
+                if self.address.path().is_none() {
+                    self.start_address();
+                }
                 (path.to_owned(), None, false)
             }
             (None, Some(home)) => {
@@ -663,10 +679,26 @@ impl Root {
                 Some(_) | None => return,
             },
         };
-        match self.address.follow(&path, shown, settled) {
+        let step = self.address.follow(&path, shown, settled);
+        #[cfg(target_family = "wasm")]
+        match step {
             Step::Stay => {}
             Step::Replace => handoff::replace_page_address(&self.io, &path),
             Step::Add => handoff::add_page_address(&self.io, &path),
+        }
+        #[cfg(not(target_family = "wasm"))]
+        self.history.follow(step, &self.front.id, &path);
+    }
+
+    /// Has the address be where the app was opened, before a page is shown over the sign-in
+    /// screen, which has none of its own: going back from the page then leads to it.
+    fn start_address(&mut self) {
+        #[cfg(target_family = "wasm")]
+        self.address.moved(handoff::here(&self.io));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.address.moved("/".to_owned());
+            self.history.follow(Step::Stay, &self.front.id, "/");
         }
     }
 
@@ -679,18 +711,46 @@ impl Root {
                 return;
             };
             while moves.next().await.is_some() {
-                let _ = root.update_in(cx, |root, window, cx| root.moved(window, cx));
+                let _ = root.update_in(cx, |root, window, cx| {
+                    let here = handoff::here(&root.io);
+                    root.moved(here, root.page_address(), window, cx);
+                });
             }
         })
     }
 
-    /// Shows what the browser's Back or Forward led to, the page's address being at it already.
-    /// On one pane what is open over the screen goes with the screen, as the TypeScript client's
-    /// dialogs and drawer go with the one that holds them; beside the sidebar they stay.
-    #[cfg(target_family = "wasm")]
-    fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.address.moved(handoff::here(&self.io));
-        let route = handoff::page_address(&self.io).and_then(|address| page_route(&address));
+    /// Whether the platform's back gesture has somewhere in the app to lead, with nothing open to
+    /// put away. The sign-in screen, and what comes before the app, lead nowhere.
+    #[cfg(not(target_family = "wasm"))]
+    fn leads_back(&self) -> bool {
+        (self.page.is_some() || self.signed_in_home().is_some()) && self.history.leads_back()
+    }
+
+    /// Goes back to where the reader was before what is shown, as the browser's Back does in the
+    /// web build, bringing the account that was in front there to it.
+    #[cfg(not(target_family = "wasm"))]
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = self.history.back() else {
+            return;
+        };
+        self.switch_to(&place.account, window, cx);
+        // Which deployment's page it would be changes nothing of what its path names.
+        let route = page_route(&format!("https://localhost{}", place.path));
+        self.moved(place.path, route, window, cx);
+    }
+
+    /// Shows `route`, which the browser's Back or Forward, or the platform's back, led to, the
+    /// address being `path` already. On one pane what is open over the screen goes with the
+    /// screen, as the TypeScript client's dialogs and drawer go with the one that holds them;
+    /// beside the sidebar they stay.
+    fn moved(
+        &mut self,
+        path: String,
+        route: Option<PageRoute>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.address.moved(path);
         if !crate::layout::medium_window(window) {
             window.close_all_dialogs(cx);
             window.close_sheet(cx);
@@ -712,10 +772,10 @@ impl Root {
             let opened =
                 signed_out.update(cx, |signed_out, cx| signed_out.open_page(route, window, cx));
             if !opened {
-                self.hold_page_address();
+                self.hold_page(Some(route.clone()));
             }
         } else {
-            self.hold_page_address();
+            self.hold_page(route);
         }
         cx.notify();
     }
@@ -906,9 +966,15 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if cfg!(target_family = "wasm") {
-            self.follow_address(cx);
-        }
+        self.follow_address(cx);
+        // The browser's own Back is heard as a move of its history.
+        #[cfg(target_family = "wasm")]
+        let back: Option<AnyElement> = None;
+        #[cfg(not(target_family = "wasm"))]
+        let back = self.leads_back().then(|| {
+            let root = cx.entity();
+            claims_back(move |window, cx| root.update(cx, |root, cx| root.go_back(window, cx)))
+        });
         // Before anything beneath draws a picture, which is decoded for the window's scale.
         crate::media::Media::note_window(window, cx);
         // The regional CJK face follows the language shown, which can change while it is open.
@@ -1034,6 +1100,8 @@ impl Render for Root {
                 .absolute()
                 .size_0(),
             )
+            // Beneath everything that claims back to be put away.
+            .children(back)
             .children(strip)
             .child(
                 div()

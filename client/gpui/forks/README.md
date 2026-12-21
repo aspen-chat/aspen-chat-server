@@ -788,11 +788,11 @@ rm Cargo.lock
 
   And in what the platform's back gesture does (`src/back.rs`): `claims_back`, drawn first within
   something open over the page, claims the gesture while it is drawn and puts the thing away once it
-  is committed, the one drawn last, in front, before any other; `withholds_back` keeps it from what
-  is beneath and leaves it the platform's. `Popover` and a modal `Sheet` claim it, and so does the
-  topmost `Dialog`, which is closed as by Escape, or withholds it where Escape does not close it.
-  Upstream's claim nothing, so on Android back leaves the app with a dialog open. The app's `back::`
-  tests hold it.
+  is committed, the one drawn last, in front, before any other. `Popover` and a modal `Sheet` claim
+  it, and so does the topmost `Dialog`, which it closes as Escape does. `Dialog::close_on_back`
+  (`gpui-component`'s `Dialog::closes_on_back`) says otherwise than Escape does; over a dialog it
+  does not close, it does nothing, there or beneath. Upstream's claim nothing, so on Android back
+  leaves the app with a dialog open. The app's `back::` tests hold it.
 
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
@@ -1480,6 +1480,8 @@ The client's `a11y` driver checks that what leaves and comes back is live to lib
   - `Popover::menu`, `Popover::accessibility_label`, and `Popover::beside` pass through to
     gpui-base's (above), and a dropdown menu's popover is a menu's, which may open beside its
     trigger too (`DropdownMenuPopover::beside`).
+  - `TabBar::wraps` has a bar's tabs go on in another row where one has no room for them, as the
+    activity tabs do on a phone; 1.0.0's scroll, which hides the last with nothing to say so.
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that

@@ -480,10 +480,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   checking what the deployment holds after each. `--example links -- <origin> <directory>` presses
   links in messages and hands the app `aspen://app` links, and saves where each leads, checking the
   address the web build's page would show at a message, a channel, and a thread.
-  `--example older -- <origin> <directory>` runs the app against a deployment built from an earlier
-  commit: it reads and writes a channel, and saves a role with a permission that deployment lacks,
-  checking that its refusal is shown and every edit is kept.
-  `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
+  `--example back -- <origin> <directory>` sends the platform's back gesture from place to place on
+  one pane, over the sign-in screen, and between two accounts, checking where each leads and that it
+  is left to the platform where they end. `--example older -- <origin> <directory>` runs the app
+  against a deployment built from an earlier commit: it reads and writes a channel, and saves a role
+  with a permission that deployment lacks, checking that its refusal is shown and every edit is
+  kept. `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
   manages a community's invites, reading their QR codes back from the screen.
   `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
   write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose

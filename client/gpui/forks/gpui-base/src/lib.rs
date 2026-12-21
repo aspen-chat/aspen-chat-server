@@ -132,7 +132,7 @@ pub use element_ext::ElementExt;
 // public API.
 #[doc(hidden)]
 pub use a11y_disabled::A11yDisabledExt;
-pub use back::{claims_back, withholds_back};
+pub use back::claims_back;
 #[doc(hidden)]
 pub use beyond_window::popups_beyond_window;
 pub use beyond_window::set_popups_beyond_window;
