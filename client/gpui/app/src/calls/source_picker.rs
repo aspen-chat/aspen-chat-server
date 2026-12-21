@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
+use super::live::Calls;
 use crate::dialogs::{self, Enter};
 
 /// Which picker a share opens.
@@ -56,9 +57,30 @@ pub fn choose(offered: Offered) -> Picker {
 /// Told the source picked, once, or `None` when the dialog closed without a pick.
 pub type Answer = Box<dyn FnOnce(Option<SourceId>, &mut App)>;
 
-/// Opens the dialog over `window` with `sources`, as `shareable_sources` listed them.
-pub fn open(sources: Vec<Shareable>, answer: Answer, window: &mut Window, cx: &mut App) {
-    let picker = cx.new(|cx| SourcePicker::new(sources, answer, cx));
+/// Opens the dialog over `window` with `sources`, as `shareable_sources` listed them. It closes
+/// unanswered once `calls` no longer wants its answer (`wanted`).
+pub fn open(
+    sources: Vec<Shareable>,
+    answer: Answer,
+    calls: &Entity<Calls>,
+    wanted: impl Fn(&Calls) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let picker = cx.new(|cx| {
+        cx.observe_in(
+            calls,
+            window,
+            move |picker: &mut SourcePicker, calls, window, cx| {
+                if !wanted(calls.read(cx)) {
+                    picker.answer = None;
+                    picker.close(window, cx);
+                }
+            },
+        )
+        .detach();
+        SourcePicker::new(sources, answer, cx)
+    });
     let shown = picker.clone();
     let id = dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
@@ -140,13 +162,17 @@ impl SourcePicker {
         }
     }
 
+    fn close(&self, window: &mut Window, cx: &mut App) {
+        if let Some(id) = self.id {
+            window.close_dialog_by_id(id, cx);
+        }
+    }
+
     fn pick(&mut self, source: SourceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(answer) = self.answer.take() else {
             return;
         };
-        if let Some(id) = self.id {
-            window.close_dialog_by_id(id, cx);
-        }
+        self.close(window, cx);
         answer(Some(source), cx);
     }
 

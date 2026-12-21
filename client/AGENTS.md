@@ -611,8 +611,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   cancelling, a blocked person's offer, and a failed receive, checking each received file's bytes.
   `--example share_portal -- <origin> <directory>` shares from a voice channel's header on a private
   D-Bus bus (`dbus-daemon`), with no portal there and with one of the driver's own whose picker is
-  closed, that fails, and that crashes while its picker is open, and checks what is said of each and
-  that sharing is offered again. On Linux,
+  closed, answered with a screen (which needs `pipewire`, `pw-link`, and GStreamer's
+  `pipewiresink`), left open as the call is left, that fails, and that crashes while its picker is
+  open, and checks what is said of each and that sharing is offered again. On Linux,
   `--example h264 -- <origin> <directory> <libopenh264 .so.bz2>` drives H.264's question both ways,
   Settings' entry (a download refused, tried again, removed), and the players it feeds, serving the
   copy of Cisco's release it is given from a listener of its own, so it never downloads from Cisco.

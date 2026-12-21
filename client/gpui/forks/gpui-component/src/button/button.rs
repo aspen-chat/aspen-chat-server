@@ -960,6 +960,8 @@ impl RenderOnce for Button {
         .when_some(description, |this, description| {
             this.aria_description(description)
         })
+        // Aspen fork: a loading button is busy to assistive technology, as its spinner shows.
+        .aria_busy(loading)
         .when_some(self.toggled, |this, toggled| {
             this.aria_toggled(if toggled {
                 gpui::accesskit::Toggled::True

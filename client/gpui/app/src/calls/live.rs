@@ -156,6 +156,17 @@ pub enum ShareFailure {
     Unsent,
 }
 
+/// How far the user's own share has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharing {
+    No,
+    /// They were asked what to share, in the system's picker or the app's own, and have not yet
+    /// picked: nothing is sent, and nobody is shown a share.
+    Choosing,
+    /// They picked it, and it is sent.
+    Shared,
+}
+
 /// What the share control offers while the user is not sharing (`ShareControl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareOffer {
@@ -539,6 +550,7 @@ impl Calls {
             engine.leave();
         }
         self.forget_microphone();
+        self.forget_share();
         cx.notify();
     }
 
@@ -828,11 +840,18 @@ impl Calls {
         cx.notify();
     }
 
-    /// Whether the user's screen is shared, or its picker is open.
-    pub fn sharing(&self) -> bool {
-        self.engine
+    pub fn sharing(&self) -> Sharing {
+        let picked = self
+            .engine
             .as_ref()
-            .is_some_and(|engine| engine.screen().is_some())
+            .is_some_and(|engine| engine.screen().is_some_and(|screen| engine.given(&screen)));
+        if picked {
+            Sharing::Shared
+        } else if self.choosing_share() {
+            Sharing::Choosing
+        } else {
+            Sharing::No
+        }
     }
 
     /// Whether the user's screen is sent, or asked to be, once they picked it.

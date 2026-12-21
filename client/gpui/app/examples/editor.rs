@@ -34,9 +34,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, WINDOW, clear_box, click_box, click_label, click_within, hover_newest, in_scope, input,
-    linger, message_box, paste, press, save, settle, shows_box, shows_within, sign_in,
-    sign_in_over, within,
+    BoxOf, WINDOW, accessibility, clear_box, click_box, click_label, click_within, hover_newest,
+    in_scope, input, linger, message_box, paste, press, save, settle, shows_box, shows_within,
+    sign_in, sign_in_over, within, write_accessibility,
 };
 
 /// The editor's own element, which its field, notes, buttons, and keyboard are inside.
@@ -219,22 +219,7 @@ fn the_chosen_suggestion_is_the_box_s_active_descendant(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
 ) {
-    // The window's accessibility is written only while something reads it: an adapter that
-    // asks for it once, as a screen reader connecting does, and reads nothing more.
-    let attached = cx
-        .update_window(window, |_, window, _| {
-            window.attach_a11y_adapter(|callbacks| {
-                std::thread::spawn(move || {
-                    let _ = (callbacks.activation)();
-                    // Kept for as long as the window, so the adapter never reads as gone.
-                    std::mem::forget(callbacks.deactivation);
-                });
-                Box::new(|_| {})
-            })
-        })
-        .unwrap();
-    assert!(attached, "the window takes an adapter");
-    settle(cx, window, |window| window.is_a11y_active());
+    write_accessibility(cx, window);
     click_box(cx, window, "general");
     input(cx, window, ":asp");
     settle(cx, window, |window| {
@@ -242,12 +227,7 @@ fn the_chosen_suggestion_is_the_box_s_active_descendant(
     });
     let (focused, active) = cx
         .update_window(window, |_, window, _| {
-            let tree: serde_json::Value = serde_json::from_str(
-                &window
-                    .debug_a11y_tree_json()
-                    .expect("the window's accessibility tree"),
-            )
-            .unwrap();
+            let tree = accessibility(window);
             let node = |key: &str| {
                 let at = tree[key].as_str().unwrap_or_else(|| panic!("no {key}"));
                 tree["nodes"][at]["aria"].clone()

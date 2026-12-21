@@ -9,7 +9,9 @@
 //! the camera, or the screen is not sent, each until it is dismissed.
 
 use super::devices::{self, Kind};
-use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
+use super::live::{
+    self, Calls, CameraFailure, ShareFailure, ShareOffer, Sharing, Unsent, UnsentSource,
+};
 use crate::icons::Icon;
 use crate::layout::{IconButton as _, in_grid, touch_only};
 #[cfg(native_media)]
@@ -24,7 +26,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 #[cfg(native_media)]
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
+use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -259,8 +261,8 @@ pub(crate) fn share_problem(calls: &Entity<Calls>, cx: &App) -> Option<AnyElemen
     ))
 }
 
-/// Share, or Stop sharing while the user shares, as a labelled button in a voice channel's
-/// header while the user is in its call and may share (`ShareControl`'s `panel`).
+/// The share control as a labelled button in a voice channel's header while the user is in its
+/// call and may share (`ShareControl`'s `panel`).
 pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
     let held = calls.read(cx);
     let state = held.state();
@@ -269,23 +271,49 @@ pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement
         return None;
     }
     let button = Button::new("voice-share").icon(Icon::Screencast.sized(18.));
-    if !held.sharing() {
-        return Some(share_offered(
+    share_control(button, calls, held, |button, label, sharing| {
+        match sharing {
+            Sharing::No | Sharing::Choosing => button.ghost(),
+            Sharing::Shared => button.danger(),
+        }
+        .label(label)
+    })
+}
+
+/// The share control, `button` dressed by `dress` with its label for how far the user's share has
+/// come: what they may share (`share_offered`, `None` where nothing is offered); a busy one that
+/// takes no press while they choose, since neither the desktop portal, through WebRTC, nor a
+/// browser lets the app close the picker it opened; and Stop sharing, pressed, while they share.
+fn share_control(
+    button: Button,
+    calls: &Entity<Calls>,
+    held: &Calls,
+    dress: impl FnOnce(Button, String, Sharing) -> Button,
+) -> Option<AnyElement> {
+    let sharing = held.sharing();
+    match sharing {
+        Sharing::No => Some(share_offered(
             button,
             held.share_offer()?,
             calls,
-            |button, label| button.ghost().label(label),
-        ));
+            |button, label| dress(button, label, sharing),
+        )),
+        Sharing::Choosing => Some(
+            dress(button, tr::voice::choosing_share(), sharing)
+                .loading(true)
+                .disabled(true)
+                .into_any_element(),
+        ),
+        Sharing::Shared => {
+            let calls = calls.clone();
+            Some(
+                dress(button, tr::voice::stop_sharing(), sharing)
+                    .toggled(true)
+                    .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
+                    .into_any_element(),
+            )
+        }
     }
-    let calls = calls.clone();
-    Some(
-        button
-            .danger()
-            .label(tr::voice::stop_sharing())
-            .toggled(true)
-            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
-            .into_any_element(),
-    )
 }
 
 /// The share control while the user is not sharing (`ShareControl`), `button` dressed by
@@ -474,25 +502,16 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
     let share = (connected && state.grants.share_screen)
         .then(|| {
             let button = bar_button("call-share", Icon::Screencast).ghost();
-            if !held.sharing() {
-                return Some(share_offered(
-                    button,
-                    held.share_offer()?,
-                    calls,
-                    |button, label| button.accessibility_label(label.clone()).tooltip(label),
-                ));
-            }
-            let calls = calls.clone();
-            let label = tr::voice::stop_sharing();
-            Some(
-                button
-                    .text_color(tokens.accent)
-                    .accessibility_label(label.clone())
-                    .tooltip(label)
-                    .toggled(true)
-                    .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.stop_share(cx)))
-                    .into_any_element(),
-            )
+            share_control(button, calls, held, |button, label, sharing| {
+                match sharing {
+                    Sharing::No => button,
+                    // The kit draws a button's spinner at three quarters of the button's size.
+                    Sharing::Choosing => button.with_size(px(CONTROL_ICON / 0.75)),
+                    Sharing::Shared => button.text_color(tokens.accent),
+                }
+                .accessibility_label(label.clone())
+                .tooltip(label)
+            })
         })
         .flatten();
     let leave = {

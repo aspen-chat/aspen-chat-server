@@ -9,6 +9,10 @@
 
 #![cfg(all(webrtc_linked, target_os = "linux"))]
 
+#[allow(
+    dead_code,
+    reason = "the app's driver has a screen picked, which needs a PipeWire this test does without"
+)]
 #[path = "support/fake_portal.rs"]
 mod fake_portal;
 #[path = "support/private_bus.rs"]
@@ -98,11 +102,13 @@ fn a_share_says_what_its_portal_made_of_it() {
         share.waits();
         portal.answer(answer);
         share.ends_as(state);
+        portal.wait_for_no_session();
     }
 
     let share = Share::open(&webrtc);
     portal.wait_for_picker();
     share.waits();
+    assert!(portal.in_session());
     portal.crash();
     share.ends_as(ShareState::Ended);
 }
