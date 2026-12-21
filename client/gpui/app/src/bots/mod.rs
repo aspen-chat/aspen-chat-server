@@ -10,13 +10,13 @@ pub mod offers;
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{CopyIdButton, IdThing};
-use crate::dialogs::LargeDialog as _;
+use crate::dialogs::{LargeDialog as _, PlanesDialog as _, plane};
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::layout::list_and_pick;
-use crate::manage::{failed, hint};
+use crate::manage::{failed, field_label, hint};
 use crate::people_picker::{self, Choosing, Host};
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
@@ -53,10 +53,11 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
         window,
         cx,
         crate::dialogs::Enter::InFields,
-        move |dialog, _, _| {
+        move |dialog, _, cx| {
             dialog
                 .w(px(780.))
                 .large()
+                .holds_planes(cx)
                 .title(tr::bots::heading())
                 .child(bots.clone())
         },
@@ -605,27 +606,18 @@ impl BotsDialog {
             .cloned()
             .collect();
         if bots.is_empty() {
-            return crate::spoken::said("bots-none", tr::bots::none())
+            let none = crate::spoken::said("bots-none", tr::bots::none())
                 .test_support()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(tokens.line)
                 .text_sm()
-                .text_color(tokens.ink_muted)
-                .into_any_element();
+                .text_color(tokens.ink_muted);
+            return plane(cx).child(none).into_any_element();
         }
-        v_flex()
+        plane(cx)
             .id("bots-list")
             .test_support()
             .role(Role::List)
             .aria_label(tr::bots::heading())
             .gap_0p5()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.surface)
             .children(bots.into_iter().map(|bot| {
                 let chosen = Some(bot.id) == current;
                 let name = shown_name(&bot).to_owned();
@@ -655,15 +647,10 @@ impl BotsDialog {
     fn create_form(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
         let blank = self.name.read(cx).value().trim().is_empty();
-        v_flex()
+        plane(cx)
             .id("bots-create")
             .role(Role::Form)
             .aria_label(tr::bots::create())
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(tokens.line)
             .child(
                 crate::spoken::said("bots-create-heading", tr::bots::create())
                     .text_sm()
@@ -673,7 +660,7 @@ impl BotsDialog {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().child(tr::bots::name_label()))
+                    .child(field_label(tr::bots::name_label()))
                     .child(
                         Input::new(&self.name)
                             .id("bot-name")
@@ -800,17 +787,11 @@ impl BotsDialog {
         });
         let offer_name = name.clone();
         let _ = window;
-        v_flex()
+        plane(cx)
             .id("bot-editor")
             .test_support()
             .role(Role::Group)
             .aria_label(name.clone())
-            .gap_3()
-            .p_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.surface_raised)
             .child(
                 h_flex()
                     .gap_3()

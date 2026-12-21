@@ -20,6 +20,7 @@ use crate::home::{Source, Sources};
 use crate::icons::Icon;
 use crate::layout::{IconButton as _, accent_words};
 use crate::listed;
+use crate::manage::field_label;
 use crate::manage::picker::MemberPicker;
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
@@ -745,10 +746,6 @@ impl Searched {
             }
         }
     }
-}
-
-fn field_label(text: String) -> impl IntoElement {
-    div().text_sm().font_weight(FontWeight::MEDIUM).child(text)
 }
 
 fn holding_label(holding: MessageHolding) -> String {

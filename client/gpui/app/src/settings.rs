@@ -14,11 +14,11 @@ mod sections;
 pub use sections::Section;
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::{self, Enter, LargeDialog as _};
+use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
-use crate::manage::{drawn_hint, hint, labelled};
+use crate::manage::{drawn_hint, field_label, hint, labelled_setting};
 use crate::message_text::{self, MessageText};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::root::AccountsHandle;
@@ -123,9 +123,10 @@ pub fn open(
         .detach()
     });
     let opens_at = settings.read(cx).focus_of(section).clone();
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, cx| {
         dialog
             .w(window.rem_size() * 58.)
+            .holds_planes(cx)
             .title(tr::settings::title())
             .large_around({
                 let settings = settings.clone();
@@ -313,7 +314,7 @@ fn h264_entry(cx: &App) -> Option<AnyElement> {
     return crate::h264::Entry::in_settings(cx).map(|entry| {
         anchor(
             Setting::UserAudioH264,
-            labelled(tr::openh264::heading().into(), entry),
+            labelled_setting(tr::openh264::heading().into(), entry),
             cx,
         )
     });
@@ -342,7 +343,7 @@ fn spelling_entry(cx: &App) -> Option<AnyElement> {
     return crate::spelling::Entry::in_settings(cx).map(|entry| {
         anchor(
             Setting::UserLanguageSpelling,
-            labelled(tr::spelling::heading().into(), entry),
+            labelled_setting(tr::spelling::heading().into(), entry),
             cx,
         )
     });
@@ -991,7 +992,7 @@ impl Settings {
         let beta = i18n::shown().language == "es";
         // The dropdown's description is its choice, which the hint is said after.
         let described = format!("{shown}. {}", tr::settings::hints::language());
-        let choosing = labelled(
+        let choosing = labelled_setting(
             tr::settings::language_label().into(),
             dropdown(
                 "settings-language-choice",
@@ -1101,7 +1102,7 @@ impl Settings {
         column("settings-appearance")
             .child(anchor(
                 Setting::UserAppearancePalette,
-                labelled(tr::palette_label().into(), palettes),
+                labelled_setting(tr::palette_label().into(), palettes),
                 cx,
             ))
             .child(radio_choices(
@@ -1726,10 +1727,11 @@ impl Render for Settings {
 /// scrolled, so the thousands the deployment allows open as quickly as a few.
 fn open_blocked(sync: &Sync, window: &mut Window, cx: &mut App) {
     let list = cx.new(|cx| BlockedUsers::new(sync.clone(), window, cx));
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
         dialog
             .w(px(440.))
             .large()
+            .holds_planes(cx)
             .title(tr::blocking::blocked_users())
             .child(list.clone())
     });
@@ -1869,12 +1871,7 @@ impl Render for BlockedUsers {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::blocking::search()),
-                    )
+                    .child(field_label(tr::blocking::search()))
                     .child(Input::new(&self.query).aria_label(tr::blocking::search())),
             )
             .map(|column| {
@@ -1884,7 +1881,7 @@ impl Render for BlockedUsers {
                     column.child(hint(tr::blocking::none_match(), cx))
                 } else {
                     column.child(
-                        div()
+                        dialogs::plane(cx)
                             .id("blocked-users")
                             .role(Role::List)
                             .aria_label(tr::blocking::blocked_users())

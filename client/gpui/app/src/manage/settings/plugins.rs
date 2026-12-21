@@ -6,6 +6,7 @@
 //! The catalogue and the community's use of each plugin are the store's, so an install, a
 //! removal, or another holder's change shows here as its event arrives.
 
+use crate::dialogs::plane;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint};
@@ -377,19 +378,13 @@ impl Plugins {
                 )
                 .child(form)
         });
-        v_flex()
+        plane(cx)
             .id(SharedString::from(format!(
                 "community-plugin-{}",
                 plugin.id
             )))
             .role(Role::Region)
             .aria_label(plugin.name.clone())
-            .gap_3()
-            .p_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.surface_raised)
             .child(
                 h_flex()
                     .items_start()

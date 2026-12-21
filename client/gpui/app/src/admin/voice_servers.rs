@@ -9,7 +9,7 @@ use super::parts::{
 };
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
-use crate::manage::{Send, failed, open_confirm_then};
+use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::VoiceServer;
@@ -308,12 +308,7 @@ impl VoiceServers {
         let copied = self.copied.as_ref().is_some_and(|(held, _)| *held == text);
         v_flex()
             .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(label.clone()),
-            )
+            .child(field_label(label.clone()))
             .child(div().text_xs().text_color(tokens.ink_muted).child(hint))
             .child(
                 div()

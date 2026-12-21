@@ -6,7 +6,7 @@
 use super::library::{self, Chosen, LibraryError, Refusal, Refused};
 use super::{FontRole, font_for};
 use crate::icons::Icon;
-use crate::manage::{drawn_hint, labelled};
+use crate::manage::{drawn_hint, labelled_setting};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::settings::column;
 use crate::spoken::said;
@@ -172,7 +172,7 @@ impl FontsSection {
             FontRole::Text => "settings-font-text",
             FontRole::Code => "settings-font-code",
         };
-        labelled(
+        labelled_setting(
             label.clone().into(),
             dropdown(id, label.clone(), shown)
                 .font(shown_font)

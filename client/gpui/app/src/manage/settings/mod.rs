@@ -10,7 +10,7 @@ mod overview;
 mod plugins;
 mod roles;
 
-use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _};
+use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _};
 use crate::settings_search::index::{COMMUNITY_SETTINGS, CommunityContext};
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -279,6 +279,7 @@ pub fn open_settings(
         dialog
             .title(tr::community_settings::heading(name))
             .w(wanted.min(room))
+            .holds_planes(cx)
             .large_around({
                 let settings = settings.clone();
                 move || settings.clone().into_any_element()

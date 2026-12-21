@@ -127,7 +127,8 @@ fn selection(host: &Entity<SettingsHost>, cx: &mut VisualTestContext) -> (usize,
 
 fn click_nav(y: f32, cx: &mut VisualTestContext) {
     // Fixed-size fixture with a 16px rem; click the label area, away from carets.
-    cx.simulate_click(point(px(50.), px(y)), Default::default());
+    // Aspen fork: the search field over them is 10 pixels taller than upstream's.
+    cx.simulate_click(point(px(50.), px(y + 10.)), Default::default());
     draw(cx);
 }
 

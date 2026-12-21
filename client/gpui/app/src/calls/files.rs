@@ -15,7 +15,7 @@
 use super::live::Calls;
 use crate::dialogs::{self, Enter};
 use crate::icons::Icon;
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, field_label, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
@@ -785,12 +785,7 @@ impl Render for OfferForm {
                     .role(Role::RadioGroup)
                     .aria_label(tr::files::sender_choice())
                     .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::files::sender_choice()),
-                    )
+                    .child(field_label(tr::files::sender_choice()))
                     .child(choice(
                         "offer-direct",
                         tr::files::allow_direct(),
@@ -991,12 +986,7 @@ impl Render for ReceiveForm {
                     .role(Role::RadioGroup)
                     .aria_label(tr::files::receiver_choice())
                     .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::files::receiver_choice()),
-                    )
+                    .child(field_label(tr::files::receiver_choice()))
                     .children(choices),
             )
             .when(modes.len() == 1, |form| {

@@ -2,7 +2,7 @@
 //! devices listed, and the one chosen while it is not connected, so the choice is not lost. What
 //! lists the devices and keeps the choice is its caller's (`calls::devices`).
 
-use crate::manage::labelled;
+use crate::manage::labelled_setting;
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{DeviceChoice, NotificationChoice};
@@ -121,7 +121,7 @@ pub(crate) fn select(
         .map_or_else(tr::settings::system_default, |offered| {
             offered.label.clone()
         });
-    labelled(
+    labelled_setting(
         label.clone().into(),
         dropdown(
             SharedString::from(format!("settings-{id}")),

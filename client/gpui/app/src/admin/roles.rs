@@ -11,7 +11,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::{IconButton as _, list_and_pick};
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
-use crate::manage::{failed, hint};
+use crate::manage::{failed, field_label, hint};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -571,12 +571,7 @@ impl DeploymentRoles {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::roles::name_label()),
-                    )
+                    .child(field_label(tr::roles::name_label()))
                     .child(
                         Input::new(&self.name)
                             .aria_label(tr::roles::name_label())
