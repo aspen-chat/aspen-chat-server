@@ -152,6 +152,12 @@ pub fn write_room(written: &mut String, len: usize) -> Range<usize> {
     start..end
 }
 
+/// The characters [`write_room`] wrote on either side of `room`, for a line to break at.
+pub fn beside_room(room: &Range<usize>) -> [Range<usize>; 2] {
+    let len = MAY_BREAK.len_utf8();
+    [room.start - len..room.start, room.end..room.end + len]
+}
+
 /// A line of text with emoji drawn over the room kept for each, and keys over ranges of it that
 /// the keyboard reaches (`with_parts`). Assistive technology reads the line with each emoji's
 /// `:name:` where its room is, and each key where it stands among the words.

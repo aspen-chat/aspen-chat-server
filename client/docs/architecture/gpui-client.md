@@ -459,9 +459,10 @@ message may hold, in real words, each case naming the checks it takes beyond tho
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
   box per run of selected clusters (`TextLayout::selection_bounds`), and copies the logical text
-  between a drag's two carets. The message box (gpui-base's input, forked) draws its selection the
-  same way, and its arrow keys follow the paragraph's direction as Chromium's do. A selection is
-  drawn as a native text field draws it, on the palette's full accent in the ink accent buttons take
+  between a drag's two carets. A custom emoji is copied as its `:name:`, as the TypeScript client's
+  picture is by its `alt`. The message box (gpui-base's input, forked) draws its selection the same
+  way, and its arrow keys follow the paragraph's direction as Chromium's do. A selection is drawn as
+  a native text field draws it, on the palette's full accent in the ink accent buttons take
   (`theme::selection`; `Highlight` and `HighlightText` under forced colours), which the theme's test
   holds to 4.5:1 on the ground, the ground to 3:1 against every surface. As Chromium draws it, the
   glyphs are drawn first, then the grounds, then each line again with its selected runs in the ink,
@@ -473,6 +474,18 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   `--example selection` checks it in every palette, and a link, a tag, and a custom emoji amid
   Arabic before anything is selected: each drawn in its own colours, where its element lies, and
   nothing beside it in them. `--example budget` measures the cost.
+
+- **Names in mixed directions.** What a line writes in place of an id (a tag, a link's chip) is held
+  apart from the words around it where any of the line is right to left, by Unicode's isolates in
+  the text laid out (`markdown::Written::name`): without them a tag beside a link, or two tags side
+  by side, are ordered as one piece of the script they share, and stand in the order opposite to the
+  one they were written in. A name reads in its line's direction, as one in an element of its own
+  does in a browser, and decides nothing of it, so a message that opens with a Latin name and goes
+  on in Arabic reads right to left. What the app writes after the text (its time, that it was
+  edited) is held apart too, in its own language's direction. The marks draw nothing, and are
+  neither read out nor copied. The corpus's `bidi-isolated-names` cases check the order against
+  Chromium's (`text_pixels`), and `--example selection` a link, an emoji, and a tag side by side in
+  Arabic.
 
 - **Han by language.** One Han character is drawn differently in Simplified, Traditional, and Hong
   Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the

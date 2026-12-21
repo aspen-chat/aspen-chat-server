@@ -409,18 +409,19 @@ fn shaping_matches_harfbuzz() {
     report.finish();
 }
 
-/// The text's items: the runs of one face, one direction, and one script, as the byte range, the
-/// face, and whether it runs right to left.
+/// The text's items: the runs of one face, one embedding level, and one script, as the byte range,
+/// the face, and whether it runs right to left. Text either side of a level's end can share its
+/// direction and still stand apart, as a name in an isolate and the words after it do.
 fn items(text: &str, line: &Line, bidi: &reference::Bidi) -> Vec<(Range<usize>, FontId, bool)> {
     let fonts = line.cluster_fonts();
     let mut cuts = BTreeSet::from([0, text.len()]);
     for (range, _) in reference::script_runs(text) {
         cuts.insert(range.start);
     }
-    let mut previous: Option<(FontId, bool)> = None;
+    let mut previous = None;
     for (index, _) in text.char_indices() {
         let cluster = line.cluster_of(index);
-        let key = (fonts[&cluster], bidi.level(index).is_rtl());
+        let key = (fonts[&cluster], bidi.level(index));
         if previous.is_some_and(|previous| previous != key) {
             cuts.insert(cluster);
         }
