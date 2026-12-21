@@ -387,10 +387,14 @@ pub fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &s
 /// Clicks the middle of `element`, found by its label, since controls of one kind share their
 /// element ids.
 pub fn click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
-    let center = element.bounds().center();
-    window.pointer_move(center, None, cx);
-    window.pointer_down(center, MouseButton::Left, cx);
-    window.pointer_up(center, MouseButton::Left, cx);
+    click_at(window, element.bounds().center(), cx);
+}
+
+/// Clicks at `position`, the pointer moved there first.
+pub fn click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.pointer_move(position, None, cx);
+    window.pointer_down(position, MouseButton::Left, cx);
+    window.pointer_up(position, MouseButton::Left, cx);
 }
 
 /// Double clicks the middle of `element`.
