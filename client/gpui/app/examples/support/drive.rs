@@ -497,8 +497,11 @@ pub fn reveal_where(
     settle(cx, window, |window| {
         scroller(window).is_some() && target(window).is_some()
     });
-    for _ in 0..80 {
-        let step = cx
+    // However long the scroller has grown, it is followed for as long as the target comes nearer.
+    let mut nearest = Pixels::MAX;
+    let mut stalled = 0;
+    while stalled < 10 {
+        let apart = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 let inside = scroller(window)?.bounds();
@@ -520,11 +523,17 @@ pub fn reveal_where(
                     }),
                     cx,
                 );
-                Some(())
+                Some((at.y - inside.center().y).abs())
             })
             .unwrap();
-        if step.is_none() {
+        let Some(apart) = apart else {
             return;
+        };
+        if apart < nearest {
+            nearest = apart;
+            stalled = 0;
+        } else {
+            stalled += 1;
         }
         cx.run_until_parked();
     }

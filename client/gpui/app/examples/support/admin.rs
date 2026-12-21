@@ -4,6 +4,7 @@
 
 use super::drive::{click_label, find_with_role, linger, reveal_where, save, within};
 use aspen_client_api::operations;
+use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::UserId;
@@ -95,6 +96,28 @@ pub fn press_role(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &
         super::drive::click(window, &element, cx);
     })
     .unwrap();
+}
+
+/// The rail's way to the dashboard, if it is drawn. It is known by its id, since its name grows
+/// the count of reports waiting once that has loaded.
+pub fn dashboard_entry(window: &Window) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_role(Role::Link)
+        .into_iter()
+        .find(|link| within(link, "rail-admin"))
+}
+
+/// Opens the dashboard from the rail.
+pub fn open_dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    settle(cx, window, "the rail's way to the dashboard", |window| {
+        dashboard_entry(window).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let entry = dashboard_entry(window).expect("the rail's way to the dashboard");
+        super::drive::click(window, &entry, cx);
+    })
+    .unwrap();
+    shows(cx, window, &tr::admin::tabs());
 }
 
 /// The dashboard's open tab, which scrolls: the largest scroller inside it, since a tab may
