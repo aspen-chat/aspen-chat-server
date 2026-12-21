@@ -2,7 +2,7 @@
 
 use super::plugins::CommandsChange;
 use super::topic::{Topic, Touched};
-use super::{ChosenPresence, RecordStore};
+use super::{ChosenPresence, RecordStore, WindowRecency};
 use crate::notify_rules::is_dm;
 use aspen_client_api::{CategoryMute, ChannelMute, ReadState};
 use aspen_wire::channel::ChannelType;
@@ -422,8 +422,13 @@ impl RecordStore {
     fn apply_channel(&mut self, event: ChannelEvent) {
         match event {
             ChannelEvent::Create(channel) => {
-                self.touch_record(Touched::Channel(channel.id));
+                let id = channel.id;
+                self.touch_record(Touched::Channel(id));
                 self.put_channel(channel);
+                // A thread is announced as it is made, before its first reply, which the window
+                // then takes in as it comes: opening it needs no read, which could come before
+                // the thread is committed. One the replay tells of comes with every reply since.
+                self.hold_unreplied_thread(id, WindowRecency::Unshown);
             }
             update @ ChannelEvent::Update { id, .. } => {
                 let Some(mut channel) = self.channels.get(&id).cloned() else {

@@ -378,7 +378,16 @@ impl Conversation {
             window,
             cx,
         );
-        conversation.load_latest(cx);
+        // A window held at the latest is kept current by events, as one made when the thread was
+        // announced is; reading it again could come before the thread's first reply is committed.
+        let held = conversation
+            .sync
+            .store()
+            .messages(thread)
+            .is_some_and(|held| held.at_latest);
+        if !held {
+            conversation.load_latest(cx);
+        }
         conversation
     }
 
