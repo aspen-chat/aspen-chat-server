@@ -1174,7 +1174,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - A menu item marked `keeps_menu_open` leaves the menu open when chosen, so a list of toggles (a
     member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
     highlight, so its ticks follow what changed. A submenu may show a detail beside its label
-    (`submenu_with_detail`), read after the label, as the level in force beside Notifications.
+    (`submenu_with_detail`), read after the label, as the level in force beside Notifications, or
+    draw its whole row (`PopupMenuItem::drawn`), its label and detail then only read, and be ticked,
+    as each status in the status menu is with its mark and what it does. 1.0.0's submenu is a label
+    alone and is never the choice in force.
   - `Dialog::beside` shows a dialog as a popover over what opened it, below it at its start or above
     where there is no room below, leaving the window undimmed; it closes on a press outside and
     keeps the focus as any dialog does, so a person's card opens by their name or at the point their

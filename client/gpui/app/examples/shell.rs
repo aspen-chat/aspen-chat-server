@@ -19,7 +19,7 @@ mod support;
 use aspen_attributions::collect::{self, Shipped};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage as _};
-use aspen_client_core::presence::{duration_name, status_name};
+use aspen_client_core::presence::{CHOICES, duration_name, status_name};
 use aspen_client_io::{Io, Profile};
 use aspen_wire::user::UserOnlineStatus;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -353,16 +353,34 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
     // A menu reaching over the strip takes a press there: the presence menu, open in a window
     // too short for it, lies over the strip, and its Online item ends the status chosen before.
     let names = |status| tr::presence::change(status_name(status));
-    let away = status_name(UserOnlineStatus::Away);
     click_label(cx, window, &names(UserOnlineStatus::Online));
-    shows(cx, window, &away);
-    click_label(cx, window, &away);
+    // Each but Online is read with what choosing it does.
+    for status in CHOICES {
+        shows(cx, window, &support::drive::status_choice(status.into()));
+    }
+    save(cx, window, directory, "status-menu");
+    click_label(
+        cx,
+        window,
+        &support::drive::status_choice(UserOnlineStatus::Away),
+    );
     shows(cx, window, &duration_name(None));
     click_label(cx, window, &duration_name(None));
     shows(cx, window, &names(UserOnlineStatus::Away));
     click_label(cx, window, &names(UserOnlineStatus::Away));
     let online = status_name(UserOnlineStatus::Online);
     shows(cx, window, &online);
+    // The one in force says until when instead.
+    shows(
+        cx,
+        window,
+        &format!(
+            "{}, {}",
+            status_name(UserOnlineStatus::Away),
+            tr::presence::for_good()
+        ),
+    );
+    save(cx, window, directory, "status-menu-away");
     cx.simulate_window_resize(window, size(px(1100.), px(170.)));
     let over_strip = |window: &mut Window| {
         let strip = window.try_find(aspen_gpui::title_bar::STRIP_ID)?.bounds();

@@ -64,8 +64,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use support::bots::{make_bot, offered, publish};
 use support::drive::{
-    BoxOf, click, linger, open_app_link, press, save, shows_box, sign_in, type_into, type_into_box,
-    within,
+    BoxOf, click, linger, open_app_link, press, save, shows_box, sign_in, status_choice, type_into,
+    type_into_box, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
@@ -530,7 +530,7 @@ fn status(
         window,
         &tr::presence::change(status_name(UserOnlineStatus::Online)),
     );
-    press_label(cx, window, &status_name(UserOnlineStatus::DoNotDisturb));
+    press_label(cx, window, &status_choice(UserOnlineStatus::DoNotDisturb));
     press_label(cx, window, &duration_name(hour));
     both(
         cx,
