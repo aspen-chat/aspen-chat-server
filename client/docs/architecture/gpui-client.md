@@ -1220,7 +1220,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   opening a community opens a channel (`home::landing_in`).
 - **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
   `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
-  channel's head ends with the members button.
+  channel's head ends with the members button. Its buttons are always whole: beside them, how many
+  are online goes when it does not fit beside the whole name, then the name is cut short, and in a
+  column narrower than the buttons and their sides, the sides give way (`app/examples/panes.rs`).
 - **The member list** (`app::members`, `MemberList.tsx`) groups the community's member sample by
   `core::member_groups`, which `spec/member_group_vectors.json` holds to the TypeScript client's
   `memberGroups`: online holders of roles shown apart (`hoist`) under the highest such role, highest

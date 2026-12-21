@@ -504,25 +504,26 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   drives people's cards from each place they open, blocking from one (its confirmation brought into
   view as it appears), editing the caller's profile and picture, their presence, and each setting,
   among them the pseudo-locales and more contrast, checking what the deployment holds after each.
-  `--example fonts -- <origin> <directory>` drives Settings' Fonts on Linux, its library kept in
-  `<directory>/library`: files added through the file picker and refused by name, a family chosen
-  for text and one for code, the system's text size doubled, a family removed, and the app opened
-  again before sign-in with the choices applied and a stale one forgotten.
-  `--example dashboard -- <origin> <directory> <operator command…>` drives the Administration
-  Dashboard as an administrator it gives the deployment's top role, running the operator command
-  (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and
-  `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
-  and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
-  with an account holding no role offered none of it. `--example dashboard2` takes the same
-  arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
-  jobs, and file transfers. `--example dashboard3` takes them too and drives the newsletter (a draft
-  saved, changed, tested, and deleted, never sent), federation (a deployment found, checked, its
-  note changed and cleared, its lists shown, and forgotten), and identity providers (an address
-  copied and a provider that cannot be reached refused). `--example bots` takes them too and drives
-  bots from Settings' developer mode: one made, its token shown once and copied, a new token, made
-  public, its profile edited, the offer's picker opened, its add link with a permission it suggests
-  posted and followed to add it to a community and opened as an `aspen://app` link, and deleted
-  after asking, checking what the deployment holds after each.
+  `--example panes -- <origin> <directory>` drives how the panes beside a channel share the window,
+  its header's buttons clear of its name at each width. `--example fonts -- <origin> <directory>`
+  drives Settings' Fonts on Linux, its library kept in `<directory>/library`: files added through
+  the file picker and refused by name, a family chosen for text and one for code, the system's text
+  size doubled, a family removed, and the app opened again before sign-in with the choices applied
+  and a stale one forgotten. `--example dashboard -- <origin> <directory> <operator command…>`
+  drives the Administration Dashboard as an administrator it gives the deployment's top role,
+  running the operator command (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for
+  `admin grant` and `admin allow`: the directories, bans from the deployment, taking a community
+  down, developer mode and the ID wizard, the moderation log, reviewing and resolving reports, and
+  report categories, with an account holding no role offered none of it. `--example dashboard2`
+  takes the same arguments and drives the rest: the overview's charts, the server fleet and its
+  voice servers, jobs, and file transfers. `--example dashboard3` takes them too and drives the
+  newsletter (a draft saved, changed, tested, and deleted, never sent), federation (a deployment
+  found, checked, its note changed and cleared, its lists shown, and forgotten), and identity
+  providers (an address copied and a provider that cannot be reached refused). `--example bots`
+  takes them too and drives bots from Settings' developer mode: one made, its token shown once and
+  copied, a new token, made public, its profile edited, the offer's picker opened, its add link with
+  a permission it suggests posted and followed to add it to a community and opened as an
+  `aspen://app` link, and deleted after asking, checking what the deployment holds after each.
   `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
   makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
   a person as one, is refused a name both bots answer, and sends, checking what the deployment holds
