@@ -26,6 +26,7 @@ mod support;
 use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
 use aspen_gpui::background::{self, Keeper, Kept, Shell, Tray, TrayAction, TrayCall, TrayItem};
+use aspen_gpui::settings::Section;
 use futures::executor::block_on;
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
@@ -35,8 +36,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click_label, linger, message_box, press, reveal_in_settings, save, settle, shows_box, sign_in,
-    type_into_box,
+    choose_language, click_label, linger, message_box, press, reveal_in_settings, save, settle,
+    shows_box, sign_in, type_into_box,
 };
 
 /// What the app asked of the shell.
@@ -148,16 +149,6 @@ fn gone(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
 fn checked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> Option<bool> {
     cx.update_window(window, |_, window, _| window.find_by_label(label).checked())
         .unwrap()
-}
-
-/// Chooses the language named `name` in Settings, which is open.
-fn choose_language(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
-    let label = tr::settings::language_label();
-    reveal_in_settings(cx, window, &label);
-    click_label(cx, window, &label);
-    shows(cx, window, name);
-    click_label(cx, window, name);
-    shows(cx, window, &tr::settings::language_label());
 }
 
 /// A file of `bytes` zeros, sparse on disk.
@@ -343,8 +334,7 @@ fn main() {
     click_label(&mut cx, window, &tr::settings::title());
     let hide_on_close = tr::desktop_background::hide_on_close();
     let open_at_login = tr::desktop_background::open_at_login();
-    shows(&mut cx, window, &hide_on_close);
-    reveal_in_settings(&mut cx, window, &open_at_login);
+    reveal_in_settings(&mut cx, window, Section::Desktop, &open_at_login);
     assert_eq!(checked(&mut cx, window, &hide_on_close), Some(true));
     assert_eq!(checked(&mut cx, window, &open_at_login), Some(false));
     linger(&mut cx, window, Duration::from_millis(300));
@@ -527,8 +517,7 @@ fn main() {
 
     // With hiding turned off, a close asks, and leaving closes the window.
     click_label(&mut cx, window, &tr::settings::title());
-    shows(&mut cx, window, &hide_on_close);
-    reveal_in_settings(&mut cx, window, &hide_on_close);
+    reveal_in_settings(&mut cx, window, Section::Desktop, &hide_on_close);
     click_label(&mut cx, window, &hide_on_close);
     settle(&mut cx, window, |window| {
         window.find_by_label(&hide_on_close).checked() == Some(false)

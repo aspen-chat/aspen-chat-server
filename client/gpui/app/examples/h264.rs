@@ -45,6 +45,7 @@ mod linux {
     use aspen_client_io::{Io, Profile};
     use aspen_client_media::openh264::{self, CISCO_FILE};
     use aspen_gpui::h264::{self, Setup};
+    use aspen_gpui::settings::Section;
     use aspen_wire::{AttachmentId, ChannelId};
     use futures::executor::block_on;
     use gpui_kit::component::WindowExt as _;
@@ -142,7 +143,7 @@ mod linux {
 
         // Settings downloads it: the first try is refused, the second kept.
         click_label(&mut cx, window, &tr::settings::title());
-        reveal_in_settings(&mut cx, window, &tr::openh264::accept());
+        reveal_in_settings(&mut cx, window, Section::Audio, &tr::openh264::accept());
         save(&mut cx, window, directory, "settings-offer");
         let asked = cisco.asked.load(Ordering::SeqCst);
         cisco.refusing.store(true, Ordering::SeqCst);
@@ -169,7 +170,7 @@ mod linux {
 
         // Removed, it is offered again.
         click_label(&mut cx, window, &tr::settings::title());
-        reveal_in_settings(&mut cx, window, &tr::openh264::remove());
+        reveal_in_settings(&mut cx, window, Section::Audio, &tr::openh264::remove());
         click_label(&mut cx, window, &tr::openh264::remove());
         shows(&mut cx, window, &tr::openh264::accept());
         assert!(!kept.exists(), "Cisco's build stayed");
@@ -244,7 +245,7 @@ mod linux {
                 install(&mut cx, &setup, io, storage.clone());
                 click_label(&mut cx, window, &tr::settings::title());
                 let from_system = tr::openh264::from_system(found.version.to_string());
-                reveal_in_settings(&mut cx, window, &from_system);
+                reveal_in_settings(&mut cx, window, Section::Audio, &from_system);
                 cx.update_window(window, |_, window, _| {
                     assert!(
                         window.try_find_by_label(&tr::openh264::remove()).is_none(),

@@ -15,6 +15,7 @@ use aspen_client_core::font_file::FontFileProblem;
 use aspen_client_core::font_library::FontFamily;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Storage;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
@@ -180,7 +181,7 @@ impl FontsSection {
                     .child(label.clone()),
             )
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new(id)
                         .outline()
                         .child(div().font(shown_font).child(shown.clone()))
@@ -239,6 +240,7 @@ impl FontsSection {
                     let view = cx.entity().downgrade();
                     let name = family.name.clone();
                     h_flex()
+                        .flex_row_dir(cx)
                         .gap_2()
                         .items_center()
                         .child(
@@ -299,7 +301,7 @@ impl Render for FontsSection {
             .children(selects)
             .child(yours)
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new("settings-font-add")
                         .outline()
                         .icon(Icon::Plus)

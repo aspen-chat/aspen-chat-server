@@ -178,9 +178,10 @@ pub fn field(input: &Entity<InputState>) -> impl IntoElement {
 pub fn results<Tab: Copy + 'static>(
     found: Vec<Found<Tab>>,
     on_pick: impl Fn(Pick<Tab>, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    let tokens = cx.tokens();
+    let tokens = *cx.tokens();
     if found.is_empty() {
         return div()
             .id("setting-search-none")
@@ -213,16 +214,23 @@ pub fn results<Tab: Copy + 'static>(
             let usable = mark.is_none();
             let (on_pick, pick) = (on_pick.clone(), found.pick);
             let id = pick.setting;
+            let key = SharedString::from(format!("setting-go-{}", id.name()));
+            let focus =
+                window.use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true));
             div()
                 .id(SharedString::from(format!("setting-{}", id.name())))
                 .role(Role::ListItem)
                 .child(
                     v_flex()
-                        .id(SharedString::from(format!("setting-go-{}", id.name())))
+                        .id(key)
                         .role(Role::Button)
                         .aria_label(spoken)
+                        .test_support()
+                        .border_1()
+                        .border_color(transparent_black())
                         .when(usable, |row| {
-                            row.tab_index(0)
+                            row.track_focus(focus.read(cx))
+                                .focus_visible(|row| row.border_color(tokens.accent))
                                 .cursor_pointer()
                                 .hover(|row| row.bg(tokens.surface_hover))
                                 .on_click(move |_, window, cx| on_pick(pick, window, cx))
@@ -247,7 +255,6 @@ pub fn results<Tab: Copy + 'static>(
                         .when(!place.is_empty(), |row| {
                             row.child(div().text_xs().text_color(tokens.ink_muted).child(place))
                         })
-                        .test_support()
                         .a11y_disabled(!usable),
                 )
         }))

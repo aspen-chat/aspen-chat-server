@@ -9,12 +9,10 @@
 //! whichever section it shows. Every hint is its control's description, one sentence long, and
 //! drawn without being said again. The search takes the reader to a setting's control in its
 //! section, Settings opens again where it was, and closing it gives the focus back to what opened
-//! it. A sign-out half confirmed is still so after another section was shown. In a narrow window
-//! the list comes first, the section picked takes its place and the focus, and the way back returns
-//! to the section's tab.
-//! The same screens right to left. The deployment
-//! must allow registration without an invite. A development build only, since the address is plain
-//! HTTP at this machine.
+//! it. What a section was in the middle of is kept while another is shown. In a narrow window the
+//! list comes first, the section picked takes its place and the focus, and the way back returns to
+//! the section's tab. The same screens right to left. The deployment must allow registration
+//! without an invite. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -92,6 +90,23 @@ impl Drive {
         save(&mut self.cx, self.window, &self.directory, name);
     }
 
+    /// Makes the platform's back gesture whole, or fails if nothing claims it.
+    fn gone_back(&mut self) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                for phase in [BackGesturePhase::Started, BackGesturePhase::Committed] {
+                    let event = BackGestureEvent {
+                        phase,
+                        start_position: point(px(200.), px(400.)),
+                        progress: 0.,
+                    };
+                    let answer = window.dispatch_event(event.to_platform_input(), cx);
+                    assert!(answer.default_prevented, "nothing claims the back gesture");
+                }
+            })
+            .unwrap();
+    }
+
     fn open(&mut self) {
         click_label(&mut self.cx, self.window, &tr::settings::title());
         self.settle("Settings", |window| {
@@ -158,6 +173,16 @@ impl Drive {
         stops
     }
 
+    /// Where each of the list's rows is.
+    fn rows(&mut self, listed: &[Section]) -> Vec<Bounds<Pixels>> {
+        self.read(|window| {
+            listed
+                .iter()
+                .map(|section| window.find(section.tab_id()).bounds())
+                .collect()
+        })
+    }
+
     /// Where the dialog is.
     fn dialog(&mut self) -> Bounds<Pixels> {
         self.read(|window| {
@@ -182,6 +207,7 @@ fn keyboard(drive: &mut Drive) {
 
     // The dialog and the list stay where they are, whichever section is shown.
     let dialog = drive.dialog();
+    let rows = drive.rows(&listed);
     let mut table = Vec::new();
     for (at, section) in listed.iter().enumerate() {
         if at > 0 {
@@ -189,6 +215,7 @@ fn keyboard(drive: &mut Drive) {
         }
         drive.at(*section, "down");
         assert_eq!(drive.dialog(), dialog, "{section:?} moved the dialog");
+        assert_eq!(drive.rows(&listed), rows, "{section:?} moved the list");
         let stops = drive.stops(*section);
         assert!(
             (1..=MOST_STOPS).contains(&stops.len()),
@@ -270,66 +297,99 @@ fn hints(drive: &mut Drive) {
     assert!(described >= 12, "only {described} controls are described");
 }
 
-/// Settings opens where it was, the search goes to a control, and closing gives the focus back.
-fn coming_and_going(drive: &mut Drive) {
-    show_section(&mut drive.cx, drive.window, Section::Appearance);
-    drive.press("escape");
-    drive.settle("Settings closed", |window| {
-        window.try_find(Section::Account.tab_id()).is_none()
-    });
-    let opener =
-        drive.read(|window| focused(window).map(|focused| focused.label().map(str::to_owned)));
-    assert_eq!(
-        opener,
-        Some(Some(tr::settings::title())),
-        "the focus after closing"
-    );
-    drive.open();
-    drive.at(Section::Appearance, "opening again");
-    drive.save("wide-appearance");
-
+/// Searches for `query` and picks the setting `setting` from what it finds, by the keyboard alone,
+/// which shows `section` with the focus on `control`.
+fn seek(drive: &mut Drive, query: &str, setting: &str, section: Section, control: &str) {
     click_label(&mut drive.cx, drive.window, &tr::setting_search::label());
-    input(
-        &mut drive.cx,
-        drive.window,
-        &tr::settings::announce_messages(),
-    );
-    drive.settle("the result", |window| {
-        window
-            .try_find("setting-go-user.accessibility.announce")
-            .is_some()
+    input(&mut drive.cx, drive.window, query);
+    let row = SharedString::from(format!("setting-go-{setting}"));
+    drive.settle(&format!("{query} found"), |window| {
+        window.try_find(row.clone()).is_some()
     });
     drive.save("wide-search");
-    drive.press("tab");
-    // The field's clear button stands between it and what it found.
-    if drive.read(|window| {
-        focused(window).is_none_or(|focused| !id_of(&focused).starts_with("setting-go"))
-    }) {
+    // The field's clear button may stand between it and what it found.
+    let mut passed = Vec::new();
+    while passed.last().is_none_or(|passed| *passed != row) {
+        assert!(passed.len() < 10, "Tab never came to {row}: {passed:?}");
         drive.press("tab");
+        passed
+            .push(drive.read(|window| {
+                focused(window).map_or_else(String::new, |focused| id_of(&focused))
+            }));
     }
     drive.press("enter");
-    drive.settle("the setting's focus", |window| {
-        focused(window).is_some_and(|focused| id_of(&focused) == "settings-announce-messages")
+    drive.settle(&format!("the focus on {control}"), |window| {
+        focused(window).is_some_and(|focused| id_of(&focused) == control)
     });
     drive.read(|window| {
         assert_eq!(
             window.find("settings").label(),
-            Some(tr::settings::accessibility().as_str())
+            Some(section.name().as_str())
+        );
+        let search = window.find_by_label(&tr::setting_search::label());
+        assert_eq!(
+            search.value().unwrap_or_default(),
+            "",
+            "a pick leaves the field empty"
         );
     });
+}
+
+/// Settings opens where it was, the search goes to a control, and closing gives the focus back.
+fn coming_and_going(drive: &mut Drive) {
+    show_section(&mut drive.cx, drive.window, Section::Appearance);
+    drive.press("escape");
+    drive.settle("the focus on what opened Settings", |window| {
+        window.try_find(Section::Account.tab_id()).is_none()
+            && focused(window).is_some_and(|focused| id_of(&focused) == "open-settings")
+    });
+    // From there by the keyboard, as someone who closed them by it opens them again.
+    drive.press("enter");
+    drive.at(Section::Appearance, "opening again");
+    drive.save("wide-appearance");
+
+    seek(
+        drive,
+        &tr::settings::announce_messages(),
+        "user.accessibility.announce",
+        Section::Accessibility,
+        "settings-announce-messages",
+    );
+    seek(
+        drive,
+        &tr::settings::language_label(),
+        "user.language",
+        Section::Language,
+        "settings-language-choice",
+    );
+    // The groups within a section are found by their own names.
+    seek(
+        drive,
+        &tr::accounts::heading(),
+        "user.accounts",
+        Section::Account,
+        "settings-use-several",
+    );
+    seek(
+        drive,
+        &tr::blocking::blocked_users(),
+        "user.blocked",
+        Section::Privacy,
+        "settings-none-blocked",
+    );
     drive.save("wide-found");
 }
 
 /// What a section was in the middle of is kept while another is shown.
 fn kept(drive: &mut Drive) {
     let several = tr::accounts::use_several();
-    reveal_in_settings(&mut drive.cx, drive.window, Section::Accounts, &several);
+    reveal_in_settings(&mut drive.cx, drive.window, Section::Account, &several);
     click_label(&mut drive.cx, drive.window, &several);
     drive.settle("several accounts on", |window| {
         window.find_by_label(&several).checked() == Some(true)
     });
     show_section(&mut drive.cx, drive.window, Section::Messages);
-    show_section(&mut drive.cx, drive.window, Section::Accounts);
+    show_section(&mut drive.cx, drive.window, Section::Account);
     drive.read(|window| {
         assert_eq!(window.find_by_label(&several).checked(), Some(true));
     });
@@ -339,8 +399,12 @@ fn kept(drive: &mut Drive) {
 /// One pane: the list, then a section in its place and the way back to it; and a window narrowed
 /// around someone in a section, who stays there.
 fn one_pane(drive: &mut Drive, language: &str) {
-    drive.cx.simulate_window_resize(drive.window, NARROW);
+    // A window this narrow shows the user bar only beside no conversation, so it narrows once
+    // Settings are open.
+    drive.cx.simulate_window_resize(drive.window, WIDE);
     drive.open();
+    drive.press("home");
+    drive.cx.simulate_window_resize(drive.window, NARROW);
     drive.read(|window| {
         assert!(
             window.try_find("settings").is_none(),
@@ -350,7 +414,6 @@ fn one_pane(drive: &mut Drive, language: &str) {
     drive.save(&format!("narrow-list-{language}"));
     // The arrows only move here, since showing a section takes the list away.
     drive.press("home");
-    drive.press("down");
     drive.press("down");
     drive.read(|window| {
         assert!(
@@ -383,12 +446,25 @@ fn one_pane(drive: &mut Drive, language: &str) {
         assert_eq!(id_of(&focused(window).expect("a focus")), "settings-back");
     });
     drive.press("enter");
-    drive.settle("the list again", |window| {
+    let listed_again = |window: &mut Window| {
         focused(window)
             .is_some_and(|focused| id_of(&focused) == Section::Notifications.tab_id().as_ref())
-    });
+    };
+    drive.settle("the list again", listed_again);
 
+    // The platform's back gesture goes the same way, then closes Settings.
+    drive.press("enter");
+    drive.settle("the section again", |window| {
+        window.try_find("settings-back").is_some()
+    });
+    drive.gone_back();
+    drive.settle("the list, by the gesture", listed_again);
+    drive.gone_back();
+    drive.settle("Settings closed by the gesture", |window| {
+        window.try_find(Section::Account.tab_id()).is_none()
+    });
     drive.cx.simulate_window_resize(drive.window, WIDE);
+    drive.open();
     show_section(&mut drive.cx, drive.window, Section::Messages);
     drive.press("tab");
     drive.cx.simulate_window_resize(drive.window, NARROW);
@@ -447,6 +523,14 @@ fn mirrored(drive: &mut Drive) {
             list.left() > panel.right(),
             "the list stands after the section"
         );
+        for (id, starts) in [
+            ("settings-security", true),
+            ("settings-edit-profile", false),
+        ] {
+            let button = window.find(id).bounds();
+            let (before, after) = (panel.right() - button.right(), button.left() - panel.left());
+            assert_eq!(before < after, starts, "{id} is at {button:?} in {panel:?}");
+        }
     });
     show_section(&mut drive.cx, drive.window, Section::Appearance);
     drive.save("wide-appearance-rtl");

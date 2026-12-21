@@ -82,15 +82,20 @@ export default async function auditing({ name, operator, open, signed_in }) {
 
   await app.click("Settings", "Button");
   await app.find("Settings", "Dialog");
-  await audit(app, "settings");
+  for (const { name } of (await app.tree()).nodes.filter(({ role }) => role === "Tab")) {
+    await app.section(name);
+    await audit(app, `settings-${name}`);
+  }
   await app.fill("Search settings", "volume");
   await audit(app, "settings-search");
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
+  await app.section("Account");
   await app.press("Sign-in and security", "Button");
   await app.find("Type a code instead");
   await audit(app, "security");
   await escape(app, "Type a code instead");
+  await app.section("Developer");
   await developer_mode(true);
   await app.until(
     async () => (await app.find("Your bots", "Button")).aria.disabled !== true,

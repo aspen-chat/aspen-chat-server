@@ -33,6 +33,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_webrtc::{Audio, PlayedLevel};
 use aspen_gpui::calls::live::CallAudio;
+use aspen_gpui::settings::Section;
 use aspen_wire::user::PresenceOverride;
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -381,8 +382,7 @@ fn main() {
 fn several_accounts(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     click_label(cx, window, &tr::settings::title());
     let several = tr::accounts::use_several();
-    wait_for(cx, window, &several);
-    reveal_in_settings(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     wait_for(cx, window, &tr::accounts::add());
     cx.update_window(window, |_, window, cx| window.press("escape", cx))

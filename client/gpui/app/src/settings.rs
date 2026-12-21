@@ -360,6 +360,17 @@ pub(crate) fn column(id: &'static str) -> Stateful<Div> {
     v_flex().id(id).gap_4()
 }
 
+/// A [`column`] beneath a heading of its own, `name`, one level under its section's. Assistive
+/// technology says the name as someone comes into it by Tab, and moves between headings by it.
+fn group(id: &'static str, name: String) -> Stateful<Div> {
+    column(id).role(Role::Group).aria_label(name.clone()).child(
+        spoken::heading(SharedString::from(format!("{id}-heading")), 4, name)
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .test_support(),
+    )
+}
+
 /// Choices offered as radio buttons under a label, which names their group, over a hint, which
 /// describes it, anchored as `setting` for the settings search.
 #[expect(clippy::too_many_arguments, reason = "each is a part of one control")]
@@ -453,7 +464,7 @@ pub(crate) fn choice(
                 .aria_description(detail.clone())
                 .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
         )
-        .child(drawn_hint(id, detail, cx).pl(px(24.)))
+        .child(drawn_hint(id, detail, cx).ps(px(24.), cx))
 }
 
 /// How large the whole window is drawn (`ZoomSlider.tsx`), stepping through the zoom's steps as
@@ -467,7 +478,7 @@ fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyEle
         } else {
             tr::settings::zoom_in_browser()
         };
-        return stop("settings-zoom-instead", instead, None);
+        return stop("settings-zoom-instead", instead, None, window, cx);
     }
     let percent = |factor: f32| i18n::percent((factor * 100.).round() as u32);
     let current = crate::zoom::nearest_step(window.zoom());
@@ -496,13 +507,24 @@ fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyEle
 
 /// Words that are all a place in Settings holds, over the `hint` that describes them: a Tab stop,
 /// since someone who moves by Tab would otherwise pass them unheard.
-fn stop(id: &'static str, words: String, hint: Option<String>) -> AnyElement {
+fn stop(
+    id: &'static str,
+    words: String,
+    hint: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true));
+    let ring = cx.tokens().accent;
     spoken::said(id, words)
         .when_some(hint, |words, hint| words.aria_description(hint))
         .text_sm()
         .rounded_sm()
+        .border_1()
+        .border_color(transparent_black())
         .test_support()
-        .tab_index(0)
+        .track_focus(focus.read(cx))
+        .focus_visible(|words| words.border_color(ring))
         .into_any_element()
 }
 
@@ -632,6 +654,10 @@ impl Settings {
 
     fn choose_language(&mut self, choice: String, window: &mut Window, cx: &mut Context<Self>) {
         crate::language::choose(&choice, cx);
+        // The field keeps the words it was made with.
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(tr::setting_search::placeholder(), window, cx)
+        });
         self.set_account(&LANGUAGE, &choice, window, cx);
     }
 
@@ -683,8 +709,11 @@ impl Settings {
     /// What `section` holds.
     fn draw(&self, section: Section, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match section {
-            Section::Account => anchor(Setting::UserAccount, self.account(cx), cx),
-            Section::Accounts => anchor(Setting::UserAccounts, self.accounts(cx), cx),
+            Section::Account => v_flex()
+                .gap_6()
+                .child(anchor(Setting::UserAccount, self.account(cx), cx))
+                .child(anchor(Setting::UserAccounts, self.accounts(cx), cx))
+                .into_any_element(),
             Section::Notifications => {
                 anchor(Setting::UserNotifications, self.notifications(cx), cx)
             }
@@ -696,8 +725,11 @@ impl Settings {
             Section::Appearance => anchor(Setting::UserAppearance, self.appearance(window, cx), cx),
             Section::Messages => self.messages(cx),
             Section::Language => self.language(cx),
-            Section::Privacy => self.privacy(cx),
-            Section::Blocked => anchor(Setting::UserBlocked, self.blocked(cx), cx),
+            Section::Privacy => v_flex()
+                .gap_6()
+                .child(self.privacy(cx))
+                .child(anchor(Setting::UserBlocked, self.blocked(window, cx), cx))
+                .into_any_element(),
             Section::Fonts => anchor(Setting::UserFonts, div().children(self.fonts.clone()), cx),
             Section::Desktop => anchor(
                 Setting::UserDesktop,
@@ -750,6 +782,7 @@ impl Settings {
             .children(me.map(|me| {
                 let name = shown_name(&me).to_owned();
                 h_flex()
+                    .flex_row_dir(cx)
                     .gap_3()
                     .items_center()
                     .child(avatar(&name, me.icon, AvatarSize::Lg, &self.sync, cx))
@@ -778,7 +811,7 @@ impl Settings {
             }))
             .child(anchor(
                 Setting::UserSecurity,
-                div().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new("settings-security")
                         .outline()
                         .icon(Icon::ShieldCheck)
@@ -793,7 +826,7 @@ impl Settings {
             .when(email, |section| {
                 section.child(anchor(
                     Setting::UserEmail,
-                    div().child(
+                    h_flex().flex_row_dir(cx).child(
                         Button::new("settings-email")
                             .outline()
                             .icon(Icon::EnvelopeSimple)
@@ -958,7 +991,8 @@ impl Settings {
             .unwrap_or_else(|| choice.clone());
         let view = cx.entity().downgrade();
         let beta = i18n::shown().language == "es";
-        column("settings-language")
+        let choosing = v_flex()
+            .gap_1()
             .child(
                 div()
                     .text_sm()
@@ -966,7 +1000,7 @@ impl Settings {
                     .child(tr::settings::language_label()),
             )
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new("settings-language-choice")
                         .outline()
                         .label(shown.clone())
@@ -999,7 +1033,9 @@ impl Settings {
                 tr::settings::hints::language(),
                 cx,
             ))
-            .when(beta, |section| section.child(beta_hint(cx)))
+            .when(beta, |section| section.child(beta_hint(cx)));
+        column("settings-language")
+            .child(anchor(Setting::UserLanguage, choosing, cx))
             .children(spelling_entry(cx))
             .into_any_element()
     }
@@ -1091,7 +1127,7 @@ impl Settings {
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr::palette_label()),
                     )
-                    .child(h_flex().child(palettes)),
+                    .child(h_flex().flex_row_dir(cx).child(palettes)),
                 cx,
             ))
             .child(radio_choices(
@@ -1329,7 +1365,7 @@ impl Settings {
             })
             .collect();
         let tokens = cx.tokens();
-        column("settings-accounts")
+        group("settings-accounts", tr::accounts::heading())
             .child(several)
             .when(self.confirming_off, |section| {
                 section.child(
@@ -1341,6 +1377,7 @@ impl Settings {
                         .child(tr::accounts::turn_off_confirm(others))
                         .child(
                             h_flex()
+                                .flex_row_dir(cx)
                                 .gap_2()
                                 .flex_wrap()
                                 .child(
@@ -1432,6 +1469,7 @@ impl Settings {
             .border_color(tokens.line)
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .gap_2()
                     .items_center()
                     .child(summary.picture(AvatarSize::Sm, cx))
@@ -1457,6 +1495,7 @@ impl Settings {
             )
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .gap_2()
                     .flex_wrap()
                     .items_center()
@@ -1517,20 +1556,23 @@ impl Settings {
             .into_any_element()
     }
 
-    fn blocked(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn blocked(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.sync.store().blocked_users().len();
         let sync = self.sync.clone();
-        column("settings-blocked")
+        let blocked = v_flex()
+            .gap_1()
             .when(count == 0, |section| {
                 section.child(stop(
                     "settings-none-blocked",
                     tr::blocking::none_blocked(),
                     Some(tr::blocking::blocked_users_hint()),
+                    window,
+                    cx,
                 ))
             })
             .when(count > 0, |section| {
                 section.child(
-                    h_flex().child(
+                    h_flex().flex_row_dir(cx).child(
                         Button::new("settings-show-blocked")
                             .outline()
                             .icon(Icon::Prohibit)
@@ -1544,7 +1586,9 @@ impl Settings {
                 "settings-blocked",
                 tr::blocking::blocked_users_hint(),
                 cx,
-            ))
+            ));
+        group("settings-blocked", tr::blocking::blocked_users())
+            .child(blocked)
             .into_any_element()
     }
 }
@@ -1581,7 +1625,7 @@ impl Settings {
                         });
                     }),
             )
-            .child(drawn_hint("settings-id-wizard", tr::bots::id_wizard_hint(), cx).pl(px(24.)))
+            .child(drawn_hint("settings-id-wizard", tr::bots::id_wizard_hint(), cx).ps(px(24.), cx))
             .when(!on, |toggle| {
                 toggle.child(
                     drawn_hint(
@@ -1589,7 +1633,7 @@ impl Settings {
                         tr::bots::developer_mode_required(),
                         cx,
                     )
-                    .pl(px(24.)),
+                    .ps(px(24.), cx),
                 )
             });
         column("settings-developer")
@@ -1621,7 +1665,7 @@ impl Settings {
         v_flex()
             .gap_1()
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new("settings-bots")
                         .outline()
                         .icon(Icon::Robot)
@@ -1677,11 +1721,13 @@ impl Render for Settings {
                         settings.go(pick, window, cx)
                     });
                 },
+                window,
                 cx,
             )
         });
         let sync = self.sync.clone();
         let foot = h_flex()
+            .flex_row_dir(cx)
             .gap_2()
             .justify_between()
             .child(
@@ -1791,6 +1837,7 @@ impl BlockedUsers {
         let icon = held.as_ref().and_then(|held| held.icon);
         let error = self.errors.get(&user).cloned();
         h_flex()
+            .flex_row_dir(cx)
             .id(("blocked-user", at))
             .role(Role::ListItem)
             .aria_label(name.clone())

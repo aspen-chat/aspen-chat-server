@@ -21,6 +21,7 @@ mod support;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -28,7 +29,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::PASSWORD;
 use support::drive::{
-    click, click_label, find_with_role, linger, press, reveal, save, settle_on, sign_in, type_into,
+    click, click_label, find_with_role, linger, press, reveal, save, settle_on, show_section,
+    sign_in, type_into,
 };
 
 /// The deployment's `[auth] reverify_seconds` when `ASPEN_REVERIFY_SECONDS` does not say.
@@ -53,9 +55,7 @@ fn main() {
         window.try_find_by_label(&tr::settings::title()).is_some()
     });
     tap(&mut cx, window, &tr::settings::title());
-    settle_on(&mut cx, window, "Settings", |window| {
-        window.try_find_by_label(&tr::security::open()).is_some()
-    });
+    show_section(&mut cx, window, Section::Account);
     tap(&mut cx, window, &tr::security::open());
     let sign_out = tr::security::sign_out_everywhere();
     settle_on(&mut cx, window, "Sign-in and security", |window| {

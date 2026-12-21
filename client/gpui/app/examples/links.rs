@@ -23,6 +23,7 @@ use aspen_client_core::admin::{AdminTab, tab_label};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -277,7 +278,7 @@ fn sign_in_codes(
     });
 
     support::drive::click_label(cx, window, &tr::settings::title());
-    settle(cx, window, |window| shows(window, &tr::security::open()));
+    support::drive::show_section(cx, window, Section::Account);
     support::drive::click_label(cx, window, &tr::security::open());
     settle(cx, window, |window| {
         shows(window, &tr::security::change_password())

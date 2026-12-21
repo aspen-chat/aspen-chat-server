@@ -144,13 +144,18 @@ impl<E: Styled> InLargeDialog for E {}
 mod tests {
     use super::{Enter, InLargeDialog as _, LargeDialog as _, open};
     use crate::layout::testing::TouchOnly;
+    use gpui_kit::base::LayoutDirection;
+    use gpui_kit::component::button::Button;
     use gpui_kit::component::{Root, WindowExt as _, v_flex};
     use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, Context, Empty, InteractiveElement as _, IntoElement,
+        AppContext as _, Bounds, Context, Empty, FocusHandle, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Point, Render, Size, StatefulInteractiveElement as _,
-        Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+        Styled as _, TestAppContext, TextAlign, VisualTestContext, Window, canvas, div, px, size,
     };
+
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     const PHONE: Size<Pixels> = size(px(400.), px(800.));
 
@@ -246,6 +251,85 @@ mod tests {
             }
             cx.update(|window, cx| window.close_dialog(cx));
             cx.run_until_parked();
+        }
+    }
+
+    /// A dialog's text starts at the right in a right-to-left interface, as the window's does.
+    #[gpui_kit::test]
+    fn a_dialogs_text_starts_where_the_windows_does(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        for (direction, start) in [
+            (LayoutDirection::Ltr, TextAlign::Left),
+            (LayoutDirection::Rtl, TextAlign::Right),
+        ] {
+            cx.update(|_, cx| direction.set_global(cx));
+            let painted = Rc::new(RefCell::new(None));
+            let seen = painted.clone();
+            cx.update(|window, cx| {
+                open(window, cx, Enter::Nothing, move |dialog, _, _| {
+                    let seen = seen.clone();
+                    dialog.title("A dialog").child(
+                        canvas(
+                            |_, _, _| (),
+                            move |_, (), window, _| {
+                                *seen.borrow_mut() = Some(window.text_style().text_align);
+                            },
+                        )
+                        .size_4(),
+                    )
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(painted.take(), Some(start));
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+        }
+    }
+
+    /// Enter presses what has the focus, as it does in a page, and does what the dialog's
+    /// [`Enter`] says only from what it does not press.
+    #[gpui_kit::test]
+    fn enter_presses_what_has_the_focus(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let focus: [FocusHandle; 3] =
+            std::array::from_fn(|_| cx.update(|_, cx| cx.focus_handle().tab_stop(true)));
+        let hears = |what: &'static str| {
+            let heard = heard.clone();
+            move || heard.borrow_mut().push(what)
+        };
+        let (submits, button, row) = (hears("submitted"), hears("button"), hears("row"));
+        let handles = focus.clone();
+        cx.update(|window, cx| {
+            let enter = Enter::Submits(Rc::new(move |_, _| submits()));
+            open(window, cx, enter, move |dialog, _, _| {
+                let (button, row) = (button.clone(), row.clone());
+                dialog
+                    .title("A dialog")
+                    .child(div().id("field").size_4().track_focus(&handles[0]))
+                    .child(
+                        Button::new("button")
+                            .label("A button")
+                            .track_focus(&handles[1])
+                            .on_click(move |_, _, _| button()),
+                    )
+                    .child(
+                        div()
+                            .id("row")
+                            .size_4()
+                            .track_focus(&handles[2])
+                            .on_click(move |_, _, _| row()),
+                    )
+            })
+        });
+        for (at, expected) in ["submitted", "button", "row"].into_iter().enumerate() {
+            cx.update(|window, cx| window.focus(&focus[at], cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.press("enter", cx);
+            });
+            assert_eq!(heard.take(), [expected]);
         }
     }
 }

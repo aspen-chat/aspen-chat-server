@@ -5,7 +5,7 @@
 use crate::calls::full_screen::Filling;
 use crate::dialogs::{self, Enter};
 use crate::named_menu::NamedContextMenu as _;
-use gpui_kit::base::Placement;
+use gpui_kit::base::{Placement, claims_back};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Root, WindowExt as _, button::Button};
 use gpui_kit::test::{TestQueryExt as _, TestSupportExt as _, TestWindowExt as _};
@@ -70,6 +70,30 @@ fn popover(id: &'static str) -> impl IntoElement {
     Popover::new(id)
         .trigger(Button::new("trigger").label("Open"))
         .child(div().id("in-popover").size(px(50.)).test_support())
+}
+
+/// A section over a list in a dialog, as Settings shows on one pane, with a popover of its own.
+struct Section {
+    shown: bool,
+}
+
+impl Render for Section {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.shown {
+            return div().id("list").size_4().test_support();
+        }
+        let section = cx.entity();
+        div()
+            .id("section")
+            .child(claims_back(move |_, cx| {
+                section.update(cx, |section, cx| {
+                    section.shown = false;
+                    cx.notify();
+                })
+            }))
+            .child(popover("in-section"))
+            .test_support()
+    }
 }
 
 struct Phone<'a> {
@@ -188,6 +212,29 @@ fn it_puts_away_the_front_one_alone(cx: &mut TestAppContext) {
     assert_eq!(left(&mut phone), (true, false, false));
     assert!(phone.back());
     assert_eq!(left(&mut phone), (false, false, false));
+    assert!(!phone.back());
+}
+
+/// From a section to its list, which the dialog holds, before the dialog.
+#[gpui_kit::test]
+fn it_goes_back_within_a_dialog_first(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    let section = phone.cx.new(|_| Section { shown: true });
+    phone.cx.update(|window, cx| {
+        dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+            dialog.title("Settings").child(section.clone())
+        })
+    });
+    phone.settle();
+    phone.open_popover();
+    let left = |phone: &mut Phone| ["in-popover", "section", "list"].map(|id| phone.drawn(id));
+    assert_eq!(left(&mut phone), [true, true, false]);
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), [false, true, false]);
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), [false, false, true]);
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), [false, false, false]);
     assert!(!phone.back());
 }
 

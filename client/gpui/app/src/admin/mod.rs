@@ -427,6 +427,7 @@ impl Dashboard {
                         dashboard.go(pick, window, cx)
                     });
                 },
+                window,
                 cx,
             )
         };

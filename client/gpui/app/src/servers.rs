@@ -11,6 +11,7 @@ use aspen_client_core::deployments::{
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
 use aspen_client_markup::links::pasted_invite;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, WindowExt as _};
@@ -367,6 +368,7 @@ impl Render for OtherServers {
                 .border_color(theme.border)
                 .child(
                     h_flex()
+                        .flex_row_dir(cx)
                         .gap_2()
                         .items_center()
                         .child(

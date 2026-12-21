@@ -19,6 +19,7 @@ use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Request;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use futures::channel::oneshot;
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt};
@@ -187,6 +188,7 @@ fn main() {
     // The settings dialog's panels.
     click_label(cx, window, &tr::settings::title());
     held.hold("/security");
+    support::drive::show_section(cx, window, Section::Account);
     reveal(cx, window, &tr::security::open());
     click_label(cx, window, &tr::security::open());
     stands_in(

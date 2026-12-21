@@ -2127,25 +2127,49 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   form submits from the field Enter is pressed in (`Enter::InFields`: Sign-in and security,
   reauthentication, typing a device-link code, adding an account or a community, invites, a poll,
   adding a channel or category, naming one, the profile card's nickname, community settings); and
-  one that is not a form ignores it (`Enter::Nothing`), its buttons the only way out.
-  `--example integration` presses Enter in one of each.
+  one that is not a form ignores it (`Enter::Nothing`), its buttons the only way out. A button, or
+  anything else a click acts on, that has the focus is pressed by it whichever the dialog is
+  (`enter_presses_what_has_the_focus`). `--example integration` presses Enter in one of each.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
-- **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, audio and video (on the builds with calls; see Calls; on the web, the speaker
-  for notification sounds alone), notifications, the language, appearance (palette, colour scheme,
-  contrast, zoom, message text size, line spacing, animation speed, name colours), messages,
-  accessibility, privacy, the people blocked, and developer mode, with About and Sign out at its
-  foot. Each section is a raised plane, and the planes stand in balanced columns as `PlaneColumns`
-  lays them out (`app::plane_columns`): two from 42rem of room, three from 64rem, in order down each
-  column, the dialog as wide as 72rem within the window, as `columnPlanesModalClass` is. Each is
-  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
-  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
-  Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG desktop
-  portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it
-  changes, a desktop with no portal or one that refuses the read drawing Standard; in a browser
+- **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, one
+  section at a time, chosen from a list beside it (`settings::sections`): the account (its profile,
+  Sign-in and security, Email, and several accounts), notifications, accessibility, audio and video
+  (on the builds with calls; see Calls; on the web, the speaker for notification sounds alone),
+  appearance (palette, colour scheme, contrast, zoom, message text size, line spacing, animation
+  speed, name colours), messages, the language, privacy and the people blocked, fonts, the desktop
+  app, the other servers, and developer mode. The list is one Tab stop (see Accessibility), so
+  someone reading by ear passes a section they have no use for in a word, where the web client's one
+  page would have them hear each setting of it. What people come for, and what a screen reader's
+  user does, stands before what decides how things look.
+
+  - Only the section shown is built. What one was in the middle of (a question half answered, a font
+    being read, a spell checker chosen) is held by `Settings`, or by the entity the section draws,
+    and is there when the section is shown again.
+  - A section that is one thing after another groups them (`settings::group`): several accounts
+    under the account, and blocked users under privacy, each a group named by a heading one level
+    below its section's, so a screen reader moves between them by heading.
+  - A section is listed only where it holds something: Fonts, Desktop app, and Other servers come
+    and go (`Settings::offered`). One that goes while it is shown, as Other servers does once the
+    last is left, gives its place to the first, whose tab takes the focus of whoever was in it.
+  - The dialog is 58rem wide and as tall whichever section is shown; the section scrolls beside a
+    list that stays, and About and Sign out stand under both.
+  - Settings opens at the section last shown while the app runs, the first at first, with the focus
+    on its tab, and closing them gives it back to the user bar's button.
+  - On one pane, a narrow window or a phone, the list comes first and the section picked takes its
+    place, with a way back over it that the platform's back gesture takes too (`claims_back`), one
+    step before it closes Settings. A window narrowed around someone in a section keeps them there.
+
+  The rows are the dashboard's (`app::rail`). `--example settings` holds the keys, the count of Tab
+  stops of every section and on the way to the last one, each hint, the search, the focus as
+  Settings closes, and one pane, right to left too. Each setting is kept where `preferences.md`
+  keeps it: the palette, scheme, and contrast on the install (`theme::Choices`), the device's
+  preferences with the device, and the account's with the account. Contrast: System follows the
+  system's contrast (`app::system_contrast`): on Linux the XDG desktop portal's
+  `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it changes, a
+  desktop with no portal or one that refuses the read drawing Standard; in a browser
   `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no contrast
   setting, so System draws Standard there. Where the system draws every application in a few colours
   of its own (Windows' contrast themes), the web build draws in them, whatever the palette and
@@ -2156,18 +2180,19 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   focused in the highlight, so no view has to (`App::set_forced_highlight`, held by
   `app/tests/forced_colors.rs`; web/drive's `system`). The desktop apps are told of no forced
   colours by GPUI. Text follows the system's text size where the platform reports one (see The
-  message list). Fonts, after accessibility, is on Linux, FreeBSD, macOS, and the web (see The
-  reader's fonts). Blocked users open in a dialog of their own, drawn a row at a time as the list
-  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
-  The zoom, the message text size, the line spacing, and the animation speed are sliders
-  (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the
-  sizes', and the spacings' uneven steps, the slider's value is the step's position and its words
-  (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
-  `Slider::accessibility_value_text`); the speed is read out as a share of the normal, as the
-  TypeScript client's is. Each is chosen when its thumb is let go, or with each key press, one write
-  at a time, the value chosen while one is unanswered going after it, so a key held down leaves the
-  last value it reached and each press steps from the one before; the slider shows the value chosen
-  until it is written, and what is kept otherwise, which a change from another device moves.
+  message list). Fonts is on Linux, FreeBSD, macOS, and the web (see The reader's fonts). Blocked
+  users open in a dialog of their own, drawn a row at a time as the list scrolls and searched by
+  name or handle without regard to case or accents (`core::profile::finds`). The zoom, the message
+  text size, the line spacing, and the animation speed are sliders (`app::step_slider`, as
+  `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
+  uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
+  what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
+  as a share of the normal, as the TypeScript client's is. Each is chosen when its thumb is let go,
+  or with each key press, one write at a time, the value chosen while one is unanswered going after
+  it, so a key held down leaves the last value it reached and each press steps from the one before;
+  the slider shows the value chosen until it is written, and what is kept otherwise, which a change
+  from another device moves.
+
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
   stretches each `Animation` and each of gpui-kit's transitions and springs wherever it was written,
@@ -2241,22 +2266,23 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   compatibility decomposition, and the removal of combining marks, so accents, full-width forms, and
   Japanese voicing marks are passed over; every word of the query must be found, and entries whose
   label holds them come first. While something is typed, what it finds is listed in place of the
-  surface's content (the dashboard's, in place of its list of tabs), each with where it lives; one
-  the reader may not use is marked Access Denied (a permission they lack, or a dashboard tab their
-  deployment permissions do not open) or Not Available (this build, account, or deployment does not
-  offer it) and cannot be picked. Picking one empties the field, opens its tab and the dialog it
-  lives in (Sign-in and security or Email, `SettingDialog`, each opened through `unsaved::open`, so
-  closing either on something half typed asks first), and, once its anchor is drawn (within ten
-  seconds, for a tab read from the server), glides its middle to its scroller's middle over `GLIDE`,
-  eased in and out, or puts it there at once with animations off or where the device reduces motion.
-  While the outline is held it keeps the setting there (`Landing`), since a tab whose parts are each
-  read from the server may draw one above it afterwards, until the reader presses a key, clicks, or
-  scrolls, which also stops the glide, so nothing they reach for moves under them. It focuses the
-  first control inside the anchor, or the anchor itself when it holds none, and outlines it in the
-  accent colour for a second at any animation speed, after which the outline fades over
-  `--motion-slow` at the reader's speed, as the TypeScript client's does, or goes at once with
-  animations off. A newer pick replaces the jump; each surface holds a `Surface`, and once it closes
-  its jump is given up and its outline taken away.
+  surface's content (the dashboard's and Settings', in place of their list), each with where it
+  lives; one the reader may not use is marked Access Denied (a permission they lack, or a dashboard
+  tab their deployment permissions do not open) or Not Available (this build, account, or deployment
+  does not offer it) and cannot be picked. Picking one empties the field, opens its tab and the
+  dialog it lives in (Sign-in and security or Email, `SettingDialog`, each opened through
+  `unsaved::open`, so closing either on something half typed asks first), and, once its anchor is
+  drawn (within ten seconds, for a tab read from the server), glides its middle to its scroller's
+  middle over `GLIDE`, eased in and out, or puts it there at once with animations off or where the
+  device reduces motion. While the outline is held it keeps the setting there (`Landing`), since a
+  tab whose parts are each read from the server may draw one above it afterwards, until the reader
+  presses a key, clicks, or scrolls, which also stops the glide, so nothing they reach for moves
+  under them. It focuses the first control inside the anchor, or the anchor itself when it holds
+  none, whose name is announced then, and outlines it in the accent colour for a second at any
+  animation speed, after which the outline fades over `--motion-slow` at the reader's speed, as the
+  TypeScript client's does, or goes at once with animations off. A newer pick replaces the jump;
+  each surface holds a `Surface`, and once it closes its jump is given up and its outline taken
+  away.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`,
   `ADMIN_SETTINGS`) of entries named by the TypeScript client's ids, with the context that decides
@@ -2405,9 +2431,9 @@ where this one does it.
   the menu's Block acts on the deployment shown, so someone blocked only on another deployment is
   marked Blocked and offered Block, which blocks them here too; the TypeScript client offers Unblock
   there, which lifts nothing.
-- **Several accounts** (`Root`, `root::accounts`): Settings' Accounts section turns them on, lists
-  them with Switch and Sign out (pressed twice), adds one, and asks before turning them off, which
-  signs out every account but the one in front. `Root` keeps the install's accounts
+- **Several accounts** (`Root`, `root::accounts`): Accounts, in Settings' Account section, turns
+  them on, lists them with Switch and Sign out (pressed twice), adds one, and asks before turning
+  them off, which signs out every account but the one in front. `Root` keeps the install's accounts
   (`aspen_client_core::accounts::AccountRegistry`), the one in front, whose screen is the window's,
   and those behind, each signed in with a `Home` of its own, connected, or kept signed out until it
   comes to the front; what each keeps is under its own keys (`Saved::for_account`). The switcher at
@@ -2436,8 +2462,8 @@ where this one does it.
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
 other deployment, switching back, signing it out, and turning several accounts off; then adding it
 again and turning several off with it in front, and opening the app again over the same storage,
-where it opens on that deployment, signed in. `--example a11y` audits Settings' accounts, the add
-dialog, and the switcher's menu. `app/examples/abroad.rs` drives, against the same pair, what an
+where it opens on that deployment, signed in. `--example a11y` audits Settings' account section, the
+add dialog, and the switcher's menu. `app/examples/abroad.rs` drives, against the same pair, what an
 open app shows on one deployment of a change made on the other: a block made at home marking the
 person on their own deployment's card, and one made there marking them on the home's, a call in a DM
 there ringing the app as it shows the home, accepted, a status chosen in the user bar set on both,
@@ -2536,7 +2562,7 @@ once it is and as it arrives after. A headless window is not active until a driv
   built, before its first frame. Ctrl + and Ctrl − (⌘ on macOS) step it and Ctrl 0 puts it back,
   taken before anything in the window sees them (`App::intercept_keystrokes`); on Linux and Windows,
   as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
-  each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
+  each 50 pixels. Settings' Appearance offers the steps as a slider, and in a build with no zoom of
   its own says what zooms it instead. The title bar's strip grows with it.
 - **The menu bar** (`app::menu_bar`, on macOS): the menus every Mac app has, as the Electron app's
   default menu offers them, with Settings… (⌘,) added and its reload, developer, speech, and help
@@ -2602,7 +2628,7 @@ once it is and as it arrives after. A headless window is not active until a driv
 
 `app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
 checking each by what it shows and the window's title, and the zoom: a window opened over a profile
-that kept one, Settings' menu, the keys, and Ctrl with the wheel. `app/examples/background.rs`
+that kept one, Settings' slider, the keys, and Ctrl with the wheel. `app/examples/background.rs`
 drives running in the background through a shell of its own: closing, the first hide's notice, the
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
@@ -3236,6 +3262,17 @@ by construction where it can:
   swipe or a wheel's turn up or down scrolls what holds it; `app/clippy.toml` refuses
   `overflow_x_scroll` and `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches
   itself, marked `#[expect]`.
+- **A list of places beside the one shown** is one Tab stop. Settings' sections are a tab list set
+  downward (gpui-base's `Tabs`): each a tab said as its name, whether it is chosen, and its place,
+  naming the panel beside it. Up, Down, Home, End, and a letter move through it and show each
+  section as they go (the fork's `Tabs::activates_on_focus`), Tab goes on into the section, and
+  Shift+Tab comes back to the tab. In a list alone on one pane the keys only move, since showing a
+  section takes the list away, and Enter shows one, which takes the focus and says its name.
+- **A hint describes its control**, one sentence said after its name and state (`aria_description`),
+  and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
+  sample of how text will look is left out too. A control whose menu chooses a value is named by
+  both ("Language, English"). Words that are all a place holds, as that nobody is blocked, are a Tab
+  stop (`settings::stop`), or someone moving by Tab would pass them unheard.
 - **A refused field is corrected in place**: every form that shows why a submission was refused
   clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
 - **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:
@@ -3279,7 +3316,9 @@ gate, which as the TypeScript client's has none), named regions named by their h
 outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A screen may
 expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or a channel
 alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of level 2
-beside the sidebar, whose title is the page's. It presses Settings' announce switch through AT-SPI,
+beside the sidebar, whose title is the page's. It audits each of Settings' sections, and holds that
+their list says of each its name, whether it is chosen, and its place, that the panel is named by
+its tab, and the levels of the headings within. It presses Settings' announce switch through AT-SPI,
 as a screen reader would, and checks that a message posted by someone else is heard and the reader's
 own is not, and that nothing is heard while the setting is off. It checks the conversation's tree,
 and that of community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose

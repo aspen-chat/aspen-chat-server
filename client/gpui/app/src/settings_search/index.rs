@@ -508,18 +508,18 @@ pub static USER_SETTINGS: &[Entry<UserContext, Section>] = &[
         ..in_email(Setting::UserEmailDigest, tr::email::digest)
     },
     user(
-        Section::Accounts,
+        Section::Account,
         Setting::UserAccounts,
         tr::accounts::heading,
-        nowhere,
+        account,
     ),
     Entry {
         hint: Some(tr::settings::hints::use_several),
         ..user(
-            Section::Accounts,
+            Section::Account,
             Setting::UserAccountsUseSeveral,
             tr::accounts::use_several,
-            || vec![tr::accounts::heading()],
+            || vec![tr::settings::account(), tr::accounts::heading()],
         )
     },
     user(
@@ -760,10 +760,10 @@ pub static USER_SETTINGS: &[Entry<UserContext, Section>] = &[
     Entry {
         hint: Some(tr::blocking::blocked_users_hint),
         ..user(
-            Section::Blocked,
+            Section::Privacy,
             Setting::UserBlocked,
             tr::blocking::blocked_users,
-            nowhere,
+            || vec![tr::settings::privacy()],
         )
     },
     Entry {

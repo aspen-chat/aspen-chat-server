@@ -8,7 +8,8 @@
 //! by [`Settings`], which outlives it.
 //!
 //! A window showing one pane at a time shows the list, then the section picked in it, with a way
-//! back. The arrows there only move, since showing a section takes the list away.
+//! back, which the platform's back gesture takes before it closes Settings. The arrows there only
+//! move, since showing a section takes the list away.
 
 use super::Settings;
 use crate::dialogs::InLargeDialog as _;
@@ -17,7 +18,7 @@ use crate::layout::{BarButton as _, medium_window};
 use crate::theme::ActiveTokens as _;
 use crate::{rail, spoken};
 use aspen_client_core::i18n::tr;
-use gpui_kit::base::{LogicalStyledExt as _, Tab, Tabs};
+use gpui_kit::base::{LogicalStyledExt as _, Tab, Tabs, claims_back};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -29,7 +30,6 @@ use strum::VariantArray as _;
 #[strum(serialize_all = "kebab-case")]
 pub enum Section {
     Account,
-    Accounts,
     Notifications,
     Accessibility,
     Audio,
@@ -37,7 +37,6 @@ pub enum Section {
     Messages,
     Language,
     Privacy,
-    Blocked,
     Fonts,
     Desktop,
     OtherServers,
@@ -48,7 +47,6 @@ impl Section {
     pub fn name(self) -> String {
         match self {
             Section::Account => tr::settings::account(),
-            Section::Accounts => tr::accounts::heading(),
             Section::Notifications => tr::notifications::settings(),
             Section::Accessibility => tr::settings::accessibility(),
             Section::Audio => tr::settings::audio(),
@@ -56,7 +54,6 @@ impl Section {
             Section::Messages => tr::settings::messages(),
             Section::Language => tr::settings::language(),
             Section::Privacy => tr::settings::privacy(),
-            Section::Blocked => tr::blocking::blocked_users(),
             Section::Fonts => tr::fonts::heading(),
             Section::Desktop => tr::desktop_background::settings(),
             Section::OtherServers => tr::deployments::other_servers(),
@@ -67,7 +64,6 @@ impl Section {
     fn icon(self) -> Icon {
         match self {
             Section::Account => Icon::UserCircle,
-            Section::Accounts => Icon::Users,
             Section::Notifications => Icon::Bell,
             Section::Accessibility => Icon::Eye,
             Section::Audio => Icon::Headphones,
@@ -75,7 +71,6 @@ impl Section {
             Section::Messages => Icon::ChatCircle,
             Section::Language => Icon::Globe,
             Section::Privacy => Icon::LockSimple,
-            Section::Blocked => Icon::Prohibit,
             Section::Fonts => Icon::TextAlignLeft,
             Section::Desktop => Icon::Desktop,
             Section::OtherServers => Icon::HardDrives,
@@ -104,6 +99,9 @@ pub(super) fn opens_at(cx: &App) -> Section {
 /// has the room.
 const HEIGHT: f32 = 38.;
 
+/// What the foot takes with the gap over it, in rems: a button's height and `gap_3`.
+const FOOT_HEIGHT: f32 = 2.75;
+
 /// How wide the list is beside the section, in rems.
 const LIST_WIDTH: f32 = 15.;
 
@@ -122,14 +120,12 @@ impl Settings {
                 }
                 Section::OtherServers => self.other_servers.read(cx).any(),
                 Section::Account
-                | Section::Accounts
                 | Section::Notifications
                 | Section::Accessibility
                 | Section::Appearance
                 | Section::Messages
                 | Section::Language
                 | Section::Privacy
-                | Section::Blocked
                 | Section::Developer => true,
             })
             .collect()
@@ -297,10 +293,17 @@ impl Settings {
         if !beside && self.opened {
             return column.child(
                 v_flex()
-                    .stands_in_large(height)
+                    // The foot's room too, so the dialog is as tall as it is around the list.
+                    .stands_in_large(height + rem * FOOT_HEIGHT)
                     .gap_2()
+                    .child(claims_back({
+                        let settings = cx.weak_entity();
+                        move |window, cx| {
+                            let _ = settings.update(cx, |settings, cx| settings.back(window, cx));
+                        }
+                    }))
                     .child(
-                        h_flex().child(
+                        h_flex().flex_row_dir(cx).child(
                             Button::new("settings-back")
                                 .ghost()
                                 .in_a_bar()

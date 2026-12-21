@@ -490,6 +490,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
   `--example personal -- <origin> <directory>` drives the activity feed's tabs and filters, Mark all
   read, and the saved messages, checking what the deployment holds after each.
+  `--example settings -- <origin> <directory>` drives Settings' sections by the keyboard alone: the
+  list's keys, each section's Tab stops counted and held under a limit, every hint, the search
+  taking the focus to a setting, what Settings give back as they close, and one pane with its way
+  back and the back gesture, right to left too.
   `--example settings_search -- <origin> <directory> <operator command…>` drives the settings
   search's jumps: the dashboard's (its role granted by the operator command, as
   `--example dashboard` does), in English, the accented pseudo-locale, and right to left, then

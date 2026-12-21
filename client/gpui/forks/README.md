@@ -102,6 +102,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - An underline, strikethrough, or background that crosses rows, or reaches a line's end, is placed
     from where each row starts as aligned. Upstream places it from the text's left edge, so under
     centred or right-aligned text it covers other glyphs than its own.
+  - What is drawn over the window (`deferred`: a dialog, a menu, a popover) is painted in the text
+    style it was laid out in (`Window::paint_deferred_draws`). 0.3.0 lays it out in the style of the
+    element that deferred it but paints it in none, and text is aligned as it is painted, so in a
+    right-to-left interface a dialog's text keeps to the left, its title under its Close button. The
+    app's `dialogs::` tests hold it.
   - `Window::laid_out_stroke` and `Window::laid_out_measure` answer what layout makes of a border's
     width and of a measured length at the window's scale, as `Window::pixel_snap` does for an
     authored length, so a height that must equal a sum of laid out lengths can add them up.
@@ -118,6 +123,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     keyboard does (`press_click_listeners_from_a11y`). 0.3.0 presses the pointer at the element's
     centre, which lands on nothing, or on something else, when the element is scrolled out of its
     view or covered, so a screen reader cannot press a check box below the fold of a dialog.
+  - The focused element that Enter presses, one with click listeners and no key context of its own,
+    is in the key context `PRESSED_BY_ENTER` (`Interactivity::paint_mouse_listeners`), but for a
+    field, a check box, a radio button, and a switch, whose Enter is their form's. A binding is
+    matched before any element hears the key, so 0.3.0 leaves an Enter bound around a button no way
+    to give way to it.
   - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
     column heading sorts its table, written into the node as AccessKit's sort direction and into the
     debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
@@ -794,6 +804,11 @@ rm Cargo.lock
   Upstream's claim nothing, so on Android back leaves the app with a dialog open. The app's `back::`
   tests hold it.
 
+  And in what Enter does in a `Dialog`: it presses the button that has the focus (the `gpui` fork's
+  `PRESSED_BY_ENTER`), as in a page, and confirms the dialog from anywhere else. Upstream's confirms
+  it from a button too, so Enter on Cancel does what the dialog asks about. The app's `dialogs::`
+  tests hold it.
+
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
     menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
@@ -815,39 +830,39 @@ rm Cargo.lock
   select as the keys move (`Tabs::activates_on_focus`, the ARIA tabs pattern's automatic
   activation), a letter moves to the next tab whose name begins with it, and a tab can be given the
   focus it holds (`Tab::focus_handle`), so the application can move focus to it; upstream's list
-  only moves focus, by the arrows, Home, and End. A press on a focusable `Slider`'s
-  thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
-  keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused. An
-  element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
-  marker passes `a11y_role` and `write_a11y_info` through), so a sheet's surface, marked directly,
-  stays a dialog to assistive technology; upstream's marker drops them, which hides any element it
-  marks that is not wrapped in another element first. Every popover, menu, select list, and tooltip
-  arrives from the side it opened on, by one rule, as the TypeScript client's `[data-placement]`
-  rule moves them (`src/arrival.rs`): while the application sets the global `PopupArrival`
-  (duration, distance, curve), a `Positioner` given `arrives` draws its popup from that distance off
-  its resolved side (or its anchor's, when anchored by a corner), fading in, at the reader's
-  animation speed and at once where `reduce_motion` holds, restarting each time it is drawn after a
-  frame without it. `Popup` (so `Popover`) and the tooltip overlay arrive so; a tooltip switched to
-  from another moves as its renderer moves it, and arrives only when shown afresh. `Arriving` does
-  the same for a popup GPUI's `anchored` places. And each leaves as the TypeScript client's
-  `[data-exiting]` rule fades it: while the application sets the global `PopupDeparture` (duration,
-  curve), a popup closed starts a `Departure`, which its owner keeps drawing it through
-  (`Positioner::departs`, `Popup::departs`, or `Departing` for one `anchored` places), fading where
-  it rested at the reader's animation speed, with a shield over it inserted after its content so
-  nothing inside takes a press, until it has gone; at once where `reduce_motion` holds. A closed
-  `Popover` draws its content so, and the tooltip overlay the tooltip it hid, until another shows.
-  Upstream's popups appear in place and go the moment they close. `Popup::beside` (and
-  `Popover::beside`) stands a popup beside its trigger, at its end with their tops level, turning to
-  its start where there is no room; upstream hangs one only from its trigger's edge, by an anchor
-  that never turns. No tooltip shows while the last input was a touch, in a browser too, where
-  upstream has them for what was touched last. `TooltipOverlay::discard` and `ToastManager::remove`
-  drop a tooltip and a toast at once, with no exit, which would draw them again: ones that failed to
-  draw. `Dialog::stacked_at` (and `AlertDialog`'s) gives a dialog its place among those open, which
-  it is drawn by; upstream draws a dialog by the index that names it, which gpui-component numbers
-  over every dialog the window ever opened, so after some ninety a dialog is drawn over the popups
-  opened from it. A popover's trigger and a text field answer a finger near them (the `gpui` fork's
-  `touch_control`), and a `Positioner` keeps its popup out from under what the system draws over the
-  window's edges, as a status bar; upstream keeps it within the window alone.
+  only moves focus, by the arrows, Home, and End. A press on a focusable `Slider`'s thumb focuses
+  it, as one on its track does and as either focuses a browser's range input, so its keys move it
+  next; upstream's thumb keeps the press from the slider, which stays unfocused. An element marked
+  with `text_selection_scope` keeps its own accessibility node, role, and name (the marker passes
+  `a11y_role` and `write_a11y_info` through), so a sheet's surface, marked directly, stays a dialog
+  to assistive technology; upstream's marker drops them, which hides any element it marks that is
+  not wrapped in another element first. Every popover, menu, select list, and tooltip arrives from
+  the side it opened on, by one rule, as the TypeScript client's `[data-placement]` rule moves them
+  (`src/arrival.rs`): while the application sets the global `PopupArrival` (duration, distance,
+  curve), a `Positioner` given `arrives` draws its popup from that distance off its resolved side
+  (or its anchor's, when anchored by a corner), fading in, at the reader's animation speed and at
+  once where `reduce_motion` holds, restarting each time it is drawn after a frame without it.
+  `Popup` (so `Popover`) and the tooltip overlay arrive so; a tooltip switched to from another moves
+  as its renderer moves it, and arrives only when shown afresh. `Arriving` does the same for a popup
+  GPUI's `anchored` places. And each leaves as the TypeScript client's `[data-exiting]` rule fades
+  it: while the application sets the global `PopupDeparture` (duration, curve), a popup closed
+  starts a `Departure`, which its owner keeps drawing it through (`Positioner::departs`,
+  `Popup::departs`, or `Departing` for one `anchored` places), fading where it rested at the
+  reader's animation speed, with a shield over it inserted after its content so nothing inside takes
+  a press, until it has gone; at once where `reduce_motion` holds. A closed `Popover` draws its
+  content so, and the tooltip overlay the tooltip it hid, until another shows. Upstream's popups
+  appear in place and go the moment they close. `Popup::beside` (and `Popover::beside`) stands a
+  popup beside its trigger, at its end with their tops level, turning to its start where there is no
+  room; upstream hangs one only from its trigger's edge, by an anchor that never turns. No tooltip
+  shows while the last input was a touch, in a browser too, where upstream has them for what was
+  touched last. `TooltipOverlay::discard` and `ToastManager::remove` drop a tooltip and a toast at
+  once, with no exit, which would draw them again: ones that failed to draw. `Dialog::stacked_at`
+  (and `AlertDialog`'s) gives a dialog its place among those open, which it is drawn by; upstream
+  draws a dialog by the index that names it, which gpui-component numbers over every dialog the
+  window ever opened, so after some ninety a dialog is drawn over the popups opened from it. A
+  popover's trigger and a text field answer a finger near them (the `gpui` fork's `touch_control`),
+  and a `Positioner` keeps its popup out from under what the system draws over the window's edges,
+  as a status bar; upstream keeps it within the window alone.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all

@@ -517,6 +517,41 @@ pub fn reveal_in_settings(
     reveal_in(cx, window, label, |window| window.try_find("settings"));
 }
 
+/// Shows `section` of Settings and chooses `name` from the menu that its button `button` opens.
+pub fn choose_in_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    section: Section,
+    button: &'static str,
+    name: &str,
+) {
+    show_section(cx, window, section);
+    reveal_where(
+        cx,
+        window,
+        button,
+        |window| window.try_find(button),
+        |window| window.try_find("settings"),
+    );
+    cx.update_window(window, |_, window, cx| {
+        let button = window.find(button);
+        click(window, &button, cx);
+    })
+    .unwrap();
+    click_menu_item(cx, window, name);
+}
+
+/// Chooses the language named `name` in Settings, which is open.
+pub fn choose_language(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    choose_in_settings(
+        cx,
+        window,
+        Section::Language,
+        "settings-language-choice",
+        name,
+    );
+}
+
 /// [`reveal_in`] for the element `target` finds, which `what` names in a failure.
 pub fn reveal_where(
     cx: &mut HeadlessAppContext,

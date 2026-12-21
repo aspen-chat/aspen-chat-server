@@ -149,7 +149,13 @@ impl Home {
                     .icon(Icon::Gear)
                     .accessibility_label(tr::settings::title())
                     .tooltip(tr::settings::title())
-                    .on_click(cx.listener(|home, _, window, cx| home.open_settings(window, cx))),
+                    .track_focus(&self.settings_button)
+                    // A press leaves the focus where it was, and closing gives it back to what had
+                    // it as Settings opened.
+                    .on_click(cx.listener(|home, _, window, cx| {
+                        window.focus(&home.settings_button, cx);
+                        home.open_settings(window, cx)
+                    })),
             )
             .test_support()
             .into_any_element()

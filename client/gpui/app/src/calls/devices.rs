@@ -394,13 +394,14 @@ pub fn notice(kind: Kind, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement>
     Some(
         v_flex()
             .gap_1p5()
-            .items_start()
             .child(muted(words, cx))
             .children(asks.map(|asks| {
-                Button::new(SharedString::from(format!("settings-allow-{}", kind.id())))
-                    .outline()
-                    .label(asks)
-                    .on_click(move |_, _, cx| allow(kind, &calls, cx))
+                h_flex().flex_row_dir(cx).child(
+                    Button::new(SharedString::from(format!("settings-allow-{}", kind.id())))
+                        .outline()
+                        .label(asks)
+                        .on_click(move |_, _, cx| allow(kind, &calls, cx)),
+                )
             }))
             .into_any_element(),
     )

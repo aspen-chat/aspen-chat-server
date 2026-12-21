@@ -12,6 +12,7 @@
 //! chosen, not the value kept before it.
 
 use crate::theme::ActiveTokens as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::v_flex;
@@ -189,6 +190,7 @@ impl StepSlider {
             .gap_1()
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .justify_between()
                     .gap_2()
                     .child(
