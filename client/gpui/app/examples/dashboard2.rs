@@ -34,16 +34,10 @@ use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{
-    MODERATION, Person, SCREENS, WINDOW, content_scroller, operator, press_role, press_within,
-    settle, shows,
+    MODERATION, Person, SCREENS, WINDOW, content_scroller, open_dashboard, operator, press_role,
+    press_within, settle, shows,
 };
 use support::drive::{click, linger, reveal_in, save, sign_in_at};
-
-/// Opens the dashboard from the rail.
-fn open_dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    press_role(cx, window, &tr::admin::open(), Role::Link);
-    shows(cx, window, &tr::admin::tabs());
-}
 
 /// Opens the tab named `label` from the dashboard's rail.
 fn open_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {

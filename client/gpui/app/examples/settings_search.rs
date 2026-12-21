@@ -34,7 +34,9 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use support::admin::{Person, SCREENS, WINDOW, operator, press_role, settle, shows};
+use support::admin::{
+    Person, SCREENS, WINDOW, open_dashboard, operator, press_role, settle, shows,
+};
 use support::drive::{click, input, linger, press, save, sign_in_at, within};
 
 /// The element whose id is the name `id`, if it is drawn.
@@ -198,8 +200,7 @@ fn speak(
 /// The dashboard's search: nothing found, a tab denied, a policy and a tab gone to, a glide, and
 /// a pick given up as the dashboard closes.
 fn dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
-    press_role(cx, window, &tr::admin::open(), Role::Link);
-    shows(cx, window, &tr::admin::tabs());
+    open_dashboard(cx, window);
 
     search(cx, window, "zzqx");
     settle(cx, window, "that nothing matched", |window| {
@@ -343,7 +344,7 @@ fn dashboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     settle(cx, window, "the dashboard closed", |window| {
         window.find_all_by_label(&tr::admin::tabs()).is_empty()
     });
-    press_role(cx, window, &tr::admin::open(), Role::Link);
+    open_dashboard(cx, window);
     settle(cx, window, "the Overview's growth", |window| {
         named(window, "admin-growth-heading").is_some()
     });

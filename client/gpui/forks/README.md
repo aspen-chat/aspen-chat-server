@@ -291,12 +291,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     that stops something coasting waits out the slop too, so a stop moves nothing. 0.3.0 scrolls by
     the slop at once.
   - An element may take a touch: raw `TouchEvent`s go to `Window::on_mouse_event`'s listeners, and
-    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it. 0.3.0
-    keeps raw touches to its recognizer. `Window::touch_time` is when the touch being heard
-    happened, which `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes
-    by when it hears, so a throw behind a slow frame has the wrong speed. Both go by the executor's
-    clock, which a test advances, and `VisualTestContext::simulate_input_delay` has what a test
-    sends be heard late. `VisualTestContext::simulate_insets` has the system cover a window's edges.
+    `prevent_default` there, or on a pan's first scroll, ends what was being recognized of it, and a
+    finger that joins it before it lifts taps and scrolls nothing. 0.3.0 keeps raw touches to its
+    recognizer. `Window::touch_time` is when the touch being heard happened, which
+    `PlatformWindow::input_delay` tells, and the recognizer goes by it; 0.3.0 goes by when it hears,
+    so a throw behind a slow frame has the wrong speed. Both go by the executor's clock, which a
+    test advances, and `VisualTestContext::simulate_input_delay` has what a test sends be heard
+    late. `Window::scroll_time` is the same of the scroll being heard, so what tells one gesture of
+    a wheel from the next by its rest between them is not fooled by a slow frame.
+    `VisualTestContext::simulate_insets` has the system cover a window's edges.
   - A finger scrolls a box along the axis it moves on alone, where 0.3.0 turns a vertical pan
     sideways over a box that scrolls only sideways, as it turns a wheel.
   - `InteractiveText` is pressed by a tap. 0.3.0 listens for the release only once it has drawn the
@@ -783,6 +786,14 @@ rm Cargo.lock
   all of it through, so the press that closes one also presses what it lands on, and one press
   closes both; the test of that is changed, marked.
 
+  And in what the platform's back gesture does (`src/back.rs`): `claims_back`, drawn first within
+  something open over the page, claims the gesture while it is drawn and puts the thing away once it
+  is committed, the one drawn last, in front, before any other; `withholds_back` keeps it from what
+  is beneath and leaves it the platform's. `Popover` and a modal `Sheet` claim it, and so does the
+  topmost `Dialog`, which is closed as by Escape, or withholds it where Escape does not close it.
+  Upstream's claim nothing, so on Android back leaves the app with a dialog open. The app's `back::`
+  tests hold it.
+
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
     menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
@@ -1172,6 +1183,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - An open context menu, and the fallback native menu, is drawn over gpui-base's `shield` (above),
     so the press that closes it presses nothing else and a right click opens the next menu. 1.0.0
     blocks scrolling alone, and its option to block presses too (`occlude`) blocks the right click.
+    Each claims the platform's back gesture (`PopupMenu::claims_back`, by gpui-base's `claims_back`,
+    above), which closes it.
   - A right click opens no menu with Shift held, which leaves the press to the platform, nor one a
     control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
     inside a trigger; over text selected within the trigger it opens a menu that copies it (a
@@ -1192,10 +1205,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     it. It slides as a `Sheet` does, follows a finger pulled down, and goes the way the finger was
     thrown or, let go at rest, the way it is mostly; a pull where something can still scroll up
     scrolls that (`bottom_sheet_scrolls_up`, for content that scrolls by itself). A press above it,
-    Escape, and the platform's back gesture put it away, and focus starts on the sheet rather than
-    on its first control. The kit's own `Sheet` opens beneath every dialog, one at a time, and
-    follows no finger. A dialog opening over another or in its place dims the window at least as
-    much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
+    Escape, and the platform's back gesture, as of any dialog, put it away, and focus starts on the
+    sheet rather than on its first control. The kit's own `Sheet` opens beneath every dialog, one at
+    a time, and follows no finger. A dialog opening over another or in its place dims the window at
+    least as much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
   - `Dialog::fills` has a dialog fill the window, with no margin, border, or rounded corners, clear
     only of the window's insets, and open with the focus on itself rather than on its first control.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within
@@ -1398,9 +1411,9 @@ it was.
     (`refresh_active_status_soon`). The browser says so as it moves the focus, which may be while
     the application handles the key that moved it; 0.3.0 tells the application then, which cannot
     hear it, so the window is taken to be as it was.
-  - Each move of a finger is passed on with how long it waited to be heard
-    (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into one
-    are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
+  - Each move of a finger, and each scroll of a wheel, is passed on with how long it waited to be
+    heard (`PlatformWindow::input_delay`), and behind a slow frame the moves the browser folded into
+    one are passed on singly (`earlier_moves`), so a throw keeps its speed. 0.3.0 passes on the last
     alone, as though it had just happened, and a finger in full flight seems to have stopped.
   - `WindowInsets::ime` is what a touch screen's keyboard hides of the canvas, at its foot and,
     where WebKit scrolls the page to show the field typed in, at its top. 0.3.0 tells it only

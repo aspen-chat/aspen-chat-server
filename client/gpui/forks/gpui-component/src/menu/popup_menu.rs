@@ -1349,6 +1349,17 @@ impl PopupMenu {
             .map_or(Side::Right, |menu| menu.read(cx).side)
     }
 
+    /// Aspen fork: what is drawn beneath `menu`, one opened over the page rather than in a
+    /// popover, for the platform's back gesture to dismiss it.
+    pub(crate) fn claims_back(menu: &Entity<Self>) -> impl IntoElement {
+        let menu = menu.downgrade();
+        deferred(gpui_base::claims_back(move |window, cx| {
+            // A menu gone since the frame was drawn needs no dismissing.
+            let _ = menu.update(cx, |menu, cx| menu.dismiss(&Cancel, window, cx));
+        }))
+        .with_priority(gpui_base::POPUP_PRIORITY)
+    }
+
     /// Dismiss the menu and the entire parent chain.
     ///
     /// The submenu is closed together with its parent, same as macOS menus.

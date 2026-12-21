@@ -46,8 +46,8 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{
-    MODERATION, Person, SCREENS, WINDOW, content_scroller, operator, press_label, press_role,
-    press_within, request, searched, settle, shows,
+    MODERATION, Person, SCREENS, WINDOW, content_scroller, dashboard_entry, open_dashboard,
+    operator, press_label, press_role, press_within, request, searched, settle, shows,
 };
 use support::drive::{
     find_with_role, linger, reveal_in, save, settings_scroller, sign_in_at, type_into, within,
@@ -124,8 +124,7 @@ fn moderate(io: &Io, origin: &str, admin: &Person, member: &Person, pal: &Person
 
 /// Opens the dashboard from the rail, and shows each tab the administrator may open.
 fn tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
-    press_role(cx, window, &tr::admin::open(), Role::Link);
-    shows(cx, window, &tr::admin::tabs());
+    open_dashboard(cx, window);
     save(cx, window, directory, "dashboard");
     cx.update_window(window, |_, window, _| {
         let tabs = window.find_by_label(&tr::admin::tabs());
@@ -234,23 +233,7 @@ fn communities(
     .unwrap();
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "community-moderated");
-    // The rail's entry is named with the reports waiting, which there are by now.
-    let entry = tr::admin::open();
-    settle(cx, window, &entry, |window| {
-        window
-            .find_all_by_role(Role::Link)
-            .iter()
-            .any(|link| link.label().is_some_and(|label| label.starts_with(&entry)))
-    });
-    cx.update_window(window, |_, window, cx| {
-        let link = window
-            .find_all_by_role(Role::Link)
-            .into_iter()
-            .find(|link| link.label().is_some_and(|label| label.starts_with(&entry)))
-            .expect("the rail's dashboard entry");
-        support::drive::click(window, &link, cx);
-    })
-    .unwrap();
+    open_dashboard(cx, window);
     // The rail's tab, not the overview's total that links to it under the same name.
     let tab = |window: &Window| {
         window.elements().into_iter().find(|element| {
@@ -711,7 +694,7 @@ fn main() {
     linger(&mut cx, other, Duration::from_secs(2));
     cx.update_window(other, |_, window, _| {
         assert!(
-            window.try_find_by_label(&tr::admin::open()).is_none(),
+            dashboard_entry(window).is_none(),
             "someone holding no deployment role is offered the dashboard"
         );
     })

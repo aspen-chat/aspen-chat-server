@@ -284,6 +284,7 @@ impl DeferredMenu {
         div()
             .when(self.departure.is_none(), |this| {
                 this.child(gpui_base::shield(window, cx))
+                    .child(PopupMenu::claims_back(&self.menu_view))
             })
             .child(
                 deferred(self.menu(window))

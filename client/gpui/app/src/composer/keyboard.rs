@@ -5,14 +5,16 @@
 //! the smiley, or Escape in the field or in the keyboard, puts it away and gives the field the
 //! focus. On a touch screen it takes the place of the device's own (`soft_keyboard`): the field
 //! lets the focus go as it opens and is not given it back by a pick, and touching the field puts it
-//! away. It is made afresh each time it opens, as the TypeScript client's is, so it opens on every
-//! category with no search; the box is per channel, so another channel's has its own, closed.
+//! away, as the platform's back gesture does with no keyboard in its place. It is made afresh each
+//! time it opens, as the TypeScript client's is, so it opens on every category with no search; the
+//! box is per channel, so another channel's has its own, closed.
 
 use super::field::{Field, Writes};
 use crate::emoji_picker::{EmojiPicker, Placement};
 use crate::layout::touch_only;
-use crate::soft_keyboard::Stand;
+use crate::soft_keyboard::{self, Stand};
 use aspen_client_core::i18n::tr;
+use gpui_kit::base::claims_back;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -140,6 +142,7 @@ impl Field {
                 .bg(cx.theme().popover)
                 .border_t_1()
                 .border_color(cx.theme().border)
+                .child(claims_back(soft_keyboard::dismiss))
                 .child(keyboard.picker.clone())
                 .test_support()
                 .into_any_element(),

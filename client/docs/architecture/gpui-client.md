@@ -1648,6 +1648,13 @@ client does there ([Layout and touch](layout.md#touch)).
   from anywhere on it unless what is under the finger can still scroll up, as what a sheet scrolls
   itself says, and a list of its own inside it through `bottom_sheet_scrolls_up`. The module's tests
   hold each of these over touches of exact timing.
+- **The platform's back gesture** puts away what is open over the page, the front one alone: the
+  member drawer, a dialog, a sheet, a popover, or a menu (each in the kit's forks), the gallery, a
+  picture or a video made full screen (`Filling`), the emoji keyboard, and the message box's
+  suggestions. Each draws gpui-base's `claims_back` first within itself, so of several the one drawn
+  last, in front, has the gesture. A dialog Escape does not close keeps it from what is beneath, and
+  with nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send
+  the gesture to each, alone and over one another.
 - **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
   in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
   finger goes down, when it was sent, and everything the right-click menu offers, from the one list
@@ -2905,15 +2912,21 @@ desktop's; In a browser, below, says where the web build differs.
     call of that channel from the moment Join is pressed (`Calls::place`, a join that could not
     start included), a voice channel's call screen then leaving Leave Call to it (`leaveInBar`): its
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
-    lets the user send them, and leave; under them, why the microphone, the camera, or the screen is
-    not sent (`microphoneUnsent`, `cameraNone`, `cameraFailed`, `cameraUnsent`, `shareUnsupported`,
-    `shareFailed`, `shareUnsent`, decided together by `calls::live::Unsent`), each until its own
-    line is dismissed or the source is sent again. The TypeScript client keeps a microphone the
-    voice server refused only in the call's `error`, which its call bar shows only once the call has
-    failed, so it shows nothing of it. A voice channel's header has Share screen (Stop sharing while
-    the user shares) too, while the user is in its call and may share (`ShareControl`'s `panel`),
-    and why the screen is not sent shows at the top of the channel's screen as well; a DM's call
-    shares from the call bar alone;
+    lets the user send them, the call's files where the call screen does not show them
+    (`calls::files::on_the_bar`: on a touch-only device, as `FilesButton` is, and where the call is
+    pages, which the TypeScript client leaves without them on a computer; a dialog of them, the
+    button counting the offers waiting), and leave, each an equal share of the row; on a touch-only
+    device narrower than the medium width (`layout::medium_width_window`, `MEDIUM_WIDTH`), two rows
+    of four columns instead, mute, deafen, and leave above the camera, share, and the files
+    (`CallControls`; this client has no Speaker and no camera flip); under them, why the microphone,
+    the camera, or the screen is not sent (`microphoneUnsent`, `cameraNone`, `cameraFailed`,
+    `cameraUnsent`, `shareUnsupported`, `shareFailed`, `shareUnsent`, decided together by
+    `calls::live::Unsent`), each until its own line is dismissed or the source is sent again. The
+    TypeScript client keeps a microphone the voice server refused only in the call's `error`, which
+    its call bar shows only once the call has failed, so it shows nothing of it. A voice channel's
+    header has Share screen (Stop sharing while the user shares) too, while the user is in its call
+    and may share (`ShareControl`'s `panel`), and why the screen is not sent shows at the top of the
+    channel's screen as well; a DM's call shares from the call bar alone;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
@@ -2933,26 +2946,42 @@ desktop's; In a browser, below, says where the web build differs.
     the button in its corner, or the picture's ceasing to show. The screens and cameras of someone
     silenced are neither watched nor drawn, and the sound of their share is not played.
 
+    Where one pane shows at a time the call is pages instead (`calls::pages`, `PagedCall`): each
+    shared screen a page of its own, drawn whole within it, then the people and those rung four to a
+    page (`TILES_PER_PAGE`), in a grid they fill (one, one above the other, or two by two), a camera
+    cropped to its cell with the name and marks over its foot; Join under them, and Leave Call left
+    to the call bar under the call, a DM's too, whose call then takes 55% of the pane. The pages are
+    a tab stop named `callPages`; a finger drags them, and they go to the page it threw them to or
+    the nearest (`core::touch::swipe_lands`), easing there at the reader's motion speed; a swipe is
+    theirs only toward a page that is there, so past the last one a swipe toward the inline start
+    draws out the member drawer. The arrow keys, Home and End, and a sideways wheel or trackpad (a
+    page a gesture, one gesture ending where the wheel rested, judged by when it turned rather than
+    when it was heard behind a slow frame) turn them too. Right to left, the next page, the next
+    person of a row, and the next dot are each to the left. Whoever leaves takes a page only they
+    were on with them, and the last one left is shown. Only the page shown and its neighbours are
+    drawn. Under them, how many more are in the call, and a dot for each page, the one shown filled,
+    with a status reading `callPage`. A transfer's line is drawn over the first page of people.
+
     While the user is in the call, its files follow the tiles (`calls::files`, the TypeScript
-    client's `FilesPanel` as the desktop shows it): Offer a file, then what others offer the user
-    (not those silenced), the user's own offers with the time each has left and Withdraw, the
-    transfers with their progress, route, Cancel, and Dismiss once ended, and a file command that
-    failed before any transfer, until dismissed. Offering asks for the file, how long the offer
-    stands (`core::call_files::VALIDITY_CHOICES`), and whether a direct connection is allowed;
-    receiving asks how the file travels among the ways its sender and the server allow, each spelled
-    out, then where to save it, and closes by itself once the offer can no longer be taken. Every
-    name someone else chose is shown plain (`plain_file_name`) and saved without directories
-    (`core::call_files::safe_file_name`), so a right-to-left override cannot disguise an extension.
-    A transfer under way draws a marching dashed line between its two people's tiles
-    (`calls::links`), still while the reader asks for reduced motion. The engine moves the files
-    (`voice_client::transfers`), reading an offered file a chunk at a time and writing a received
-    one where the user chose. Someone who takes an offer again has one transfer of it, the latest,
-    as their client and the offerer's tell transfers apart by the offer and the other side. Drivers
-    choose the files through the `CallFilePicker` global, so no system picker opens.
-    `--example call_files` drives this against a deployment that relays: a direct receive of a file
-    with a disguised name, a relayed one cancelled midway, an offer of the app's received by the
-    other, an offer withdrawn while its dialog is open, an offer from a blocked person hidden until
-    unblocked, and a receive that fails and is dismissed.
+    client's `FilesPanel` as the desktop shows it), but where the call bar holds them: Offer a file,
+    then what others offer the user (not those silenced), the user's own offers with the time each
+    has left and Withdraw, the transfers with their progress, route, Cancel, and Dismiss once ended,
+    and a file command that failed before any transfer, until dismissed. Offering asks for the file,
+    how long the offer stands (`core::call_files::VALIDITY_CHOICES`), and whether a direct
+    connection is allowed; receiving asks how the file travels among the ways its sender and the
+    server allow, each spelled out, then where to save it, and closes by itself once the offer can
+    no longer be taken. Every name someone else chose is shown plain (`plain_file_name`) and saved
+    without directories (`core::call_files::safe_file_name`), so a right-to-left override cannot
+    disguise an extension. A transfer under way draws a marching dashed line between its two
+    people's tiles (`calls::links`), still while the reader asks for reduced motion. The engine
+    moves the files (`voice_client::transfers`), reading an offered file a chunk at a time and
+    writing a received one where the user chose. Someone who takes an offer again has one transfer
+    of it, the latest, as their client and the offerer's tell transfers apart by the offer and the
+    other side. Drivers choose the files through the `CallFilePicker` global, so no system picker
+    opens. `--example call_files` drives this against a deployment that relays: a direct receive of
+    a file with a disguised name, a relayed one cancelled midway, an offer of the app's received by
+    the other, an offer withdrawn while its dialog is open, an offer from a blocked person hidden
+    until unblocked, and a receive that fails and is dismissed.
 
   A DM's header offers Start a call, or Join the call while one is under way, to someone with Join
   voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
@@ -3424,8 +3453,8 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   keyboard. The bars' icons follow the app's scheme rather than the system's
   (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
 - **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
-  its back gesture, with the gesture's progress; when no element claims one, Android's own back
-  applies and the app goes to the background.
+  its back gesture, with the gesture's progress; what is open over the page claims it (On a touch
+  screen), and when nothing does, Android's own back applies and the app goes to the background.
 - **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
   `accesskit_android`, on the activity's surface view.
 - **Suspending.** The surface is dropped when the app goes to the background and made again when it

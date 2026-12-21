@@ -307,10 +307,15 @@ fn main() {
     settle(&mut cx, window, |window| {
         shows(window, &tr::never_expires())
     });
-    let held = block_on(mine.call(operations::get_invite(&code, &no_include())))
-        .expect("reading the invite changed")
-        .data;
-    assert_eq!(held.expires_at, None, "changed to never end");
+    // The app shows the change by its event, which the deployment publishes just before it
+    // commits, so a read may still find the end the invite had.
+    settle(&mut cx, window, |_| {
+        block_on(mine.call(operations::get_invite(&code, &no_include())))
+            .expect("reading the invite changed")
+            .data
+            .expires_at
+            .is_none()
+    });
 
     // With the ID wizard on, written from another device, each invite offers Copy invite ID,
     // which copies its code, as the TypeScript client's does.

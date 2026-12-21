@@ -147,15 +147,18 @@ impl Render for FallbackMenuOverlay {
         let mut root = div();
         if let Some(active) = self.active.as_ref() {
             // Aspen fork: a press outside the menu closes it alone, as beside any other.
-            root = root.child(gpui_base::shield(window, cx)).child(
-                deferred(
-                    anchored()
-                        .position(active.position)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(active.menu.clone()),
-                )
-                .with_priority(gpui_base::POPUP_PRIORITY),
-            );
+            root = root
+                .child(gpui_base::shield(window, cx))
+                .child(PopupMenu::claims_back(&active.menu))
+                .child(
+                    deferred(
+                        anchored()
+                            .position(active.position)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(active.menu.clone()),
+                    )
+                    .with_priority(gpui_base::POPUP_PRIORITY),
+                );
         }
         root
     }

@@ -510,7 +510,7 @@ fn dashboard(
 ) {
     let filter = plugin_of(&admin.client, WORD_FILTER);
     let row = admin_row(WORD_FILTER);
-    press(cx, window, &tr::admin::open(), &[Role::Link], None);
+    support::admin::open_dashboard(cx, window);
     press(
         cx,
         window,
