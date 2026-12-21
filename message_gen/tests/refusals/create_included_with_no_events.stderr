@@ -1,0 +1,5 @@
+error: create_included is what an entity's Create event carries, and with no_events or custom_event it has none
+ --> tests/refusals/create_included_with_no_events.rs:5:30
+  |
+5 |     #[message_gen(no_events, create_included = "Included")]
+  |                              ^^^^^^^^^^^^^^^

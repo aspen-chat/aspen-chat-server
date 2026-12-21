@@ -171,7 +171,7 @@ pub async fn get_scheduled_message(
             app::attachment::read_attachments(&state, &scheduled.attachments)
                 .await?
                 .into_iter()
-                .map(|row| crate::attachment::attachment_to_api(&state, row))
+                .map(|row| row.record(&state))
                 .collect(),
         )
     } else {

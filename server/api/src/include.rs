@@ -642,4 +642,35 @@ mod tests {
             })
         );
     }
+
+    /// A message's `create` event carries its files under the key, and as the records, a REST
+    /// read sideloads them under, so a client installs both alike. Every field of
+    /// `MessageIncluded` is set here, so one added to it fails to build until it is set in
+    /// `Included` too.
+    #[test]
+    fn a_message_create_includes_as_a_read_does() {
+        let attachment = Attachment {
+            id: aspen_app::AttachmentId(uuid::Uuid::nil()),
+            file_name: "a.png".into(),
+            mime_type: "image/png".into(),
+            download_url: "https://example.invalid/a".into(),
+            width: Some(1),
+            height: Some(2),
+            description: None,
+            preview: None,
+            inline: true,
+            spoiler: false,
+        };
+        let event = crate::message_enum::MessageIncluded {
+            attachments: vec![attachment.clone()],
+        };
+        let read = Included {
+            attachments: Some(vec![attachment]),
+            ..Included::default()
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            serde_json::to_value(read).unwrap()
+        );
+    }
 }

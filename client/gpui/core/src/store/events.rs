@@ -204,7 +204,11 @@ impl RecordStore {
             ServerEvent::ThreadFollowChanged { thread, following } => {
                 self.set_following(thread, following)
             }
-            ServerEvent::ChannelRead { channel, last_read } => {
+            ServerEvent::ChannelRead {
+                channel,
+                last_read,
+                mentions,
+            } => {
                 let thread = self.thread_reads.contains_key(&channel)
                     || self
                         .channels
@@ -213,12 +217,22 @@ impl RecordStore {
                 if thread {
                     self.move_thread_read(channel, last_read);
                 } else if let Some(state) = self.read_states.get(&channel)
-                    && last_read > state.last_read
+                    && last_read >= state.last_read
                 {
-                    let mut state = state.clone();
-                    state.last_read = last_read;
-                    self.touch_record(Touched::Read(channel));
-                    self.store_read_state(state);
+                    // The tags it counts are those past `last_read`: they hold for a position this
+                    // device has already moved to itself, and not for one it has moved past.
+                    let mentions = mentions.map(|count| i32::try_from(count).unwrap_or(i32::MAX));
+                    if last_read > state.last_read
+                        || mentions.is_some_and(|count| count != state.mentions)
+                    {
+                        let mut state = state.clone();
+                        state.last_read = last_read;
+                        if let Some(count) = mentions {
+                            state.mentions = count;
+                        }
+                        self.touch_record(Touched::Read(channel));
+                        self.store_read_state(state);
+                    }
                 }
             }
             ServerEvent::ChannelMarkedUnread {
@@ -476,7 +490,16 @@ impl RecordStore {
         };
         self.touch_record(Touched::Message(id));
         match event {
-            MessageEvent::Create(message) => {
+            MessageEvent::Create(created) => {
+                let aspen_wire::Created {
+                    record: message,
+                    included,
+                } = created;
+                // Its files come with it, so whatever shows it finds them held rather than reading
+                // them, which could come before the post is committed and find nothing.
+                for attachment in included.attachments {
+                    self.put_attachment(attachment);
+                }
                 if !self.messages.contains_key(&id) {
                     self.note_arrival(id);
                 }

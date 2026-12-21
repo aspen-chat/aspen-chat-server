@@ -14,7 +14,7 @@ use crate::visibility::CommunityModel;
 use crate::{ChannelId, CommunityId, EventScope, MaybeLoaded, MessageId, UserId, publish_event, t};
 use aspen_schema::{channel, community, message};
 use aspen_wire::message::MessageKind;
-use aspen_wire::message_enum::server_event::{CommunityEvent, MessageEvent, ServerEvent};
+use aspen_wire::message_enum::server_event::{CommunityEvent, ServerEvent};
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
@@ -221,17 +221,7 @@ pub async fn announce_join(
         .values(&row)
         .execute(conn)
         .await?;
-    publish_event(
-        state,
-        conn,
-        EventScope::Channel(channel),
-        &ServerEvent::Message(MessageEvent::Create(crate::message::record(
-            &row,
-            Vec::new(),
-            Vec::new(),
-        ))),
-    )
-    .await?;
+    crate::message::publish_created_without_files(state, conn, &row).await?;
     crate::read_state::advance(state, conn, user, channel, row.id).await?;
     Ok(())
 }

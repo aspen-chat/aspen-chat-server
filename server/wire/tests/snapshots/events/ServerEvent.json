@@ -97,6 +97,16 @@
           "type": "string",
           "format": "uuid"
         },
+        "mentions": {
+          "description": "How many messages after `lastRead` tag the user, as `ReadState.mentions`, counted in\nthe transaction that moved it, so their devices take it rather than read the state\nagain. Absent from a deployment that predates it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
         "serverEvent": {
           "type": "string",
           "const": "channelRead"
@@ -1413,6 +1423,85 @@
         "name",
         "type",
         "value"
+      ]
+    },
+    "Attachment": {
+      "description": "Wire-level representation of an attachment. Clients fetch the bytes themselves from the\nanonymous-read endpoint behind `downloadUrl`.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What a picture or video shows, in its uploader's words, for readers who cannot see\nit; `null` when it has none, and `null` or blank in a change clears it. Apps give it\nas the attachment's text alternative.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "downloadUrl": {
+          "description": "Where the file is read from, without a session.",
+          "type": "string"
+        },
+        "fileName": {
+          "description": "The file's name, as its uploader gave it.",
+          "type": "string"
+        },
+        "height": {
+          "description": "A picture's height in pixels, as `width` is.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "id": {
+          "description": "The attachment's id.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "inline": {
+          "description": "Whether `downloadUrl` serves the file for showing in place, as its own type: true for\nthe kinds browsers show without running anything, false for the rest, an SVG among\nthem, which it serves to be saved. Apps show a file that is not inline in place only\nthrough its `preview`, and offer it to save until it has one. Absent from a deployment\nthat predates it, and true.",
+          "type": "boolean",
+          "default": true
+        },
+        "mimeType": {
+          "description": "The file's media type, as its uploader gave it.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "A smaller copy of a picture, SVG, or video, made by the server for showing it inline,\nwhere one was made and is worth having; `null` otherwise, and until it is made, which\n`attachmentPreviewed` announces. The original, at `downloadUrl`, is what is saved, and\nwhat is shown at full size when it is `inline`; an SVG's preview is drawn at the SVG's\nown size, fitted within the preview box, and is what is shown of it at full size too.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttachmentPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spoiler": {
+          "description": "Whether apps hide it, pictures and text alike, until each reader reveals it, as its\nuploader chose. Absent from a deployment that predates it, and false.",
+          "type": "boolean",
+          "default": false
+        },
+        "width": {
+          "description": "A picture's width in pixels as its uploader measured it, given with `height` or not\nat all, so a reader can make room for it before it loads; `null` when not given.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "fileName",
+        "mimeType",
+        "downloadUrl",
+        "description",
+        "height",
+        "preview",
+        "width"
       ]
     },
     "AttachmentPreview": {
@@ -3564,6 +3653,22 @@
         }
       ]
     },
+    "MessageCreated": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Message"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "included": {
+              "description": "The records the new record names that its readers need to show it, keyed by record type as a REST read's `included` is. Absent from a deployment that predates it.",
+              "$ref": "#/$defs/MessageIncluded"
+            }
+          }
+        }
+      ]
+    },
     "MessageEvent": {
       "oneOf": [
         {
@@ -3574,7 +3679,7 @@
               "const": "create"
             }
           },
-          "$ref": "#/$defs/Message",
+          "$ref": "#/$defs/MessageCreated",
           "required": [
             "type"
           ]
@@ -3710,6 +3815,22 @@
             "id"
           ]
         }
+      ]
+    },
+    "MessageIncluded": {
+      "description": "What a message's `create` event carries beside the message: its files, so its readers show\nthem without a read of their own. Each key is the one a REST read's `included` gives the same\nrecords under.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The message's files, in its order (`attachments`): every one it names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Attachment"
+          }
+        }
+      },
+      "required": [
+        "attachments"
       ]
     },
     "MessageKind": {
