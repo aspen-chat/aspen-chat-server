@@ -699,6 +699,11 @@ impl Sync {
     /// passes: one just joined has no name, roles, or place in the rail until a read succeeds.
     async fn read_access(&self, community: CommunityId, generation: u64) {
         for attempt in 0..ANNOUNCED_READ_ATTEMPTS {
+            // Taken away meanwhile, by an event later in the same replay or since: there is
+            // nothing left to read.
+            if self.store().community_taken_away(community) {
+                return;
+            }
             let Err(error) = self.load_community(community).await else {
                 return;
             };

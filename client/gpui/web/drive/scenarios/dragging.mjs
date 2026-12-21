@@ -179,7 +179,10 @@ export default async function the_list_under_a_finger({ signed_in }) {
   await pinned(reading, path.split("/").at(-1));
   assert.deepEqual(reading.app.errors, []);
 
+  // A picture growing as it arrives moves the list by itself (keeping-still.md), which is not what
+  // stopping a throw is about.
   const links = await in_history(signed_in, path, like, {
+    sized: true,
     content: (n) =>
       `${n}: https://example.com/${n}/${"a-long-way-round-the-reservoir/".repeat(12)}`,
   });
