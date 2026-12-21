@@ -863,8 +863,8 @@ impl Render for ReactionsDialog {
                         row.child(
                             Button::new(("remove-reactor", at))
                                 .ghost()
-                                .when(touch_only(), |button| button.size(FINGER_BUTTON))
                                 .around(Icon::X, 14., 4.)
+                                .when(touch_only(), |button| button.size(FINGER_BUTTON))
                                 .accessibility_label(label.clone())
                                 .tooltip(label)
                                 .on_click(cx.listener(move |dialog, _, window, cx| {
