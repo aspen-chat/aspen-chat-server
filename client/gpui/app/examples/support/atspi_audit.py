@@ -538,26 +538,61 @@ def find_application(pid):
     return app
 
 
-CACHE_SIGNALS_UNREAD = ("AddAccessible with unknown signature", "for RemoveAccessible")
+# What a screen reader holds --------------------------------------------------------------------
+#
+# libatspi keeps one object for a node's path as long as anyone holds it, and Orca holds what it has
+# spoken of. Told that the node is removed, that object is defunct until the app is heard to add the
+# node again, and Orca says nothing of a defunct object, though the app answers for it. The audits
+# hold nothing between them and read past the cache, so this is where such a node shows.
 
 
-def quiet_cache_signals(domain, level, message):
-    """Drops libatspi's complaint, one for every node, that AccessKit's `AddAccessible` and
-    `RemoveAccessible` cache signals are not in the form this libatspi reads: the cache is off
-    here (`application`), so the audit reads every node from the app itself."""
-    if not any(unread in message for unread in CACHE_SIGNALS_UNREAD):
-        GLib.log_default_handler(domain, level, message)
+def nodes(accessible):
+    """`accessible` and every node under it, in the tree's order."""
+    yield accessible
+    for index in range(accessible.get_child_count()):
+        child = accessible.get_child_at_index(index)
+        if child is not None:
+            yield from nodes(child)
+
+
+def hold(pid):
+    """The app and every node it has now, its states read, held through libatspi's cache until
+    `application` is next asked for the app; and those of them defunct already."""
+    app = find_application(pid)
+    app.set_cache_mask(Atspi.Cache.ALL)
+    held = list(nodes(app))
+    return held, [node for node in held if is_defunct(node)]
+
+
+def is_defunct(node):
+    return node.get_state_set().contains(Atspi.StateType.DEFUNCT)
+
+
+def defunct(held, before):
+    """The nodes in the tree now that are defunct to whoever has `held` it, but those defunct
+    `before`, and how many of the nodes in the tree they held."""
+    tree = list(nodes(held[0]))
+    dead = [node for node in tree if is_defunct(node) and node not in before]
+    return {
+        "defunct": [f"{node.get_role_name()} {node.get_name()!r}" for node in dead],
+        "held": sum(node in held for node in tree),
+    }
 
 
 def main():
     pid = int(sys.argv[1])
-    GLib.log_set_handler("atspi", GLib.LogLevelFlags.LEVEL_WARNING, quiet_cache_signals)
     launcher = start_bus()
     portal = Portal()
     try:
         Atspi.init()
         listener = Atspi.EventListener.new(on_announcement)
         listener.register("object:announcement")
+        # Asked for only so that the bus sends them, which is what libatspi's cache follows
+        # (`hold`): Orca asks for these too.
+        followed = Atspi.EventListener.new(lambda event: None)
+        for event in ("object:state-changed", "object:children-changed"):
+            followed.register(event)
+        held, before = [], []
         reply({"ready": True})
         for line in sys.stdin:
             request = json.loads(line)
@@ -577,6 +612,12 @@ def main():
                 elif request["cmd"] == "reach":
                     at, focus = request["at"], request["focus"]
                     reply({"reached": reach(pid, request["role"], at, focus)})
+                elif request["cmd"] == "hold":
+                    held, before = hold(pid)
+                    reply({"held": len(held)})
+                elif request["cmd"] == "held":
+                    pump(0.5)
+                    reply(defunct(held, before))
                 elif request["cmd"] == "contrast":
                     portal.set_contrast(request["value"])
                     reply({"contrast": request["value"]})

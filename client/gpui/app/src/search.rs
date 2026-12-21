@@ -14,6 +14,7 @@
 
 use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
+use crate::heard::{Teller, joined};
 use crate::home::{Source, Sources};
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
@@ -41,6 +42,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Where a search looks: the channel it was opened from, its community, this server, or every
@@ -473,6 +475,19 @@ impl SearchPanel {
         let author = crate::replies::person_name(message.author, place.community, &store)
             .unwrap_or_else(tr::unknown_user);
         let text = crate::composer::line_of(&message.content, &store, place.community);
+        let heard = Teller {
+            store: &store,
+            sync,
+            community: place.community,
+            hosts: &sync.known_hosts(),
+            revealed: &HashSet::new(),
+            revealed_files: None,
+            loopback: sync.client().loopback_plain_text(),
+            time: &|at| i18n::date_time(self.io.local_time(at)),
+            document: &|message| Rc::new(aspen_client_markup::parse(&message.content)),
+        }
+        .heard(message)
+        .whole();
         let name_color =
             crate::manage::colors::name_color(sync, message.author, place.community, cx);
         drop(store);
@@ -488,7 +503,7 @@ impl SearchPanel {
                     .id(SharedString::from(format!("result-{}", message.id.0)))
                     .test_support()
                     .role(Role::Link)
-                    .aria_label(format!("{}: {author}, {}", tr::search::jump(), place.line))
+                    .aria_label(joined([heard, place.line.clone()]))
                     .tab_index(0)
                     .gap_0p5()
                     .px_2()

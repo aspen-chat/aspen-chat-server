@@ -1762,6 +1762,25 @@
     "sendAgain": "Enviar de nuevo",
     "discard": "Descartar"
   },
+  "heard": {
+    "spoiler": "spoiler oculto",
+    "quote": "Cita: {text}",
+    "ticked": "Hecho: {text}",
+    "unticked": "Sin hacer: {text}",
+    "hiddenImage": "Imagen oculta como spoiler",
+    "hiddenFile": "Archivo oculto como spoiler",
+    "video": "Video: {name}",
+    "audio": "Audio: {name}",
+    "file": "Archivo: {name}",
+    "preview": "Enlace a: {title}",
+    "quoting": "Citando a {name}: {text}",
+    "field": "{label}: {value}",
+    "tagsYou": "Te menciona",
+    "edited": "Editado",
+    "pinned": "Fijado",
+    "reactions": "Reacciones: {reactions}",
+    "reaction": "{emoji} {count, number}"
+  },
   "pending": {
     "label": "Mensajes que aún no se envían",
     "uploading": "Se enviará cuando sus archivos terminen de subirse…",

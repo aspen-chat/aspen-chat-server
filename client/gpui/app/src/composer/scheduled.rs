@@ -12,6 +12,7 @@
 use super::Composer;
 use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
+use crate::heard::{joined, on_one_line};
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
 use crate::schedule_form::ScheduleForm;
@@ -376,6 +377,21 @@ impl ScheduledList {
             scheduled.reply_to.map(|_| tr::scheduled::reply()),
             (files > 0).then(|| tr::held::files(files)),
         ];
+        let state_words = match scheduled.status {
+            ScheduledStatus::Failed => {
+                tr::scheduled::failed(scheduled.failure.as_deref().unwrap_or_default())
+            }
+            ScheduledStatus::WaitingForMana => tr::scheduled::waiting_for_mana(),
+            ScheduledStatus::Scheduled
+            | ScheduledStatus::Uploading
+            | ScheduledStatus::Unrecognized => tr::scheduled::sends_at(&time),
+        };
+        // Named by what it says and when it goes, for its buttons to be told from another's.
+        let row_name = joined(
+            [on_one_line(&text), state_words]
+                .into_iter()
+                .chain(meta.iter().flatten().cloned()),
+        );
         let button = |what: &str, label: String| {
             Button::new(key(what))
                 .outline()
@@ -387,6 +403,7 @@ impl ScheduledList {
         v_flex()
             .id(key("scheduled"))
             .role(Role::ListItem)
+            .aria_label(row_name)
             .gap_2()
             .px_3()
             .py_2()

@@ -10,6 +10,7 @@
 
 use super::Conversation;
 use crate::avatar::{AvatarSize, avatar};
+use crate::heard::{joined, on_one_line};
 use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
 use crate::media::{Fit, Media, Seen};
@@ -329,15 +330,28 @@ impl Conversation {
         } else {
             FADED
         };
-        let failure_line = failure.map(|upload| {
-            let said = match &upload.state {
-                UploadState::Failed { cause, .. } => match cause {
-                    FailureCause::Refused => tr::pending::failed::refused(&upload.name),
-                    FailureCause::Unreachable => tr::pending::failed::unreachable(&upload.name),
-                    FailureCause::Interrupted => tr::pending::failed::interrupted(&upload.name),
-                },
-                UploadState::Uploading { .. } => String::new(),
-            };
+        let failed_words = failure.map(|upload| match &upload.state {
+            UploadState::Failed { cause, .. } => match cause {
+                FailureCause::Refused => tr::pending::failed::refused(&upload.name),
+                FailureCause::Unreachable => tr::pending::failed::unreachable(&upload.name),
+                FailureCause::Interrupted => tr::pending::failed::interrupted(&upload.name),
+            },
+            UploadState::Uploading { .. } => String::new(),
+        });
+        // Named by what it says and what holds it, for its buttons to be told from another's.
+        let row_name = joined(
+            [
+                Some(crate::composer::line_of(content, store, community)),
+                (!message.attachments().is_empty())
+                    .then(|| tr::held::files(message.attachments().len())),
+                status.clone(),
+                failed_words.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|part| on_one_line(&part)),
+        );
+        let failure_line = failure.zip(failed_words).map(|(upload, said)| {
             let reason = match &upload.state {
                 UploadState::Failed { reason, .. } => reason.clone(),
                 UploadState::Uploading { .. } => None,
@@ -429,6 +443,7 @@ impl Conversation {
         v_flex()
             .id(key("unsent", id.0))
             .role(Role::ListItem)
+            .aria_label(row_name)
             .w_full()
             .px_4()
             .pt_3()

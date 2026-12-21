@@ -162,7 +162,29 @@ async function beside_the_sidebar(signed_in) {
   assert.deepEqual(app.errors, []);
 }
 
-export default async function going_back({ signed_in }) {
+/** From a document opened over the sign-in screen. */
+async function signed_out(open) {
+  const app = await open(PHONE);
+  await app.goto("/");
+  await app.click("Yes");
+  await app.find("Username", "TextInput");
+  const before = await at(app, "/");
+  await app.press("Privacy Policy", "Link");
+  assert.equal((await at(app, "/privacy")).entries, before.entries + 1);
+  await app.gone("Username", "TextInput");
+  await app.page.goBack();
+  await at(app, "/");
+  await app.find("Username", "TextInput");
+  // Signed out, the deployment asks for the device's puzzle before it gives the document.
+  const puzzle = `${app.origin}/api/v1/deployment/documents/privacyPolicy`;
+  assert.deepEqual(
+    app.errors.filter((error) => !(/status of 401/.test(error) && error.endsWith(`(${puzzle})`))),
+    [],
+  );
+}
+
+export default async function going_back({ open, signed_in }) {
+  await signed_out(open);
   await post_a_picture(signed_in);
   await on_a_phone(signed_in);
   await beside_the_sidebar(signed_in);

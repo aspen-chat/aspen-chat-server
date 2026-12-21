@@ -5,12 +5,11 @@
 //! out the messages arriving in the conversation on screen, where the reader asked
 //! (`announcing-arrivals.md`).
 
+use crate::heard::Teller;
 use crate::spoken::said;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::is_image_type;
-use aspen_client_core::notices::growth_text;
-use aspen_client_core::polls::outcome_text;
 use aspen_client_core::preferences::ANNOUNCE_MESSAGES;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
@@ -19,6 +18,7 @@ use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, MessageId};
 use gpui_kit::*;
 use std::collections::{HashSet, VecDeque};
+use std::rc::Rc;
 
 /// How many announcements the region holds; older ones are long since read.
 const KEPT: usize = 5;
@@ -94,14 +94,24 @@ impl Arrivals {
         let said: Vec<String> = {
             let store = sync.store();
             let me = store.me().map(|me| me.id);
+            let (hosts, none_revealed) = (sync.known_hosts(), HashSet::new());
+            let teller = Teller {
+                store: &store,
+                sync,
+                community,
+                hosts: &hosts,
+                revealed: &none_revealed,
+                revealed_files: None,
+                loopback: sync.client().loopback_plain_text(),
+                // When it was sent goes unsaid: just now.
+                time: &|_| String::new(),
+                document: &|message| Rc::new(aspen_client_markup::parse(&message.content)),
+            };
             ids.iter()
                 .filter(|id| store.arrived_within(**id, FRESH_MS) && self.heard.insert(**id))
                 .filter_map(|id| store.message(*id))
                 .filter(|message| Some(message.author) != me && !store.blocked(message.author))
-                .map(|message| {
-                    let (name, body) = described(message, community, &store);
-                    tr::notifications::announced(name, body)
-                })
+                .map(|message| teller.heard(message).announced())
                 .collect()
         };
         for text in said {
@@ -111,7 +121,7 @@ impl Arrivals {
 }
 
 /// What a notification of `message` says (`describe.ts`): who wrote it, and where, as its title,
-/// and as its body what [`described`] says it says.
+/// and as its body what [`said_by`] says it says.
 pub(crate) fn notification(message: &Message, store: &RecordStore) -> (String, String) {
     let held = store.channel(message.channel_id);
     let place = match held.and_then(|held| held.parent_channel) {
@@ -119,7 +129,7 @@ pub(crate) fn notification(message: &Message, store: &RecordStore) -> (String, S
         None => held,
     };
     let community = place.and_then(|place| place.community);
-    let (name, body) = described(message, community, store);
+    let name = author_of(message, community, store);
     let title = match (
         place,
         community.and_then(|community| store.community(community)),
@@ -129,20 +139,7 @@ pub(crate) fn notification(message: &Message, store: &RecordStore) -> (String, S
         }
         _ => name,
     };
-    (title, body)
-}
-
-/// Who wrote `message`, as they go by in `community`, and what it says: its text with spoilers
-/// hidden and tags and emoji as names, or for a message with no text of its own what it records,
-/// as a notification words it (`describe.ts`).
-fn described(
-    message: &Message,
-    community: Option<CommunityId>,
-    store: &RecordStore,
-) -> (String, String) {
-    let name = author_of(message, community, store);
-    let body = said_by(message, &name, community, store);
-    (name, body)
+    (title, said_by(message, community, store))
 }
 
 /// Who wrote `message`, as they go by in `community`.
@@ -160,50 +157,30 @@ pub(crate) fn author_of(
     }
 }
 
-/// What `message`, written by `name`, says ([`described`]).
-pub(crate) fn said_by(
-    message: &Message,
-    name: &str,
-    community: Option<CommunityId>,
-    store: &RecordStore,
-) -> String {
+/// What `message` says in a notification: its text with spoilers hidden and tags and emoji as
+/// names, or for a message with no text of its own what it records, as a notification words it
+/// (`describe.ts`).
+fn said_by(message: &Message, community: Option<CommunityId>, store: &RecordStore) -> String {
     let text = crate::composer::line_of(&message.content, store, community);
     if text.trim().is_empty() {
-        recorded(message, name, community, store)
+        recorded(message, community, store)
     } else {
         text
     }
 }
 
 /// What a message with no text of its own says, by its kind.
-fn recorded(
-    message: &Message,
-    name: &str,
-    community: Option<CommunityId>,
-    store: &RecordStore,
-) -> String {
+fn recorded(message: &Message, community: Option<CommunityId>, store: &RecordStore) -> String {
     match message.kind {
         MessageKind::Poll => tr::notifications::poll(),
-        MessageKind::PollClosed => match message.poll.and_then(|poll| store.poll(poll)) {
-            Some(poll) => format!(
-                "{} {}",
-                tr::poll::closed_notice(&poll.question),
-                outcome_text(poll)
-            ),
-            None => tr::notifications::poll_closed(),
-        },
-        MessageKind::MemberJoined => tr::member_joined(name),
-        MessageKind::CommunityGrew => {
-            let community = community
-                .and_then(|community| store.community(community))
-                .map(|held| held.name.clone())
-                .unwrap_or_else(tr::community_grew::this_community);
-            growth_text(message.growth.as_ref(), &community)
-        }
+        MessageKind::PollClosed
+        | MessageKind::MemberJoined
+        | MessageKind::CommunityGrew
+        | MessageKind::Call
+        | MessageKind::MissedCall => crate::notices::words(message, community, store)
+            .unwrap_or_else(tr::notifications::poll_closed),
         MessageKind::Standard
         | MessageKind::ThreadEcho
-        | MessageKind::Call
-        | MessageKind::MissedCall
         | MessageKind::Command
         | MessageKind::Warning
         | MessageKind::Unrecognized => held(message, store),

@@ -12,7 +12,9 @@
 //! before losing what was typed, several accounts (Settings listing them, adding one, and the
 //! switcher's menu), and a community's channels and a DM, each alone in a window too narrow for two
 //! panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture
-//! of it. The conversation's tree and the Emoji tab's are checked to be the same in every palette,
+//! of it. It holds the tree through libatspi's cache too, as Orca does, and checks that what leaves
+//! and comes back (the member list, a dialog, a channel) is live there, and that a message focus is
+//! on is named by its words, but for a hidden spoiler's. The conversation's tree and the Emoji tab's are checked to be the same in every palette,
 //! scheme, and contrast, so the rules hold in each; the colours are held to WCAG's contrast by
 //! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
@@ -61,8 +63,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, press, reveal,
-    save, settle, shows_box, type_into, type_into_box,
+    BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, open_channel,
+    press, reveal, save, settle, shows_box, type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -554,6 +556,33 @@ fn main() {
         window.try_find(aspen_gpui::title_bar::STRIP_ID).is_none()
     });
 
+    // What leaves the screen and comes back is live to a screen reader that held it: a control
+    // within one screen, a dialog opened again, and a channel come back to.
+    auditor.hold();
+    click_label(&mut cx, window, &tr::hide_members());
+    linger(&mut cx, window, Duration::from_millis(500));
+    click_label(&mut cx, window, &tr::show_members());
+    linger(&mut cx, window, Duration::from_millis(500));
+    auditor.held("the member list hidden and shown");
+    click_label(&mut cx, window, &tr::invite_people());
+    linger(&mut cx, window, Duration::from_secs(1));
+    auditor.hold();
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(500));
+    click_label(&mut cx, window, &tr::invite_people());
+    linger(&mut cx, window, Duration::from_secs(1));
+    auditor.held("a dialog opened twice");
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(500));
+    auditor.hold();
+    open_channel(&mut cx, window, seeded.other);
+    settle(&mut cx, window, |window| shows_box(window, "random"));
+    linger(&mut cx, window, Duration::from_millis(500));
+    open_channel(&mut cx, window, seeded.channel);
+    settle(&mut cx, window, |window| shows_box(window, "general"));
+    linger(&mut cx, window, Duration::from_secs(1));
+    auditor.held("a channel left and come back to");
+
     hover_newest(&mut cx, window, "general");
     click_label(&mut cx, window, &tr::more_message_actions());
     settle(&mut cx, window, |window| {
@@ -731,6 +760,43 @@ fn main() {
             { "role": "static", "name": code },
         ] }),
     );
+
+    // A message focus is on is said by its name alone, so its name is all it says: its author, though
+    // its row, under another by them, does not draw them, and its words, but none a spoiler hides.
+    let plain = "The ferry leaves at ten past six";
+    for content in [plain, "It was the ||gardener||, of course"] {
+        support::post(&io, &origin, &name, &seeded.channel, content);
+    }
+    linger(&mut cx, window, Duration::from_secs(2));
+    auditor.reach("article", -1, true);
+    for (step, key, holds, hides) in [
+        (
+            "a focused message with a spoiler",
+            "up",
+            vec!["It was the", &tr::heard::spoiler(), "of course"],
+            Some("gardener"),
+        ),
+        ("a focused message", "end", vec![plain], None),
+    ] {
+        linger(&mut cx, window, Duration::from_millis(500));
+        let focused = auditor.focused();
+        let said = focused
+            .as_ref()
+            .filter(|node| node["role"] == "article")
+            .and_then(|node| node["name"].as_str())
+            .unwrap_or_default();
+        println!("{step}: {said:?}");
+        if !said.starts_with(&name)
+            || holds.iter().any(|words| !said.contains(words))
+            || hides.is_some_and(|words| said.contains(words))
+        {
+            auditor.violations.push(format!(
+                "{step}: message-words: it is said as {said:?}, which must hold {holds:?} and not \
+                 {hides:?}"
+            ));
+        }
+        press(&mut cx, window, key);
+    }
 
     // The thread, opened from its summary under its starter.
     let summary = cx
