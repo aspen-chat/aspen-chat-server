@@ -37,6 +37,7 @@ use aspen_client_core::composer::schedule::local_date_time;
 use aspen_client_core::i18n::{self, DateFieldPiece, tr};
 use aspen_client_core::net::Runtime as _;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_wire::report::BuiltinCategory;
 use aspen_wire::{ChannelId, CommunityId, MessageId, ReportCaseId, UserId};
 use futures::executor::block_on;
@@ -50,7 +51,7 @@ use support::admin::{
     operator, press_label, press_role, press_within, request, searched, settle, shows,
 };
 use support::drive::{
-    find_with_role, linger, reveal_in, save, settings_scroller, sign_in_at, type_into, within,
+    find_with_role, linger, reveal_in, reveal_in_settings, save, sign_in_at, type_into, within,
 };
 
 /// What the moderation log is made to hold.
@@ -307,7 +308,7 @@ fn developer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     // The button, not the dashboard's tab of the deployment's settings, which shares its name.
     press_role(cx, window, &tr::settings::title(), Role::Button);
     let mode = tr::bots::developer_mode();
-    reveal_in(cx, window, &mode, settings_scroller);
+    reveal_in_settings(cx, window, Section::Developer, &mode);
     press_role(cx, window, &mode, Role::CheckBox);
     settle(cx, window, &mode, |window| {
         find_with_role(window, &mode, Role::CheckBox).checked() == Some(true)

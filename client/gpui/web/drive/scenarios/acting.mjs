@@ -157,6 +157,7 @@ export default async function acting({ signed_in }) {
 
   // A value set, as a screen reader moves a slider.
   await app.press("Settings", "Button");
+  await app.section("Appearance");
   const slider = await app.find(/./, "Slider");
   const before = slider.aria.numeric_value;
   const { min_numeric_value: least, max_numeric_value: most } = slider.aria;

@@ -7,9 +7,8 @@
 use super::follow;
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
-use crate::icons::Icon;
 use crate::manage::{failed, hint};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::navigate::Navigate;
 use crate::profile_card::badge;
 use crate::theme::ActiveTokens as _;
@@ -252,10 +251,7 @@ impl BotAddScreen {
                     )
                     .child(
                         h_flex().child(
-                            Button::new("bot-add-community")
-                                .outline()
-                                .label(chosen_name)
-                                .icon(Icon::CaretDown.sized(14.))
+                            dropdown("bot-add-community", tr::bots::add_community(), chosen_name)
                                 .named_menu(tr::bots::add_community(), move |menu, _, _| {
                                     places.iter().fold(menu, |menu, (id, name)| {
                                         let (view, id) = (view.clone(), *id);

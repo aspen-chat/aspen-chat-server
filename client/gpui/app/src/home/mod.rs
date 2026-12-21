@@ -299,6 +299,8 @@ pub struct Home {
     /// The home's calls, which Settings lists devices through.
     #[cfg(calls)]
     home_calls: Entity<crate::calls::live::Calls>,
+    /// The user bar's button for Settings, which has the focus again once they close.
+    settings_button: FocusHandle,
     /// Each deployment's calls, by domain (`None` for the home), made as each is first shown,
     /// with the redraw [`Home::make_calls`] subscribes.
     #[cfg(calls)]
@@ -497,6 +499,7 @@ impl Home {
             calls: calls.clone(),
             #[cfg(calls)]
             home_calls: calls.clone(),
+            settings_button: cx.focus_handle(),
             #[cfg(calls)]
             every_call: vec![(None, calls, calls_changed)],
             #[cfg(calls)]

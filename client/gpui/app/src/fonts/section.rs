@@ -6,15 +6,16 @@
 use super::library::{self, Chosen, LibraryError, Refusal, Refused};
 use super::{FontRole, font_for};
 use crate::icons::Icon;
-use crate::manage::hint;
+use crate::manage::drawn_hint;
 use crate::named_menu::NamedDropdownMenu as _;
-use crate::settings::section;
+use crate::settings::column;
 use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::font_file::FontFileProblem;
 use aspen_client_core::font_library::FontFamily;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Storage;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -180,7 +181,7 @@ impl FontsSection {
                     .child(label.clone()),
             )
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new(id)
                         .outline()
                         .child(div().font(shown_font).child(shown.clone()))
@@ -239,6 +240,7 @@ impl FontsSection {
                     let view = cx.entity().downgrade();
                     let name = family.name.clone();
                     h_flex()
+                        .flex_row_dir(cx)
                         .gap_2()
                         .items_center()
                         .child(
@@ -295,22 +297,27 @@ impl Render for FontsSection {
             .into_iter()
             .chain(self.refused.iter().map(refusal_text))
             .collect();
-        section("settings-fonts", tr::fonts::heading(), cx)
-            .child(hint(tr::fonts::hint(), cx).text_xs())
+        column("settings-fonts")
             .children(selects)
             .child(yours)
             .child(
-                h_flex().child(
+                h_flex().flex_row_dir(cx).child(
                     Button::new("settings-font-add")
                         .outline()
                         .icon(Icon::Plus.sized(16.))
                         .label(tr::fonts::add())
+                        .accessibility_description(tr::settings::hints::fonts())
                         .on_click(move |_, _, cx| {
                             let _ =
                                 view.update(cx, |section: &mut FontsSection, cx| section.pick(cx));
                         }),
                 ),
             )
+            .child(drawn_hint(
+                "settings-font-add",
+                tr::settings::hints::fonts(),
+                cx,
+            ))
             .when(!problems.is_empty(), |section| {
                 section.child(
                     v_flex()

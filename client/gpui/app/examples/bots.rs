@@ -28,6 +28,7 @@ use aspen_client_api::operations::{self, ListCommunitiesQuery, ListUsersQuery};
 use aspen_client_core::community_settings::permission_name;
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_wire::CommunityId;
 use aspen_wire::message_enum::User;
 use aspen_wire::permissions::Permission;
@@ -198,7 +199,7 @@ fn open_bots(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
         click(window, &settings, cx);
     })
     .unwrap();
-    reveal_in_settings(cx, window, &tr::bots::manage());
+    reveal_in_settings(cx, window, Section::Developer, &tr::bots::manage());
     let manage_enabled = |window: &mut Window| {
         window
             .find_all_by_label(&tr::bots::manage())

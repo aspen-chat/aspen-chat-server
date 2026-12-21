@@ -154,6 +154,24 @@ mod tests {
         }
     }
 
+    /// What the catalogue puts before a string that begins with a Latin word, in a language read
+    /// from the right, keeps none of its words from being found.
+    #[test]
+    fn finds_a_label_that_begins_with_a_mark() {
+        use crate::i18n::{self, tr};
+        i18n::show(i18n::resolve(i18n::MIRRORED, &[]));
+        let label = tr::settings::hints::zoom_keys("Ctrl");
+        i18n::show(i18n::resolve("en", &[]));
+        assert!(!label.starts_with("Ctrl"));
+        let entry = Described {
+            label,
+            ..Described::default()
+        };
+        for query in ["ctrl", "Ctrl +"] {
+            assert_eq!(search(std::slice::from_ref(&entry), query, "ar-XB"), [0]);
+        }
+    }
+
     #[test]
     fn finds_as_the_vectors_do() {
         let Search { entries, cases } = vectors().search;

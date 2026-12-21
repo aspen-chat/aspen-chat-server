@@ -84,6 +84,19 @@ pub(crate) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// A [`hint`] drawn beneath the control it describes, whose description it is given as too:
+/// assistive technology says it with the control, after its name and state, and is not told of it
+/// a second time here.
+pub(crate) fn drawn_hint(
+    control: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    hint(text, cx)
+        .id(SharedString::from(format!("{}-hint", control.into())))
+        .aria_hidden(true)
+}
+
 /// A form of one name: renaming a channel or category. Its button sends what was typed,
 /// trimmed, once it is not empty and differs from what it was; the dialog closes once that
 /// is done, and stays open saying why it was refused.

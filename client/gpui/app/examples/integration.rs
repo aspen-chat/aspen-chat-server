@@ -29,6 +29,7 @@ use aspen_client_api::{EmailAccount, EmailAccountUpdateRequest, ProblemCode};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::{Client, me as at_me};
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_wire::message_enum::User;
 use aspen_wire::{CommunityId, UserId};
 use futures::executor::block_on;
@@ -39,8 +40,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_label, find_with_role, linger, press, reveal, reveal_in, save, settings_scroller,
-    shows_box, sign_in, type_into,
+    click, click_label, find_with_role, linger, press, reveal, reveal_in_settings, save, shows_box,
+    sign_in, type_into,
 };
 use support::mail::Mail;
 
@@ -550,7 +551,7 @@ fn enter_makes_a_channel(
 fn developer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     press_role(cx, window, &tr::settings::title(), Role::Button);
     let mode = tr::bots::developer_mode();
-    reveal_in(cx, window, &mode, settings_scroller);
+    reveal_in_settings(cx, window, Section::Developer, &mode);
     press_role(cx, window, &mode, Role::CheckBox);
     settle(cx, window, &mode, |window| {
         find_with_role(window, &mode, Role::CheckBox).checked() == Some(true)

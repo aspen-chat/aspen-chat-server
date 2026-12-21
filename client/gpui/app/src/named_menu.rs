@@ -5,14 +5,58 @@
 //! gpui-kit's own `dropdown_menu` and `context_menu` leave the menu unnamed, so this crate's
 //! `clippy.toml` refuses them outside this module: every menu is built through
 //! [`NamedDropdownMenu`], [`NamedContextMenu`], or [`NamedHeldMenu`], which take its name.
+//!
+//! [`dropdown`] is the button a choice among several is made from, whose menu lists them.
 
 use crate::hold;
+use crate::icons::Icon;
+use crate::theme::ActiveTokens as _;
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{
     ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu, ShowContextMenu,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+
+/// The button of a closed dropdown (`selectButtonClass`), its menu given by
+/// [`NamedDropdownMenu::named_menu`]: as wide as what it is in, `shown`, the choice made, at its
+/// start, and a caret at its end. A screen reader hears `label`, what is chosen here, and then
+/// `shown`.
+pub fn dropdown(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shown: impl Into<SharedString>,
+) -> Button {
+    let shown = shown.into();
+    Button::new(id)
+        .outline()
+        .w_full()
+        .accessibility_label(label)
+        .accessibility_description(shown.clone())
+        .child(DropdownFace { shown })
+}
+
+/// What a [`dropdown`]'s button shows.
+#[derive(IntoElement)]
+struct DropdownFace {
+    shown: SharedString,
+}
+
+impl RenderOnce for DropdownFace {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        h_flex()
+            .flex_row_dir(cx)
+            .w_full()
+            .min_w_0()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w_0().truncate().child(self.shown))
+            .child(Icon::CaretDown.sized(14.).text_color(cx.tokens().ink_muted))
+    }
+}
 
 /// Builds a menu's items, as gpui-kit's menus take them.
 type Build = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;

@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    MouseButton, NoAction, ParentElement, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, anchored, deferred, div,
     point, prelude::FluentBuilder as _, px,
 };
@@ -16,6 +16,8 @@ use crate::actions::{Cancel, Confirm};
 use crate::{FocusTrapElement as _, StyledExt as _};
 
 const CONTEXT: &str = "Dialog";
+/// Aspen fork: [`gpui::PRESSED_BY_ENTER`] within a dialog.
+const PRESSED_WITHIN: &str = "Dialog > PressedByEnter";
 type Decision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool>;
 type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type CloseRequest = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -95,6 +97,9 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        // Aspen fork: Enter presses the button that has the focus, as in a page, rather than
+        // confirming the dialog around it.
+        KeyBinding::new("enter", NoAction, Some(PRESSED_WITHIN)),
     ]);
 }
 

@@ -12,6 +12,7 @@ use aspen_client_core::net::Error;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::UserId;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -125,6 +126,7 @@ impl Render for BotOffers {
                 )
                 .child(
                     h_flex()
+                        .flex_row_dir(cx)
                         .gap_2()
                         .child(
                             Button::new(SharedString::from(format!("bot-offer-accept-{}", bot.0)))

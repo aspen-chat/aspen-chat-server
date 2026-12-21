@@ -13,7 +13,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::{IconButton as _, medium_window};
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::plugins::settings_form::{OnSave, SettingsForm};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -386,39 +386,38 @@ impl Plugins {
             labelled(
                 label.clone().into(),
                 h_flex().child(
-                    Button::new(SharedString::from(format!("admin-plugin-mode-{id}")))
-                        .outline()
-                        .label(shown.clone())
-                        .icon(Icon::CaretDown.sized(14.))
-                        .accessibility_label(label.clone())
-                        .accessibility_description(shown)
-                        .disabled(pending)
-                        .named_menu(label, move |menu, _, _| {
-                            [Mode::OptIn, Mode::Everywhere]
-                                .into_iter()
-                                .fold(menu, |menu, mode| {
-                                    let (view, chosen) = (view.clone(), chosen.clone());
-                                    menu.item(
-                                        PopupMenuItem::new(mode_name(mode).unwrap_or_default())
-                                            .checked(mode == current)
-                                            .on_click(move |_, _, cx| {
-                                                if mode == current {
-                                                    return;
-                                                }
-                                                let _ = view.update(cx, |view, cx| {
-                                                    view.update(
-                                                        chosen.clone(),
-                                                        AdminPluginUpdateRequest {
-                                                            mode: Some(mode),
-                                                            ..Default::default()
-                                                        },
-                                                        cx,
-                                                    )
-                                                });
-                                            }),
-                                    )
-                                })
-                        }),
+                    dropdown(
+                        SharedString::from(format!("admin-plugin-mode-{id}")),
+                        label.clone(),
+                        shown,
+                    )
+                    .disabled(pending)
+                    .named_menu(label, move |menu, _, _| {
+                        [Mode::OptIn, Mode::Everywhere]
+                            .into_iter()
+                            .fold(menu, |menu, mode| {
+                                let (view, chosen) = (view.clone(), chosen.clone());
+                                menu.item(
+                                    PopupMenuItem::new(mode_name(mode).unwrap_or_default())
+                                        .checked(mode == current)
+                                        .on_click(move |_, _, cx| {
+                                            if mode == current {
+                                                return;
+                                            }
+                                            let _ = view.update(cx, |view, cx| {
+                                                view.update(
+                                                    chosen.clone(),
+                                                    AdminPluginUpdateRequest {
+                                                        mode: Some(mode),
+                                                        ..Default::default()
+                                                    },
+                                                    cx,
+                                                )
+                                            });
+                                        }),
+                                )
+                            })
+                    }),
                 ),
             )
         });

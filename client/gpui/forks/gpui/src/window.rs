@@ -1820,6 +1820,8 @@ pub struct Window {
     touch_prediction_enabled: bool,
     /// Aspen fork: when the last touch event happened.
     touch_time: Instant,
+    /// Aspen fork: see [`Window::is_touch_down`].
+    touches_down: SmallVec<[crate::TouchId; 2]>,
     /// Aspen fork: see [`Window::scroll_time`].
     scroll_time: Instant,
     /// Aspen fork: the active drag, while a finger carries it.
@@ -3104,6 +3106,7 @@ impl Window {
             ),
             touch_prediction_enabled: true,
             touch_time: Instant::now(),
+            touches_down: SmallVec::new(),
             scroll_time: Instant::now(),
             long_press_drag: None,
             long_press_timer: None,
@@ -5395,6 +5398,11 @@ impl Window {
             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
+            // Aspen fork: painted in the text style it was laid out in. Text is aligned as it is
+            // painted, so without this a dialog's or a menu's keeps to the left whatever the
+            // element that deferred it says.
+            self.text_style_stack
+                .clone_from(&deferred_draw.text_style_stack);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
@@ -5424,6 +5432,7 @@ impl Window {
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
+        self.text_style_stack.clear();
     }
 
     fn deferred_draw_traversal_order(&mut self) -> SmallVec<[usize; 8]> {
@@ -7698,6 +7707,16 @@ impl Window {
         // Aspen fork: heard late, it still happened when it did.
         let now = cx.background_executor().now();
         self.touch_time = self.input_time(cx);
+        match event.phase {
+            crate::TouchPhase::Started | crate::TouchPhase::Moved => {
+                if !self.touches_down.contains(&event.id) {
+                    self.touches_down.push(event.id);
+                }
+            }
+            crate::TouchPhase::Ended | crate::TouchPhase::Cancelled => {
+                self.touches_down.retain(|down| *down != event.id);
+            }
+        }
         let taken = self.touch_taken_by_element(&event, cx);
         match event.phase {
             crate::TouchPhase::Started | crate::TouchPhase::Moved => {
@@ -7744,6 +7763,12 @@ impl Window {
         if self.touch_gestures.has_momentum() {
             self.schedule_touch_momentum_tick();
         }
+    }
+
+    /// Aspen fork: whether the finger `id` is on the screen still, which whoever noted it as it
+    /// came down asks rather than count on hearing its end, drawn no longer as it may be by then.
+    pub fn is_touch_down(&self, id: crate::TouchId) -> bool {
+        self.touches_down.contains(&id)
     }
 
     /// Aspen fork: when the touch event being dispatched happened, which an element that tells a

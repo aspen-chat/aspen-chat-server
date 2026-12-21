@@ -126,6 +126,16 @@ pub trait InLargeDialog: Styled + Sized {
             self.max_h(at_most)
         }
     }
+
+    /// What holds a scroller beside something that stays, and so is as tall whatever the scroller
+    /// holds: the rest of a screen the dialog fills, and `height` in any other.
+    fn stands_in_large(self, height: impl Into<Length> + Clone) -> Self {
+        if touch_only() {
+            self.fills_large()
+        } else {
+            self.h(height)
+        }
+    }
 }
 
 impl<E: Styled> InLargeDialog for E {}
@@ -133,18 +143,34 @@ impl<E: Styled> InLargeDialog for E {}
 #[cfg(test)]
 mod tests {
     use super::{Enter, InLargeDialog as _, LargeDialog as _, open};
+    use crate::background::{Leaving, ask_before_leaving};
     use crate::layout::testing::TouchOnly;
+    use crate::manage::report::{ReportTarget, open_report};
+    use aspen_client_core::i18n::tr;
+    use aspen_client_core::net::{
+        Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, MemoryStorage,
+        Session, SessionStore as _, UnrecordedSession,
+    };
+    use aspen_client_core::sync::Sync;
+    use aspen_client_core::testing::{
+        Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
+    };
+    use gpui_kit::base::LayoutDirection;
     use gpui_kit::component::button::Button;
     use gpui_kit::component::menu::{
         ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
     };
     use gpui_kit::component::{Root, WindowExt as _, v_flex};
-    use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::test::{TestQueryExt as _, TestSupportExt as _, TestWindowExt as _};
     use gpui_kit::{
         AppContext as _, Bounds, Context, Empty, FocusHandle, InteractiveElement as _, IntoElement,
-        ParentElement as _, Pixels, Point, Render, Size, StatefulInteractiveElement as _,
-        Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+        ParentElement as _, Pixels, Point, Render, Role, Size, StatefulInteractiveElement as _,
+        Styled as _, TestAppContext, TextAlign, VisualTestContext, Window, canvas, div, px, size,
     };
+
+    use serde_json::json;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     const PHONE: Size<Pixels> = size(px(400.), px(800.));
 
@@ -315,5 +341,277 @@ mod tests {
                 "focus is back where {key} was pressed"
             );
         }
+    }
+
+    /// A dialog's text starts at the right in a right-to-left interface, as the window's does.
+    #[gpui_kit::test]
+    fn a_dialogs_text_starts_where_the_windows_does(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        for (direction, start) in [
+            (LayoutDirection::Ltr, TextAlign::Left),
+            (LayoutDirection::Rtl, TextAlign::Right),
+        ] {
+            cx.update(|_, cx| direction.set_global(cx));
+            let painted = Rc::new(RefCell::new(None));
+            let seen = painted.clone();
+            cx.update(|window, cx| {
+                open(window, cx, Enter::Nothing, move |dialog, _, _| {
+                    let seen = seen.clone();
+                    dialog.title("A dialog").child(
+                        canvas(
+                            |_, _, _| (),
+                            move |_, (), window, _| {
+                                *seen.borrow_mut() = Some(window.text_style().text_align);
+                            },
+                        )
+                        .size_4(),
+                    )
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(painted.take(), Some(start));
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+        }
+    }
+
+    /// Enter presses what has the focus, as it does in a page, and does what the dialog's
+    /// [`Enter`] says only from what it does not press.
+    #[gpui_kit::test]
+    fn enter_presses_what_has_the_focus(cx: &mut TestAppContext) {
+        let cx = phone(cx);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let focus: [FocusHandle; 4] =
+            std::array::from_fn(|_| cx.update(|_, cx| cx.focus_handle().tab_stop(true)));
+        let hears = |what: &'static str| {
+            let heard = heard.clone();
+            move || heard.borrow_mut().push(what)
+        };
+        let (submits, button, row) = (hears("submitted"), hears("button"), hears("row"));
+        let check_box = hears("check box");
+        let handles = focus.clone();
+        cx.update(|window, cx| {
+            let enter = Enter::Submits(Rc::new(move |_, _| submits()));
+            open(window, cx, enter, move |dialog, _, _| {
+                let (button, row, check_box) = (button.clone(), row.clone(), check_box.clone());
+                dialog
+                    .title("A dialog")
+                    .child(div().id("field").size_4().track_focus(&handles[0]))
+                    .child(
+                        Button::new("button")
+                            .label("A button")
+                            .track_focus(&handles[1])
+                            .on_click(move |_, _, _| button()),
+                    )
+                    .child(
+                        div()
+                            .id("row")
+                            .size_4()
+                            .track_focus(&handles[2])
+                            .on_click(move |_, _, _| row()),
+                    )
+                    .child(
+                        div()
+                            .id("check-box")
+                            .role(Role::CheckBox)
+                            .size_4()
+                            .track_focus(&handles[3])
+                            .on_click(move |_, _, _| check_box()),
+                    )
+            })
+        });
+        for (at, expected) in ["submitted", "button", "row", "submitted"]
+            .into_iter()
+            .enumerate()
+        {
+            cx.update(|window, cx| window.focus(&focus[at], cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.press("enter", cx);
+            });
+            assert_eq!(heard.take(), [expected]);
+        }
+    }
+
+    /// Opens a window of the app's look over [`Beneath`].
+    fn app_window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        let cx = phone(cx);
+        cx.update(|_, cx| {
+            crate::theme::apply(Default::default(), gpui_kit::WindowAppearance::Light, cx)
+        });
+        cx
+    }
+
+    /// Tabs to the open dialog's button of label `label` and presses Enter.
+    fn enter_on(label: &str, cx: &mut VisualTestContext) {
+        for _ in 0..16 {
+            cx.run_until_parked();
+            let focused = cx.update(|window, cx| {
+                window.render_frame(cx);
+                let button = window
+                    .find_all_by_label(label)
+                    .into_iter()
+                    .find(|named| named.role() == Some(Role::Button))
+                    .unwrap_or_else(|| panic!("no button {label:?}"));
+                button.focused() == Some(true)
+            });
+            if focused {
+                cx.update(|window, cx| window.press("enter", cx));
+                cx.run_until_parked();
+                return;
+            }
+            cx.update(|window, cx| window.press("tab", cx));
+        }
+        panic!("Tab does not reach {label:?}");
+    }
+
+    fn dialog_open(cx: &mut VisualTestContext) -> bool {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.has_active_dialog(cx)
+        })
+    }
+
+    /// Enter on a button of a dialog does what that button does and nothing else, in every kind of
+    /// dialog the app opens: each [`Enter`], a [`crate::confirm`]ation, the report form, whose
+    /// Enter sends it, and the question before leaving, whose Enter leaves.
+    #[gpui_kit::test]
+    fn enter_on_a_button_does_what_that_button_does(cx: &mut TestAppContext) {
+        let cx = app_window(cx);
+        let heard: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        let hears = |what: &'static str| {
+            let heard = heard.clone();
+            move || heard.borrow_mut().push(what)
+        };
+        // gpui-kit's own word for the X, which the app gives its own when it opens.
+        let close = "Close";
+
+        for kind in ["submits", "in fields", "nothing"] {
+            let submits = hears("submitted");
+            let enter = match kind {
+                "submits" => Enter::Submits(Rc::new(move |_, _| submits())),
+                "in fields" => Enter::InFields,
+                _ => Enter::Nothing,
+            };
+            let other = hears("other");
+            cx.update(|window, cx| {
+                open(window, cx, enter, move |dialog, _, _| {
+                    let other = other.clone();
+                    dialog.title("A dialog").child(
+                        Button::new("other")
+                            .label("Other")
+                            .on_click(move |_, _, _| other()),
+                    )
+                })
+            });
+            enter_on("Other", cx);
+            assert_eq!(heard.take(), ["other"], "{kind}");
+            assert!(
+                dialog_open(cx),
+                "{kind}: a button that is no Close closed it"
+            );
+            enter_on(close, cx);
+            assert_eq!(heard.take(), [""; 0], "{kind}: Close did something else");
+            assert!(!dialog_open(cx), "{kind}: Close left it open");
+        }
+
+        for (button, expected) in [(close, &[][..]), ("Remove", &["removed"])] {
+            let removed = hears("removed");
+            let act: crate::confirm::Done = Rc::new(move |_, _| removed());
+            let confirm = crate::confirm::Confirm::local("Remove it?".into(), "Remove".into(), act);
+            cx.update(|window, cx| crate::confirm::open("Remove".into(), confirm, window, cx));
+            enter_on(button, cx);
+            assert_eq!(heard.take(), expected, "the confirmation's {button}");
+            assert!(!dialog_open(cx), "the confirmation's {button} left it open");
+        }
+
+        let (sync, script) = reporting();
+        let reports = || {
+            let sent = script.paths();
+            sent.iter().filter(|path| **path == REPORTS).count()
+        };
+        for (button, expected) in [(close, 0), (&*tr::reports::send(), 1)] {
+            let target = ReportTarget::Message(serde_json::from_value(json!(MESSAGE)).unwrap());
+            cx.update(|window, cx| open_report(&sync, target, window, cx));
+            enter_on(&tr::reports::category_label(), cx);
+            assert_eq!(reports(), 0, "opening the categories sent the report");
+            // Chosen, the report is ready, and Enter in the form would send it.
+            cx.simulate_keystrokes("down enter");
+            enter_on(button, cx);
+            assert_eq!(reports(), expected, "the report's {button}");
+            assert!(!dialog_open(cx), "the report's {button} left it open");
+        }
+
+        for (button, windows) in [
+            (tr::pending::leave_stay(), 1),
+            (tr::pending::leave_quit(), 0),
+        ] {
+            cx.update(|window, cx| ask_before_leaving(Leaving::Close, window, cx));
+            enter_on(&button, cx);
+            assert_eq!(
+                cx.windows().len(),
+                windows,
+                "the leaving question's {button}"
+            );
+            if windows > 0 {
+                assert!(!dialog_open(cx), "{button} left the question open");
+            }
+        }
+    }
+
+    const MESSAGE: &str = "eeeeeeee-eeee-7eee-8eee-000000000001";
+    const REPORTS: &str = "/api/v1/messages/eeeeeeee-eeee-7eee-8eee-000000000001/reports";
+
+    /// An account of a deployment that has one category of report and takes every one, and what it
+    /// was asked.
+    fn reporting() -> (Sync, Rc<Script>) {
+        let script = Script::new(|request| match path(request).as_str() {
+            "/api/v1/report-categories" => json(
+                200,
+                json!({ "data": [{
+                    "id": "dddddddd-dddd-7ddd-8ddd-000000000001", "builtin": "spam",
+                    "name": "Spam", "description": null, "hidden": false,
+                }] }),
+            ),
+            REPORTS => json(
+                201,
+                json!({ "id": MESSAGE, "createdAt": "2026-12-20T00:00:00Z" }),
+            ),
+            _ => problem(404, "notFound"),
+        });
+        let runtime = TestRuntime::new(0, 1.0);
+        let sessions = MemorySessionStore::default();
+        sessions.save(&Session {
+            user_id: serde_json::from_value(json!("11111111-1111-7111-8111-000000000001")).unwrap(),
+            refresh_token: "refresh".into(),
+            session_token: "token".into(),
+            session_token_expires: "2030-01-01T00:00:00Z".into(),
+            two_factor_enrollment_required: false,
+            email_verification_required: false,
+            server: None,
+        });
+        let client = Client::new(ClientOptions {
+            base_url: "https://chat.example.org".into(),
+            loopback_plain_text: false,
+            transport: Rc::new(ScriptedTransport(script.clone())),
+            runtime: runtime.clone(),
+            sessions: Box::new(sessions),
+            unrecorded_session: UnrecordedSession::Adopt,
+            devices: Box::new(MemoryDeviceCredentialStore::default()),
+            clock: None,
+            solver: Rc::new(Solved(None)),
+        })
+        .unwrap();
+        let sync = Sync::new(
+            client,
+            runtime,
+            Scripted::new([]),
+            Rc::new(|_| {}),
+            Rc::new(MemoryStorage::default()),
+        )
+        .unwrap();
+        (sync, script)
     }
 }

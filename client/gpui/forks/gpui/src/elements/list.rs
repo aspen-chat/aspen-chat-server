@@ -11,7 +11,7 @@ use crate::{
     A11ySubtreeBuilder, Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask,
     DispatchPhase, Edges, Element, ElementId, EntityId, FocusHandle, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size,
-    Style, StyleRefinement, Styled, TouchPhase, Window, point, px, size,
+    Style, StyleRefinement, Styled, TouchEvent, TouchId, TouchPhase, Window, point, px, size,
 };
 use gpui_scheduler::Instant;
 use refineable::Refineable as _;
@@ -208,6 +208,15 @@ struct StateInner {
     bottom_edge_kept: Pixels,
     /// Aspen fork: the focus handle of the item drawn wherever it is (`ListState::keep_drawn`).
     kept_drawn: Option<FocusHandle>,
+    /// Aspen fork: the finger last put on the list, under which nothing in view moves but by it:
+    /// a list pinned to its end stays where it is while that finger is down, whatever grows or is
+    /// added below, and goes to its end once it has lifted.
+    finger: Option<TouchId>,
+    /// Aspen fork: whether the layout under way keeps a list pinned to its end where it is.
+    held: bool,
+    /// Aspen fork: whether a scroll, or whoever holds the list, has sent it to its end since the
+    /// last layout, which goes there even under a finger.
+    sent_to_end: bool,
 }
 
 /// Aspen fork: changes of the view's height that follow one another within [`RESIZE_BURST`] are
@@ -573,6 +582,9 @@ impl ListState {
             resizing: None,
             bottom_edge_kept: px(0.),
             kept_drawn: None,
+            finger: None,
+            held: false,
+            sent_to_end: false,
         })))
     }
 
@@ -1454,6 +1466,7 @@ impl StateInner {
     fn set_scroll_anchor(&mut self, position: Option<ListOffset>) {
         let Some(position) = position else {
             self.scroll_anchor = None;
+            self.sent_to_end = true;
             return;
         };
         let pending = self
@@ -1542,7 +1555,13 @@ impl StateInner {
         let mut max_item_width = px(0.);
         let mut scroll_top = self.logical_scroll_top();
 
-        if self.follow_state.is_following()
+        // Aspen fork: see `finger`.
+        if self.held
+            && self.scroll_anchor.is_none()
+            && let Some(top) = self.last_scroll_top
+        {
+            scroll_top = top;
+        } else if self.follow_state.is_following()
             || self.scroll_anchor.is_some_and(|anchor| anchor.pending_end)
         {
             scroll_top = ListOffset {
@@ -2184,6 +2203,17 @@ impl Element for List {
             }
         };
 
+        // Aspen fork: see `finger`; a hand on the scrollbar's thumb holds the list alike. The
+        // view's height changing moves the end it is pinned to, which it follows even so, as a
+        // keyboard's coming would leave the newest beneath it.
+        state.finger = state.finger.filter(|finger| window.is_touch_down(*finger));
+        state.held = (state.finger.is_some() || state.scrollbar_drag_start_height.is_some())
+            && !state.sent_to_end
+            && state.alignment == ListAlignment::Bottom
+            && state
+                .last_layout_bounds
+                .is_some_and(|last| last.size == bounds.size);
+
         let mut autoscroll = true;
         let layout = loop {
             match state.prepaint_items(
@@ -2205,6 +2235,8 @@ impl Element for List {
             }
         };
 
+        state.held = false;
+        state.sent_to_end = false;
         // Aspen fork: see `ListState::laid_out_scroll_top`.
         state.last_scroll_top = Some(layout.scroll_top);
         state.last_layout_bounds = Some(bounds);
@@ -2234,6 +2266,28 @@ impl Element for List {
         let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
         let mut accumulated_scroll_delta = ScrollDelta::default();
+        // Aspen fork: see `StateInner::finger`. Heard on the way in, before whatever takes the
+        // touch for a gesture of its own.
+        let touched = self.state.clone();
+        window.on_mouse_event(move |event: &TouchEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            let state = &mut *touched.0.borrow_mut();
+            match event.phase {
+                TouchPhase::Started if hitbox_id.should_handle_scroll(window) => {
+                    state.finger = Some(event.id);
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled if state.finger == Some(event.id) => {
+                    state.finger = None;
+                    cx.notify(current_view);
+                }
+                TouchPhase::Started
+                | TouchPhase::Moved
+                | TouchPhase::Ended
+                | TouchPhase::Cancelled => {}
+            }
+        });
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
@@ -2351,7 +2405,8 @@ mod test {
         self as gpui, AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Element,
         FocusHandle, FollowMode, InteractiveElement, IntoElement, ListOffset, ListSizingBehavior,
         ListState, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
-        TestAppContext, UnseenItem, VisualTestContext, Window, canvas, div, list, point, px, size,
+        TestAppContext, TouchEvent, TouchId, TouchPhase, UnseenItem, VisualTestContext, Window,
+        canvas, div, list, point, px, size,
     };
 
     #[gpui::test]
@@ -4597,6 +4652,75 @@ mod test {
                 if wait { "apart" } else { "within the burst" }
             );
         }
+    }
+
+    #[gpui::test]
+    fn test_aspen_a_hand_holds_a_pinned_list_still(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(20, crate::ListAlignment::Bottom, px(0.));
+        let last = Rc::new(Cell::new(100.));
+        let draw = |cx: &mut VisualTestContext| {
+            let last = last.clone();
+            let end = state.item_count() - 1;
+            draw_list(
+                &state,
+                200.,
+                move |index| {
+                    let height = if index == end { last.get() } else { 100. };
+                    div().h(px(height)).w_full().into_any()
+                },
+                cx,
+            );
+            state.laid_out_scroll_top()
+        };
+        let touch = |phase, cx: &mut VisualTestContext| {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: point(px(50.), px(50.)),
+                predicted_position: None,
+                force: None,
+            });
+        };
+
+        assert_eq!(draw(cx), list_offset(18, 0.));
+        touch(TouchPhase::Started, cx);
+        last.set(150.);
+        state.remeasure_items(19..20);
+        assert_eq!(draw(cx), list_offset(18, 0.));
+        state.splice(20..20, 1);
+        assert_eq!(draw(cx), list_offset(18, 0.));
+        state.splice(0..0, 2);
+        assert_eq!(draw(cx), list_offset(20, 0.));
+        assert!(state.is_pinned_to_end());
+
+        touch(TouchPhase::Ended, cx);
+        assert_eq!(draw(cx), list_offset(21, 50.));
+
+        // Sent to its end meanwhile, the list goes there.
+        touch(TouchPhase::Started, cx);
+        state.splice(23..23, 1);
+        assert_eq!(draw(cx), list_offset(21, 50.));
+        state.scroll_to_end();
+        assert_eq!(draw(cx), list_offset(22, 50.));
+        touch(TouchPhase::Ended, cx);
+
+        // A held thumb of its scrollbar keeps it still as a finger does.
+        state.scrollbar_drag_started();
+        state.splice(24..24, 1);
+        assert_eq!(draw(cx), list_offset(22, 50.));
+        state.scrollbar_drag_ended();
+        assert_eq!(draw(cx), list_offset(23, 50.));
+
+        // The finger lifts while the list is not drawn, which never hears of it.
+        touch(TouchPhase::Started, cx);
+        state.splice(25..25, 1);
+        assert_eq!(draw(cx), list_offset(23, 50.));
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(200.)), |_, _| {
+            div()
+        });
+        touch(TouchPhase::Ended, cx);
+        assert_eq!(draw(cx), list_offset(24, 50.));
     }
 
     #[gpui::test]

@@ -7,8 +7,7 @@ use super::{failed, hint, labelled};
 use crate::composer::describe::keep_within;
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
-use crate::icons::Icon;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::waiting;
 use aspen_client_api::{
     MessageReportRequestExplanation, NicknameReportRequestExplanation,
@@ -65,7 +64,7 @@ pub fn aspect_list(aspects: &[ProfileAspect]) -> String {
     let named: Vec<String> = ProfileAspect::VARIANTS
         .iter()
         .filter(|aspect| aspects.contains(aspect))
-        .map(|&aspect| aspect_name(aspect))
+        .map(|&aspect| i18n::inside(aspect_name(aspect)))
         .collect();
     i18n::list_parts(named.len())
         .into_iter()
@@ -283,12 +282,9 @@ impl ReportForm {
         });
         let description = chosen.and_then(|category| category.description.clone());
         let (current, form) = (self.category, cx.entity().downgrade());
-        let button = Button::new("report-category")
-            .outline()
-            .label(shown)
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(label.clone())
-            .named_menu(label.clone(), move |menu, _, _| {
+        let button = dropdown("report-category", label.clone(), shown).named_menu(
+            label.clone(),
+            move |menu, _, _| {
                 categories.iter().fold(menu, |menu, category| {
                     let (form, id) = (form.clone(), category.id);
                     let (name, description) = (category.name.clone(), category.description.clone());
@@ -313,7 +309,8 @@ impl ReportForm {
                         }),
                     )
                 })
-            });
+            },
+        );
         labelled(label.into(), button).children(description.map(|text| hint(text, cx)))
     }
 

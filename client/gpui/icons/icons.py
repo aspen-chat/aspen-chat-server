@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the Phosphor icons the GPUI client draws: every icon the TypeScript client imports from
-`@phosphor-icons/react`, in all six weights, from the phosphor-icons/core commit the installed
-release of that package was built from.
+`@phosphor-icons/react`, and those only this client draws (`OWN`), in all six weights, from the
+phosphor-icons/core commit the installed release of that package was built from.
 
 `@phosphor-icons/react` keeps phosphor-icons/core as a submodule, and its icons are that commit's
 SVGs. `fetch` reads the installed package's version (`pnpm install` in `client/` first), asks
@@ -41,6 +41,11 @@ PACKAGE = "@phosphor-icons/react"
 # Phosphor's weights, lightest first. Core keeps each in a directory of its name, its files
 # suffixed with it, but for regular's.
 WEIGHTS = ("thin", "light", "regular", "bold", "fill", "duotone")
+
+# The icons only the GPUI client draws, by their React names less `Icon`, and where.
+OWN = {
+    "PersonArmsSpread": "Settings' Accessibility section",
+}
 
 IMPORT = re.compile(r'import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"@phosphor-icons/react"')
 MIRROR = "rtl:-scale-x-100"
@@ -155,7 +160,11 @@ def drawing(svg: str | bytes) -> list[tuple[str, list[tuple[str, str]]]]:
 
 
 def fetch() -> None:
-    icons = imported_icons()
+    imported = imported_icons()
+    shared = sorted(OWN.keys() & set(imported))
+    if shared:
+        sys.exit(f"The TypeScript client imports {', '.join(shared)} too: drop it from OWN")
+    icons = sorted([*imported, *OWN])
     drawn = drawn_icons()
     mirrored = mirrored_icons(set(icons) | set(drawn))
     for name in drawn:
@@ -203,6 +212,7 @@ def fetch() -> None:
         "repository": "phosphor-icons/core",
         "commit": commit,
         "icons": [kebab(name) for name in icons],
+        "own": [kebab(name) for name in sorted(OWN)],
         "drawn": [kebab(name) for name in drawn],
         "mirroredInRtl": [kebab(name) for name in mirrored],
         "files": hashes,

@@ -329,7 +329,7 @@ fn quit_requested(cx: &mut App) -> bool {
 
 /// What the reader is asked about before.
 #[derive(Clone, Copy)]
-enum Leaving {
+pub(crate) enum Leaving {
     Close,
     Quit,
 }
@@ -357,7 +357,7 @@ const QUESTION: &str = "the question before leaving";
 
 /// Asks whether to leave while messages are still sending, as the Electron app's sending guard
 /// does: leaving goes on, and staying ends the quit, so the next close hides again.
-fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
+pub(crate) fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
     if cx.has_global::<Background>() {
         cx.global_mut::<Background>().asking = true;
     }
@@ -519,7 +519,7 @@ pub(crate) fn offered(cx: &App) -> crate::settings_search::index::Desktop {
 /// and the section only where it offers either. Each is read back from the shell, so a choice
 /// it did not take does not read as made.
 pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
-    use crate::settings::{section, toggle};
+    use crate::settings::{column, toggle};
     use crate::settings_search::index::Setting;
     let shell = cx.try_global::<Background>()?.shell.clone();
     let hide_on_close = (shell.keeper() == Some(Keeper::Tray)).then(|| shell.kept().hide_on_close);
@@ -527,23 +527,14 @@ pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
     if hide_on_close.is_none() && opens_at_login.is_none() {
         return None;
     }
-    let mut section = section("settings-desktop", tr::desktop_background::settings(), cx);
+    let mut section = column("settings-desktop");
     if let Some(on) = hide_on_close {
-        let hint = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            format!(
-                "{} {}",
-                tr::desktop_background::hide_on_close_hint(),
-                tr::desktop_background::hide_on_close_no_tray()
-            )
-        } else {
-            tr::desktop_background::hide_on_close_hint()
-        };
         let shell = shell.clone();
         section = section.child(toggle(
             "settings-hide-on-close",
             Setting::UserDesktopHideOnClose,
             tr::desktop_background::hide_on_close(),
-            hint,
+            tr::settings::hints::hide_on_close(),
             on,
             move |checked, window, _| {
                 shell.keep(Kept {
@@ -552,6 +543,12 @@ pub(crate) fn settings_section(cx: &App) -> Option<AnyElement> {
                 });
                 window.refresh();
             },
+            cx,
+        ));
+    }
+    if hide_on_close.is_some() && cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        section = section.child(crate::manage::hint(
+            tr::desktop_background::hide_on_close_no_tray(),
             cx,
         ));
     }

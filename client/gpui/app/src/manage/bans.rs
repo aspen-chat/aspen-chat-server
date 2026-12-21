@@ -11,7 +11,7 @@ use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::replies::person_name;
 use crate::schedule_form::offset_of;
 use crate::waiting;
@@ -177,12 +177,9 @@ impl BanFields {
         cx: &mut Context<Self>,
     ) -> Div {
         let fields = cx.entity().downgrade();
-        let button = Button::new(id)
-            .outline()
-            .label(name(current))
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(label.clone())
-            .named_menu(label.clone(), move |menu, _, _| {
+        let button = dropdown(id, label.clone(), name(current)).named_menu(
+            label.clone(),
+            move |menu, _, _| {
                 all.iter().fold(menu, |menu, choice| {
                     let (fields, choice) = (fields.clone(), *choice);
                     menu.item(
@@ -196,7 +193,8 @@ impl BanFields {
                             }),
                     )
                 })
-            });
+            },
+        );
         labelled(label.into(), button)
     }
 }

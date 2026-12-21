@@ -10,9 +10,8 @@ use crate::announce::announce;
 use crate::composer::describe::keep_within;
 use crate::edit_profile::within;
 use crate::failure::failure_text;
-use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::PluginInfo;
@@ -576,13 +575,9 @@ impl SettingsForm {
         labelled(
             label.clone().into(),
             h_flex().child(
-                Button::new(self.field_id(name, "choose"))
-                    .outline()
-                    .label(shown.clone())
-                    .icon(Icon::CaretDown.sized(14.))
-                    .accessibility_label(label.clone())
-                    .accessibility_description(shown)
-                    .named_menu(label, move |menu, _, _| {
+                dropdown(self.field_id(name, "choose"), label.clone(), shown).named_menu(
+                    label,
+                    move |menu, _, _| {
                         let none = {
                             let (view, field) = (view.clone(), field.clone());
                             PopupMenuItem::new(tr::plugins::no_choice())
@@ -605,7 +600,8 @@ impl SettingsForm {
                                     }),
                             )
                         })
-                    }),
+                    },
+                ),
             ),
         )
         .children(help)

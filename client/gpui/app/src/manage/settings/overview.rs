@@ -10,7 +10,7 @@ use crate::failure::failure_text;
 use crate::manage::menus::{LEVELS, level_name};
 use crate::manage::picker::MemberPicker;
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::nickname_form::NicknameForm;
 use crate::settings_search::index::CommunityContext;
 use crate::settings_search::{Setting, anchor};
@@ -476,41 +476,39 @@ impl Overview {
                 .gap_1()
                 .child(labelled(
                     tr::community_settings::default_channel_label().into(),
-                    Button::new("default-channel")
-                        .outline()
-                        .label(shown)
-                        .icon(crate::icons::Icon::CaretDown.sized(14.))
-                        .accessibility_label(tr::community_settings::default_channel_label())
-                        .named_menu(
-                            tr::community_settings::default_channel_label(),
-                            move |menu, _, _| {
-                                texts.iter().fold(menu, |menu, (id, name)| {
-                                    let (id, view) = (*id, view.clone());
-                                    menu.item(
-                                        PopupMenuItem::new(format!("# {name}"))
-                                            .checked(chosen == Some(id))
-                                            .on_click(move |_, window, cx| {
-                                                if chosen == Some(id) {
-                                                    return;
-                                                }
-                                                let _ = view.update(
-                                                    cx,
-                                                    |overview: &mut Overview, cx| {
-                                                        overview.update(
-                                                            CommunityUpdateRequest {
-                                                                default_channel: Some(Some(id)),
-                                                                ..Default::default()
-                                                            },
-                                                            window,
-                                                            cx,
-                                                        )
-                                                    },
-                                                );
-                                            }),
-                                    )
-                                })
-                            },
-                        ),
+                    dropdown(
+                        "default-channel",
+                        tr::community_settings::default_channel_label(),
+                        shown,
+                    )
+                    .named_menu(
+                        tr::community_settings::default_channel_label(),
+                        move |menu, _, _| {
+                            texts.iter().fold(menu, |menu, (id, name)| {
+                                let (id, view) = (*id, view.clone());
+                                menu.item(
+                                    PopupMenuItem::new(format!("# {name}"))
+                                        .checked(chosen == Some(id))
+                                        .on_click(move |_, window, cx| {
+                                            if chosen == Some(id) {
+                                                return;
+                                            }
+                                            let _ =
+                                                view.update(cx, |overview: &mut Overview, cx| {
+                                                    overview.update(
+                                                        CommunityUpdateRequest {
+                                                            default_channel: Some(Some(id)),
+                                                            ..Default::default()
+                                                        },
+                                                        window,
+                                                        cx,
+                                                    )
+                                                });
+                                        }),
+                                )
+                            })
+                        },
+                    ),
                 ))
                 .child(hint(tr::community_settings::default_channel_hint(), cx));
             anchor(Setting::CommunityDefaultChannel, choice, cx)

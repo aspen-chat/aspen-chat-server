@@ -6,6 +6,7 @@ use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
 use aspen_client_core::presence::{status_description, status_name};
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
+use aspen_gpui::settings::Section;
 use aspen_wire::user::UserOnlineStatus;
 use aspen_wire::{ChannelId, MessageId};
 use futures::future::LocalBoxFuture;
@@ -487,9 +488,74 @@ pub fn reveal_in(
     );
 }
 
-/// [`reveal_in`] Settings, for the control labelled `label`.
-pub fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+/// Shows `section` of Settings, which is open, by pressing its tab, going back to the list first
+/// where one pane shows a section in its place.
+pub fn show_section(cx: &mut HeadlessAppContext, window: AnyWindowHandle, section: Section) {
+    let tab = section.tab_id();
+    settle_on(cx, window, "Settings", |window| {
+        window.try_find(Section::Account.tab_id()).is_some()
+            || window.try_find("settings-back").is_some()
+    });
+    for id in ["settings-back".into(), tab.clone()] {
+        cx.update_window(window, |_, window, cx| {
+            if let Some(button) = window.try_find(id) {
+                click(window, &button, cx);
+            }
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+    settle_on(cx, window, &format!("{tab}'s section"), |window| {
+        window
+            .try_find("settings")
+            .is_some_and(|panel| panel.label() == Some(section.name().as_str()))
+    });
+}
+
+/// Shows `section` of Settings and scrolls the control labelled `label` into view in it.
+pub fn reveal_in_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    section: Section,
+    label: &str,
+) {
+    show_section(cx, window, section);
     reveal_in(cx, window, label, |window| window.try_find("settings"));
+}
+
+/// Shows `section` of Settings and chooses `name` from the menu that its button `button` opens.
+pub fn choose_in_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    section: Section,
+    button: &'static str,
+    name: &str,
+) {
+    show_section(cx, window, section);
+    reveal_where(
+        cx,
+        window,
+        button,
+        |window| window.try_find(button),
+        |window| window.try_find("settings"),
+    );
+    cx.update_window(window, |_, window, cx| {
+        let button = window.find(button);
+        click(window, &button, cx);
+    })
+    .unwrap();
+    click_menu_item(cx, window, name);
+}
+
+/// Chooses the language named `name` in Settings, which is open.
+pub fn choose_language(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    choose_in_settings(
+        cx,
+        window,
+        Section::Language,
+        "settings-language-choice",
+        name,
+    );
 }
 
 /// [`reveal_in`] for the element `target` finds, which `what` names in a failure.
@@ -544,14 +610,6 @@ pub fn reveal_where(
         cx.run_until_parked();
     }
     panic!("{what} never scrolled into view");
-}
-
-/// Settings' scrolled sections, for [`reveal`].
-pub fn settings_scroller(window: &Window) -> Option<ElementSnapshot> {
-    window
-        .find_all_by_role(Role::ScrollView)
-        .into_iter()
-        .find(|element| within(element, "settings"))
 }
 
 /// Whether `element` lies inside the element whose id is the name `id`, or the name `id` with
@@ -785,15 +843,11 @@ pub fn turn_on_notifications(
 ) {
     click_label(cx, window, &tr::settings::title());
     let desktop = tr::notifications::desktop();
-    settle(cx, window, |window| {
-        !window.find_all_by_label(&desktop).is_empty()
-    });
-    reveal_in_settings(cx, window, &desktop);
+    reveal_in_settings(cx, window, Section::Notifications, &desktop);
     click_label(cx, window, &desktop);
     settle(cx, window, |window| {
         window.find_by_label(&desktop).checked() == Some(true)
     });
-    reveal_in_settings(cx, window, &tr::settings::notification_output());
     save(cx, window, directory, "settings");
     cx.update_window(window, |_, window, cx| window.press("escape", cx))
         .unwrap();

@@ -22,6 +22,7 @@ use aspen_client_api::operations::{
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
+use aspen_gpui::settings::Section;
 use aspen_wire::{MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
@@ -32,7 +33,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
     BoxOf, Screen, click, click_at, is_message_box, linger, no_close_only_buttons, press, save,
-    shows_box, sign_in, type_into,
+    show_section, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -232,6 +233,21 @@ fn main() {
     let started = reply(&mine, "Starting a thread about the release");
     let thread = started.channel_id;
     reply(&theirs, "A reply in the thread, from the other side");
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me);
+    settle(&mut cx, window, "general", |window| {
+        shows_box(window, "general")
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    click_where(&mut cx, window, &tr::activity::open(), |element| {
+        within(element, "rail")
+    });
+    settle(&mut cx, window, "the feed", |window| {
+        shows(window, &tr::activity::tab_mentions())
+    });
+    // Once the feed is shown rather than the channel, which would read it on sight.
     let mention: MessageId = support::post(
         &io,
         &origin,
@@ -245,14 +261,6 @@ fn main() {
     for pinned in [seeded.newest, mention] {
         block_on(mine.call(operations::pin_message(&pinned))).expect("pinning");
     }
-
-    let mut cx = support::drive::app();
-    let window = sign_in(&mut cx, &io, &origin, &me);
-    settle(&mut cx, window, "general", |window| {
-        shows_box(window, "general")
-    });
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
 
     activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
     saved(&mut cx, window, &mine, [seeded.newest, mention], &directory);
@@ -327,9 +335,6 @@ fn activity(
     thread: aspen_wire::ChannelId,
     directory: &Path,
 ) {
-    click_where(cx, window, &tr::activity::open(), |element| {
-        within(element, "rail")
-    });
     // The channel's entry, with its count, and the thread's.
     settle(cx, window, "the Unread tab's entries", |window| {
         shows(window, &tr::activity::mark_all_read())
@@ -884,33 +889,33 @@ fn named(window: &mut Window, id: &str) -> Option<ElementSnapshot> {
     )
 }
 
-/// The settings search: a query nothing matches says so, and picking what one finds empties the
-/// field and scrolls the setting, below the fold, into the sections' view.
+/// The settings search on one pane: a query nothing matches says so, and picking what one finds
+/// shows its section and scrolls the setting, below the fold, into view.
 fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     click_where(cx, window, &tr::settings::title(), |_| true);
     settle(cx, window, "settings", |window| {
         shows(window, &tr::sign_out())
     });
-    // Settings' sections in one column, as a narrow window lays them out, so the setting looked
-    // for lies below the fold: in columns it may not.
-    cx.simulate_window_resize(window, size(px(600.), px(720.)));
-    settle(cx, window, "settings in one column", |window| {
-        let lefts: std::collections::BTreeSet<i32> = (0..)
-            .map_while(|at| window.try_find(SharedString::from(format!("plane-{at}"))))
-            .map(|plane| f32::from(plane.bounds().left()).round() as i32)
-            .collect();
-        lefts.len() == 1
-    });
-    let announce = tr::settings::announce_messages();
+    // One pane, in a window short enough that the setting looked for lies below its section's
+    // fold.
+    cx.simulate_window_resize(window, size(px(600.), px(560.)));
+    show_section(cx, window, Section::Appearance);
+    let sought = tr::settings::name_colors();
     let below = cx
         .update_window(window, |_, window, _| {
-            !scrolled_into_view(window, "settings", &announce)
+            !scrolled_into_view(window, "settings", &sought)
         })
         .unwrap();
     assert!(
         below,
         "the setting looked for is in view before the search scrolls to it"
     );
+    // Back to the list, which the search stands over.
+    cx.update_window(window, |_, window, cx| {
+        let back = window.find("settings-back");
+        click(window, &back, cx);
+    })
+    .unwrap();
 
     type_into(cx, window, &tr::setting_search::label(), "zzqx");
     settle(cx, window, "that nothing matched", |window| {
@@ -920,8 +925,8 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     for _ in 0.."zzqx".len() {
         press(cx, window, "backspace");
     }
-    let going = "setting-go-user.accessibility.announce";
-    type_into(cx, window, &tr::setting_search::label(), "read out");
+    let going = "setting-go-user.appearance.nameColors";
+    type_into(cx, window, &tr::setting_search::label(), &sought);
     settle(cx, window, "the setting found", |window| {
         named(window, going).is_some()
     });
@@ -952,7 +957,7 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
                 let drawn = window.try_find("setting-outline").is_some();
                 (
                     drawn,
-                    scrolled_into_view(window, "settings", &announce) && drawn,
+                    scrolled_into_view(window, "settings", &sought) && drawn,
                 )
             })
             .unwrap();
@@ -968,15 +973,6 @@ fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    cx.update_window(window, |_, window, _| {
-        let typed = window
-            .find_by_label(&tr::setting_search::label())
-            .value()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(typed.is_empty(), "the field still holds {typed:?}");
-    })
-    .unwrap();
     save(cx, window, directory, "settings-search-revealed");
     // The outline goes on the executor's clock, which stands still here unless moved, so it is
     // moved with real time, by which the fade is drawn; not with the time the screens took to

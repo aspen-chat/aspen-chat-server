@@ -12,7 +12,7 @@ use crate::announce::author_of;
 use crate::markdown::{SpoilerKey, vouched, words};
 use crate::replies::{Original, person_name};
 use aspen_client_core::emoji::custom_id_of;
-use aspen_client_core::i18n::tr;
+use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::{Shown, Sorted};
 use aspen_client_core::plugins::plugin_text;
 use aspen_client_core::polls::choice_name;
@@ -419,14 +419,15 @@ impl Teller<'_> {
 }
 
 /// `parts` said one after another, those with nothing to say left out: parted by a comma, for the
-/// pause a voice makes at one, but where a part ends with a mark a voice pauses at already.
+/// pause a voice makes at one, but where a part ends with a mark a voice pauses at already. The
+/// direction marks of the catalogue's strings, which a screen reader may name, are left out.
 pub(crate) fn joined(parts: impl IntoIterator<Item = String>) -> String {
     let mut whole = String::new();
     for part in parts.into_iter().filter(|part| !part.trim().is_empty()) {
         if let Some(last) = whole.chars().next_back() {
             whole.push_str(if pauses(last) { " " } else { ", " });
         }
-        whole.push_str(part.trim());
+        whole.push_str(i18n::inside(part).trim());
     }
     whole
 }

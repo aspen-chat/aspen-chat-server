@@ -4,8 +4,9 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, the title bar Linux's window draws (held out of the tree), a
-//! misspelled word and its menu, a message's menu, a dialog, community settings' tabs, Settings and
-//! its search, Sign-in and security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
+//! misspelled word and its menu, a message's menu, a dialog, community settings' tabs, each section
+//! of Settings (whose list must be tabs that each say their place, the one shown chosen, beside a
+//! panel it names) and its search, Sign-in and security, Email where the deployment sends mail, a thread's panel, a channel's pins, message
 //! search, a sound's player where this build plays sounds, a person's menu, a voice channel's call
 //! and the dialog offering a file in it where this build has WebRTC (failing without it where
 //! `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages, the question a dialog asks
@@ -55,6 +56,7 @@ use aspen_client_core::net::MemoryStorage;
 use aspen_client_io::{Io, Profile};
 use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::live::CallAudio;
+use aspen_gpui::settings::Section;
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -64,7 +66,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
     BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, open_channel,
-    press, reveal, save, settle, shows_box, type_into, type_into_box,
+    press, reveal, save, settle, show_section, shows_box, type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -135,6 +137,130 @@ fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: El
         window.pointer_up(at, MouseButton::Right, cx);
     })
     .unwrap();
+}
+
+/// Every node of `tree` whose role is `role`.
+#[cfg(target_os = "linux")]
+fn of_role<'a>(tree: &'a Value, role: &str) -> Vec<&'a Value> {
+    let mut found = Vec::new();
+    let mut waiting = vec![tree];
+    while let Some(node) = waiting.pop() {
+        if node["role"] == role {
+            found.push(node);
+        }
+        waiting.extend(node["children"].as_array().into_iter().flatten().rev());
+    }
+    found
+}
+
+/// Each section of Settings, which is open, shown by its tab and audited. The list says of each
+/// section its name, whether it is the one shown, and its place, and nothing more.
+#[cfg(target_os = "linux")]
+fn settings_sections(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    audit: &impl Fn(&mut HeadlessAppContext, &mut atspi::Auditor, &str, Value) -> Value,
+) {
+    use strum::VariantArray as _;
+    let offered: Vec<Section> = cx
+        .update_window(window, |_, window, _| {
+            Section::VARIANTS
+                .iter()
+                .copied()
+                .filter(|section| window.try_find(section.tab_id()).is_some())
+                .collect()
+        })
+        .unwrap();
+    assert!(offered.len() > 1, "Settings lists {offered:?}");
+    let place = |at: usize| (at.to_string(), offered.len().to_string());
+    for shown in &offered {
+        show_section(cx, window, *shown);
+        let screen = shown.tab_id();
+        let tree = audit(cx, auditor, &screen, json!({}));
+        let lists: Vec<&Value> = of_role(&tree, "page tab list")
+            .into_iter()
+            .filter(|list| list["name"] == tr::settings::title().as_str())
+            .collect();
+        let [list] = lists[..] else {
+            panic!("{screen}: {} lists of sections", lists.len());
+        };
+        let has = |node: &Value, state: &str| {
+            node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|held| held == state))
+        };
+        let said: Vec<_> = of_role(list, "page tab")
+            .into_iter()
+            .map(|tab| {
+                (
+                    tab["name"].as_str().unwrap_or_default().to_owned(),
+                    tab["description"].as_str().unwrap_or_default().to_owned(),
+                    has(tab, "selected"),
+                    has(tab, "focused"),
+                    (
+                        tab["attributes"]["posinset"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        tab["attributes"]["setsize"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                )
+            })
+            .collect();
+        let expected: Vec<_> = offered
+            .iter()
+            .enumerate()
+            .map(|(at, section)| {
+                let here = section == shown;
+                (section.name(), String::new(), here, here, place(at + 1))
+            })
+            .collect();
+        if said != expected {
+            auditor.violations.push(format!(
+                "{screen}: the list says {said:?}, not {expected:?}"
+            ));
+        }
+        // By which a screen reader moves from one group of a section to the next.
+        let headings: Vec<(&str, &str)> = of_role(&tree, "heading")
+            .into_iter()
+            .filter_map(|heading| {
+                Some((
+                    heading["name"].as_str()?,
+                    heading["attributes"]["level"].as_str()?,
+                ))
+            })
+            .collect();
+        let (name, accounts, blocked) = (
+            shown.name(),
+            tr::accounts::heading(),
+            tr::blocking::blocked_users(),
+        );
+        let wanted = std::iter::once((name.as_str(), "3")).chain(match shown {
+            Section::Account => Some((accounts.as_str(), "4")),
+            Section::Privacy => Some((blocked.as_str(), "4")),
+            _ => None,
+        });
+        for heading in wanted {
+            if !headings.contains(&heading) {
+                auditor.violations.push(format!(
+                    "{screen}: no heading {heading:?} among {headings:?}"
+                ));
+            }
+        }
+        // AT-SPI has no role for a tab's panel, which is a scroll pane there, as a browser's is.
+        if !of_role(&tree, "scroll pane")
+            .iter()
+            .any(|panel| panel["name"] == shown.name().as_str())
+        {
+            auditor
+                .violations
+                .push(format!("{screen}: no panel is named by its tab"));
+        }
+    }
 }
 
 /// The dashboard's tabs this client draws, each opened from its rail of tabs and audited.
@@ -602,7 +728,7 @@ fn main() {
         window.try_find_by_label(&tr::sign_out()).is_some()
     });
     linger(&mut cx, window, Duration::from_secs(1));
-    audit(&mut cx, &mut auditor, "settings", json!({}));
+    settings_sections(&mut cx, window, &mut auditor, &audit);
     // What the settings search finds, emptied again for the sections that follow.
     let query = "volume";
     type_into(&mut cx, window, &tr::setting_search::label(), query);
@@ -617,6 +743,7 @@ fn main() {
     for _ in query.chars() {
         press(&mut cx, window, "backspace");
     }
+    show_section(&mut cx, window, Section::Account);
     reveal(&mut cx, window, &tr::security::open());
     click_label(&mut cx, window, &tr::security::open());
     settle(&mut cx, window, |window| {
@@ -657,6 +784,7 @@ fn main() {
         println!("email was not audited: the deployment sends no mail");
     }
     // Manage bots, which Settings offers once developer mode is on.
+    show_section(&mut cx, window, Section::Developer);
     reveal(&mut cx, window, &tr::bots::developer_mode());
     cx.update_window(window, |_, window, cx| {
         let mode =
@@ -692,7 +820,9 @@ fn main() {
     // Past the ten seconds an arrival is read out within, as the web client's
     // (`announce::FRESH_MS`), so turning the setting on does not read it.
     linger(&mut cx, window, Duration::from_secs(10));
-    // Pressed as a screen reader presses it, below the fold of Settings' scrolled sections.
+    // Pressed as a screen reader presses it.
+    show_section(&mut cx, window, Section::Accessibility);
+    linger(&mut cx, window, Duration::from_millis(300));
     auditor.press("check box", &tr::settings::announce_messages());
     linger(&mut cx, window, Duration::from_millis(300));
     press(&mut cx, window, "escape");
@@ -1093,11 +1223,7 @@ fn main() {
     // Several accounts: Settings listing them, adding one with the sign-in forms, and the
     // switcher's menu.
     click_label(&mut cx, window, &tr::settings::title());
-    settle(&mut cx, window, |window| {
-        window
-            .try_find_by_label(&tr::accounts::use_several())
-            .is_some()
-    });
+    show_section(&mut cx, window, Section::Account);
     reveal(&mut cx, window, &tr::accounts::use_several());
     click_label(&mut cx, window, &tr::accounts::use_several());
     settle(&mut cx, window, |window| {

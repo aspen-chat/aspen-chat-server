@@ -3380,6 +3380,15 @@ impl Interactivity {
                 });
 
                 if is_focused {
+                    // Aspen fork: a key context a binding of Enter can give way to, since a
+                    // binding is matched before the element hears the key.
+                    if !click_listeners.is_empty()
+                        && self.key_context.is_none()
+                        && !self.override_role.is_some_and(not_pressed_by_enter)
+                        && let Some(context) = KeyContext::parse(PRESSED_BY_ENTER).log_err()
+                    {
+                        window.set_key_context(context);
+                    }
                     // Record the focus generation at which an enter/space key
                     // down event happened on this element. The next key up
                     // event will be mapped to a click event if both of the
@@ -4062,6 +4071,17 @@ fn typed_into(role: accesskit::Role) -> bool {
             | Role::UrlInput
             | Role::EditableComboBox
     )
+}
+
+/// Aspen fork: the key context of the focused element while Enter presses it: one with click
+/// listeners and no key context of its own, but for the roles of [`not_pressed_by_enter`].
+pub const PRESSED_BY_ENTER: &str = "PressedByEnter";
+
+/// Aspen fork: the roles of controls whose Enter is their form's, as in a page: those a person
+/// types into, and those Space changes.
+fn not_pressed_by_enter(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    typed_into(role) || matches!(role, Role::CheckBox | Role::RadioButton | Role::Switch)
 }
 
 /// Aspen fork: the roles of controls a person presses, which offer the Click action when they

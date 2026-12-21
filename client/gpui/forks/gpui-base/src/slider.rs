@@ -711,6 +711,8 @@ pub struct Slider {
     accessibility_label: Option<SharedString>,
     /// Aspen fork: see [`Slider::accessibility_value_text`].
     accessibility_value_text: Option<SharedString>,
+    /// Aspen fork: see [`Slider::accessibility_description`].
+    accessibility_description: Option<SharedString>,
     focus: Option<FocusHandle>,
     base: Div,
     children: Vec<AnyElement>,
@@ -724,6 +726,7 @@ impl Slider {
             disabled: false,
             accessibility_label: None,
             accessibility_value_text: None, // Aspen fork
+            accessibility_description: None, // Aspen fork
             focus: None,
             base: div(),
             children: Vec::new(),
@@ -761,6 +764,13 @@ impl Slider {
     /// named in words ("Normal"). The numeric value is still set, for moving it.
     pub fn accessibility_value_text(mut self, text: impl Into<SharedString>) -> Self {
         self.accessibility_value_text = Some(text.into());
+        self
+    }
+
+    /// Aspen fork: what assistive technology says of the slider after its name and value, as a
+    /// hint drawn beneath it says.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
 
@@ -813,6 +823,9 @@ impl RenderOnce for Slider {
             // Aspen fork.
             .when_some(self.accessibility_value_text, |this, text| {
                 this.aria_value(text)
+            })
+            .when_some(self.accessibility_description, |this, description| {
+                this.aria_description(description)
             })
             .aria_numeric_value(state.value().end() as f64)
             .aria_min_numeric_value(state.min_value() as f64)

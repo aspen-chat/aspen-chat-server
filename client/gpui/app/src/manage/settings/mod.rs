@@ -171,6 +171,7 @@ impl Render for CommunitySettings {
                         settings.go(pick.setting, pick.tab, window, cx)
                     });
                 },
+                window,
                 cx,
             );
             return v_flex()

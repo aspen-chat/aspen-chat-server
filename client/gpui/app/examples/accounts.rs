@@ -30,6 +30,7 @@ use aspen_client_core::accounts::AccountRegistry;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, MemoryStorage, SERVER_URL_KEY, Storage};
 use aspen_client_io::{Io, Profile};
+use aspen_gpui::settings::Section;
 use aspen_wire::ChannelId;
 use aspen_wire::message_enum::Community;
 use aspen_wire::report::BuiltinCategory;
@@ -42,8 +43,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    Kept, WINDOW, answer_yes, click_label, hover_newest, linger, open, reveal, save, shows_box,
-    sign_in_into, type_into, type_into_box,
+    Kept, WINDOW, answer_yes, click_label, hover_newest, linger, open, reveal, reveal_in_settings,
+    save, shows_box, sign_in_into, type_into, type_into_box,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -279,8 +280,7 @@ fn main() {
     // home's list; its community leaves the rail.
     press_label(&mut cx, window, &tr::settings::title());
     let leave = tr::deployments::leave_label(&other_domain);
-    wait_for(&mut cx, window, &leave);
-    reveal(&mut cx, window, &leave);
+    reveal_in_settings(&mut cx, window, Section::OtherServers, &leave);
     save(&mut cx, window, &directory, "other-servers");
     click_label(&mut cx, window, &leave);
     linger(&mut cx, window, Duration::from_millis(300));
@@ -299,6 +299,17 @@ fn main() {
         "the rail without the other server",
         |window| !shows(window, &foreign_row),
     );
+    // The section went with the last server, and whoever was in it is taken to the first.
+    settle(&mut cx, window, "Settings' first section", |window| {
+        window.try_find(Section::OtherServers.tab_id()).is_none()
+            && window
+                .find(Section::Account.tab_id())
+                .try_focused()
+                .ok()
+                .flatten()
+                == Some(true)
+            && window.find("settings").label() == Some(Section::Account.name().as_str())
+    });
     cx.update_window(window, |_, window, cx| window.press("escape", cx))
         .unwrap();
     linger(&mut cx, window, Duration::from_millis(500));
@@ -479,8 +490,7 @@ fn several_accounts(
 ) {
     press_label(cx, window, &tr::settings::title());
     let several = tr::accounts::use_several();
-    wait_for(cx, window, &several);
-    reveal(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     wait_for(cx, window, &tr::accounts::add());
     reveal(cx, window, &tr::accounts::add());
@@ -517,8 +527,7 @@ fn several_accounts(
 
     // Turning several accounts off asks first while another is held; keeping them keeps it.
     press_label(cx, window, &tr::settings::title());
-    wait_for(cx, window, &several);
-    reveal(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     wait_for(cx, window, &tr::accounts::turn_off());
     reveal(cx, window, &tr::accounts::turn_off());
@@ -549,8 +558,7 @@ fn several_accounts(
 
     // Alone, turning it off asks nothing, and the switcher goes.
     press_label(cx, window, &tr::settings::title());
-    wait_for(cx, window, &several);
-    reveal(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     cx.update_window(window, |_, window, cx| window.press("escape", cx))
         .unwrap();
@@ -574,8 +582,7 @@ fn kept_when_turned_off(
 ) {
     press_label(cx, window, &tr::settings::title());
     let several = tr::accounts::use_several();
-    wait_for(cx, window, &several);
-    reveal(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     wait_for(cx, window, &tr::accounts::add());
     reveal(cx, window, &tr::accounts::add());
@@ -596,8 +603,7 @@ fn kept_when_turned_off(
 
     // Turning several off asks first, then keeps the account in front.
     press_label(cx, window, &tr::settings::title());
-    wait_for(cx, window, &several);
-    reveal(cx, window, &several);
+    reveal_in_settings(cx, window, Section::Account, &several);
     click_label(cx, window, &several);
     wait_for(cx, window, &tr::accounts::turn_off());
     reveal(cx, window, &tr::accounts::turn_off());
