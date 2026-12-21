@@ -1781,6 +1781,8 @@
     "discard": "Descartar"
   },
   "heard": {
+    "messages": "Mensajes",
+    "moving": "Las flechas arriba y abajo recorren los mensajes. Tab entra en uno.",
     "spoiler": "spoiler oculto",
     "quote": "Cita: {text}",
     "ticked": "Hecho: {text}",

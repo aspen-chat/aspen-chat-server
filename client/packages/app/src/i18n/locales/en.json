@@ -1783,6 +1783,8 @@
     "discard": "Discard"
   },
   "heard": {
+    "messages": "Messages",
+    "moving": "Up and down arrows move between messages. Tab goes into one.",
     "spoiler": "hidden spoiler",
     "quote": "Quote: {text}",
     "ticked": "Done: {text}",

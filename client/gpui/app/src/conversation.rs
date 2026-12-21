@@ -3977,6 +3977,9 @@ impl Render for Conversation {
                         }
                     }))
                     .role(Role::ScrollView)
+                    // Said as focus comes into the list, and not again from one row to another.
+                    .aria_label(tr::heard::messages())
+                    .aria_description(tr::heard::moving())
                     .on_key_down(
                         cx.listener(|conversation, event: &KeyDownEvent, window, cx| {
                             conversation.rows_key_down(event, window, cx)
