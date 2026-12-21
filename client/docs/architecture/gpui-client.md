@@ -1242,7 +1242,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 - **The panes' widths**, the channel list's (`CHANNEL_LIST`), the member list's (`MEMBER_LIST`), and
   the thread panel's (`THREAD_PANEL`), are device preferences (`spec/preference_vectors.json`), each
   set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
-  it, whose arrows follow the reading direction.
+  it, whose arrows follow the reading direction. While the channel is short of `CHANNEL_ROOM` beside
+  them (`home::room::given_way`), the channel list gives way toward its narrowest, the reader having
+  opened the thread to read it, and then the thread's panel toward its; worked out on each draw and
+  never kept, so the kept widths come back with the room. An edge says, and moves from, the width
+  its pane is drawn at, so a drag of a pane that gives way starts where its edge is; dragged wider
+  than the room allows, a pane stops where the channel would be short, and keeps the width it
+  stopped at. Pressed and let go of without a drag, an edge is no longer held.
 - **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
   is its channel list and the DMs' their list, a channel or a DM shows alone, its header leading
   with the way back and its title the page's heading, at level 1 (`layout::pane_heading_level`;

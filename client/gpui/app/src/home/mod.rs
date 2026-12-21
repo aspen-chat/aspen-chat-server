@@ -1550,6 +1550,7 @@ impl Render for Home {
         // On one pane an open thread's panel is the page in its channel's place, the whole width
         // with no edge to drag (`ThreadPanel`); beside its channel it is complementary.
         let thread_alone = one_pane && self.thread.is_some() && !screen_failed;
+        self.give_way(!one_pane && self.admin.is_none() && !screen_failed, window);
         let thread = self
             .thread
             .clone()
@@ -1573,7 +1574,7 @@ impl Render for Home {
                         cx,
                     );
                     pane.role(Role::Complementary)
-                        .w(px(self.thread_pane.width(&self.sync)))
+                        .w(px(self.thread_pane.drawn_width(&self.sync)))
                         .flex_none()
                         .child(edge)
                 };
@@ -1609,7 +1610,7 @@ impl Render for Home {
         }
         let width = match &self.admin {
             Some(_) => self.admin_pane.width(&self.home_sync),
-            None => self.pane.width(&self.sync),
+            None => self.pane.drawn_width(&self.sync),
         };
         let (call_bar, bar_beneath) = match above {
             true => (None, call_bar),

@@ -8,7 +8,10 @@
 //! narrower has not, a list the reader hid stays hidden through it all, and a list kept narrower
 //! by its edge's keys stands beside a thread at 1300 px. With a thread's panel and the member list
 //! open, at 1024, 1100 and 1344 px, the channel's header keeps its buttons whole, beside its name
-//! and how many are online, never over them. The
+//! and how many are online, never over them. While the channel is short of 360 px, the channel list
+//! gives way toward its narrowest and then the thread's panel toward its, as drawn and as their
+//! edges say, and the widths kept come back with the room; an edge dragged moves from where it is
+//! drawn, and one dragged wider than the room allows stops, and keeps where it stopped. The
 //! deployment must allow registration without an invite. A development build only, since the
 //! address is plain HTTP at this machine.
 
@@ -21,7 +24,7 @@ mod support;
 
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use support::drive::{
@@ -46,6 +49,7 @@ fn main() {
     let window = sign_in_at(cx, &io, &origin, &name, size(px(WIDTHS[1]), px(720.)));
     settle(cx, window, |window| shows_box(window, "general"));
     stepping_aside(cx, window, &directory);
+    giving_way(cx, window, &directory);
     resize(cx, window, WIDTHS[1]);
     open_thread(cx, window);
     for width in WIDTHS {
@@ -182,6 +186,155 @@ fn stepping_aside(cx: &mut HeadlessAppContext, window: AnyWindowHandle, director
     );
     click_label(cx, window, &tr::threads::close());
     members_are(cx, window, directory, "aside-done", Members::Beside);
+}
+
+/// What the edge named `pane` says its pane's width is, which is the width it is drawn at.
+fn edge_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pane: String) -> f64 {
+    let edge = tr::layout::resize_pane(pane);
+    cx.update_window(window, |_, window, _| {
+        window
+            .find_by_label(&edge)
+            .numeric_value()
+            .expect("the edge's width")
+    })
+    .unwrap()
+}
+
+/// Fails unless at `width` px the channel list and the thread's panel are drawn `list` and
+/// `thread` wide, and the channel beside them `channel`.
+fn widths_are(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+    name: &str,
+    [list, thread, channel]: [f64; 3],
+) {
+    settle(cx, window, |_| true);
+    save(cx, window, directory, name);
+    let drawn = [
+        edge_width(cx, window, tr::layout::channel_list()),
+        edge_width(cx, window, tr::layout::thread_panel()),
+        cx.update_window(window, |_, window, _| {
+            f64::from(f32::from(
+                window
+                    .try_find("channel-header")
+                    .expect("the header")
+                    .bounds()
+                    .size
+                    .width,
+            ))
+        })
+        .unwrap()
+        .round(),
+    ];
+    assert_eq!(
+        drawn,
+        [list, thread, channel],
+        "{name}: the channel list, the thread's panel, and the channel"
+    );
+}
+
+/// Drags the edge named `pane` by `by` px, rightward where positive, and lets it go.
+fn drag_edge(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pane: String, by: f32) {
+    let edge = tr::layout::resize_pane(pane);
+    cx.update_window(window, |_, window, cx| {
+        let from = window.find_by_label(&edge).bounds().center();
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.render_frame(cx);
+        let steps = (by.abs() / 4.).ceil() as usize;
+        for step in 1..=steps {
+            let at = point(from.x + px(by * step as f32 / steps as f32), from.y);
+            window.pointer_move(at, Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+        }
+        window.pointer_up(point(from.x + px(by), from.y), MouseButton::Left, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx, window, |_| true);
+}
+
+/// The channel list, then the thread's panel, giving way while the channel is short of its room.
+fn giving_way(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    resize(cx, window, 1100.);
+    open_thread(cx, window);
+    members_are(cx, window, directory, "giving-1100", Members::Hidden);
+    widths_are(cx, window, directory, "giving-1100", [292., 384., 360.]);
+    resize(cx, window, 1024.);
+    widths_are(cx, window, directory, "giving-1024", [216., 384., 360.]);
+    resize(cx, window, 1008.);
+    widths_are(cx, window, directory, "giving-1008", [200., 384., 360.]);
+    resize(cx, window, 1007.);
+    widths_are(cx, window, directory, "giving-1007", [200., 383., 360.]);
+    resize(cx, window, 900.);
+    widths_are(cx, window, directory, "giving-900", [200., 300., 336.]);
+    resize(cx, window, 1344.);
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-room-back",
+        [312., 384., 360.],
+    );
+    members_are(cx, window, directory, "giving-room-back", Members::Beside);
+
+    // An edge moves from where it is drawn: the list's, giving 20 px at 1100 px, narrows from 292.
+    resize(cx, window, 1100.);
+    let list = tr::layout::resize_pane(tr::layout::channel_list());
+    click_label(cx, window, &list);
+    press(cx, window, "left");
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-list-narrowed",
+        [276., 384., 376.],
+    );
+    press(cx, window, "enter");
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-list-default",
+        [292., 384., 360.],
+    );
+    // The thread's edge dragged 40 px wider takes it from the list, which gives way further; then
+    // 200 px more stops where the list is at its narrowest, and keeps the width it stopped at.
+    drag_edge(cx, window, tr::layout::thread_panel(), -40.);
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-thread-dragged",
+        [252., 424., 360.],
+    );
+    drag_edge(cx, window, tr::layout::thread_panel(), -200.);
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-thread-stopped",
+        [200., 476., 360.],
+    );
+    resize(cx, window, 1344.);
+    members_are(cx, window, directory, "giving-thread-kept", Members::Hidden);
+    widths_are(
+        cx,
+        window,
+        directory,
+        "giving-thread-kept",
+        [312., 476., 492.],
+    );
+    click_label(
+        cx,
+        window,
+        &tr::layout::resize_pane(tr::layout::thread_panel()),
+    );
+    press(cx, window, "enter");
+    widths_are(cx, window, directory, "giving-done", [312., 384., 360.]);
+    click_label(cx, window, &tr::threads::close());
+    members_are(cx, window, directory, "giving-done", Members::Beside);
 }
 
 /// Opens a new thread on general's newest message, beside the channel.
