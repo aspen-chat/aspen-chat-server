@@ -257,6 +257,22 @@ impl Sync {
         load
     }
 
+    /// [`Sync::load_latest`] for a view opening `channel`, unless the window held reaches the
+    /// latest and the sync [`shows`](Sync::shows): then the view shows it as held, with no read.
+    /// Such a window has taken in every event since it was read, or holds them back to take in
+    /// once the replay is in, or, while a resync reads everything again, is shown as the views
+    /// open already show theirs until its bootstrap lets it go: every way of missing an event
+    /// lets the windows go, as a bootstrap clears them, a connection's gap that its replay cannot
+    /// fill is read again by one (`resync`), and a sync that stopped or whose bootstrap failed is
+    /// not one that shows.
+    pub fn open_latest(&self, channel: ChannelId) -> WindowLoad {
+        let loading = self.0.state.borrow().latest_loads.contains_key(&channel);
+        if !loading && self.shows() && self.write(|store| store.show_latest_window(channel)) {
+            return futures::future::ready(Ok(())).boxed_local().shared();
+        }
+        self.load_latest(channel)
+    }
+
     /// Extends the loaded window backwards by one page. Nothing without a window or older
     /// messages.
     pub fn load_older(&self, channel: ChannelId, watched: Option<Watched>) -> WindowLoad {

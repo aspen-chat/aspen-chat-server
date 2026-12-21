@@ -761,6 +761,131 @@ fn a_window_that_cannot_be_read_with_a_bootstrap_is_left_to_its_view() {
     assert_eq!(window_ids(&h), None);
 }
 
+fn window_reads(h: &Harness) -> usize {
+    h.asked(&format!("/api/v1/channels/{CHANNEL}/messages"))
+}
+
+#[test]
+fn a_view_opening_a_window_held_at_the_latest_while_live_shows_it_with_no_read() {
+    let mut h = live(history(Rc::new(Cell::new(200))), vec![]);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1, "nothing is held: it is read");
+    h.sync
+        .on_event(message_created(&message_at(201), "2027-01-15T07:00:00Z"));
+    h.run();
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1);
+    assert_eq!(window_ids(&h), nth_messages(151..=201));
+}
+
+#[test]
+fn a_window_short_of_the_latest_or_let_go_by_a_bootstrap_is_read_when_a_view_opens_it() {
+    let mut h = live(history(Rc::new(Cell::new(200))), vec![]);
+    assert!(
+        h.pool
+            .run_until(h.sync.load_around(channel_id(), nth_message(100)))
+            .is_ok()
+    );
+    assert!(!window_ends(&h).1, "short of the latest");
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
+    assert!(window_ends(&h).1);
+
+    // A resync, which a gap the stream could not replay starts, lets a window no view keeps go.
+    h.sync.resync();
+    h.run();
+    assert_eq!(window_ids(&h), None);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 3);
+}
+
+#[test]
+fn a_window_held_while_the_stream_reconnects_is_shown_as_held_until_a_gap_is_read_again() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![
+            Connection::ending(vec![ready(true, None), caught_up()]),
+            Connection::open(vec![ready(false, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Reconnecting);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(
+        window_reads(&h),
+        1,
+        "what it missed is replayed or read again"
+    );
+
+    // The new connection's replay may lack some of what was missed: everything is read again,
+    // which lets the window go, and a view opening it then reads it.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(window_ids(&h), None);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
+}
+
+#[test]
+fn a_window_held_while_the_replay_arrives_is_shown_as_held_and_takes_the_replay_in() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![Connection::open(vec![
+            ready(true, None),
+            event(1, message_created(&message_at(201), "2027-01-15T07:00:00Z")),
+        ])],
+    );
+    let read = (151..=200)
+        .map(|n| serde_json::from_value(message_record(&message_at(n), "2027-01-15T06:00:00Z")))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Connecting);
+    h.sync
+        .write(|store| store.replace_window(channel_id(), read, true, true, None));
+    let opened = h.sync.open_latest(channel_id());
+    assert!(h.pool.run_until(opened).is_ok());
+    assert_eq!(window_reads(&h), 0);
+    assert_eq!(window_ids(&h), nth_messages(151..=200));
+    h.sync.on_caught_up();
+    assert_eq!(window_ids(&h), nth_messages(151..=201));
+}
+
+#[test]
+fn a_window_held_by_a_sync_whose_bootstrap_failed_is_read_when_a_view_opens_it() {
+    let failing = Rc::new(Cell::new(false));
+    let fails = Rc::clone(&failing);
+    let answer = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| {
+            if fails.get() && path(request) == "/api/v1/users/@me" {
+                return Some(problem(500, "internal"));
+            }
+            answer(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    failing.set(true);
+    h.sync.resync();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Failed);
+    assert_eq!(
+        window_ends(&h),
+        (true, true),
+        "a failed read lets nothing go"
+    );
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
+}
+
 /// A page older than the window is answered once everything was read again, by when the window
 /// begins elsewhere: put before it, the page would leave out what lies between.
 #[test]

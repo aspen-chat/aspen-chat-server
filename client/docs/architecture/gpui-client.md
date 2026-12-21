@@ -330,7 +330,7 @@ window held (`Sync::load_latest`), so the panel draws the starter and its empty 
 first reply's own Create fills it, as it fills any window at the latest. A window given on the
 announcement goes first in the store's order (`WindowRecency::Unshown`), so threads nobody opens are
 the first let go and never push out one the reader used; a window opened goes last. The panel reads
-the thread only when the store holds no window at the latest for it (`Conversation::thread`). A
+the thread only when the store holds no window at the latest for it (`Sync::open_latest`, below). A
 replayed announcement comes with every reply told since, which the replay applies over the empty
 window; a bootstrap lets every window go with the thread's record, and the panel reads the record
 again before its replies (`Conversation::read_again_if_let_go`). A thread whose count is above 0 is
@@ -362,6 +362,19 @@ reader was. Where that read fails the conversation finds no window and reads its
 written, a video playing, a spoiler opened. A page of history asked for before a bootstrap is
 dropped when it lands, since it may not meet the window the bootstrap brought. The TypeScript client
 lets the list go to its skeleton until the channel is read again, and the edit with it.
+
+Opening a channel, a DM, or a thread whose window the store holds at the latest reads nothing while
+the sync shows what it holds (`Sync::open_latest`, through `Sync::shows`: connecting, live,
+reconnecting, or resyncing): the view shows the window as held, which moves it last among those
+`KEPT_WINDOWS_MAX` trims. Such a window has taken in every event since it was read, or holds them
+back for the replay's end, or is shown as the views already open show theirs while a resync reads
+everything again, whose bootstrap lets it go and has the view read it
+(`Conversation::read_again_if_let_go`): every way of missing an event lets the windows go, as a
+bootstrap clears them, a connection's gap its replay cannot fill is read again by one, and a sync
+that stopped or whose bootstrap failed does not show. A window short of the latest, one let go, and
+any opened while the sync does not show are read. The TypeScript client, once live, reads nothing
+for a channel whose window it holds anywhere (`ChannelScreen.tsx`), and opens one short of the
+latest where it was left.
 
 ## Text
 
