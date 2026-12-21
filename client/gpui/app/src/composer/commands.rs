@@ -530,7 +530,7 @@ impl Field {
                     .when(*marked, |part| {
                         part.px_0p5()
                             .rounded_sm()
-                            .bg(theme.selection)
+                            .bg(theme.list_active)
                             .text_color(theme.primary_hover)
                     })
                     .child(written.clone())
