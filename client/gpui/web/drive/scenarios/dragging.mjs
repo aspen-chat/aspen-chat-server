@@ -3,7 +3,9 @@
 // the finger went past it; a drag presses nothing; a touch that stops a coasting list is only a
 // stop; a finger dragging back through 600 messages moves the view by its own distance alone and
 // never comes to the top of what is loaded; and a finger that brings the list to its latest
-// message pins it there.
+// message pins it there, until a picture arrives under the next finger to touch it: nothing in view
+// moves before that finger lifts. A mouse that holds the thumb of the list's scrollbar holds it
+// alike.
 
 import assert from "node:assert/strict";
 import { api_of } from "../calls.mjs";
@@ -28,15 +30,50 @@ function moved(before, after, distance, what) {
 }
 
 /** The phone in the empty channel at `path`, its history served in place of nothing. */
-async function in_history(signed_in, path, like, options) {
-  const app = await signed_in(null, PHONE);
+async function in_history(signed_in, path, like, options, context = PHONE) {
+  const app = await signed_in(null, context);
   const read = await serve_history(app, path.split("/").at(-1), like, options);
   const api = api_of(app);
   await app.goto(path);
   await app.find(/^600: /);
-  // The pictures already in view have settled.
+  return { app, api, read, finger: context === PHONE ? await Finger.on(app) : undefined };
+}
+
+/** Every picture on its way has come, and what they moved has settled. */
+async function settled({ app, read }) {
+  let last = await tops(app, VIEW);
+  await app.until(async () => {
+    await app.page.waitForTimeout(500);
+    const each = moves(last, (last = await tops(app, VIEW)));
+    return read.coming === 0 && each.length > 0 && each.every((by) => by === 0);
+  }, "the pictures in view to come");
+}
+
+/** The latest message's picture, of a size nobody said, comes while a hand holds the list, by `take`
+ *  until `let_go`: what is in view stays as it is, and the list goes to its end again once let go
+ *  of. */
+async function arriving({ app, read, come }, within, take, let_go) {
+  await app.until(() => read.coming === 1, "every picture but the latest message's to come");
+  await take();
+  const before = await tops(app, within);
+  come();
+  await app.until(() => read.coming === 0, "the latest message's picture to come");
+  // Longer than it takes to be drawn, and than a finger takes to count as held.
   await app.page.waitForTimeout(2_000);
-  return { app, api, read, finger: await Finger.on(app) };
+  moved(before, await tops(app, within), 0, "a picture arriving under a hand");
+  await let_go();
+  await app.until(async () => {
+    const each = moves(before, await tops(app, within));
+    return each.length > 0 && each.every((by) => by < -50);
+  }, "the list to go to its end once let go of");
+}
+
+/** The history with the latest message's picture held back until `come` is called. */
+async function held_back(signed_in, path, like, context) {
+  let come;
+  const held = new Promise((resolve) => (come = resolve));
+  const late = (n) => (n === COUNT ? held : undefined);
+  return { ...(await in_history(signed_in, path, like, { late }, context)), come };
 }
 
 /** A first move within the slop moves nothing, and one past it moves the view by what is past. */
@@ -172,7 +209,41 @@ export default async function the_list_under_a_finger({ signed_in }) {
   const path = shown();
   await first.close();
 
+  const touched = await held_back(signed_in, path, like);
+  await arriving(
+    touched,
+    VIEW,
+    async () => {
+      await touched.finger.down({ x: X, y: 200 });
+      await touched.finger.place({ x: X, y: 200 + SLOP - 1 });
+    },
+    () => touched.finger.up(),
+  );
+  assert.deepEqual(touched.app.errors, []);
+  await touched.app.close();
+
+  const wide = await held_back(signed_in, path, like, {});
+  const { mouse } = wide.app.page;
+  const side = (await wide.app.find("Resize the member list", "Splitter")).bounds;
+  const box = (await wide.app.find("Message", "MultilineTextInput")).bounds;
+  const list = { x: 0, y: VIEW.y, width: side.x, height: box.y - VIEW.y };
+  await arriving(
+    wide,
+    list,
+    async () => {
+      // Well inside the thumb, which is at the end of its track, along the list's inline end.
+      await mouse.move(side.x - 6, list.y + list.height - 80, { steps: 4 });
+      await wide.app.page.waitForTimeout(300);
+      await mouse.down();
+      await wide.app.shot("thumb-held");
+    },
+    () => mouse.up(),
+  );
+  assert.deepEqual(wide.app.errors, []);
+  await wide.app.close();
+
   const reading = await in_history(signed_in, path, like);
+  await settled(reading);
   await slop(reading);
   await dragging_back(reading);
   await reading.app.shot("dragged-back");
@@ -186,6 +257,7 @@ export default async function the_list_under_a_finger({ signed_in }) {
     content: (n) =>
       `${n}: https://example.com/${n}/${"a-long-way-round-the-reservoir/".repeat(12)}`,
   });
+  await settled(links);
   await only_a_stop(links);
   await links.app.shot("stopped");
   assert.deepEqual(links.app.errors, []);
