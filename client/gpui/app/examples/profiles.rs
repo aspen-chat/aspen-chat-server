@@ -45,8 +45,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
     BoxOf, choose_in_settings, choose_language, click, click_community_tab, community_tab,
-    is_message_box, linger, reveal_in, reveal_in_settings, save, show_section, shows_box, sign_in,
-    status_choice, type_into, within,
+    is_message_box, linger, open_dms, reveal_in, reveal_in_settings, save, show_section, shows_box,
+    sign_in, status_choice, type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -747,28 +747,6 @@ fn system_card(
     save(cx, window, directory, "card-system");
     press(cx, window, "escape");
     settle(cx, window, "the card closed", |window| !card_open(window));
-}
-
-/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
-fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    let entry = |window: &Window| {
-        window
-            .find_all_by_role(Role::Link)
-            .into_iter()
-            .find(|link| {
-                link.label()
-                    .is_some_and(|label| label.starts_with(&tr::dms::label()))
-            })
-            .expect("the rail's DMs entry")
-    };
-    cx.update_window(window, |_, window, cx| {
-        let entry = entry(window);
-        click(window, &entry, cx);
-    })
-    .unwrap();
-    settle(cx, window, "the DMs", |window| {
-        entry(window).selected() == Some(true) && shows(window, &tr::dms::new_message())
-    });
 }
 
 /// Back to the seeded community's general channel.

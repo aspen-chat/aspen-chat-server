@@ -1278,7 +1278,13 @@ fn main() {
     }
 
     // The DMs, one of them open, whose link is still called by who it is with.
-    support::drive::open_app_link(&mut cx, window, &format!("aspen://app/dms/{}", dm.0));
+    // Opened by the pointer: a link handed to the app brings its window to the front, and the test
+    // platform keeps the window in front past its closing, its tree with it.
+    support::drive::open_dms(&mut cx, window);
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&other).is_some()
+    });
+    click_label(&mut cx, window, &other);
     settle(&mut cx, window, |window| {
         shows_box(window, BoxOf::Dm(&other))
     });

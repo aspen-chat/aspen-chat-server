@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, click, linger, no_close_only_buttons, save, shows_box, sign_in, type_into, type_into_box,
+    BoxOf, click, linger, no_close_only_buttons, open_dms, save, shows_box, sign_in, type_into,
+    type_into_box,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -233,30 +234,6 @@ fn shows(window: &Window, label: &str) -> bool {
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
     cx.update_window(window, |_, window, cx| window.press(key, cx))
         .unwrap();
-}
-
-/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
-fn dms_entry(window: &Window) -> ElementSnapshot {
-    window
-        .find_all_by_role(Role::Link)
-        .into_iter()
-        .find(|link| {
-            link.label()
-                .is_some_and(|label| label.starts_with(&tr::dms::label()))
-        })
-        .expect("the rail's DMs entry")
-}
-
-/// Opens the DMs from the rail.
-fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    cx.update_window(window, |_, window, cx| {
-        let entry = dms_entry(window);
-        click(window, &entry, cx);
-    })
-    .unwrap();
-    settle(cx, window, |window| {
-        dms_entry(window).selected() == Some(true) && shows(window, &tr::dms::new_message())
-    });
 }
 
 /// Chooses `names` in the open people picker by searching for each, then confirms with
