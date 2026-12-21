@@ -15,8 +15,7 @@
 use super::capture::{self, Helper};
 use super::live::{Calls, GameSound};
 use crate::dialogs::{self, Enter};
-use crate::icons::Icon;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::waiting;
 use aspen_client_core::game_capture::{
     AUDIO_REFRESH, ApplicationLabel, AudioChoice, AudioTarget, Catalogue, NO_AUDIO,
@@ -207,11 +206,7 @@ impl Render for GameDialog {
                     .find(|(key, _)| *key == chosen)
                     .map_or_else(tr::voice::share_game_audio_none, |(_, name)| name.clone());
                 let view = cx.entity().downgrade();
-                let picker = Button::new("game-audio")
-                    .outline()
-                    .label(shown)
-                    .icon(Icon::CaretDown.sized(14.))
-                    .accessibility_label(tr::voice::share_game_audio_label())
+                let picker = dropdown("game-audio", tr::voice::share_game_audio_label(), shown)
                     .named_menu(tr::voice::share_game_audio_label(), move |menu, _, _| {
                         options.iter().fold(menu, |menu, (key, name)| {
                             let (view, key) = (view.clone(), key.clone());

@@ -14,7 +14,7 @@ use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::security::reauth::with_reauth;
 use crate::security::{field, section};
 use crate::settings::choice;
@@ -871,11 +871,7 @@ impl EmailPanel {
         let hour_name = |hour: i32| u8::try_from(hour).map(i18n::hour).unwrap_or_default();
         let hour = labelled(
             hour_label.clone().into(),
-            Button::new("email-digest-hour")
-                .outline()
-                .label(hour_name(current))
-                .dropdown_caret(true)
-                .accessibility_label(hour_label.clone())
+            dropdown("email-digest-hour", hour_label.clone(), hour_name(current))
                 .disabled(self.changing)
                 .named_menu(hour_label, move |menu, _, _| {
                     (0..24).fold(

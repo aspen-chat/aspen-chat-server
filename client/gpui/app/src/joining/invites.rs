@@ -13,7 +13,7 @@ use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::media::Media;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::qr::invite_qr;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::RegistrationInviteRequest;
@@ -323,11 +323,7 @@ impl InviteManager {
         let lifetime = self.lifetime;
         let may_dual = may_dual(&self.sync);
         let dual = self.dual && may_dual;
-        let expiry = Button::new("invite-expiry")
-            .outline()
-            .label(lifetime_name(lifetime))
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(tr::expiry_label())
+        let expiry = dropdown("invite-expiry", tr::expiry_label(), lifetime_name(lifetime))
             .named_menu(tr::expiry_label(), move |menu, _, _| {
                 InviteLifetime::ALL.into_iter().fold(menu, |menu, choice| {
                     let manager = manager.clone();

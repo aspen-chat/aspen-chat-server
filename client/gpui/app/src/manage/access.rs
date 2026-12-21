@@ -8,7 +8,7 @@ use super::{failed, hint};
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use aspen_client_core::community_settings::{
     Layer, PermissionGroup, Preset, Reason, current_preset, explain, permission_name, preset_plan,
     selects,
@@ -478,12 +478,9 @@ impl AccessView {
             .map(|role| role_name(store, role))
             .unwrap_or_default();
         let view = cx.entity().downgrade();
-        let role_menu = Button::new("access-role")
-            .outline()
-            .label(shown)
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(tr::access::role_label())
-            .named_menu(tr::access::role_label(), move |menu, _, _| {
+        let role_menu = dropdown("access-role", tr::access::role_label(), shown).named_menu(
+            tr::access::role_label(),
+            move |menu, _, _| {
                 roles.iter().fold(menu, |menu, (role, name)| {
                     let (role, view) = (*role, view.clone());
                     menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
@@ -494,7 +491,8 @@ impl AccessView {
                         });
                     }))
                 })
-            });
+            },
+        );
         let draft = self.draft.clone();
         let setting = move |permission: Permission| {
             draft

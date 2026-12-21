@@ -86,15 +86,16 @@ function entry(n, like, authors) {
 
 /** Serves the history to `app` as what `channel`, which holds nothing, holds, its messages like those
  *  of `like`, another channel, and by the same people. `content` gives a message's words in place of
- *  its own, and `sized` says every picture's size, so that none grows as it arrives. Answers what has
- *  been read of it. */
+ *  its own, `sized` says every picture's size, so that none grows as it arrives, and `late` what a
+ *  message's picture waits for beside its own time, by the message's number. Answers what has been
+ *  read of it: the number of the oldest message, and how many pictures are on their way. */
 export async function serve_history(
   app,
   channel,
   like,
-  { count = COUNT, content, sized = false } = {},
+  { count = COUNT, content, sized = false, late = () => undefined } = {},
 ) {
-  const read = { oldest: count + 1 };
+  const read = { oldest: count + 1, coming: 0 };
   const media = `http://media.${new URL(app.origin).host.replace("127.0.0.1", "localhost")}/drawn/`;
   let entries;
   await app.page.route(`**/api/v1/channels/${channel}/messages*`, async (route) => {
@@ -164,17 +165,20 @@ export async function serve_history(
   });
   await app.page.route(`${media}*`, async (route) => {
     const name = new URL(route.request().url()).pathname.split("/").at(-1).replace(".png", "");
-    const { width, height } = entries.find(({ picture }) => picture?.id === name).picture;
+    const at = entries.findIndex(({ picture }) => picture?.id === name);
+    const { width, height } = entries[at].picture;
+    read.coming += 1;
     // Most take a moment; every fourth half a second or more, as on a slow connection.
     const slow = spread(height, 4) === 0;
     const delay = slow ? 500 + spread(height, 1000) : 150 + spread(height, 500);
-    await new Promise((next) => setTimeout(next, delay));
+    await Promise.all([new Promise((next) => setTimeout(next, delay)), late(count - at)]);
     const colour = [0, 8, 16].map((shift) => ((spread(height, 0xffffff) >> shift) & 0xff) | 0x40);
     await route.fulfill({
       contentType: "image/png",
       headers: { "access-control-allow-origin": "*", "cache-control": "no-store" },
       body: png(width, height, colour),
     });
+    read.coming -= 1;
   });
   return read;
 }

@@ -233,6 +233,21 @@ fn main() {
     let started = reply(&mine, "Starting a thread about the release");
     let thread = started.channel_id;
     reply(&theirs, "A reply in the thread, from the other side");
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me);
+    settle(&mut cx, window, "general", |window| {
+        shows_box(window, "general")
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    click_where(&mut cx, window, &tr::activity::open(), |element| {
+        within(element, "rail")
+    });
+    settle(&mut cx, window, "the feed", |window| {
+        shows(window, &tr::activity::tab_mentions())
+    });
+    // Once the feed is shown rather than the channel, which would read it on sight.
     let mention: MessageId = support::post(
         &io,
         &origin,
@@ -246,14 +261,6 @@ fn main() {
     for pinned in [seeded.newest, mention] {
         block_on(mine.call(operations::pin_message(&pinned))).expect("pinning");
     }
-
-    let mut cx = support::drive::app();
-    let window = sign_in(&mut cx, &io, &origin, &me);
-    settle(&mut cx, window, "general", |window| {
-        shows_box(window, "general")
-    });
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
 
     activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
     saved(&mut cx, window, &mine, [seeded.newest, mention], &directory);
@@ -328,9 +335,6 @@ fn activity(
     thread: aspen_wire::ChannelId,
     directory: &Path,
 ) {
-    click_where(cx, window, &tr::activity::open(), |element| {
-        within(element, "rail")
-    });
     // The channel's entry, with its count, and the thread's.
     settle(cx, window, "the Unread tab's entries", |window| {
         shows(window, &tr::activity::mark_all_read())
